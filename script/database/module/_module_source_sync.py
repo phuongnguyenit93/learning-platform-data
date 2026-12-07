@@ -7,6 +7,7 @@ importer and are enabled only by its explicit --apply switch.
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 import importlib.util
 import json
@@ -19,6 +20,10 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MODULE_ROOT = REPO_ROOT / "module"
 CONNECT_FILE = REPO_ROOT / "script" / "database" / "connect-oracle-db.py"
+CONNECT_MYSQL_FILE = REPO_ROOT / "script" / "database" / "connect-mysql-db.py"
+DEFAULT_DB = "mysql"
+DB_CHOICES = ("mysql", "oracle")
+NAMED_BIND_RE = re.compile(r"(?<!:):([A-Za-z_][A-Za-z0-9_]*)")
 LANGUAGE_RE = re.compile(r"[a-z][a-z0-9-]{0,9}\Z")
 SERVICE_NAME_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\Z")
 PRUNED_DIRS = frozenset({
@@ -51,11 +56,100 @@ def load_connector() -> Any:
 
 def connect_oracle():
     connector = load_connector()
-    connector.load_env_file(connector.DEFAULT_ENV_FILE)
+    env_path = (
+        connector.DEFAULT_ENV_FILE
+        if connector.DEFAULT_ENV_FILE.is_file()
+        else CONNECT_FILE.parent / ".env.oracle-overview"
+    )
+    connector.load_env_file(env_path)
     config = connector.config_from_env()
     schema = config["schema"] or config["user"].upper()
     driver, connection = connector.connect(config)
     return driver, connection, f"{schema}."
+
+
+def load_mysql_connector() -> Any:
+    if not CONNECT_MYSQL_FILE.is_file():
+        raise SyncError(f"Shared MySQL connector missing: {CONNECT_MYSQL_FILE}")
+    spec = importlib.util.spec_from_file_location("module_source_mysql_connection", CONNECT_MYSQL_FILE)
+    if spec is None or spec.loader is None:
+        raise SyncError("Cannot load MySQL connector")
+    connector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(connector)
+    return connector
+
+
+def connect_mysql():
+    connector = load_mysql_connector()
+    env_path = (
+        connector.DEFAULT_ENV_FILE
+        if connector.DEFAULT_ENV_FILE.is_file()
+        else connector.FALLBACK_ENV_FILE
+    )
+    connector.load_env_file(env_path)
+    config = connector.config_from_env()
+    database = config.get("database", "").strip()
+    prefix = f"{database}." if database else ""
+    driver, connection = connector.connect(config)
+    return driver, connection, prefix
+
+
+def connect_db(db: str = DEFAULT_DB):
+    if db == "mysql":
+        return connect_mysql()
+    if db == "oracle":
+        return connect_oracle()
+    raise SyncError(f"Unsupported database: {db!r} (expected one of {', '.join(DB_CHOICES)})")
+
+
+def add_db_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--db",
+        default=DEFAULT_DB,
+        choices=DB_CHOICES,
+        help=f"Target database backend (default: {DEFAULT_DB})",
+    )
+
+
+def resolve_dialect(
+    dialect: str | None = None, *, connection: Any = None, driver: Any = None,
+) -> str:
+    if dialect is not None:
+        if dialect not in DB_CHOICES:
+            raise SyncError(f"Unsupported database dialect: {dialect!r}")
+        return dialect
+    if getattr(driver, "__name__", "") == "pymysql":
+        return "mysql"
+    if connection is not None and "pymysql" in type(connection).__module__:
+        return "mysql"
+    return "oracle"
+
+
+def to_mysql_binds(sql: str) -> str:
+    return NAMED_BIND_RE.sub(r"%(\1)s", sql)
+
+
+def exec_sql(
+    cursor: Any, sql: str, params: dict[str, Any] | None = None, *, dialect: str = "oracle",
+) -> None:
+    if dialect == "mysql":
+        cursor.execute(to_mysql_binds(sql), params or None)
+    elif params:
+        cursor.execute(sql, **params)
+    else:
+        cursor.execute(sql)
+
+
+def exec_many(
+    cursor: Any, sql: str, rows: list[dict[str, Any]], *, dialect: str = "oracle",
+    input_sizes: dict[str, Any] | None = None,
+) -> None:
+    if dialect == "mysql":
+        cursor.executemany(to_mysql_binds(sql), rows)
+    else:
+        if input_sizes:
+            cursor.setinputsizes(**input_sizes)
+        cursor.executemany(sql, rows)
 
 
 def read_service_name(module: Path) -> str:
@@ -164,10 +258,19 @@ def validate_text(value: Any, *, limit: int, context: str, required: bool = True
     return result
 
 
-def safe_oracle_error(exc: Exception) -> str:
+def safe_db_error(exc: Exception) -> str:
     # Do not log database connection strings or SQL bind values.
     match = re.search(r"ORA-\d{5}", str(exc))
-    return match.group(0) if match else type(exc).__name__
+    if match:
+        return match.group(0)
+    args = getattr(exc, "args", None)
+    if args and isinstance(args[0], int):
+        return f"{type(exc).__name__} (code={args[0]})"
+    return type(exc).__name__
+
+
+def safe_oracle_error(exc: Exception) -> str:
+    return safe_db_error(exc)
 
 
 def print_problems(*, errors: list[str], unmatched: list[str], entity: str) -> None:

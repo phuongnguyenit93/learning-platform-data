@@ -15,8 +15,10 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _module_source_sync import (  # noqa: E402
-    ModuleSource, SyncError, connect_oracle, discover_sources,
-    print_problems, read_module_language_index, safe_oracle_error,
+    DEFAULT_DB, ModuleSource, SyncError, add_db_argument, connect_db,
+    connect_oracle, discover_sources, print_problems,
+    read_module_language_index, resolve_dialect, safe_db_error,
+    safe_oracle_error,
 )
 
 
@@ -74,19 +76,53 @@ def plan_module(
 def merge_module(
     driver: Any, connection: Any, prefix: str,
     module_id: int, content: str, lang: str,
+    *, dialect: str | None = None,
 ) -> None:
+    active_dialect = resolve_dialect(dialect, connection=connection, driver=driver)
     with connection.cursor() as cursor:
-        cursor.execute(
-            f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
-            module_id=module_id,
-        )
-        if cursor.fetchone() is None:
-            raise SyncError(f"Oracle MODULE.ID={module_id} disappeared before MERGE")
-        cursor.setinputsizes(content=driver.DB_TYPE_CLOB)
-        cursor.execute(
-            MERGE_OVERVIEW_SQL.format(prefix=prefix),
-            module_id=module_id, language_code=lang, content=content,
-        )
+        if active_dialect == "mysql":
+            cursor.execute(
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = %(module_id)s FOR UPDATE",
+                {"module_id": module_id},
+            )
+            if cursor.fetchone() is None:
+                raise SyncError(f"MySQL MODULE.ID={module_id} disappeared before upsert")
+            cursor.execute(
+                f"SELECT ID, CONTENT FROM {prefix}MODULE_OVERVIEW "
+                "WHERE MODULE_ID = %(module_id)s AND LANGUAGE_CODE = %(language_code)s",
+                {"module_id": module_id, "language_code": lang},
+            )
+            rows = cursor.fetchall()
+            if len(rows) > 1:
+                raise SyncError(
+                    f"Duplicate Overview rows in MySQL MODULE.ID={module_id} ({lang})"
+                )
+            if len(rows) == 1:
+                row_id, existing_content = int(rows[0][0]), rows[0][1]
+                if existing_content != content:
+                    cursor.execute(
+                        f"UPDATE {prefix}MODULE_OVERVIEW SET CONTENT = %(content)s "
+                        "WHERE ID = %(id)s",
+                        {"content": content, "id": row_id},
+                    )
+            else:
+                cursor.execute(
+                    f"INSERT INTO {prefix}MODULE_OVERVIEW (MODULE_ID, LANGUAGE_CODE, CONTENT) "
+                    "VALUES (%(module_id)s, %(language_code)s, %(content)s)",
+                    {"module_id": module_id, "language_code": lang, "content": content},
+                )
+        else:
+            cursor.execute(
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
+                module_id=module_id,
+            )
+            if cursor.fetchone() is None:
+                raise SyncError(f"Oracle MODULE.ID={module_id} disappeared before MERGE")
+            cursor.setinputsizes(content=driver.DB_TYPE_CLOB)
+            cursor.execute(
+                MERGE_OVERVIEW_SQL.format(prefix=prefix),
+                module_id=module_id, language_code=lang, content=content,
+            )
     connection.commit()
 
 
@@ -95,11 +131,12 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
         args.lang, data_dir="base", filename="base.md",
         module_arg=args.module if single else None,
     )
-    driver, connection, prefix = connect_oracle()
+    db = getattr(args, "db", DEFAULT_DB)
+    driver, connection, prefix = connect_db(db)
     try:
         modules, languages, overviews = read_snapshot(connection, prefix)
         if args.lang not in languages:
-            raise SyncError(f"Language {args.lang!r} is not present in Oracle LANGUAGE")
+            raise SyncError(f"Language {args.lang!r} is not present in {db.upper()} LANGUAGE")
         planned: list[tuple[ModuleSource, str, str]] = []
         unmatched: list[str] = []
         errors = list(source_errors)
@@ -127,15 +164,16 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
                     merge_module(
                         driver, connection, prefix,
                         modules[source.service_name], content, args.lang,
+                        dialect=db,
                     )
                     committed += 1
                 except Exception as exc:
                     connection.rollback()
-                    errors.append(f"{source.service_name}: {safe_oracle_error(exc)}")
+                    errors.append(f"{source.service_name}: {safe_db_error(exc)}")
                     continue
             counts[action] += 1
 
-        print(f"MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
+        print(f"DB={db.upper()} MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
         print(
             f"MODULES sources={len(sources)} matched={len(planned)} "
             f"skipped_not_in_db={len(unmatched)} skipped_no_file={missing} "
@@ -155,7 +193,7 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
 
 def entrypoint(*, single: bool) -> int:
     parser = argparse.ArgumentParser(
-        description="Sync base.md Overviews to existing Oracle MODULE rows using MERGE."
+        description="Sync base.md Overviews to existing MODULE rows (MySQL default, --db oracle supported)."
     )
     if single:
         parser.add_argument(
@@ -163,9 +201,10 @@ def entrypoint(*, single: bool) -> int:
             help="Repository-relative module path, e.g. module/infrastructure/cloud/architecture",
         )
     parser.add_argument("--lang", default="vi", help="Language code (default vi)")
+    add_db_argument(parser)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview only (default)")
-    mode.add_argument("--apply", action="store_true", help="MERGE changes into Oracle")
+    mode.add_argument("--apply", action="store_true", help="Upsert changes into target DB")
     args = parser.parse_args()
     try:
         return run(args, single=single)
@@ -173,5 +212,5 @@ def entrypoint(*, single: bool) -> int:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"BLOCKED: {safe_oracle_error(exc)}", file=sys.stderr)
+        print(f"BLOCKED: {safe_db_error(exc)}", file=sys.stderr)
         return 1

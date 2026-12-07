@@ -23,12 +23,15 @@ from typing import Any, Iterable
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SHARED_DATABASE_HELPERS = REPO_ROOT / "script" / "database" / "module"
 sys.path.insert(0, str(SHARED_DATABASE_HELPERS))
-from _module_source_sync import connect_oracle, safe_oracle_error
+from _module_source_sync import (
+    DEFAULT_DB, add_db_argument, connect_db, connect_oracle, safe_db_error,
+    safe_oracle_error,
+)
 
 
 LANGUAGE_RE = re.compile(r"[a-z][a-z0-9-]{0,9}\Z")
 SERVICE_NAME_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\Z")
-SCHEMA_PREFIX_RE = re.compile(r"[A-Z][A-Z0-9_$#]*\.\Z")
+SCHEMA_PREFIX_RE = re.compile(r"(?:[A-Za-z][A-Za-z0-9_$#]*\.)?\Z")
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,30 @@ REPORT_SPECS = {
         header_key="missingReference",
         detail_key="missingReferenceDetail",
     ),
+    "quiz": ReportSpec(
+        kind="quiz",
+        parent_table="MODULE_QUIZ_GROUP",
+        language_table="MODULE_QUIZ_GROUP_LANGUAGE",
+        language_parent_fk="GROUP_ID",
+        header_key="missingQuiz",
+        detail_key="missingQuizDetail",
+    ),
+    "interview": ReportSpec(
+        kind="interview",
+        parent_table="MODULE_INTERVIEW_GROUP",
+        language_table="MODULE_INTERVIEW_GROUP_LANG",
+        language_parent_fk="GROUP_ID",
+        header_key="missingInterview",
+        detail_key="missingInterviewDetail",
+    ),
+    "casestudy": ReportSpec(
+        kind="casestudy",
+        parent_table="MODULE_CASESTUDY_GROUP",
+        language_table="MODULE_CASESTUDY_GROUP_LANG",
+        language_parent_fk="GROUP_ID",
+        header_key="missingCaseStudy",
+        detail_key="missingCaseStudyDetail",
+    ),
 }
 
 
@@ -65,9 +92,77 @@ class ReportError(ValueError):
     """Invalid Oracle result or report configuration."""
 
 
-def build_query(spec: ReportSpec, prefix: str) -> str:
+def build_query(spec: ReportSpec, prefix: str, *, dialect: str = "oracle") -> str:
     """Build one SELECT for parent presence and complete translation coverage."""
     if not SCHEMA_PREFIX_RE.fullmatch(prefix):
+        raise ReportError("Invalid database schema prefix")
+
+    if dialect == "mysql":
+        return f"""
+WITH RECURSIVE GROUP_PATHS AS (
+    SELECT ID,
+           CAST(SLUG AS CHAR(2000)) AS GROUP_PATH
+    FROM {prefix}TOPIC_GROUP
+    WHERE PARENT_GROUP_ID IS NULL
+    UNION ALL
+    SELECT TG.ID,
+           CONCAT(GP.GROUP_PATH, '/', TG.SLUG) AS GROUP_PATH
+    FROM {prefix}TOPIC_GROUP TG
+    JOIN GROUP_PATHS GP ON TG.PARENT_GROUP_ID = GP.ID
+),
+MODULE_PATHS AS (
+    SELECT TGM.MODULE_ID,
+           CONCAT(
+               C.CODE, '/', T.SLUG,
+               CASE
+                   WHEN TGM.GROUP_ID IS NOT NULL AND GP.GROUP_PATH IS NOT NULL
+                       THEN CONCAT('/', GP.GROUP_PATH)
+                   ELSE ''
+               END
+           ) AS MODULE_PATH
+    FROM {prefix}TOPIC_GROUP_MODULE TGM
+    LEFT JOIN {prefix}TOPIC_GROUP TG ON TG.ID = TGM.GROUP_ID
+    LEFT JOIN GROUP_PATHS GP ON GP.ID = TG.ID
+    LEFT JOIN {prefix}TOPIC T
+        ON T.ID = COALESCE(TGM.TOPIC_ID, TG.TOPIC_ID)
+    LEFT JOIN {prefix}CATEGORY C ON C.ID = T.CATEGORY_ID
+),
+PARENT_COUNTS AS (
+    SELECT MODULE_ID, COUNT(*) AS PARENT_COUNT
+    FROM {prefix}{spec.parent_table}
+    GROUP BY MODULE_ID
+),
+LANGUAGE_COUNTS AS (
+    SELECT P.MODULE_ID,
+           PL.LANGUAGE_CODE,
+           COUNT(DISTINCT P.ID) AS TRANSLATED_COUNT
+    FROM {prefix}{spec.parent_table} P
+    JOIN {prefix}{spec.language_table} PL
+        ON PL.{spec.language_parent_fk} = P.ID
+    GROUP BY P.MODULE_ID, PL.LANGUAGE_CODE
+)
+SELECT M.SERVICE_NAME,
+       MP.MODULE_PATH,
+       L.CODE AS LANGUAGE_CODE,
+       CASE
+           WHEN COALESCE(PC.PARENT_COUNT, 0) = 0 THEN 1
+           ELSE 0
+       END AS MISSING_PARENT,
+       CASE
+           WHEN COALESCE(PC.PARENT_COUNT, 0) = 0 THEN 1
+           WHEN COALESCE(LC.TRANSLATED_COUNT, 0) < PC.PARENT_COUNT THEN 1
+           ELSE 0
+       END AS MISSING_LANGUAGE
+FROM {prefix}MODULE M
+CROSS JOIN {prefix}LANGUAGE L
+LEFT JOIN MODULE_PATHS MP ON MP.MODULE_ID = M.ID
+LEFT JOIN PARENT_COUNTS PC ON PC.MODULE_ID = M.ID
+LEFT JOIN LANGUAGE_COUNTS LC
+    ON LC.MODULE_ID = M.ID AND LC.LANGUAGE_CODE = L.CODE
+ORDER BY M.SERVICE_NAME, L.CODE
+""".strip()
+
+    if not prefix:
         raise ReportError("Invalid Oracle schema prefix")
 
     return f"""
@@ -263,17 +358,17 @@ def write_documents(
     return written
 
 
-def run(kind: str) -> int:
+def run(kind: str, *, db: str = DEFAULT_DB) -> int:
     try:
         spec = REPORT_SPECS[kind]
     except KeyError as exc:
         raise ReportError(f"Unsupported report type: {kind}") from exc
 
-    _, connection, prefix = connect_oracle()
+    _, connection, prefix = connect_db(db)
     try:
         with connection.cursor() as cursor:
             cursor.arraysize = 1000
-            cursor.execute(build_query(spec, prefix))
+            cursor.execute(build_query(spec, prefix, dialect=db))
             rows = cursor.fetchall()
     finally:
         connection.close()
@@ -282,7 +377,7 @@ def run(kind: str) -> int:
     report_dir = REPO_ROOT / "script" / "database" / "module" / kind / "report"
     written = write_documents(report_dir, documents, kind)
 
-    print(f"MODE=READ_ONLY TYPE={kind}")
+    print(f"DB={db.upper()} MODE=READ_ONLY TYPE={kind}")
     print(
         f"MODULES={summary['modules']} LANGUAGES={','.join(summary['languages'])} "
         f"MISSING_PARENT={summary['missing_parent']} MISSING_PATH={summary['missing_path']}"
@@ -295,16 +390,17 @@ def run(kind: str) -> int:
 
 def entrypoint(kind: str, argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description=f"Generate read-only Oracle missing {kind} reports."
+        description=f"Generate read-only missing {kind} reports (MySQL default, --db oracle supported)."
     )
-    parser.parse_args(argv)
+    add_db_argument(parser)
+    args = parser.parse_args(argv)
     try:
-        return run(kind)
+        return run(kind, db=args.db)
     except ReportError as exc:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"BLOCKED: {safe_oracle_error(exc)}", file=sys.stderr)
+        print(f"BLOCKED: {safe_db_error(exc)}", file=sys.stderr)
         return 1
 
 

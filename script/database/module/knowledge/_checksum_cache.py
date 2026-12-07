@@ -7,6 +7,7 @@ without transferring CLOB content. Missing or unsafe checkpoints are cache misse
 
 from __future__ import annotations
 
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -27,8 +28,16 @@ _HOME_CACHE = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".cache"))
 CACHE_ROOT = _HOME_CACHE / "java-learning" / "oracle-menu-knowledge"
 
 
+def _normalize_value(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value) if value == int(value) else str(value)
+    if isinstance(value, (tuple, list)):
+        return [_normalize_value(item) for item in value]
+    return value
+
+
 def _json_bytes(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=True, sort_keys=True,
+    return json.dumps(_normalize_value(value), ensure_ascii=True, sort_keys=True,
                       separators=(",", ":")).encode("utf-8")
 
 
@@ -117,60 +126,113 @@ def source_digest(module: Path, locales: tuple[str, ...],
     return _hash_records(parts)
 
 
-def db_witness(connection: Any, prefix: str, module_id: int) -> str:
-    """Cheap DB evidence; no CLOB content is fetched into Python.
+def db_witness(
+    connection: Any, prefix: str, module_id: int, *, dialect: str = "oracle",
+) -> str:
+    """Cheap DB evidence; no CLOB/LONGTEXT content is fetched into Python.
 
     This checks *all* current translations, including unselected locales.
-    ORA_ROWSCN is intentionally conservative/block-scoped by default; direct
-    in-place LOB edits with unchanged size may require --force.
+    On Oracle, ORA_ROWSCN is block-scoped; on MySQL, SHA2(COALESCE(..., ''), 256)
+    hashes CONTENT/SUMMARY server-side without transferring text bytes.
     """
-    statements = (
-        f"""
-        SELECT m.ID, m.NODE_TYPE, m.MODULE_ID, m.MENU_PARENT_ID,
-               m.MENU_PARENT_TYPE, m.SLUG, m.SORT_ORDER, m.IS_ACTIVE, m.ORA_ROWSCN
-        FROM {prefix}MODULE_MENU m
-        WHERE m.MODULE_ID = :module_id OR m.MENU_PARENT_ID IN
-              (SELECT c.ID FROM {prefix}MODULE_MENU c
-               WHERE c.NODE_TYPE = 'CHAPTER' AND c.MODULE_ID = :module_id)
-        """,
-        f"""
-        SELECT t.MENU_ID, t.LANGUAGE_CODE, t.TITLE, t.DESCRIPTION, t.ORA_ROWSCN
-        FROM {prefix}MODULE_MENU_LANGUAGE t
-        JOIN {prefix}MODULE_MENU m ON m.ID = t.MENU_ID
-        LEFT JOIN {prefix}MODULE_MENU c ON c.ID = m.MENU_PARENT_ID
-        WHERE m.MODULE_ID = :module_id OR c.MODULE_ID = :module_id
-        """,
-        f"""
-        SELECT k.ID, k.MENU_ID, k.MENU_NODE_TYPE, k.DIFFICULT,
-               k.IS_ACTIVE, k.ORA_ROWSCN
-        FROM {prefix}MODULE_KNOWLEDGE k
-        JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
-        JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
-        WHERE c.MODULE_ID = :module_id
-        """,
-        f"""
-        SELECT t.KNOWLEDGE_ID, t.LANGUAGE_CODE, t.STATUS,
-               t.FOCUS, t.PROBLEM_SOLVED, t.MECHANISM, t.APPLICATION_VALUE,
-               DBMS_LOB.GETLENGTH(t.CONTENT), DBMS_LOB.GETLENGTH(t.SUMMARY),
-               t.ORA_ROWSCN
-        FROM {prefix}MODULE_KNOWLEDGE_LANGUAGE t
-        JOIN {prefix}MODULE_KNOWLEDGE k ON k.ID = t.KNOWLEDGE_ID
-        JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
-        JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
-        WHERE c.MODULE_ID = :module_id
-        """,
-    )
+    if dialect == "mysql":
+        module_sql = (
+            f"SELECT ID, SERVICE_NAME, IS_ACTIVE FROM {prefix}MODULE "
+            "WHERE ID = %(module_id)s"
+        )
+        statements = (
+            f"""
+            SELECT m.ID, m.NODE_TYPE, m.MODULE_ID, m.MENU_PARENT_ID,
+                   m.MENU_PARENT_TYPE, m.SLUG, m.SORT_ORDER, m.IS_ACTIVE
+            FROM {prefix}MODULE_MENU m
+            WHERE m.MODULE_ID = %(module_id)s OR m.MENU_PARENT_ID IN
+                  (SELECT c.ID FROM {prefix}MODULE_MENU c
+                   WHERE c.NODE_TYPE = 'CHAPTER' AND c.MODULE_ID = %(module_id)s)
+            """,
+            f"""
+            SELECT t.MENU_ID, t.LANGUAGE_CODE, t.TITLE, t.DESCRIPTION
+            FROM {prefix}MODULE_MENU_LANGUAGE t
+            JOIN {prefix}MODULE_MENU m ON m.ID = t.MENU_ID
+            LEFT JOIN {prefix}MODULE_MENU c ON c.ID = m.MENU_PARENT_ID
+            WHERE m.MODULE_ID = %(module_id)s OR c.MODULE_ID = %(module_id)s
+            """,
+            f"""
+            SELECT k.ID, k.MENU_ID, k.MENU_NODE_TYPE, k.DIFFICULT, k.IS_ACTIVE
+            FROM {prefix}MODULE_KNOWLEDGE k
+            JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
+            JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
+            WHERE c.MODULE_ID = %(module_id)s
+            """,
+            f"""
+            SELECT t.KNOWLEDGE_ID, t.LANGUAGE_CODE, t.STATUS,
+                   t.FOCUS, t.PROBLEM_SOLVED, t.MECHANISM, t.APPLICATION_VALUE,
+                   CHAR_LENGTH(t.CONTENT), SHA2(COALESCE(t.CONTENT, ''), 256),
+                   CHAR_LENGTH(t.SUMMARY), SHA2(COALESCE(t.SUMMARY, ''), 256)
+            FROM {prefix}MODULE_KNOWLEDGE_LANGUAGE t
+            JOIN {prefix}MODULE_KNOWLEDGE k ON k.ID = t.KNOWLEDGE_ID
+            JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
+            JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
+            WHERE c.MODULE_ID = %(module_id)s
+            """,
+        )
+    else:
+        module_sql = (
+            f"SELECT ID, SERVICE_NAME, IS_ACTIVE, ORA_ROWSCN "
+            f"FROM {prefix}MODULE WHERE ID = :module_id"
+        )
+        statements = (
+            f"""
+            SELECT m.ID, m.NODE_TYPE, m.MODULE_ID, m.MENU_PARENT_ID,
+                   m.MENU_PARENT_TYPE, m.SLUG, m.SORT_ORDER, m.IS_ACTIVE, m.ORA_ROWSCN
+            FROM {prefix}MODULE_MENU m
+            WHERE m.MODULE_ID = :module_id OR m.MENU_PARENT_ID IN
+                  (SELECT c.ID FROM {prefix}MODULE_MENU c
+                   WHERE c.NODE_TYPE = 'CHAPTER' AND c.MODULE_ID = :module_id)
+            """,
+            f"""
+            SELECT t.MENU_ID, t.LANGUAGE_CODE, t.TITLE, t.DESCRIPTION, t.ORA_ROWSCN
+            FROM {prefix}MODULE_MENU_LANGUAGE t
+            JOIN {prefix}MODULE_MENU m ON m.ID = t.MENU_ID
+            LEFT JOIN {prefix}MODULE_MENU c ON c.ID = m.MENU_PARENT_ID
+            WHERE m.MODULE_ID = :module_id OR c.MODULE_ID = :module_id
+            """,
+            f"""
+            SELECT k.ID, k.MENU_ID, k.MENU_NODE_TYPE, k.DIFFICULT,
+                   k.IS_ACTIVE, k.ORA_ROWSCN
+            FROM {prefix}MODULE_KNOWLEDGE k
+            JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
+            JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
+            WHERE c.MODULE_ID = :module_id
+            """,
+            f"""
+            SELECT t.KNOWLEDGE_ID, t.LANGUAGE_CODE, t.STATUS,
+                   t.FOCUS, t.PROBLEM_SOLVED, t.MECHANISM, t.APPLICATION_VALUE,
+                   DBMS_LOB.GETLENGTH(t.CONTENT), DBMS_LOB.GETLENGTH(t.SUMMARY),
+                   t.ORA_ROWSCN
+            FROM {prefix}MODULE_KNOWLEDGE_LANGUAGE t
+            JOIN {prefix}MODULE_KNOWLEDGE k ON k.ID = t.KNOWLEDGE_ID
+            JOIN {prefix}MODULE_MENU s ON s.ID = k.MENU_ID
+            JOIN {prefix}MODULE_MENU c ON c.ID = s.MENU_PARENT_ID
+            WHERE c.MODULE_ID = :module_id
+            """,
+        )
     records: list[tuple] = [("witness-revision", CONTRACT_REVISION),
+                             ("dialect", dialect),
                              ("module-id", module_id)]
     with connection.cursor() as cursor:
-        cursor.execute(f"SELECT ID, SERVICE_NAME, IS_ACTIVE, ORA_ROWSCN "
-                       f"FROM {prefix}MODULE WHERE ID = :module_id", module_id=module_id)
+        if dialect == "mysql":
+            cursor.execute(module_sql, {"module_id": module_id})
+        else:
+            cursor.execute(module_sql, module_id=module_id)
         module = cursor.fetchone()
         if module is None:
-            raise ValueError("Oracle module disappeared before DB guard")
+            raise ValueError(f"{dialect.upper()} module disappeared before DB guard")
         records.append(("module", tuple(module)))
         for idx, sql in enumerate(statements):
-            cursor.execute(sql, module_id=module_id)
+            if dialect == "mysql":
+                cursor.execute(sql, {"module_id": module_id})
+            else:
+                cursor.execute(sql, module_id=module_id)
             rows = [tuple(row) for row in cursor.fetchall()]
             records.append(("table", idx, len(rows)))
             records.extend(("row", idx, row) for row in sorted(rows, key=lambda x: _json_bytes(x)))
@@ -187,6 +249,19 @@ def oracle_identity(connection: Any) -> tuple[str, ...]:
         if row is None or not row[0]:
             raise ValueError("Could not identify Oracle database")
         return tuple(str(x or "") for x in row)
+
+
+def db_identity(connection: Any, *, dialect: str = "oracle") -> tuple[str, ...]:
+    if dialect == "mysql":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT DATABASE(), CURRENT_USER(), @@hostname, @@port, @@server_uuid"
+            )
+            row = cursor.fetchone()
+            if row is None or not row[0]:
+                raise ValueError("Could not identify MySQL database")
+            return ("mysql",) + tuple(str(x or "") for x in row)
+    return oracle_identity(connection)
 
 
 def _safe_path(path: Path) -> bool:
@@ -237,13 +312,29 @@ def _cache_path(root: Path, module: Path, service: str, languages: tuple[str, ..
     return root / (digest + ".json")
 
 
-def _identity(key: bytes, schema: str, remote: tuple[str, ...]) -> str | None:
-    # ORACLE_DSN is never written to the checkpoint or logs, only HMAC-ed with
-    # a random local signing key. Different DSN/schema/DB/user invalidate hits.
-    dsn = os.environ.get("ORACLE_DSN", "")
-    if not dsn:
-        return None
-    message = _json_bytes((CONTRACT_REVISION, schema, remote, dsn))
+def has_endpoint_identity(*, dialect: str = "oracle") -> bool:
+    if dialect == "mysql":
+        return bool(os.environ.get("MYSQL_HOST", "").strip())
+    return bool(os.environ.get("ORACLE_DSN", "").strip())
+
+
+def _identity(
+    key: bytes, schema: str, remote: tuple[str, ...], *, dialect: str = "oracle",
+) -> str | None:
+    # Connection target details are never written to the checkpoint or logs,
+    # only HMAC-ed with a random local signing key.
+    if dialect == "mysql":
+        host = os.environ.get("MYSQL_HOST", "").strip()
+        if not host:
+            return None
+        port = os.environ.get("MYSQL_PORT", "3306").strip() or "3306"
+        database = os.environ.get("MYSQL_DATABASE", "").strip()
+        endpoint = f"mysql://{host}:{port}/{database}"
+    else:
+        endpoint = os.environ.get("ORACLE_DSN", "")
+        if not endpoint:
+            return None
+    message = _json_bytes((CONTRACT_REVISION, dialect, schema, remote, endpoint))
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -253,7 +344,7 @@ def _signature(key: bytes, payload: dict) -> str:
 
 def load_checkpoint(module: Path, service: str, languages: tuple[str, ...],
                     schema: str, module_id: int, remote: tuple[str, ...],
-                    *, root: Path | None = None) -> dict | None:
+                    *, root: Path | None = None, dialect: str = "oracle") -> dict | None:
     root = CACHE_ROOT if root is None else root
     path = _cache_path(root, module, service, languages, schema, module_id)
     if not _safe_path(path) or not path.is_file() or path.stat().st_size > 4096:
@@ -261,7 +352,7 @@ def load_checkpoint(module: Path, service: str, languages: tuple[str, ...],
     key = _signing_key(root, create=False)
     if key is None:
         return None
-    identity = _identity(key, schema, remote)
+    identity = _identity(key, schema, remote, dialect=dialect)
     if identity is None:
         return None
     try:
@@ -287,8 +378,9 @@ def load_checkpoint(module: Path, service: str, languages: tuple[str, ...],
 
 def save_checkpoint(module: Path, service: str, languages: tuple[str, ...],
                     schema: str, module_id: int, remote: tuple[str, ...],
-                    source: str, database: str, *, root: Path | None = None) -> bool:
-    """Atomic post-commit checkpoint. A failure never changes Oracle data."""
+                    source: str, database: str, *, root: Path | None = None,
+                    dialect: str = "oracle") -> bool:
+    """Atomic post-commit checkpoint. A failure never changes database data."""
     root = CACHE_ROOT if root is None else root
     path = _cache_path(root, module, service, languages, schema, module_id)
     if (not _safe_path(path) or not all(type(x) is str and _HEX.fullmatch(x)
@@ -298,7 +390,7 @@ def save_checkpoint(module: Path, service: str, languages: tuple[str, ...],
         key = _signing_key(root, create=True)
         if key is None:
             return False
-        identity = _identity(key, schema, remote)
+        identity = _identity(key, schema, remote, dialect=dialect)
         if identity is None:
             return False
         payload = {"version": CACHE_VERSION, "contract": CONTRACT_REVISION,

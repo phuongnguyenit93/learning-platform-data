@@ -21,11 +21,16 @@ COLUMNS = ("FOCUS", "PROBLEM_SOLVED", "MECHANISM", "APPLICATION_VALUE", "SUMMARY
 BATCH_SIZE = 100
 
 
-def read_metadata_rows(connection: Any, prefix: str, module_id: int) -> dict[tuple[str, str, str], tuple[int, tuple]]:
+def read_metadata_rows(
+    connection: Any, prefix: str, module_id: int, *, dialect: str | None = None,
+) -> dict[tuple[str, str, str], tuple[int, tuple]]:
     """Existing translations only, with stable chapter/section slug ownership."""
+    active_dialect = core.resolve_dialect(dialect, connection=connection)
     result: dict[tuple[str, str, str], tuple[int, tuple]] = {}
     with connection.cursor() as cursor:
-        cursor.execute(f"""
+        core.exec_sql(
+            cursor,
+            f"""
             SELECT chapter.SLUG, section.SLUG, k.ID, t.LANGUAGE_CODE,
                    t.FOCUS, t.PROBLEM_SOLVED, t.MECHANISM, t.APPLICATION_VALUE,
                    t.SUMMARY
@@ -35,19 +40,24 @@ def read_metadata_rows(connection: Any, prefix: str, module_id: int) -> dict[tup
             JOIN {prefix}MODULE_KNOWLEDGE k ON k.MENU_ID = section.ID
             JOIN {prefix}MODULE_KNOWLEDGE_LANGUAGE t ON t.KNOWLEDGE_ID = k.ID
             WHERE chapter.MODULE_ID = :module_id AND chapter.NODE_TYPE = 'CHAPTER'
-            """, module_id=module_id)
+            """,
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         for chapter, section, knowledge_id, lang, focus, problem, mechanism, application, summary in cursor:
             key = (chapter, section, lang)
             if key in result:
-                raise core.SyncError(f"Duplicate Oracle metadata translation for {key}")
+                raise core.SyncError(f"Duplicate DB metadata translation for {key}")
             result[key] = (int(knowledge_id),
                            (focus, problem, mechanism, application, core._lob(summary)))
     return result
 
 
 def plan_metadata(driver: Any, cursor: Any, prefix: str, source: core.SourceModule,
-                  rows: dict[tuple[str, str, str], tuple[int, tuple]], *, apply: bool = False) -> Counter[str]:
+                  rows: dict[tuple[str, str, str], tuple[int, tuple]], *, apply: bool = False,
+                  dialect: str | None = None) -> Counter[str]:
     """Plan/update only nonblank source QA values; preserve blanks and all other columns."""
+    active_dialect = core.resolve_dialect(dialect, driver=driver)
     counts: Counter[str] = Counter()
     batches: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     for locale in source.locales:
@@ -83,16 +93,20 @@ def plan_metadata(driver: Any, cursor: Any, prefix: str, source: core.SourceModu
 
     if apply:
         # Array DML is grouped by changed columns so absent/blank source fields
-        # never overwrite existing Oracle values. A caller commits once per module.
+        # never overwrite existing DB values. A caller commits once per module.
         for columns, bindings in batches.items():
             assignments = ", ".join(f"{column} = :{column.lower()}" for column in columns)
             sql = (f"UPDATE {prefix}MODULE_KNOWLEDGE_LANGUAGE SET {assignments} "
                    "WHERE KNOWLEDGE_ID = :knowledge_id AND LANGUAGE_CODE = :language")
+            input_sizes = (
+                {"summary": driver.DB_TYPE_CLOB}
+                if ("SUMMARY" in columns and active_dialect != "mysql"
+                    and hasattr(driver, "DB_TYPE_CLOB"))
+                else None
+            )
             for start in range(0, len(bindings), BATCH_SIZE):
                 chunk = bindings[start:start + BATCH_SIZE]
-                if "SUMMARY" in columns:
-                    cursor.setinputsizes(summary=driver.DB_TYPE_CLOB)
-                cursor.executemany(sql, chunk)
+                core.exec_many(cursor, sql, chunk, dialect=active_dialect, input_sizes=input_sizes)
                 if cursor.rowcount != len(chunk):
                     raise core.SyncError(
                         f"Knowledge metadata batch affected {cursor.rowcount} rows "
@@ -101,20 +115,23 @@ def plan_metadata(driver: Any, cursor: Any, prefix: str, source: core.SourceModu
 
 
 def _import_one(driver: Any, connection: Any, prefix: str, source: core.SourceModule,
-                supported: dict[str, bool], *, apply: bool) -> Counter[str]:
+                supported: dict[str, bool], *, apply: bool,
+                dialect: str | None = None) -> Counter[str]:
+    active_dialect = core.resolve_dialect(dialect, connection=connection, driver=driver)
     core._ensure_db_languages(source, supported)
-    module_id = core.find_module_id(connection, prefix, source.service_name)
+    module_id = core.find_module_id(connection, prefix, source.service_name, dialect=active_dialect)
     if module_id is None:
-        raise core.SyncError(f"No Oracle MODULE for SERVICE_NAME {source.service_name}")
+        raise core.SyncError(f"No {active_dialect.upper()} MODULE for SERVICE_NAME {source.service_name}")
     if apply:
         with connection.cursor() as cursor:
-            core._lock_module(connection, prefix, module_id)
-            rows = read_metadata_rows(connection, prefix, module_id)
-            result = plan_metadata(driver, cursor, prefix, source, rows, apply=True)
+            core._lock_module(connection, prefix, module_id, dialect=active_dialect)
+            rows = read_metadata_rows(connection, prefix, module_id, dialect=active_dialect)
+            result = plan_metadata(driver, cursor, prefix, source, rows,
+                                   apply=True, dialect=active_dialect)
         connection.commit()
         return result
-    rows = read_metadata_rows(connection, prefix, module_id)
-    return plan_metadata(driver, None, prefix, source, rows, apply=False)
+    rows = read_metadata_rows(connection, prefix, module_id, dialect=active_dialect)
+    return plan_metadata(driver, None, prefix, source, rows, apply=False, dialect=active_dialect)
 
 
 def run(args: argparse.Namespace, *, single: bool) -> int:
@@ -155,14 +172,15 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
             except (core.SyncError, OSError, ValueError) as exc:
                 errors.append(str(exc))
     elif headers:
-        driver, connection, prefix = core.connect_oracle()
+        db = getattr(args, "db", core.DEFAULT_DB)
+        driver, connection, prefix = core.connect_db(db)
         try:
             supported = core.read_languages(connection, prefix)
             for header in headers:
                 try:
                     source = core.load_module(header.path, header.languages, include_metadata=True)
                     counts = _import_one(driver, connection, prefix, source,
-                                         supported, apply=args.apply)
+                                         supported, apply=args.apply, dialect=db)
                     totals.update(counts)
                     if args.apply and counts["updated_rows"]:
                         updated_modules += 1
@@ -174,12 +192,13 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
                 except Exception as exc:
                     connection.rollback()
                     errors.append(f"{header.service_name}: " + (
-                        str(exc) if isinstance(exc, core.SyncError) else core.safe_oracle_error(exc)))
+                        str(exc) if isinstance(exc, core.SyncError) else core.safe_db_error(exc)))
             if not args.apply:
                 connection.rollback()
         finally:
             connection.close()
-    print(f"MODE={'OFFLINE' if args.offline else 'APPLY' if args.apply else 'DRY_RUN'} "
+    db_label = "" if args.offline else f"DB={getattr(args, 'db', core.DEFAULT_DB).upper()} "
+    print(f"{db_label}MODE={'OFFLINE' if args.offline else 'APPLY' if args.apply else 'DRY_RUN'} "
           f"metadata_modules={len(headers)} changed_modules={updated_modules} "
           f"updated_rows={totals['updated_rows']} missing_rows={totals['missing_translation']} "
           f"errors={len(errors)}; POLICY update five nonblank metadata fields only, no INSERT/DELETE")
@@ -195,9 +214,10 @@ def entrypoint(*, single: bool) -> int:
                             help="Repository-relative module path starting with module/")
     parser.add_argument("--lang", action="append", metavar="CODE",
                         help="Import selected locale(s); default all available")
+    core.add_db_argument(parser)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="Read-only Oracle diff (default)")
-    mode.add_argument("--offline", action="store_true", help="Validate source; no Oracle connection")
+    mode.add_argument("--dry-run", action="store_true", help="Read-only DB diff (default)")
+    mode.add_argument("--offline", action="store_true", help="Validate source; no DB connection")
     mode.add_argument("--apply", action="store_true", help="Update existing metadata rows explicitly")
     args = parser.parse_args()
     try:
@@ -209,5 +229,5 @@ def entrypoint(*, single: bool) -> int:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"BLOCKED: {core.safe_oracle_error(exc)}", file=sys.stderr)
+        print(f"BLOCKED: {core.safe_db_error(exc)}", file=sys.stderr)
         return 1

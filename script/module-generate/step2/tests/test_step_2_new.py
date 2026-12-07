@@ -233,7 +233,7 @@ class NewStep2Test(unittest.TestCase):
                 connection = FakeConnection()
                 driver = SimpleNamespace(DB_TYPE_CLOB=object())
                 do_merge = Mock()
-                with patch.object(db_helpers, "connect_oracle", return_value=(driver, connection, "TEST.")), \
+                with patch.object(db_helpers, "connect_mysql", return_value=(driver, connection, "TEST.")), \
                      patch.object(parser, "read_snapshot", return_value=({"TOPIC_A": 101}, {"vi"}, {})), \
                      patch.object(parser, "merge_module", do_merge):
                     code, report = self.importer_run(OVERVIEW, "--module", "TOPIC_A", mode)
@@ -245,6 +245,7 @@ class NewStep2Test(unittest.TestCase):
                 if should_apply:
                     self.assertEqual(do_merge.call_args.args[3], 101)
                     self.assertTrue(do_merge.call_args.args[4].startswith("# "))
+                    self.assertEqual(do_merge.call_args.kwargs.get("dialect"), "mysql")
 
     def test_overview_apply_rejects_missing_oracle_module_before_merging(self):
         self.set_base()
@@ -263,7 +264,7 @@ class NewStep2Test(unittest.TestCase):
         with patch.object(db_helpers, "connect_oracle", return_value=(object(), connection, "TEST.")), \
              patch.object(parser, "read_snapshot", return_value=({}, {"vi"}, {})), \
              patch.object(parser, "merge_module", do_merge):
-            code, report = self.importer_run(OVERVIEW, "--module", "TOPIC_A", "--apply")
+            code, report = self.importer_run(OVERVIEW, "--module", "TOPIC_A", "--db", "oracle", "--apply")
         self.assertEqual(code, 1)
         do_merge.assert_not_called()
         self.assertEqual(connection.rollbacks, 1)

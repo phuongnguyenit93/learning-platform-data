@@ -197,27 +197,29 @@ def _db_plan(kind: str, parser, sources: list[LocalEntry], conn, prefix: str):
     return plans
 
 
-def _db_apply(kind: str, parser, driver, connection, prefix: str, plan):
+def _db_apply(kind: str, parser, driver, connection, prefix: str, plan, *, dialect: str = "mysql"):
     item, module_id, source, _, _ = plan
     if kind == "roadmap":
-        parser.merge_module(connection, prefix, source, item.content, "vi", module_id)
+        parser.merge_module(connection, prefix, source, item.content, "vi", module_id, dialect=dialect)
     elif kind == "reference":
-        parser.merge_module(connection, prefix, module_id, item.content, "vi")
+        parser.merge_module(connection, prefix, module_id, item.content, "vi", dialect=dialect)
     else:
-        parser.merge_module(driver, connection, prefix, module_id, item.content, "vi")
+        parser.merge_module(driver, connection, prefix, module_id, item.content, "vi", dialect=dialect)
 
 
 def main(kind: str, argv: list[str] | None = None) -> int:
     if kind not in KINDS:
         raise ValueError(f"Unknown importer: {kind}")
-    cli = argparse.ArgumentParser(description=f"STEP 2 NEW: import selected {kind} into Oracle")
+    cli = argparse.ArgumentParser(description=f"STEP 2 NEW: import selected {kind} into DB (MySQL default, --db oracle supported)")
     cli.add_argument("--module", action="append", required=True,
                      help="Exact SERVICE_NAME; repeat up to ten times")
     cli.add_argument("--lang", default="vi", choices=["vi"])
+    cli.add_argument("--db", default="mysql", choices=("mysql", "oracle"),
+                     help="Target database backend (default: mysql)")
     mode = cli.add_mutually_exclusive_group()
-    mode.add_argument("--offline", action="store_true", help="Only validate source; no Oracle connection")
-    mode.add_argument("--dry-run", action="store_true", help="Oracle SELECT preview (default)")
-    mode.add_argument("--apply", action="store_true", help="Oracle MERGE; never DELETE")
+    mode.add_argument("--offline", action="store_true", help="Only validate source; no DB connection")
+    mode.add_argument("--dry-run", action="store_true", help="DB SELECT preview (default)")
+    mode.add_argument("--apply", action="store_true", help="Upsert into DB; never DELETE")
     cli.add_argument("--report", type=Path, default=DATA_ROOT / "build" / "reports" / f"step2-vi-{kind}s.json")
     args = cli.parse_args(argv)
     if len(args.module) > 10 or len(set(args.module)) != len(args.module):
@@ -226,7 +228,7 @@ def main(kind: str, argv: list[str] | None = None) -> int:
         if not SERVICE_RE.fullmatch(name):
             cli.error(f"Invalid SERVICE_NAME: {name!r}")
     output = args.report if args.report.is_absolute() else DATA_ROOT / args.report
-    document: dict = {"entity": kind, "language": "vi",
+    document: dict = {"entity": kind, "language": "vi", "database": args.db,
                       "mode": "APPLY" if args.apply else "OFFLINE" if args.offline else "DRY_RUN",
                       "items": [], "counts": {}, "errors": []}
     connection = None
@@ -240,11 +242,11 @@ def main(kind: str, argv: list[str] | None = None) -> int:
                                    "action": "READY_LOCAL_ONLY"} for x in sources]
         else:
             parser = shared(kind)
-            # All local files validated before the very first Oracle operation.
-            from _module_source_sync import connect_oracle
-            driver, connection, prefix = connect_oracle()
+            # All local files validated before the very first DB operation.
+            from _module_source_sync import connect_db
+            driver, connection, prefix = connect_db(args.db)
             plans = _db_plan(kind, parser, sources, connection, prefix)
-            # All selected modules must pass DB planning before any MERGE.
+            # All selected modules must pass DB planning before any write.
             for item, _, _, changes, details in plans:
                 document["items"].append({
                     "nodeKey": item.node_key, "filePath": item.file_path,
@@ -254,7 +256,7 @@ def main(kind: str, argv: list[str] | None = None) -> int:
                 for plan in plans:
                     if plan[3]:
                         try:
-                            _db_apply(kind, parser, driver, connection, prefix, plan)
+                            _db_apply(kind, parser, driver, connection, prefix, plan, dialect=args.db)
                         except Exception:
                             connection.rollback()
                             raise
@@ -268,6 +270,10 @@ def main(kind: str, argv: list[str] | None = None) -> int:
             import re as _re
             match = _re.search(r"ORA-\d{5}", message)
             message = match.group(0) if match else type(exc).__name__
+        elif not isinstance(exc, (ValueError, OSError)):
+            exc_args = getattr(exc, "args", None)
+            if exc_args and isinstance(exc_args[0], int):
+                message = f"{type(exc).__name__} (code={exc_args[0]})"
         document["errors"].append(message)
         return 1
     finally:

@@ -97,14 +97,20 @@ def read_source_outline(header: core.SourceHeader) -> dict[str, Any]:
     }
 
 
-def read_database(connection: Any, prefix: str) -> dict[str, Any]:
-    """Fetch compact identifiers/status, never download Knowledge content CLOBs."""
+def read_database(
+    connection: Any, prefix: str, *, dialect: str | None = None,
+) -> dict[str, Any]:
+    """Fetch compact identifiers/status, never download Knowledge content CLOBs/LONGTEXT."""
+    active_dialect = core.resolve_dialect(dialect, connection=connection)
+    length_expr = (
+        "CHAR_LENGTH(CONTENT)" if active_dialect == "mysql" else "DBMS_LOB.GETLENGTH(CONTENT)"
+    )
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT ID, SERVICE_NAME FROM {prefix}MODULE")
         modules: dict[str, int] = {}
         for mid, service in cursor:
             if service in modules:
-                raise core.SyncError(f"Oracle contains duplicate SERVICE_NAME: {service}")
+                raise core.SyncError(f"DB contains duplicate SERVICE_NAME: {service}")
             modules[service] = int(mid)
 
         cursor.execute(
@@ -123,7 +129,7 @@ def read_database(connection: Any, prefix: str) -> dict[str, Any]:
             else:
                 continue
             if key in target:
-                raise core.SyncError(f"Duplicate Oracle menu key: {key}")
+                raise core.SyncError(f"Duplicate DB menu key: {key}")
             target[key] = (int(mid), int(order), bool(active))
 
         cursor.execute(f"SELECT MENU_ID, LANGUAGE_CODE, TITLE FROM {prefix}MODULE_MENU_LANGUAGE")
@@ -131,7 +137,7 @@ def read_database(connection: Any, prefix: str) -> dict[str, Any]:
         for mid, lang, title in cursor:
             key = (int(mid), lang)
             if key in titles:
-                raise core.SyncError(f"Duplicate Oracle menu translation: {key}")
+                raise core.SyncError(f"Duplicate DB menu translation: {key}")
             titles[key] = title
 
         cursor.execute(f"SELECT ID, MENU_ID, DIFFICULT, IS_ACTIVE FROM {prefix}MODULE_KNOWLEDGE")
@@ -139,18 +145,18 @@ def read_database(connection: Any, prefix: str) -> dict[str, Any]:
         for kid, menu_id, difficult, active in cursor:
             key = int(menu_id)
             if key in knowledge:
-                raise core.SyncError(f"Duplicate Oracle Knowledge for Menu: {key}")
+                raise core.SyncError(f"Duplicate DB Knowledge for Menu: {key}")
             knowledge[key] = (int(kid), difficult, bool(active))
 
         cursor.execute(
-            f"SELECT KNOWLEDGE_ID, LANGUAGE_CODE, STATUS, DBMS_LOB.GETLENGTH(CONTENT) "
+            f"SELECT KNOWLEDGE_ID, LANGUAGE_CODE, STATUS, {length_expr} "
             f"FROM {prefix}MODULE_KNOWLEDGE_LANGUAGE"
         )
         translations: dict[tuple[int, str], tuple[str, int]] = {}
         for kid, lang, status, length in cursor:
             key = (int(kid), lang)
             if key in translations:
-                raise core.SyncError(f"Duplicate Oracle Knowledge translation: {key}")
+                raise core.SyncError(f"Duplicate DB Knowledge translation: {key}")
             translations[key] = (status, int(length or 0))
 
     return dict(modules=modules, chapters=chapter, sections=section,
@@ -290,6 +296,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", help="Optional single module, e.g. module/infrastructure/system/database/sql")
     parser.add_argument("--lang", action="append", help="Only selected language(s); default all source locales")
+    core.add_db_argument(parser)
     args = parser.parse_args()
     try:
         if args.lang and (len(set(args.lang)) != len(args.lang) or
@@ -311,18 +318,19 @@ def main() -> int:
                 errors.append({"module": str(path), "error": str(error)})
         if not headers and not errors:
             raise core.SyncError("No modules with Knowledge source found")
-        _, connection, prefix = core.connect_oracle()
+        db = getattr(args, "db", core.DEFAULT_DB)
+        _, connection, prefix = core.connect_db(db)
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION READ ONLY")
-            db = read_database(connection, prefix)
+            db_snapshot = read_database(connection, prefix, dialect=db)
             modules = []
             state_counts: Counter[str] = Counter()
             compared = 0
             for i, header in enumerate(headers, 1):
                 try:
                     source = read_source_outline(header)
-                    entry = inspect_module(header, source, db)
+                    entry = inspect_module(header, source, db_snapshot)
                     compared += 1
                     if entry is not None:
                         modules.append({key: entry[key] for key in (
@@ -342,6 +350,7 @@ def main() -> int:
         modules.sort(key=lambda x: x["module"])
         payload = {
             "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "database": db,
             "mode": "READ_ONLY_STRUCTURAL_CHECK",
             "note": ("Compares source Menu/Knowledge keys, titles, ordering, "
                      "lesson status and presence of published content. "
@@ -359,11 +368,11 @@ def main() -> int:
             "errors": errors,
         }
         write_report(payload, REPORT)
-        print(f"Report: {REPORT}")
+        print(f"DB={db.upper()} Report: {REPORT}")
         print("Summary:", payload["summary"])
         return 1 if errors else 0
     except Exception as error:
-        print(f"REPORT_ERROR: {core.safe_oracle_error(error)}", file=sys.stderr)
+        print(f"REPORT_ERROR: {core.safe_db_error(error)}", file=sys.stderr)
         return 1
 
 

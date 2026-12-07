@@ -27,8 +27,9 @@ import _checksum_cache as checksum
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _module_source_sync import (  # noqa: E402
-    MODULE_ROOT, REPO_ROOT, PRUNED_DIRS, SyncError, connect_oracle,
-    safe_oracle_error, validate_text,
+    DEFAULT_DB, MODULE_ROOT, PRUNED_DIRS, REPO_ROOT, SyncError,
+    add_db_argument, connect_db, connect_oracle, exec_many, exec_sql,
+    resolve_dialect, safe_db_error, safe_oracle_error, validate_text,
 )
 
 
@@ -457,10 +458,17 @@ def _lob(value: Any) -> str | None:
     return value if value else None
 
 
-def find_module_id(connection: Any, prefix: str, service_name: str) -> int | None:
+def find_module_id(
+    connection: Any, prefix: str, service_name: str, *, dialect: str | None = None,
+) -> int | None:
+    active_dialect = resolve_dialect(dialect, connection=connection)
     with connection.cursor() as cursor:
-        cursor.execute(f"SELECT ID FROM {prefix}MODULE WHERE SERVICE_NAME = :service_name",
-                       service_name=service_name)
+        exec_sql(
+            cursor,
+            f"SELECT ID FROM {prefix}MODULE WHERE SERVICE_NAME = :service_name",
+            {"service_name": service_name},
+            dialect=active_dialect,
+        )
         row = cursor.fetchone()
         return int(row[0]) if row is not None else None
 
@@ -471,20 +479,28 @@ def read_languages(connection: Any, prefix: str) -> dict[str, bool]:
         return {code: bool(active) for code, active in cursor.fetchall()}
 
 
-def read_snapshot(connection: Any, prefix: str, module_id: int) -> Snapshot:
+def read_snapshot(
+    connection: Any, prefix: str, module_id: int, *, dialect: str | None = None,
+) -> Snapshot:
     """Read one module and its descendants. Reads all locales to protect them."""
+    active_dialect = resolve_dialect(dialect, connection=connection)
     snapshot = Snapshot()
     with connection.cursor() as cursor:
-        cursor.execute(f"""
+        exec_sql(
+            cursor,
+            f"""
             SELECT ID, NODE_TYPE, MENU_PARENT_ID, SLUG, SORT_ORDER, IS_ACTIVE
             FROM {prefix}MODULE_MENU
             WHERE (NODE_TYPE = 'CHAPTER' AND MODULE_ID = :module_id)
                OR (NODE_TYPE = 'SECTION' AND MENU_PARENT_ID IN
                     (SELECT ID FROM {prefix}MODULE_MENU
                      WHERE NODE_TYPE = 'CHAPTER' AND MODULE_ID = :module_id))
-            """, module_id=module_id)
+            """,
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         nodes = list(cursor.fetchall())
-        # Build chapters before sections regardless of Oracle's row ordering.
+        # Build chapters before sections regardless of row ordering.
         for id_, kind, parent, slug, order, active in sorted(
                 nodes, key=lambda row: 0 if row[1] == "CHAPTER" else 1):
             node = NodeRow(int(id_), slug, int(order), bool(active),
@@ -503,37 +519,52 @@ def read_snapshot(connection: Any, prefix: str, module_id: int) -> Snapshot:
             else:
                 raise SyncError(f"Unexpected MODULE_MENU.NODE_TYPE={kind!r}")
 
-        cursor.execute(f"""
+        exec_sql(
+            cursor,
+            f"""
             SELECT t.MENU_ID, t.LANGUAGE_CODE, t.TITLE
             FROM {prefix}MODULE_MENU_LANGUAGE t
             JOIN {prefix}MODULE_MENU m ON m.ID = t.MENU_ID
             LEFT JOIN {prefix}MODULE_MENU parent ON parent.ID = m.MENU_PARENT_ID
             WHERE m.MODULE_ID = :module_id OR parent.MODULE_ID = :module_id
-            """, module_id=module_id)
+            """,
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         for menu_id, language, title in cursor.fetchall():
             snapshot.titles[(int(menu_id), language)] = title
 
-        cursor.execute(f"""
+        exec_sql(
+            cursor,
+            f"""
             SELECT k.ID, k.MENU_ID, k.DIFFICULT, k.IS_ACTIVE
             FROM {prefix}MODULE_KNOWLEDGE k
             JOIN {prefix}MODULE_MENU section ON section.ID = k.MENU_ID
             JOIN {prefix}MODULE_MENU chapter ON chapter.ID = section.MENU_PARENT_ID
             WHERE chapter.MODULE_ID = :module_id
-            """, module_id=module_id)
+            """,
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         for knowledge_id, section_id, difficulty, active in cursor.fetchall():
             sid = int(section_id)
             if sid in snapshot.knowledge:
                 raise SyncError(f"Multiple Knowledge rows for Section ID {sid}")
             snapshot.knowledge[sid] = KnowledgeRow(int(knowledge_id), difficulty, bool(active))
 
-        cursor.execute(f"""
+        exec_sql(
+            cursor,
+            f"""
             SELECT t.KNOWLEDGE_ID, t.LANGUAGE_CODE, t.CONTENT, t.STATUS
             FROM {prefix}MODULE_KNOWLEDGE_LANGUAGE t
             JOIN {prefix}MODULE_KNOWLEDGE k ON k.ID = t.KNOWLEDGE_ID
             JOIN {prefix}MODULE_MENU section ON section.ID = k.MENU_ID
             JOIN {prefix}MODULE_MENU chapter ON chapter.ID = section.MENU_PARENT_ID
             WHERE chapter.MODULE_ID = :module_id
-            """, module_id=module_id)
+            """,
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         for id_, language, content, status in cursor:
             key = (int(id_), language)
             if key in snapshot.translations:
@@ -549,11 +580,13 @@ def _db_ready(values: tuple, difficult: str | None) -> bool:
 
 
 def sync_module(driver: Any, cursor: Any, prefix: str, source: SourceModule,
-                snapshot: Snapshot, module_id: int, *, apply: bool = False) -> Counter[str]:
+                snapshot: Snapshot, module_id: int, *, apply: bool = False,
+                dialect: str | None = None) -> Counter[str]:
     """Diff only fully ready source locales. Applying uses the batch importer."""
     ensure_sync_ready(source)
     if apply:
-        return sync_module_batched(driver, cursor, prefix, source, snapshot, module_id)
+        return sync_module_batched(driver, cursor, prefix, source, snapshot, module_id,
+                                   dialect=dialect)
     counts: Counter[str] = Counter()
     incoming = {locale.language for locale in source.locales}
     fake_id = 0
@@ -687,13 +720,12 @@ def sync_module(driver: Any, cursor: Any, prefix: str, source: SourceModule,
 
 
 def _execute_batches(cursor: Any, sql: str, rows: list[dict[str, Any]],
-                     *, content_type: Any = None) -> None:
+                     *, content_type: Any = None, dialect: str = "oracle") -> None:
     """Array DML with bounded buffers; never commit or swallow partial failures."""
+    input_sizes = {"content": content_type} if (content_type is not None and dialect != "mysql") else None
     for start in range(0, len(rows), BATCH_SIZE):
         chunk = rows[start:start + BATCH_SIZE]
-        if content_type is not None:
-            cursor.setinputsizes(content=content_type)
-        cursor.executemany(sql, chunk)
+        exec_many(cursor, sql, chunk, dialect=dialect, input_sizes=input_sizes)
         if cursor.rowcount != len(chunk):
             raise SyncError(
                 f"Batch affected {cursor.rowcount} rows instead of {len(chunk)}; "
@@ -701,7 +733,8 @@ def _execute_batches(cursor: Any, sql: str, rows: list[dict[str, Any]],
 
 
 def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceModule,
-                        snapshot: Snapshot, module_id: int) -> Counter[str]:
+                        snapshot: Snapshot, module_id: int,
+                        *, dialect: str | None = None) -> Counter[str]:
     """Apply the validated diff in dependency order using <=100-row array DML.
 
     Generated IDs are resolved by the existing unique Chapter/Section/Knowledge
@@ -709,12 +742,14 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
     single commit/rollback for the *whole* module; batches never commit.
     """
     if cursor is None:
-        raise SyncError("Batch import requires an Oracle cursor")
+        raise SyncError("Batch import requires a database cursor")
+    active_dialect = resolve_dialect(dialect, driver=driver)
+    clob_type = None if active_dialect == "mysql" else getattr(driver, "DB_TYPE_CLOB", None)
 
     # Reuse the exact legacy diff/guard semantics (including unselected locales)
     # before making any change. Deepcopy leaves the authoritative snapshot intact.
     counts = sync_module(driver, None, prefix, source, copy.deepcopy(snapshot),
-                         module_id, apply=False)
+                         module_id, apply=False, dialect=active_dialect)
     baseline = source.locales[0]
 
     chapter_inserts = [
@@ -725,12 +760,12 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
         INSERT INTO {prefix}MODULE_MENU
           (MODULE_ID, MENU_PARENT_ID, NODE_TYPE, MENU_PARENT_TYPE, SLUG, SORT_ORDER, IS_ACTIVE)
         VALUES (:module_id, NULL, 'CHAPTER', NULL, :slug, :sort_order, 0)
-        """, chapter_inserts)
+        """, chapter_inserts, dialect=active_dialect)
     if chapter_inserts:
-        cursor.execute(f"""
+        exec_sql(cursor, f"""
             SELECT ID, SLUG FROM {prefix}MODULE_MENU
             WHERE MODULE_ID = :module_id AND NODE_TYPE = 'CHAPTER'
-            """, module_id=module_id)
+            """, {"module_id": module_id}, dialect=active_dialect)
         ids = {slug: int(id_) for id_, slug in cursor.fetchall()}
         for row in chapter_inserts:
             chapter_id = ids.get(row["slug"])
@@ -746,7 +781,7 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
             chapter_orders.append({"sort_order": chapter.order, "menu_id": node.id})
             node.sort_order = chapter.order
     _execute_batches(cursor, f"UPDATE {prefix}MODULE_MENU SET SORT_ORDER = :sort_order "
-                     "WHERE ID = :menu_id", chapter_orders)
+                     "WHERE ID = :menu_id", chapter_orders, dialect=active_dialect)
 
     section_inserts = []
     for chapter in baseline.chapters:
@@ -759,14 +794,14 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
         INSERT INTO {prefix}MODULE_MENU
           (MODULE_ID, MENU_PARENT_ID, NODE_TYPE, MENU_PARENT_TYPE, SLUG, SORT_ORDER, IS_ACTIVE)
         VALUES (NULL, :parent_id, 'SECTION', 'CHAPTER', :slug, :sort_order, 0)
-        """, section_inserts)
+        """, section_inserts, dialect=active_dialect)
     if section_inserts:
-        cursor.execute(f"""
+        exec_sql(cursor, f"""
             SELECT section.ID, section.MENU_PARENT_ID, section.SLUG
             FROM {prefix}MODULE_MENU section
             JOIN {prefix}MODULE_MENU chapter ON chapter.ID = section.MENU_PARENT_ID
             WHERE chapter.MODULE_ID = :module_id AND section.NODE_TYPE = 'SECTION'
-            """, module_id=module_id)
+            """, {"module_id": module_id}, dialect=active_dialect)
         ids = {(int(parent), slug): int(id_)
                for id_, parent, slug in cursor.fetchall()}
         for row in section_inserts:
@@ -786,7 +821,7 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
                 section_orders.append({"sort_order": lesson.order, "menu_id": node.id})
                 node.sort_order = lesson.order
     _execute_batches(cursor, f"UPDATE {prefix}MODULE_MENU SET SORT_ORDER = :sort_order "
-                     "WHERE ID = :menu_id", section_orders)
+                     "WHERE ID = :menu_id", section_orders, dialect=active_dialect)
 
     title_inserts = []
     title_updates = []
@@ -809,11 +844,11 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
         INSERT INTO {prefix}MODULE_MENU_LANGUAGE
           (MENU_ID, LANGUAGE_CODE, TITLE, DESCRIPTION)
         VALUES (:menu_id, :lang, :title, NULL)
-        """, title_inserts)
+        """, title_inserts, dialect=active_dialect)
     _execute_batches(cursor, f"""
         UPDATE {prefix}MODULE_MENU_LANGUAGE SET TITLE = :title
         WHERE MENU_ID = :menu_id AND LANGUAGE_CODE = :lang
-        """, title_updates)
+        """, title_updates, dialect=active_dialect)
 
     knowledge_inserts = []
     difficulty_updates = []
@@ -840,15 +875,15 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
         INSERT INTO {prefix}MODULE_KNOWLEDGE
           (MENU_ID, MENU_NODE_TYPE, DIFFICULT, IS_ACTIVE)
         VALUES (:menu_id, 'SECTION', :difficult, 0)
-        """, knowledge_inserts)
+        """, knowledge_inserts, dialect=active_dialect)
     if knowledge_inserts:
-        cursor.execute(f"""
+        exec_sql(cursor, f"""
             SELECT k.ID, k.MENU_ID
             FROM {prefix}MODULE_KNOWLEDGE k
             JOIN {prefix}MODULE_MENU section ON section.ID = k.MENU_ID
             JOIN {prefix}MODULE_MENU chapter ON chapter.ID = section.MENU_PARENT_ID
             WHERE chapter.MODULE_ID = :module_id
-            """, module_id=module_id)
+            """, {"module_id": module_id}, dialect=active_dialect)
         ids = {int(menu_id): int(knowledge_id) for knowledge_id, menu_id in cursor.fetchall()}
         for row in knowledge_inserts:
             knowledge_id = ids.get(row["menu_id"])
@@ -857,7 +892,8 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
             snapshot.knowledge[row["menu_id"]] = KnowledgeRow(
                 knowledge_id, row["difficult"], False)
     _execute_batches(cursor, f"UPDATE {prefix}MODULE_KNOWLEDGE "
-                     "SET DIFFICULT = :difficult WHERE ID = :knowledge_id", difficulty_updates)
+                     "SET DIFFICULT = :difficult WHERE ID = :knowledge_id",
+                     difficulty_updates, dialect=active_dialect)
 
     content_inserts = []
     content_updates = []
@@ -880,12 +916,12 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
         INSERT INTO {prefix}MODULE_KNOWLEDGE_LANGUAGE
           (KNOWLEDGE_ID, LANGUAGE_CODE, CONTENT, STATUS)
         VALUES (:knowledge_id, :lang, :content, :status)
-        """, content_inserts, content_type=driver.DB_TYPE_CLOB)
+        """, content_inserts, content_type=clob_type, dialect=active_dialect)
     _execute_batches(cursor, f"""
         UPDATE {prefix}MODULE_KNOWLEDGE_LANGUAGE
         SET CONTENT = :content, STATUS = :status
         WHERE KNOWLEDGE_ID = :knowledge_id AND LANGUAGE_CODE = :lang
-        """, content_updates, content_type=driver.DB_TYPE_CLOB)
+        """, content_updates, content_type=clob_type, dialect=active_dialect)
 
     knowledge_activation = []
     menu_activation = []
@@ -910,9 +946,11 @@ def sync_module_batched(driver: Any, cursor: Any, prefix: str, source: SourceMod
             menu_activation.append({"active": int(active_chapter), "id": chapter_row.id})
             chapter_row.active = active_chapter
     _execute_batches(cursor, f"UPDATE {prefix}MODULE_KNOWLEDGE "
-                     "SET IS_ACTIVE = :active WHERE ID = :id", knowledge_activation)
+                     "SET IS_ACTIVE = :active WHERE ID = :id",
+                     knowledge_activation, dialect=active_dialect)
     _execute_batches(cursor, f"UPDATE {prefix}MODULE_MENU "
-                     "SET IS_ACTIVE = :active WHERE ID = :id", menu_activation)
+                     "SET IS_ACTIVE = :active WHERE ID = :id",
+                     menu_activation, dialect=active_dialect)
     return counts
 
 
@@ -940,24 +978,32 @@ def _format_counts(source: SourceModule, stats: Counter[str], *, applied: bool) 
 
 
 def _import_one(driver: Any, connection: Any, prefix: str, source: SourceModule,
-                supported: dict[str, bool], *, apply: bool) -> Counter[str]:
+                supported: dict[str, bool], *, apply: bool,
+                dialect: str | None = None) -> Counter[str]:
+    active_dialect = resolve_dialect(dialect, connection=connection, driver=driver)
     _ensure_db_languages(source, supported)
-    module_id = find_module_id(connection, prefix, source.service_name)
+    module_id = find_module_id(connection, prefix, source.service_name, dialect=active_dialect)
     if module_id is None:
-        raise SyncError(f"No Oracle MODULE for SERVICE_NAME {source.service_name}")
+        raise SyncError(f"No {active_dialect.upper()} MODULE for SERVICE_NAME {source.service_name}")
     if apply:
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
-                           module_id=module_id)
+            exec_sql(
+                cursor,
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
+                {"module_id": module_id},
+                dialect=active_dialect,
+            )
             if cursor.fetchone() is None:
                 raise SyncError(f"MODULE.ID={module_id} disappeared before import")
             # Re-read after obtaining the module lock to prevent stale plans.
-            snapshot = read_snapshot(connection, prefix, module_id)
-            result = sync_module(driver, cursor, prefix, source, snapshot, module_id, apply=True)
+            snapshot = read_snapshot(connection, prefix, module_id, dialect=active_dialect)
+            result = sync_module(driver, cursor, prefix, source, snapshot, module_id,
+                                 apply=True, dialect=active_dialect)
         connection.commit()
         return result
-    snapshot = read_snapshot(connection, prefix, module_id)
-    return sync_module(driver, None, prefix, source, snapshot, module_id, apply=False)
+    snapshot = read_snapshot(connection, prefix, module_id, dialect=active_dialect)
+    return sync_module(driver, None, prefix, source, snapshot, module_id,
+                       apply=False, dialect=active_dialect)
 
 
 def _has_changes(stats: Counter[str]) -> bool:
@@ -968,36 +1014,45 @@ def _has_changes(stats: Counter[str]) -> bool:
     ))
 
 
-def _lock_module(connection: Any, prefix: str, module_id: int) -> None:
+def _lock_module(
+    connection: Any, prefix: str, module_id: int, *, dialect: str | None = None,
+) -> None:
+    active_dialect = resolve_dialect(dialect, connection=connection)
     with connection.cursor() as cursor:
-        cursor.execute(f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
-                       module_id=module_id)
+        exec_sql(
+            cursor,
+            f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
+            {"module_id": module_id},
+            dialect=active_dialect,
+        )
         if cursor.fetchone() is None:
-            raise SyncError(f"Oracle MODULE.ID={module_id} disappeared before import")
+            raise SyncError(f"{active_dialect.upper()} MODULE.ID={module_id} disappeared before import")
 
 
 def _fast_skip(connection: Any, prefix: str, header: SourceHeader,
                supported: dict[str, bool], module_id: int, source_sha: str,
-               *, force: bool) -> bool:
+               *, force: bool, dialect: str | None = None) -> bool:
     """Lock first; validate an authenticated checkpoint and a lightweight DB witness.
 
     Never call load_module() or read_snapshot() on the successful hit path.
-    A failed witness query is a cache miss, including ORA_ROWSCN errors.
+    A failed witness query is a cache miss.
     """
     if force:
         return False
+    active_dialect = resolve_dialect(dialect, connection=connection)
     for language in header.languages:
         if not supported.get(language, False):
             return False
     try:
-        _lock_module(connection, prefix, module_id)
-        remote = checksum.oracle_identity(connection)
+        _lock_module(connection, prefix, module_id, dialect=active_dialect)
+        remote = checksum.db_identity(connection, dialect=active_dialect)
         record = checksum.load_checkpoint(
             header.path, header.service_name, header.languages,
-            prefix, module_id, remote)
+            prefix, module_id, remote, dialect=active_dialect)
         if record is None or record["source"] != source_sha:
             return False
-        if record["database"] != checksum.db_witness(connection, prefix, module_id):
+        if record["database"] != checksum.db_witness(
+                connection, prefix, module_id, dialect=active_dialect):
             return False
         # A source edit during the DB probe must not create a false hit.
         return checksum.source_digest(header.path, header.languages, _io_path) == source_sha
@@ -1010,31 +1065,33 @@ def _fast_skip(connection: Any, prefix: str, header: SourceHeader,
 
 def _checkpoint_after_commit(driver: Any, connection: Any, prefix: str,
                              header: SourceHeader, source: SourceModule,
-                             module_id: int, source_sha: str) -> bool:
+                             module_id: int, source_sha: str,
+                             *, dialect: str | None = None) -> bool:
     """Recheck committed DB content before sealing the source+DB checkpoint.
 
     Reacquire the module lock because the prior transaction has committed.
     If another importer wrote between commit and this lock, full snapshot diff
     detects it; the checkpoint is never recorded against the wrong DB data.
     """
-    if not os.environ.get("ORACLE_DSN"):
+    active_dialect = resolve_dialect(dialect, connection=connection, driver=driver)
+    if not checksum.has_endpoint_identity(dialect=active_dialect):
         return False
     try:
-        _lock_module(connection, prefix, module_id)
-        committed = read_snapshot(connection, prefix, module_id)
+        _lock_module(connection, prefix, module_id, dialect=active_dialect)
+        committed = read_snapshot(connection, prefix, module_id, dialect=active_dialect)
         check = sync_module(driver, None, prefix, source, committed, module_id,
-                            apply=False)
+                            apply=False, dialect=active_dialect)
         if _has_changes(check):
             return False
-        remote = checksum.oracle_identity(connection)
-        db_sha = checksum.db_witness(connection, prefix, module_id)
+        remote = checksum.db_identity(connection, dialect=active_dialect)
+        db_sha = checksum.db_witness(connection, prefix, module_id, dialect=active_dialect)
         # Changes made while importing invalidate the checkpoint, but do not
-        # roll back the successfully committed Oracle transaction.
+        # roll back the successfully committed database transaction.
         if checksum.source_digest(header.path, header.languages, _io_path) != source_sha:
             return False
         return checksum.save_checkpoint(
             header.path, header.service_name, header.languages,
-            prefix, module_id, remote, source_sha, db_sha)
+            prefix, module_id, remote, source_sha, db_sha, dialect=active_dialect)
     except Exception:
         return False
     finally:
@@ -1087,46 +1144,50 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
             except (SyncError, OSError, ValueError) as exc:
                 errors.append(str(exc))
     elif candidates:
-        driver, connection, prefix = connect_oracle()
+        db = getattr(args, "db", DEFAULT_DB)
+        driver, connection, prefix = connect_db(db)
         try:
             supported = read_languages(connection, prefix)
             for header in candidates:
                 try:
                     for lang in header.languages:
                         if lang not in supported or not supported[lang]:
-                            raise SyncError(f"Oracle LANGUAGE missing/inactive: {lang}")
+                            raise SyncError(f"{db.upper()} LANGUAGE missing/inactive: {lang}")
                     # --apply may use checksum fast path; dry-run ALWAYS parses
                     # and compares the complete DB snapshot for a real diff.
                     source_sha = None
                     module_id = None
                     if args.apply:
-                        module_id = find_module_id(connection, prefix, header.service_name)
+                        module_id = find_module_id(
+                            connection, prefix, header.service_name, dialect=db
+                        )
                         if module_id is None:
-                            raise SyncError(f"No Oracle MODULE for SERVICE_NAME {header.service_name}")
+                            raise SyncError(f"No {db.upper()} MODULE for SERVICE_NAME {header.service_name}")
                         try:
                             source_sha = checksum.source_digest(
                                 header.path, header.languages, _io_path)
-                        except (OSError, ValueError) as exc:
+                        except (OSError, ValueError):
                             # A source hash failure cannot justify skipping;
                             # the canonical parser will validate real inputs.
                             source_sha = None
                         if source_sha is not None and _fast_skip(
                                 connection, prefix, header, supported, module_id, source_sha,
-                                force=bool(getattr(args, "force", False))):
+                                force=bool(getattr(args, "force", False)), dialect=db):
                             skipped += 1
                             print(f"SKIPPED_UNCHANGED {header.service_name} "
                                   f"langs={','.join(header.languages)} "
-                                  "(source SHA-256 and Oracle state verified)")
+                                  f"(source SHA-256 and {db.upper()} state verified)")
                             continue
                     source = load_module(header.path, header.languages)
                     ensure_sync_ready(source)
                     stats = _import_one(driver, connection, prefix, source,
-                                        supported, apply=args.apply)
+                                        supported, apply=args.apply, dialect=db)
                     print(_format_counts(source, stats, applied=args.apply))
                     synced += 1
                     if args.apply and source_sha is not None and module_id is not None:
                         if _checkpoint_after_commit(driver, connection, prefix,
-                                                    header, source, module_id, source_sha):
+                                                    header, source, module_id, source_sha,
+                                                    dialect=db):
                             cache_saved += 1
                 except NotReadyError as exc:
                     connection.rollback()
@@ -1135,12 +1196,13 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
                 except Exception as exc:
                     connection.rollback()
                     errors.append(f"{header.service_name}: " + (
-                        str(exc) if isinstance(exc, SyncError) else safe_oracle_error(exc)))
+                        str(exc) if isinstance(exc, SyncError) else safe_db_error(exc)))
             if not args.apply:
                 connection.rollback()
         finally:
             connection.close()
-    print(f"MODE={'OFFLINE' if args.offline else 'APPLY' if args.apply else 'DRY_RUN'} "
+    db_label = "" if args.offline else f"DB={getattr(args, 'db', DEFAULT_DB).upper()} "
+    print(f"{db_label}MODE={'OFFLINE' if args.offline else 'APPLY' if args.apply else 'DRY_RUN'} "
           f"valid_sources={len(candidates)} synced={synced} skipped_unchanged={skipped} "
           f"skipped_not_ready={skipped_not_ready} "
           f"checkpoints_saved={cache_saved} errors={len(errors)}; "
@@ -1157,10 +1219,11 @@ def entrypoint(*, single: bool) -> int:
                             help="Repository-relative path starting with module/")
     parser.add_argument("--lang", action="append", metavar="CODE",
                         help="Only this language; repeat for vi/en. Default: all available languages")
+    add_db_argument(parser)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="Read-only Oracle diff (default)")
-    mode.add_argument("--offline", action="store_true", help="Validate source; do not connect Oracle")
-    mode.add_argument("--apply", action="store_true", help="Write to Oracle with per-module transaction")
+    mode.add_argument("--dry-run", action="store_true", help="Read-only DB diff (default)")
+    mode.add_argument("--offline", action="store_true", help="Validate source; do not connect to DB")
+    mode.add_argument("--apply", action="store_true", help="Write to DB with per-module transaction")
     parser.add_argument("--no-skip-unchanged", "--force", dest="force", action="store_true",
                         help="Always re-parse/re-sync on --apply; ignore checksum checkpoints")
     args = parser.parse_args()
@@ -1172,5 +1235,5 @@ def entrypoint(*, single: bool) -> int:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"BLOCKED: {safe_oracle_error(exc)}", file=sys.stderr)
+        print(f"BLOCKED: {safe_db_error(exc)}", file=sys.stderr)
         return 1

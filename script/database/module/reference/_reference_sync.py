@@ -18,8 +18,10 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _module_source_sync import (  # noqa: E402
-    ModuleSource, SyncError, connect_oracle, discover_sources,
-    print_problems, read_module_language_index, safe_oracle_error, validate_text,
+    DEFAULT_DB, ModuleSource, SyncError, add_db_argument, connect_db,
+    connect_oracle, discover_sources, print_problems,
+    read_module_language_index, resolve_dialect, safe_db_error,
+    safe_oracle_error, validate_text,
 )
 
 
@@ -185,34 +187,121 @@ def plan_module(
 def merge_module(
     connection: Any, prefix: str, module_id: int,
     entries: tuple[ReferenceEntry, ...], lang: str,
+    *, dialect: str | None = None,
 ) -> None:
+    active_dialect = resolve_dialect(dialect, connection=connection)
     with connection.cursor() as cursor:
-        # Serializes this script's concurrent imports for one module. The
-        # reference table has no UNIQUE(MODULE_ID,URL), so external writers
-        # still need to use the same lock or add a unique constraint.
-        cursor.execute(
-            f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
-            module_id=module_id,
-        )
-        if cursor.fetchone() is None:
-            raise SyncError(f"Oracle MODULE.ID={module_id} disappeared before MERGE")
-        cursor.execute(
-            f"SELECT URL, COUNT(*) FROM {prefix}MODULE_REFERENCE "
-            f"WHERE MODULE_ID = :module_id GROUP BY URL HAVING COUNT(*) > 1",
-            module_id=module_id,
-        )
-        if cursor.fetchone() is not None:
-            raise SyncError(f"Duplicate Reference URLs in Oracle MODULE.ID={module_id}")
-        for item in entries:
+        if active_dialect == "mysql":
             cursor.execute(
-                MERGE_REFERENCE_SQL.format(prefix=prefix),
-                module_id=module_id, reference_url=item.url, sort_order=item.sort_order,
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = %(module_id)s FOR UPDATE",
+                {"module_id": module_id},
             )
+            if cursor.fetchone() is None:
+                raise SyncError(f"MySQL MODULE.ID={module_id} disappeared before upsert")
             cursor.execute(
-                MERGE_REFERENCE_LANGUAGE_SQL.format(prefix=prefix),
-                module_id=module_id, reference_url=item.url, language_code=lang,
-                title=item.title, description=item.description,
+                f"SELECT URL, COUNT(*) FROM {prefix}MODULE_REFERENCE "
+                "WHERE MODULE_ID = %(module_id)s GROUP BY URL HAVING COUNT(*) > 1",
+                {"module_id": module_id},
             )
+            if cursor.fetchone() is not None:
+                raise SyncError(f"Duplicate Reference URLs in MySQL MODULE.ID={module_id}")
+            for item in entries:
+                cursor.execute(
+                    f"SELECT ID, SORT_ORDER FROM {prefix}MODULE_REFERENCE "
+                    "WHERE MODULE_ID = %(module_id)s AND URL = %(reference_url)s",
+                    {"module_id": module_id, "reference_url": item.url},
+                )
+                row = cursor.fetchone()
+                if row is not None:
+                    ref_id, old_sort_order = int(row[0]), int(row[1])
+                    if old_sort_order != item.sort_order:
+                        cursor.execute(
+                            f"UPDATE {prefix}MODULE_REFERENCE SET SORT_ORDER = %(sort_order)s "
+                            "WHERE ID = %(ref_id)s",
+                            {"sort_order": item.sort_order, "ref_id": ref_id},
+                        )
+                else:
+                    cursor.execute(
+                        f"INSERT INTO {prefix}MODULE_REFERENCE (MODULE_ID, URL, SORT_ORDER) "
+                        "VALUES (%(module_id)s, %(reference_url)s, %(sort_order)s)",
+                        {
+                            "module_id": module_id,
+                            "reference_url": item.url,
+                            "sort_order": item.sort_order,
+                        },
+                    )
+                    ref_id = int(cursor.lastrowid or 0)
+                    if not ref_id:
+                        cursor.execute(
+                            f"SELECT ID FROM {prefix}MODULE_REFERENCE "
+                            "WHERE MODULE_ID = %(module_id)s AND URL = %(reference_url)s",
+                            {"module_id": module_id, "reference_url": item.url},
+                        )
+                        inserted = cursor.fetchone()
+                        if inserted is None:
+                            raise SyncError(
+                                f"Inserted Reference ID not found for URL: {item.url}"
+                            )
+                        ref_id = int(inserted[0])
+
+                cursor.execute(
+                    f"SELECT TITLE, DESCRIPTION FROM {prefix}MODULE_REFERENCE_LANGUAGE "
+                    "WHERE REFERENCE_ID = %(ref_id)s AND LANGUAGE_CODE = %(language_code)s",
+                    {"ref_id": ref_id, "language_code": lang},
+                )
+                trans_row = cursor.fetchone()
+                if trans_row is not None:
+                    if (trans_row[0], trans_row[1]) != (item.title, item.description):
+                        cursor.execute(
+                            f"UPDATE {prefix}MODULE_REFERENCE_LANGUAGE "
+                            "SET TITLE = %(title)s, DESCRIPTION = %(description)s "
+                            "WHERE REFERENCE_ID = %(ref_id)s AND LANGUAGE_CODE = %(language_code)s",
+                            {
+                                "title": item.title,
+                                "description": item.description,
+                                "ref_id": ref_id,
+                                "language_code": lang,
+                            },
+                        )
+                else:
+                    cursor.execute(
+                        f"INSERT INTO {prefix}MODULE_REFERENCE_LANGUAGE "
+                        "(REFERENCE_ID, LANGUAGE_CODE, TITLE, DESCRIPTION) "
+                        "VALUES (%(ref_id)s, %(language_code)s, %(title)s, %(description)s)",
+                        {
+                            "ref_id": ref_id,
+                            "language_code": lang,
+                            "title": item.title,
+                            "description": item.description,
+                        },
+                    )
+        else:
+            # Serializes this script's concurrent imports for one module. The
+            # reference table has no UNIQUE(MODULE_ID,URL), so external writers
+            # still need to use the same lock or add a unique constraint.
+            cursor.execute(
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = :module_id FOR UPDATE",
+                module_id=module_id,
+            )
+            if cursor.fetchone() is None:
+                raise SyncError(f"Oracle MODULE.ID={module_id} disappeared before MERGE")
+            cursor.execute(
+                f"SELECT URL, COUNT(*) FROM {prefix}MODULE_REFERENCE "
+                f"WHERE MODULE_ID = :module_id GROUP BY URL HAVING COUNT(*) > 1",
+                module_id=module_id,
+            )
+            if cursor.fetchone() is not None:
+                raise SyncError(f"Duplicate Reference URLs in Oracle MODULE.ID={module_id}")
+            for item in entries:
+                cursor.execute(
+                    MERGE_REFERENCE_SQL.format(prefix=prefix),
+                    module_id=module_id, reference_url=item.url, sort_order=item.sort_order,
+                )
+                cursor.execute(
+                    MERGE_REFERENCE_LANGUAGE_SQL.format(prefix=prefix),
+                    module_id=module_id, reference_url=item.url, language_code=lang,
+                    title=item.title, description=item.description,
+                )
     connection.commit()
 
 
@@ -221,11 +310,12 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
         args.lang, data_dir="reference", filename="references.yml",
         module_arg=args.module if single else None,
     )
-    _, connection, prefix = connect_oracle()
+    db = getattr(args, "db", DEFAULT_DB)
+    _, connection, prefix = connect_db(db)
     try:
         snapshot = read_snapshot(connection, prefix)
         if args.lang not in snapshot.languages:
-            raise SyncError(f"Language {args.lang!r} is not present in Oracle LANGUAGE")
+            raise SyncError(f"Language {args.lang!r} is not present in {db.upper()} LANGUAGE")
         planned: list[tuple[ModuleSource, tuple[ReferenceEntry, ...], Counter[str]]] = []
         unmatched: list[str] = []
         errors = list(source_errors)
@@ -256,18 +346,18 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
                 try:
                     merge_module(
                         connection, prefix, snapshot.modules[source.service_name],
-                        entries, args.lang,
+                        entries, args.lang, dialect=db,
                     )
                     committed += 1
                 except Exception as exc:
                     connection.rollback()
-                    errors.append(f"{source.service_name}: {safe_oracle_error(exc)}")
+                    errors.append(f"{source.service_name}: {safe_db_error(exc)}")
                     continue
             elif not changes:
                 unchanged_modules += 1
             counts.update(diff)
 
-        print(f"MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
+        print(f"DB={db.upper()} MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
         print(
             f"MODULES sources={len(sources)} matched={len(planned)} "
             f"skipped_not_in_db={len(unmatched)} skipped_no_file={missing} "
@@ -291,7 +381,7 @@ def run(args: argparse.Namespace, *, single: bool) -> int:
 
 def entrypoint(*, single: bool) -> int:
     parser = argparse.ArgumentParser(
-        description="Sync module references to existing Oracle MODULE rows using MERGE."
+        description="Sync module references to existing MODULE rows (MySQL default, --db oracle supported)."
     )
     if single:
         parser.add_argument(
@@ -299,9 +389,10 @@ def entrypoint(*, single: bool) -> int:
             help="Repository-relative module path, e.g. module/infrastructure/cloud/architecture",
         )
     parser.add_argument("--lang", default="vi", help="Language code (default vi)")
+    add_db_argument(parser)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview only (default)")
-    mode.add_argument("--apply", action="store_true", help="MERGE changes into Oracle")
+    mode.add_argument("--apply", action="store_true", help="Upsert changes into target DB")
     args = parser.parse_args()
     try:
         return run(args, single=single)
@@ -309,5 +400,5 @@ def entrypoint(*, single: bool) -> int:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"BLOCKED: {safe_oracle_error(exc)}", file=sys.stderr)
+        print(f"BLOCKED: {safe_db_error(exc)}", file=sys.stderr)
         return 1

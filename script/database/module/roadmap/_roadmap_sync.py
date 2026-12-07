@@ -18,6 +18,11 @@ import re
 import sys
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _module_source_sync import (  # noqa: E402
+    DEFAULT_DB, add_db_argument, connect_db, resolve_dialect, safe_db_error,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MODULE_ROOT = REPO_ROOT / "module"
@@ -293,19 +298,110 @@ def plan_module(
 def merge_module(
     connection: Any, prefix: str, source: ModuleSource,
     milestones: tuple[Milestone, ...], lang: str, module_id: int,
+    *, dialect: str | None = None,
 ) -> None:
+    active_dialect = resolve_dialect(dialect, connection=connection)
     # One transaction per MODULE. A failure rolls back both tables for this module.
     with connection.cursor() as cur:
-        for item in milestones:
+        if active_dialect == "mysql":
             cur.execute(
-                MERGE_ROADMAP_SQL.format(prefix=prefix),
-                module_id=module_id, roadmap_key=item.key, sort_order=item.sort_order,
+                f"SELECT ID FROM {prefix}MODULE WHERE ID = %(module_id)s FOR UPDATE",
+                {"module_id": module_id},
             )
+            if cur.fetchone() is None:
+                raise SyncError(f"MySQL MODULE.ID={module_id} disappeared before upsert")
             cur.execute(
-                MERGE_LANGUAGE_SQL.format(prefix=prefix),
-                module_id=module_id, roadmap_key=item.key, language_code=lang,
-                title=item.title, purpose=item.purpose, objective=item.objective,
+                f"SELECT ROADMAP_KEY, COUNT(*) FROM {prefix}MODULE_ROADMAP "
+                "WHERE MODULE_ID = %(module_id)s GROUP BY ROADMAP_KEY HAVING COUNT(*) > 1",
+                {"module_id": module_id},
             )
+            if cur.fetchone() is not None:
+                raise SyncError(f"Duplicate Roadmap keys in MySQL MODULE.ID={module_id}")
+            for item in milestones:
+                cur.execute(
+                    f"SELECT ID, SORT_ORDER FROM {prefix}MODULE_ROADMAP "
+                    "WHERE MODULE_ID = %(module_id)s AND ROADMAP_KEY = %(roadmap_key)s",
+                    {"module_id": module_id, "roadmap_key": item.key},
+                )
+                row = cur.fetchone()
+                if row is not None:
+                    roadmap_id, old_sort_order = int(row[0]), int(row[1])
+                    if old_sort_order != item.sort_order:
+                        cur.execute(
+                            f"UPDATE {prefix}MODULE_ROADMAP SET SORT_ORDER = %(sort_order)s "
+                            "WHERE ID = %(roadmap_id)s",
+                            {"sort_order": item.sort_order, "roadmap_id": roadmap_id},
+                        )
+                else:
+                    cur.execute(
+                        f"INSERT INTO {prefix}MODULE_ROADMAP (MODULE_ID, ROADMAP_KEY, SORT_ORDER) "
+                        "VALUES (%(module_id)s, %(roadmap_key)s, %(sort_order)s)",
+                        {
+                            "module_id": module_id,
+                            "roadmap_key": item.key,
+                            "sort_order": item.sort_order,
+                        },
+                    )
+                    roadmap_id = int(cur.lastrowid or 0)
+                    if not roadmap_id:
+                        cur.execute(
+                            f"SELECT ID FROM {prefix}MODULE_ROADMAP "
+                            "WHERE MODULE_ID = %(module_id)s AND ROADMAP_KEY = %(roadmap_key)s",
+                            {"module_id": module_id, "roadmap_key": item.key},
+                        )
+                        inserted = cur.fetchone()
+                        if inserted is None:
+                            raise SyncError(
+                                f"Inserted Roadmap ID not found for key: {item.key}"
+                            )
+                        roadmap_id = int(inserted[0])
+
+                cur.execute(
+                    f"SELECT TITLE, PURPOSE, OBJECTIVE FROM {prefix}MODULE_ROADMAP_LANGUAGE "
+                    "WHERE ROADMAP_ID = %(roadmap_id)s AND LANGUAGE_CODE = %(language_code)s",
+                    {"roadmap_id": roadmap_id, "language_code": lang},
+                )
+                trans_row = cur.fetchone()
+                if trans_row is not None:
+                    if (trans_row[0], trans_row[1], trans_row[2]) != (
+                        item.title, item.purpose, item.objective
+                    ):
+                        cur.execute(
+                            f"UPDATE {prefix}MODULE_ROADMAP_LANGUAGE "
+                            "SET TITLE = %(title)s, PURPOSE = %(purpose)s, OBJECTIVE = %(objective)s "
+                            "WHERE ROADMAP_ID = %(roadmap_id)s AND LANGUAGE_CODE = %(language_code)s",
+                            {
+                                "title": item.title,
+                                "purpose": item.purpose,
+                                "objective": item.objective,
+                                "roadmap_id": roadmap_id,
+                                "language_code": lang,
+                            },
+                        )
+                else:
+                    cur.execute(
+                        f"INSERT INTO {prefix}MODULE_ROADMAP_LANGUAGE "
+                        "(ROADMAP_ID, LANGUAGE_CODE, TITLE, PURPOSE, OBJECTIVE) "
+                        "VALUES (%(roadmap_id)s, %(language_code)s, %(title)s, %(purpose)s, %(objective)s)",
+                        {
+                            "roadmap_id": roadmap_id,
+                            "language_code": lang,
+                            "title": item.title,
+                            "purpose": item.purpose,
+                            "objective": item.objective,
+                        },
+                    )
+        else:
+            for item in milestones:
+                cur.execute(
+                    MERGE_ROADMAP_SQL.format(prefix=prefix),
+                    module_id=module_id, roadmap_key=item.key, sort_order=item.sort_order,
+                )
+                cur.execute(
+                    MERGE_LANGUAGE_SQL.format(prefix=prefix),
+                    module_id=module_id, roadmap_key=item.key, language_code=lang,
+                    title=item.title, purpose=item.purpose, objective=item.objective,
+                )
     connection.commit()
 
 
@@ -317,16 +413,12 @@ def run(*, single: bool, args: argparse.Namespace) -> int:
     else:
         sources, missing_files, source_errors = discover_all(args.lang)
 
-    connector = load_connector()
-    connector.load_env_file(connector.DEFAULT_ENV_FILE)
-    config = connector.config_from_env()
-    schema = config["schema"] or config["user"].upper()
-    prefix = f"{schema}."
-    _, connection = connector.connect(config)
+    db = getattr(args, "db", DEFAULT_DB)
+    _, connection, prefix = connect_db(db)
     try:
         snapshot = read_snapshot(connection, prefix)
         if args.lang not in snapshot.languages:
-            raise SyncError(f"Language {args.lang!r} does not exist in Oracle LANGUAGE")
+            raise SyncError(f"Language {args.lang!r} does not exist in {db.upper()} LANGUAGE")
         matched: list[tuple[ModuleSource, tuple[Milestone, ...], Counter[str]]] = []
         skipped_unmatched: list[str] = []
         errors = list(source_errors)
@@ -353,16 +445,16 @@ def run(*, single: bool, args: argparse.Namespace) -> int:
                 try:
                     merge_module(
                         connection, prefix, source, milestones, args.lang,
-                        snapshot.modules[source.service_name],
+                        snapshot.modules[source.service_name], dialect=db,
                     )
                     committed += 1
                 except Exception as exc:
                     connection.rollback()
-                    failures.append(f"{source.service_name}: {safe_oracle_error(exc)}")
+                    failures.append(f"{source.service_name}: {safe_db_error(exc)}")
                     continue
             counts.update(change_counts)
 
-        print(f"MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
+        print(f"DB={db.upper()} MODE={'APPLY' if args.apply else 'DRY_RUN'} LANG={args.lang}")
         print(
             f"MODULES sources={len(sources)} matched={len(matched)} "
             f"skipped_not_in_db={len(skipped_unmatched)} "
@@ -394,7 +486,7 @@ def run(*, single: bool, args: argparse.Namespace) -> int:
 
 def build_parser(*, single: bool) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Sync Roadmap YAML to existing Oracle MODULEs using MERGE INTO; never DELETE."
+        description="Sync Roadmap YAML to existing MODULEs (MySQL default, --db oracle supported); never DELETE."
     )
     if single:
         parser.add_argument(
@@ -402,9 +494,10 @@ def build_parser(*, single: bool) -> argparse.ArgumentParser:
             help="Module directory relative to java-learning, e.g. module/infrastructure/cloud/architecture",
         )
     parser.add_argument("--lang", default="vi", help="Roadmap language (default: vi)")
+    add_db_argument(parser)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="Preview using Oracle SELECT only (default)")
-    mode.add_argument("--apply", action="store_true", help="MERGE into Oracle, committing each module")
+    mode.add_argument("--dry-run", action="store_true", help="Preview using SELECT only (default)")
+    mode.add_argument("--apply", action="store_true", help="Upsert into target DB, committing each module")
     return parser
 
 
@@ -416,6 +509,6 @@ def entrypoint(*, single: bool) -> int:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
-        # Avoid exposing Oracle connection strings/passwords via raw driver errors.
-        print(f"BLOCKED: {safe_oracle_error(exc)}", file=sys.stderr)
+        # Avoid exposing connection strings/passwords via raw driver errors.
+        print(f"BLOCKED: {safe_db_error(exc)}", file=sys.stderr)
         return 1
