@@ -1,520 +1,520 @@
-# Kiểm tra hỗ trợ JDK, framework và thư viện Java
+# Checking JDK, Framework, and Java Library Support
 
-Một ứng dụng Spring Boot khởi động được với Datadog Java tracer chưa chứng minh mọi request, truy vấn hoặc công việc bất đồng bộ đã được quan sát đúng. JDK có thể phù hợp nhưng một HTTP client chưa nằm trong phạm vi instrumentation; framework được hỗ trợ nhưng ứng dụng dùng một cách gọi đặc biệt; tracer mới hơn lại có điều kiện khác cho một tính năng runtime.
+A Spring Boot application starting up with the Datadog Java tracer does not prove that every request, query, or asynchronous job is being observed correctly. The JDK may be suitable while an HTTP client is not covered by instrumentation; the framework is supported while the application uses a special invocation pattern; a newer tracer may have different prerequisites for a runtime feature.
 
-Kiểm tra hỗ trợ là kiểm tra **một tổ hợp triển khai cụ thể**: runtime Java, hệ điều hành và kiến trúc, phiên bản tracer, Spring Boot cùng framework thực sự được dùng, các thư viện và những khả năng Datadog cần bật.
+Checking support means checking **a specific deployment combination**: the Java runtime, operating system and architecture, tracer version, Spring Boot and the Spring Framework actually used, libraries, and the Datadog capabilities that need to be enabled.
 
-Bài học cung cấp quy trình thu thập thông tin, đối chiếu yêu cầu và xác nhận bằng một ứng dụng lab. Nó không đưa ma trận phiên bản hiện thời vì phạm vi hỗ trợ thay đổi theo bản phát hành. Khi triển khai, dùng tài liệu tương thích cùng ghi chú phát hành chính thức của đúng sản phẩm và ghi ngày kiểm tra.
+This lesson provides a workflow to collect information, cross-check requirements, and validate with a lab application. It does not include a current version matrix because support scope changes by release. During deployment, use the official compatibility documentation and release notes for the exact product and record the verification date.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tương thích runtime, hỗ trợ instrumentation và mức sẵn sàng một tính năng.
-- Lấy phiên bản từ tiến trình hoặc artefact thực tế thay vì chỉ file build.
-- Lập inventory JDK, tracer, Spring Boot, framework và dependency quan trọng.
-- Đối chiếu đúng integration HTTP, JDBC, messaging và async.
-- Nhận diện khác biệt servlet/reactive, namespace API cùng mô hình runtime đặc thù.
-- Thiết kế một phép thử xác nhận dữ liệu đầu cuối cùng hành vi ứng dụng.
-- Ghi kết luận hỗ trợ có phạm vi và quản lý khi nâng cấp.
+- Distinguish runtime compatibility, instrumentation support, and feature readiness.
+- Retrieve versions from the actual process or artifact instead of only build files.
+- Build an inventory of the JDK, tracer, Spring Boot, frameworks, and key dependencies.
+- Match the right HTTP, JDBC, messaging, and async integrations.
+- Identify differences in servlet/reactive stacks, API namespaces, and special runtime models.
+- Design an end-to-end validation test alongside application behavior.
+- Record scoped support conclusions and manage upgrades.
 
-Bạn nên biết Java chạy trong JVM, Spring Boot quản lý nhiều dependency và Java agent được nạp vào tiến trình theo cơ chế tương ứng.
+You should know that Java runs inside a JVM, Spring Boot manages many dependencies, and a Java agent is loaded into the process using its corresponding mechanism.
 
-## 2. Ba nghĩa khác nhau của “hỗ trợ”
+## 2. Three Different Meanings of "Supported"
 
-| Lớp | Câu hỏi | Ví dụ bằng chứng |
+| Layer | Question | Example evidence |
 | --- | --- | --- |
-| Runtime | Tracer có thể hoạt động trong tổ hợp JVM, hệ điều hành và kiến trúc này không? | Ma trận tương thích và yêu cầu của phiên bản tracer |
-| Integration | Framework hoặc thư viện có được instrument cho thao tác cần dùng không? | Mục integration, version range và giới hạn theo cách sử dụng |
-| Tính năng | Khả năng bổ sung cần dùng có hỗ trợ tổ hợp đó không? | Yêu cầu riêng của tính năng và phép thử đại diện |
+| Runtime | Can the tracer operate on this combination of JVM, OS, and architecture? | Compatibility matrix and requirements for the tracer version |
+| Integration | Is the framework or library instrumented for the operations in use? | Integration entry, version range, and usage-based limitations |
+| Feature | Does the additional capability you need support that combination? | Feature-specific requirements and representative tests |
 
-Một JVM nạp được agent chỉ xác nhận một phần runtime. Một controller có server span không tự chứng minh JDBC client, queue consumer hoặc coroutine/async của ứng dụng cũng được bao phủ.
+A JVM successfully loading the agent only confirms part of the runtime layer. A controller having a server span does not automatically prove that the application's JDBC client, queue consumer, or coroutine/async work is also covered.
 
-Tương tự, hỗ trợ APM không tự là hỗ trợ mọi tính năng bổ sung như profiling hoặc một cơ chế tự động hóa triển khai. Mỗi tính năng có điều kiện cần được kiểm tra riêng.
+Similarly, APM support does not automatically mean support for every add-on feature such as profiling or an automated deployment mechanism. Each feature has conditions that must be verified separately.
 
-### “Chạy được trong lab” và “được hỗ trợ” bổ sung cho nhau
+### "Runs in the Lab" and "Supported" Complement Each Other
 
-Một tổ hợp ngoài phạm vi hỗ trợ có thể vẫn khởi động hoặc tạo một ít spans. Điều đó không biến nó thành cấu hình được cam kết hỗ trợ.
+A combination outside the support scope may still start up or produce a few spans. That does not turn it into a committed supported configuration.
 
-Một tổ hợp nằm trong ma trận vẫn cần được thử với cách ứng dụng sử dụng thư viện, dữ liệu cùng tải đại diện. Ma trận không kiểm chứng thay cho code và cấu hình cụ thể của dự án.
+A combination listed in the matrix still needs to be tested with how the application uses libraries, representative data, and load. A matrix does not validate on behalf of a project's specific code and configuration.
 
-## 3. Xác định mục tiêu quan sát trước khi lập danh sách
+## 3. Define Observability Goals Before Listing Dependencies
 
-Viết những khả năng thật sự cần:
+Write down the capabilities truly needed:
 
 ```text
-Quan sát HTTP request đầu vào.
-Thấy route template cùng trạng thái phản hồi.
-Thấy lời gọi HTTP đi ra.
-Thấy thao tác JDBC hoặc nguồn dữ liệu liên quan.
-Nối context qua executor hoặc framework async.
-Quan sát producer/consumer nếu dùng messaging.
-Kết nối logs với trace nếu thuộc nhu cầu.
-Quan sát runtime hoặc profiling nếu được chọn.
+Observe incoming HTTP requests.
+See route templates along with response status.
+See outgoing HTTP calls.
+See JDBC operations or related data sources.
+Propagate context across executors or async frameworks.
+Observe producer/consumer if using messaging.
+Correlate logs with traces if required.
+Observe runtime or profiling if selected.
 ```
 
-Không kiểm “Java được hỗ trợ” rồi coi mọi mục đều hoàn tất. Mỗi dòng cần một nguồn yêu cầu và một kịch bản chứng minh.
+Do not check "Java is supported" and consider every item complete. Each line needs a requirement source and a verification scenario.
 
-Nếu nhu cầu chỉ là traces HTTP đầu tiên, không bắt buộc bật tất cả tính năng khác. Thu hẹp mục tiêu giúp thử có kết quả rõ và kiểm soát dữ liệu cùng overhead.
+If the need is only initial HTTP traces, enabling all other features is not mandatory. Narrowing goals produces clear test results and controls data volume and overhead.
 
-## 4. Lập inventory của môi trường thực tế
+## 4. Inventory the Actual Environment
 
-Một bản ghi tối thiểu:
+A minimal record:
 
 ```text
-Ứng dụng và môi trường.
-JVM vendor, tên runtime và phiên bản đầy đủ.
-Kiến trúc CPU cùng hệ điều hành.
-Cách đóng gói: JAR, WAR, container hoặc mô hình khác.
-Phiên bản dd-java-agent và nguồn artefact.
-Spring Boot cùng Spring Framework được resolve.
-Web stack: servlet, reactive hoặc cách khác.
+Application and environment.
+JVM vendor, runtime name, and full version.
+CPU architecture and operating system.
+Packaging format: JAR, WAR, container, or other model.
+dd-java-agent version and artifact source.
+Resolved Spring Boot and Spring Framework versions.
+Web stack: servlet, reactive, or other.
 HTTP server/client, database driver, pool, messaging client.
-Cách dùng async hoặc những tính năng Java đặc thù.
-Các agent/SDK khác cùng nạp.
-Agent hoặc bộ thu nhận APM và đường gửi.
+Async usage or special Java features.
+Other agents/SDKs loaded together.
+APM Agent or receiver and shipping path.
 ```
 
-Giữ patch/update của Java, không chỉ major version. Khi điều tra vấn đề, hai JVM cùng major nhưng khác vendor hoặc update có thể có điều kiện khác cần đối chiếu.
+Keep the Java patch/update version, not only the major version. When investigating issues, two JVMs with the same major version but different vendors or updates may have different requirements to verify.
 
-### Build JDK có thể khác runtime JDK
+### Build JDK May Differ from Runtime JDK
 
-Máy CI có thể biên dịch bằng một JDK, container chạy bằng runtime khác. Toolchain cùng cấu hình target bytecode cũng không tự chứng minh runtime thật đang dùng là gì.
+A CI machine may compile with one JDK while a container runs on another runtime. The toolchain and target bytecode configuration alone do not prove what the actual runtime in use is.
 
-Đối chiếu artefact và tiến trình triển khai. Không chỉ lấy `java -version` ở laptop rồi điền vào hồ sơ production.
+Cross-check the artifact and the deployed process. Do not just run `java -version` on a laptop and fill it into the production record.
 
-## 5. Xác nhận Java đang được tiến trình sử dụng
+## 5. Verify the Java Version Used by the Process
 
-Một kiểm tra cơ bản tại môi trường liên quan:
+A basic check in the relevant environment:
 
 ```powershell
 java -version
 ```
 
-Kết quả mô tả executable `java` mà shell hiện tại tìm được. Service, IDE hoặc container có thể dùng executable khác.
+The output describes the `java` executable found by the current shell. A service, IDE, or container may use a different executable.
 
-Nếu biết runtime được cấu hình cho ứng dụng, gọi đúng đường dẫn trong phạm vi được phép, chẳng hạn:
+If you know the runtime configured for the application, invoke the exact path within permitted scope, for example:
 
 ```powershell
 & 'C:\path-to-runtime\bin\java.exe' -version
 ```
 
-Đường dẫn là placeholder. Không có một vị trí Java cố định đúng cho mọi máy.
+The path is a placeholder. There is no single fixed Java location across all machines.
 
-Trong container, có thể kiểm phiên bản từ đúng container ứng dụng bằng công cụ triển khai. Chọn đúng container nếu pod có nhiều thành phần.
+In a container, check the version from the exact application container using your deployment tool. Select the right container if the pod has multiple components.
 
-### JDK và JRE khác nhu cầu công cụ
+### JDK and JRE Differ in Tooling Needs
 
-Một runtime có thể chạy ứng dụng nhưng không chứa mọi công cụ chẩn đoán hoặc biên dịch. Nhu cầu chạy tracer, dùng tính năng bổ sung và thực hiện một thao tác chẩn đoán là những yêu cầu khác nhau.
+A runtime can run an application without containing all diagnostic or compilation tools. Running the tracer, using add-on features, and performing a diagnostic operation have different requirements.
 
-Không cài thêm toàn bộ toolchain lên production chỉ vì một lệnh kiểm tra không có. Xác định đúng công cụ cần thiết cùng phương án được nền tảng hỗ trợ.
+Do not install an entire toolchain onto production just because one check command is missing. Identify the right tools needed along with the approach supported by the platform.
 
-### Image tag không thay bằng chứng runtime
+### An Image Tag Does Not Replace Runtime Evidence
 
-Một tag image có thể thay đổi theo thời gian nếu không cố định nội dung. Ghi image digest hoặc thông tin artefact triển khai khi cần tái hiện, đồng thời kiểm phiên bản runtime thật.
+An image tag can change over time if its content is not pinned. Record the image digest or deployment artifact details when reproducibility is needed, while also verifying the actual runtime version.
 
-Không dùng tên `latest` hoặc tên một image chung như bằng chứng phiên bản.
+Do not use `latest` or a generic image name as version evidence.
 
-## 6. Kiểm tra tracer như một artefact riêng
+## 6. Check the Tracer as a Separate Artifact
 
-Ghi:
+Record:
 
-- Phiên bản Java tracer được chọn.
-- Nguồn phát hành chính thức và cách phân phối nội bộ.
-- Checksum hoặc cơ chế xác minh artefact phù hợp.
-- Đường dẫn JAR trong môi trường chạy.
-- Cách nó được nạp vào JVM.
-- Cấu hình những tính năng được bật.
+- Selected Java tracer version.
+- Official release source and internal distribution method.
+- Appropriate checksum or artifact verification mechanism.
+- Path to the JAR in the runtime environment.
+- How it is loaded into the JVM.
+- Configuration of enabled features.
 
-Một file tên `dd-java-agent.jar` có thể chứa những phiên bản khác nhau ở hai máy. Tên file không đủ nhận diện nội dung.
+A file named `dd-java-agent.jar` can contain different versions on two machines. The filename alone is not enough to identify its contents.
 
-### Cách nạp và thứ tự JVM
+### Loading Method and JVM Option Order
 
-Một hình dạng lệnh minh họa:
+An illustrative command shape:
 
 ```text
 java -javaagent:/opt/observability/dd-java-agent.jar -jar app.jar
 ```
 
-`-javaagent` phải được JVM nhận như tùy chọn, trước `-jar` cùng tên artefact hoặc trước main class theo cách chạy. Nếu đặt sai vị trí, nó có thể không được hiểu như tùy chọn nạp agent.
+`-javaagent` must be recognized by the JVM as an option, placed before `-jar` and the artifact name or before the main class depending on how it is launched. If placed in the wrong position, it may not be interpreted as an agent-loading option.
 
-Đường dẫn và file phải tồn tại trong filesystem của tiến trình. Một JAR trên host không tự có trong container nếu chưa được cung cấp theo triển khai.
+The path and file must exist in the process's filesystem. A JAR on the host does not automatically exist inside a container unless provisioned by the deployment.
 
-### Không dùng “mới nhất” làm kết luận tương thích
+### Do Not Use "Latest" as a Compatibility Conclusion
 
-Tracer mới có thể chứa bản sửa cần thiết hoặc hỗ trợ bổ sung, nhưng lựa chọn phải dựa trên yêu cầu runtime cùng release notes. Runtime cũ cũng có thể cần đường nâng cấp riêng theo chính sách hỗ trợ.
+A newer tracer may contain necessary fixes or additional support, but the choice must be based on runtime requirements and release notes. Older runtimes may also require a separate upgrade path according to support policy.
 
-Chọn phiên bản cụ thể cho phép thử và ghi mốc. Nếu nâng cấp, đánh giá lại những integration cùng hành vi liên quan.
+Choose a specific version for testing and record a baseline. If upgrading, re-evaluate related integrations and behaviors.
 
-## 7. Spring Boot là bộ tổ hợp dependency
+## 7. Spring Boot Is a Dependency Composition Bundle
 
-Spring Boot cung cấp cơ chế cấu hình và quản lý phiên bản dependency. Tracer thường tương tác với những thành phần thực thi bên trong: Spring Framework, web server, client, driver hoặc framework async.
+Spring Boot provides configuration mechanisms and dependency version management. The tracer often interacts with the underlying execution components: Spring Framework, web server, client, driver, or async framework.
 
-Vì vậy, một dòng trong file build chưa đủ:
+Therefore, a single line in the build file is not enough:
 
 ```text
 Spring Boot version X.
 ```
 
-Cần biết các phiên bản đã được resolve và cách ứng dụng chạy.
+You must know the resolved versions and how the application runs.
 
-### Override có thể thay tổ hợp mặc định
+### Overrides Can Change the Default Combination
 
-Một dự án có thể dùng Boot dependency management nhưng override Tomcat, Netty, HTTP client hoặc một driver. Khi đó, không suy ra toàn bộ dependency giống một ứng dụng Boot mặc định cùng version.
+A project can use Boot dependency management while overriding Tomcat, Netty, an HTTP client, or a driver. In that case, do not infer that all dependencies match a default Boot application of the same version.
 
-Kiểm tra dependency tree và artefact được đóng gói. Những thư viện runtime được đưa vào qua cơ chế khác cũng cần được xem xét.
+Inspect the dependency tree and the packaged artifact. Runtime libraries introduced via other mechanisms also need to be reviewed.
 
-### Servlet và reactive là những đường khác nhau
+### Servlet and Reactive Are Different Paths
 
-| Web stack | Thành phần cần xác nhận theo ứng dụng |
+| Web stack | Components to confirm per application |
 | --- | --- |
-| Servlet | Framework web, servlet API, embedded hoặc external container và handler flow |
-| Reactive | Framework reactive, server/client tương ứng, scheduler cùng cách context đi qua pipeline |
-| Kết hợp hoặc tùy chỉnh | Đường request thực tế, những adapter và ranh giới không mặc định |
+| Servlet | Web framework, servlet API, embedded or external container, and handler flow |
+| Reactive | Reactive framework, corresponding server/client, scheduler, and how context flows through the pipeline |
+| Hybrid or custom | Actual request path, adapters, and non-default boundaries |
 
-Một test servlet controller thành công không đại diện một reactive route nếu production dùng stack khác.
+A successful servlet controller test does not represent a reactive route if production uses a different stack.
 
-## 8. Đọc dependencies đã resolve
+## 8. Read Resolved Dependencies
 
-Với một dự án Maven có wrapper, một ví dụ lệnh xem dependency tree trong môi trường phát triển/lab là:
+For a Maven project with a wrapper, an example command to inspect the dependency tree in a dev/lab environment is:
 
 ```powershell
 .\mvnw.cmd dependency:tree
 ```
 
-Lệnh có thể cần tải plugin hoặc dependency theo môi trường. Nó là thao tác kiểm dự án, không phải lệnh bắt buộc chạy trên máy production.
+The command may need to download plugins or dependencies depending on the environment. It is a project inspection action, not a command required to run on production machines.
 
-Nếu dùng Gradle hoặc hệ build khác, dùng công cụ báo dependency cùng configuration runtime tương ứng. Điều quan trọng là tập thư viện thực sự có mặt và cách chọn phiên bản, không phải tên công cụ.
+If using Gradle or another build system, use the dependency reporting tool with the corresponding runtime configuration. What matters is the set of libraries actually present and how versions are resolved, not the tool name.
 
-### Artefact chạy có thể khác workspace
+### The Running Artifact Can Differ from the Workspace
 
-Một JAR Spring Boot thường chứa những thư viện được đóng gói theo cơ chế của nó. Với JDK có công cụ `jar`, có thể xem danh sách nội dung artefact trong môi trường kiểm tra:
+A Spring Boot JAR typically contains libraries packaged according to its mechanism. With a JDK that includes the `jar` tool, you can list the artifact contents in a test environment:
 
 ```powershell
 jar tf .\app.jar | Select-String 'BOOT-INF/lib/'
 ```
 
-Tên `app.jar` là ví dụ. WAR, layered image hoặc mô hình đóng gói khác có cấu trúc riêng; đừng kết luận thiếu thư viện chỉ vì không có cùng đường `BOOT-INF/lib`.
+`app.jar` is an example name. A WAR, layered image, or other packaging model has its own structure; do not conclude a library is missing just because it does not share the same `BOOT-INF/lib` path.
 
-Dependency tree mô tả build đang kiểm tra. Artefact cùng digest triển khai giúp nối nó với bản thực chạy. Cần biết cả hai khi giải quyết khác biệt giữa local và môi trường đích.
+The dependency tree describes the build under inspection. The artifact and deployment digest help connect it to what actually runs. Both are needed when resolving differences between local and target environments.
 
-### Không cần đưa mọi output vào báo cáo
+### No Need to Put All Output in the Report
 
-Trích những dependency liên quan mục tiêu cùng phiên bản, ghi nguồn bằng chứng. Kiểm tra thông tin nội bộ trước khi chia sẻ toàn bộ danh sách.
+Extract the dependencies relevant to the goal along with their versions, and record the evidence source. Check for internal information before sharing the full list.
 
-## 9. Đối chiếu đúng tài liệu cùng thời điểm
+## 9. Cross-Check the Right Documentation and Point in Time
 
-Với mỗi thành phần, tìm trong những nguồn chính thức áp dụng cho Java tracer:
+For each component, look in the official sources applicable to the Java tracer:
 
-- Yêu cầu runtime Java cùng hệ điều hành/kiến trúc.
-- Danh sách framework và thư viện được instrument.
-- Khoảng phiên bản hỗ trợ.
-- Những giới hạn theo cách dùng hoặc tính năng.
-- Release notes liên quan phiên bản tracer đã chọn.
-- Yêu cầu riêng của khả năng bổ sung.
+- Java runtime and OS/architecture requirements.
+- List of instrumented frameworks and libraries.
+- Supported version ranges.
+- Usage-based or feature-based limitations.
+- Release notes related to the selected tracer version.
+- Specific requirements of add-on capabilities.
 
-Ghi ngày cùng phạm vi kiểm tra. Một trang giới thiệu nói “hỗ trợ Java” không thay ma trận cho tổ hợp cụ thể.
+Record the verification date and scope. An overview page saying "supports Java" does not replace the matrix for a specific combination.
 
-### Đừng chỉ tìm một ô có chữ supported
+### Do Not Just Look for a Cell Saying "Supported"
 
-Đọc những ghi chú đi kèm. Chúng có thể nói về phiên bản tối thiểu, integration cần bật, một mô hình chưa bao phủ hoặc điều kiện hệ điều hành riêng.
+Read the accompanying notes. They may mention minimum versions, integrations that must be enabled, an uncovered model, or specific OS conditions.
 
-Không tự suy rằng version range có một đầu nghĩa là mọi bản trong tương lai đều đã được kiểm chứng. Nếu nguồn chưa rõ phiên bản đang dùng, ghi chưa xác nhận và tìm bằng chứng phù hợp.
+Do not assume an open-ended version range means every future release has already been verified. If the source does not clearly state the version in use, mark it unverified and look for appropriate evidence.
 
-### Chính sách hỗ trợ và kết quả thử cần ghi riêng
+### Support Policy and Test Results Should Be Recorded Separately
 
-Có thể lập hai cột:
+You can create two columns:
 
 ```text
-Phạm vi hỗ trợ theo nguồn chính thức.
-Kết quả thử của ứng dụng cụ thể.
+Support scope per official source.
+Test results for the specific application.
 ```
 
-Nhờ đó, một trace lab có dữ liệu không bị dùng để phủ nhận một giới hạn hỗ trợ đã biết, và một ô trong ma trận không bị dùng để bỏ qua lỗi cụ thể của ứng dụng.
+That way, a lab trace with data is not used to deny a known support limitation, and a matrix cell is not used to ignore a specific application bug.
 
-## 10. Namespace API và thay đổi major cần được kiểm tra
+## 10. API Namespaces and Major Changes Must Be Checked
 
-Những thay đổi nền tảng như chuyển các API từ namespace `javax` sang `jakarta`, đổi major của framework hoặc server có thể ảnh hưởng cách instrumentation nhận diện lớp và ranh giới.
+Platform shifts such as migrating APIs from the `javax` namespace to `jakarta`, or major upgrades of frameworks or servers, can affect how instrumentation recognizes classes and boundaries.
 
-Không kết luận chỉ từ tên sản phẩm vẫn là Spring Boot hoặc Tomcat rằng integration tương đương giữa mọi major.
+Do not conclude just because the product name is still Spring Boot or Tomcat that the integration behaves identically across all major versions.
 
-Kiểm tra:
+Check:
 
-- Framework cùng servlet API đang được dùng.
-- Thư viện tương thích giữa những thành phần.
-- Tracer hỗ trợ tổ hợp đó từ phiên bản nào theo nguồn đã xác nhận.
-- Tên operation/resource hoặc thuộc tính có đổi theo instrumentation không.
-- Các agent khác có hook cùng những lớp không.
+- The framework and servlet API in use.
+- Library compatibility among those components.
+- From which version the tracer supports that combination per verified sources.
+- Whether operation/resource names or attributes change with instrumentation.
+- Whether other agents hook the same classes.
 
-### Ứng dụng cũng phải tương thích tự thân
+### The Application Must Also Be Compatible on Its Own
 
-Nếu dependency của ứng dụng đã xung đột trước khi thêm tracer, không xem mọi lỗi khởi động sau đó là do APM.
+If the application's dependencies already conflict before adding the tracer, do not treat every startup error afterward as caused by APM.
 
-Giữ baseline không có thay đổi instrumentation trong môi trường thử phù hợp để phân biệt lỗi ứng dụng, cấu hình cùng tương tác agent.
+Keep a baseline without instrumentation changes in an appropriate test environment to distinguish application errors, configuration issues, and agent interactions.
 
-Baseline đó là một phép kiểm soát có mục đích, không phải yêu cầu tắt quan sát trên production để thử.
+That baseline is a purposeful control check, not a requirement to disable observability in production to test.
 
-## 11. Kiểm theo từng thư viện quan trọng
+## 11. Check by Key Library Category
 
-### HTTP server
+### HTTP Server
 
-Cần có server span đúng phạm vi, route template, method và kết quả theo integration. Route có tham số cần được chuẩn hóa để không tạo một resource cho mỗi entity.
+There must be an appropriately scoped server span, route template, method, and outcome per the integration. Parameterized routes must be normalized so they do not create a separate resource per entity.
 
-### HTTP client
+### HTTP Client
 
-Kiểm tra thư viện thật cùng cách khởi tạo. Một wrapper, client tùy chỉnh hoặc cơ chế gọi khác có thể cần kiểm chứng riêng về spans và propagation.
+Check the actual library and how it is instantiated. A wrapper, custom client, or different invocation mechanism may require separate verification of spans and propagation.
 
-### JDBC và connection pool
+### JDBC and Connection Pool
 
-Driver, data access framework cùng pool là những lớp khác nhau. Một database span có thể đo những ranh giới cụ thể; không mặc định mọi thời gian acquire connection nằm trong nó.
+The driver, data access framework, and pool are different layers. A database span may measure specific boundaries; do not assume all connection acquisition time is included inside it.
 
-Tính năng quan sát cơ sở dữ liệu sâu hơn, nếu cần, có yêu cầu khác với tracing lời gọi JDBC cơ bản.
+Deeper database observability features, if needed, have different requirements from basic JDBC call tracing.
 
 ### Messaging
 
-Kiểm producer, consumer, client version, batching và context qua message theo mô hình hỗ trợ. API chấp nhận công việc không tự đo thời gian job hoàn tất.
+Check the producer, consumer, client version, batching, and context across messages according to the supported model. An API accepting work does not automatically measure when the job finishes.
 
 ### Async
 
-Executor, future, reactive pipeline và cơ chế song song khác cần context đúng. Có spans HTTP chưa chứng minh scope không bị mất hoặc lẫn khi chuyển thread.
+Executors, futures, reactive pipelines, and other concurrency mechanisms require proper context. Having HTTP spans does not prove scope is not lost or mixed up when switching threads.
 
-Một ma trận tổng hợp cần có những dòng này theo mục tiêu, không chỉ một dòng Spring Boot.
+A consolidated matrix needs these rows aligned with your goals, not just a single Spring Boot row.
 
-## 12. Runtime đặc thù cần câu hỏi riêng
+## 12. Special Runtimes Require Specific Questions
 
-Các mô hình như native image, AOT, custom runtime image, application server riêng hoặc những tính năng concurrency mới không nên được gộp với một JVM thông thường chỉ vì mã nguồn viết bằng Java.
+Models such as native image, AOT, custom runtime images, standalone application servers, or new concurrency features should not be lumped together with a standard JVM just because the source code is written in Java.
 
-Cần xác nhận:
+Verify:
 
 ```text
-Cơ chế triển khai này có nạp Java agent theo cùng cách không?
-Tính năng cùng phiên bản nào được hỗ trợ thực tế?
-Có giới hạn đối với instrumentation hoặc profiling không?
-Công cụ chẩn đoán cùng runtime metadata nào còn có?
-Context đi qua mô hình concurrency này ra sao?
+Does this deployment mechanism load a Java agent in the same way?
+Which features and versions are actually supported?
+Are there limitations on instrumentation or profiling?
+Which diagnostic tools and runtime metadata remain available?
+How does context propagate across this concurrency model?
 ```
 
-Không tuyên bố mọi mô hình đó được hỗ trợ hoặc không được hỗ trợ chỉ từ một kết quả nhớ cũ. Chọn tài liệu của đúng khả năng cùng phiên bản.
+Do not declare all such models supported or unsupported based on an old recalled result. Choose the documentation for the exact capability and version.
 
-### Kiến trúc và môi trường hệ điều hành
+### Architecture and OS Environment
 
-Một tính năng dùng thành phần native có thể có điều kiện riêng về kiến trúc CPU, hệ điều hành hoặc thư viện nền. Hỗ trợ bytecode instrumentation không tự chứng minh những thành phần bổ sung có cùng ma trận.
+A feature that uses native components may have separate requirements for CPU architecture, operating system, or base libraries. Bytecode instrumentation support does not automatically prove add-on components share the same matrix.
 
-Ghi rõ khi chỉ APM core được xác nhận còn một tính năng khác chưa có bằng chứng.
+Explicitly note when only APM core is verified while another feature lacks evidence.
 
-## 13. Nhiều Java agents hoặc SDK cần kiểm tra tương tác
+## 13. Multiple Java Agents or SDKs Require Interaction Checks
 
-Một JVM có thể đã nạp agent bảo mật, profiler, công cụ coverage hoặc một SDK tracing khác. Chúng có thể cùng tác động tới lớp, class loading, context hoặc export theo cơ chế riêng.
+A JVM may already load a security agent, profiler, coverage tool, or another tracing SDK. They can simultaneously affect classes, class loading, context, or export via their own mechanisms.
 
-Cần ghi danh sách và thứ tự nạp theo cấu hình thực tế. Không coi thứ tự bất kỳ là tương đương trong mọi tổ hợp.
+Record the list and loading order according to the actual configuration. Do not treat arbitrary ordering as equivalent across all combinations.
 
-Những dấu hiệu cần kiểm tra:
+Signs to check:
 
-- Span trùng cho cùng một HTTP thao tác.
-- Nhiều root traces cho cùng công việc do context không thống nhất.
-- Exception khi nạp hoặc transform lớp.
-- Tăng overhead rõ so với baseline đại diện.
-- Hai exporter gửi cùng dữ liệu ngoài thiết kế.
+- Duplicate spans for the same HTTP operation.
+- Multiple root traces for the same work due to inconsistent context.
+- Exceptions during class loading or transformation.
+- Noticeably higher overhead compared to a representative baseline.
+- Two exporters sending the same data unintentionally.
 
-Nếu muốn dùng API OpenTelemetry cùng Datadog tracer hoặc một bridge, xác nhận mô hình tương tác được hỗ trợ. Không bật thêm toàn bộ một Java auto-instrumentation agent khác chỉ vì cần gọi vài API thủ công.
+If you want to use OpenTelemetry APIs with the Datadog tracer or a bridge, verify that the interaction model is supported. Do not enable an entire second Java auto-instrumentation agent just to call a few manual APIs.
 
-Giữ việc thay đổi từng phần có thể kiểm chứng để phân biệt nguồn vấn đề.
+Keep changes incremental and verifiable to isolate the source of issues.
 
-## 14. Lập ma trận tương thích có thể sử dụng
+## 14. Build an Actionable Compatibility Matrix
 
-| Thành phần | Phiên bản thực tế | Khả năng cần dùng | Nguồn hỗ trợ/ngày kiểm | Kết quả lab |
+| Component | Actual version | Required capability | Support source / check date | Lab result |
 | --- | --- | --- | --- | --- |
-| JDK và vendor | Điền đầy đủ | Nạp tracer và chạy ứng dụng | Điền bằng chứng | Khởi động cùng chức năng nền |
-| OS/architecture | Điền thực tế | APM và khả năng bổ sung đã chọn | Điền bằng chứng riêng | Kiểm chức năng tương ứng |
-| Java tracer | Phiên bản artefact cụ thể | Bộ integration cần dùng | Release notes cùng yêu cầu | Không lỗi khởi tạo |
-| Spring Boot/Framework | Phiên bản resolve | Handler và lifecycle | Mục framework phù hợp | Server spans đúng |
-| Web server | Phiên bản thực tế | Request, route và lỗi | Mục integration | Request thử có dữ liệu |
-| HTTP client | Phiên bản thực tế | Client span và propagation | Mục integration | Nối tới dịch vụ lab |
-| JDBC/driver/pool | Phiên bản thực tế | Thao tác dữ liệu cần quan sát | Những yêu cầu liên quan | Spans và lỗi theo hợp đồng |
-| Async/messaging | Phiên bản và cách dùng | Context cùng mốc hoàn tất | Mục hỗ trợ phù hợp | Thử chuyển luồng/message |
+| JDK and vendor | Fill in full details | Load tracer and run app | Fill in evidence | Startup with baseline functions |
+| OS/architecture | Fill in actual | APM and selected add-on capabilities | Fill in separate evidence | Verify corresponding functions |
+| Java tracer | Specific artifact version | Required integration set | Release notes and requirements | No initialization errors |
+| Spring Boot/Framework | Resolved version | Handlers and lifecycle | Appropriate framework section | Correct server spans |
+| Web server | Actual version | Requests, routes, and errors | Integration section | Test requests have data |
+| HTTP client | Actual version | Client spans and propagation | Integration section | Connects to lab service |
+| JDBC/driver/pool | Actual version | Data operations to observe | Relevant requirements | Spans and errors per contract |
+| Async/messaging | Version and usage pattern | Context and completion milestones | Appropriate support section | Test thread/message handoff |
 
-Không điền PASS chỉ vì chưa thấy lỗi. Phải ghi đã kiểm chứng khả năng nào.
+Do not mark PASS just because no errors were seen. Record which capabilities were verified.
 
-### Kết luận nên có trạng thái rõ
+### Conclusions Should Have Clear Statuses
 
-- **Đã xác nhận:** có bằng chứng hỗ trợ và phép thử phù hợp mục tiêu.
-- **Có điều kiện:** cần bật cấu hình, dùng phiên bản hoặc hoàn tất một yêu cầu cụ thể.
-- **Chưa xác nhận:** thiếu bằng chứng về phạm vi hỗ trợ hoặc chưa thử đủ.
-- **Không thuộc phạm vi hỗ trợ đã tra:** cần lựa chọn khác hoặc xác nhận chính thức phù hợp trước khi dựa vào nó.
+- **Verified:** support evidence and tests matching the goal exist.
+- **Conditional:** requires enabling configuration, using a specific version, or meeting a specific requirement.
+- **Unverified:** lacks evidence of support scope or has not been tested sufficiently.
+- **Outside verified support scope:** requires another option or appropriate official confirmation before relying on it.
 
-Các trạng thái là cách ghi nhận nội bộ của bài học, không phải mã trạng thái sản phẩm Datadog.
+These statuses are an internal recording convention for this lesson, not Datadog product status codes.
 
-## 15. Thiết kế ứng dụng thử đại diện
+## 15. Design a Representative Test Application
 
-Chọn ứng dụng nhỏ nhưng có đúng những ranh giới quan trọng của hệ thực tế:
+Choose a small application that still has the exact key boundaries of the real system:
 
 ```text
-Một HTTP route chuẩn.
-Một route có tham số.
-Một lời gọi HTTP tới dịch vụ lab khác nếu cần propagation.
-Một thao tác database lab nếu thuộc mục tiêu.
-Một nhánh exception hoặc kết quả lỗi có kiểm soát.
-Một thao tác async nếu production dùng nó.
+A standard HTTP route.
+A parameterized route.
+An HTTP call to another lab service if propagation is needed.
+A lab database operation if in scope.
+A controlled exception branch or error result.
+An async operation if production uses it.
 ```
 
-Không cần đưa toàn bộ production data vào lab. Dùng dữ liệu giả, dependency riêng và số request nhỏ trước khi đo tải đại diện.
+You do not need to bring all production data into the lab. Use synthetic data, isolated dependencies, and a small number of requests before measuring representative load.
 
-### Các kết quả cần đối chiếu
+### Results to Cross-Check
 
-| Phép thử | Bằng chứng |
+| Test | Evidence |
 | --- | --- |
-| Khởi động | JVM nạp đúng tracer, không có lỗi ảnh hưởng chức năng |
-| HTTP thành công | Server span đúng service/env/resource |
-| HTTP lỗi | Error/status theo hợp đồng instrumentation |
-| Route có ID | Resource không đổi theo từng ID ngoài ý định |
-| Client→server | Context cùng quan hệ đúng giữa hai phía |
-| Database | Span thao tác phù hợp và không lộ dữ liệu không cần thiết |
-| Async | Parent/scope cùng thời điểm kết thúc đúng, không rò context |
-| Song song | Những request độc lập không bị gộp trace ngoài ý định |
+| Startup | JVM loads the right tracer without errors affecting functionality |
+| Successful HTTP | Server span has correct service/env/resource |
+| Error HTTP | Error/status per instrumentation contract |
+| Parameterized route | Resource does not unintentionally change per ID |
+| Client→server | Correct context and relationship between both sides |
+| Database | Appropriate operation span without exposing unnecessary data |
+| Async | Correct parent/scope and end time, no context leakage |
+| Concurrency | Independent requests are not unintentionally merged into one trace |
 
-Không chỉ mở được trang service rồi coi ma trận mọi library đã hoàn tất.
+Do not just open the service page and consider the entire library matrix complete.
 
-## 16. Kiểm chứng đường dữ liệu riêng với compatibility
+## 16. Validate the Data Path Separately from Compatibility
 
-Sau khi tracer nạp đúng, vẫn cần:
+After the tracer loads properly, you still need:
 
 ```text
-Ứng dụng tạo spans.
-Tracer gửi tới đúng bộ thu nhận.
-Agent nhận và chuyển tiếp.
-Site cùng organization đúng.
-Sampling và retention cho phép quan sát phần lab cần thử.
-Người dùng tìm trong đúng env/service/time.
+Application creates spans.
+Tracer sends to the right receiver.
+Agent receives and forwards.
+Site and organization are correct.
+Sampling and retention allow observing the lab tests.
+User queries the right env/service/time.
 ```
 
-Nếu tracer báo không kết nối được Agent, đó có thể là địa chỉ, cổng hoặc topology, chưa phải JDK không hỗ trợ.
+If the tracer reports it cannot connect to the Agent, that may be address, port, or topology—not an unsupported JDK.
 
-Nếu Agent nhận nhưng tìm lịch sử không có, kiểm tra ingestion cùng retention theo đúng chặng. Không nâng framework chỉ để sửa một query sai env.
+If the Agent receives data but historical search shows nothing, check ingestion and retention stage by stage. Do not upgrade a framework just to fix a query with the wrong `env`.
 
-### Container và localhost
+### Containers and Localhost
 
-Ứng dụng trong một container riêng không mặc định thấy Agent ở `localhost`. Cần địa chỉ hoặc socket theo mô hình triển khai.
+An application in a separate container does not see an Agent on `localhost` by default. It needs an address or socket matching the deployment model.
 
-Một request test từ host cũng chưa xác nhận JVM container có cùng DNS, mạng và trust. Kiểm tra từ đúng nơi tiến trình chạy.
+A test request from the host also does not confirm the container JVM shares the same DNS, network, and trust. Test from the exact place where the process runs.
 
-Không công khai cổng APM rộng hơn cần thiết hoặc tắt xác minh TLS để làm phép thử có dữ liệu.
+Do not expose the APM port more broadly than needed or disable TLS verification just to make a test produce data.
 
-## 17. Overhead và chức năng ứng dụng phải cùng được đo
+## 17. Overhead and Application Functionality Must Be Measured Together
 
-Một tổ hợp được hỗ trợ vẫn cần ngân sách phù hợp với workload. Đánh giá trên môi trường đại diện:
+A supported combination still needs a budget appropriate for the workload. Evaluate in a representative environment:
 
-- Thời gian khởi động và khả năng nạp lớp.
-- Latency, throughput cùng lỗi ứng dụng.
-- CPU và bộ nhớ tiến trình.
-- Queue/export hoặc lỗi instrumentation.
-- Số spans cùng các thuộc tính phát sinh.
-- Tài nguyên Agent và dữ liệu gửi.
+- Startup time and class loading behavior.
+- Application latency, throughput, and errors.
+- Process CPU and memory.
+- Queue/export behavior or instrumentation errors.
+- Number of spans and generated attributes.
+- Agent resources and data sent.
 
-Không đưa một tỷ lệ overhead chung như cam kết cho mọi ứng dụng. Chọn điều kiện đo và giữ workload tương đương trước/sau.
+Do not quote a single generic overhead percentage as a guarantee for every application. Choose measurement conditions and keep before/after workloads comparable.
 
-Nếu dữ liệu ít đi vì tracer không instrument một phần, mức tài nguyên thấp không tự là tối ưu thành công. Nếu nhiều spans do instrumentation trùng, tài nguyên tăng có thể là lỗi thiết kế tương tác thay vì giới hạn JDK.
+If data shrinks because the tracer fails to instrument part of the app, lower resource usage is not a successful optimization. If spans multiply due to duplicate instrumentation, higher resource usage may be an interaction design bug rather than a JDK limit.
 
-Sampling có thể giảm xuất dữ liệu nhưng không bảo đảm mọi chi phí tạo span giảm cùng tỷ lệ. Kiểm từng mục tiêu riêng.
+Sampling can reduce data export, but it does not guarantee every span-creation cost drops at the same rate. Check each goal separately.
 
-## 18. Khi gặp lỗi: phân loại trước khi đổi phiên bản
+## 18. Troubleshooting: Triage Before Changing Versions
 
-| Hiện tượng | Hướng kiểm tra ban đầu |
+| Symptom | Initial check direction |
 | --- | --- |
-| JVM không mở được Java agent JAR | Đường dẫn, mount, quyền đọc, artefact và lệnh JVM |
-| Tracer chưa có thông tin khởi tạo | Có thực sự được nạp vào đúng tiến trình không? |
-| Lỗi transform hoặc class loading | Tương thích, dependency, nhiều agents và release notes |
-| HTTP span có nhưng JDBC không có | Driver, thư viện truy cập, cách gọi cùng integration JDBC |
-| Servlet lab đúng nhưng reactive flow thiếu | Web stack, integration reactive và context async |
-| Trace tách ở thread pool | Context propagation cùng cách sử dụng executor |
-| Cây có spans HTTP trùng | Nhiều cơ chế auto/manual instrumentation hoặc SDK chồng |
-| Có spans nhưng Datadog không tìm được | Agent, site, organization, sampling, retention và query |
-| Chỉ một số replica có dữ liệu | Runtime, artefact, cấu hình cùng rollout từng instance |
+| JVM cannot open Java agent JAR | Path, mount, read permissions, artifact, and JVM command |
+| Tracer shows no initialization info | Was it actually loaded into the right process? |
+| Transform or class loading error | Compatibility, dependencies, multiple agents, and release notes |
+| HTTP span exists but JDBC is missing | Driver, data access library, invocation pattern, and JDBC integration |
+| Servlet lab works but reactive flow is missing | Web stack, reactive integration, and async context |
+| Trace splits at thread pool | Context propagation and how the executor is used |
+| Trace tree has duplicate HTTP spans | Multiple auto/manual instrumentation mechanisms or overlapping SDKs |
+| Spans exist but Datadog search finds none | Agent, site, organization, sampling, retention, and query |
+| Only some replicas have data | Runtime, artifact, configuration, and per-instance rollout |
 
-Không thay cùng lúc JDK, Boot, driver và tracer rồi kết luận một thành phần cụ thể đã sửa lỗi. Khi có thể, cô lập thay đổi trong lab cùng giữ bằng chứng trước/sau.
+Do not change the JDK, Boot, driver, and tracer all at once and then conclude a specific component fixed the issue. When possible, isolate changes in the lab and keep before/after evidence.
 
-Nếu nguồn chính thức chưa xác nhận tổ hợp, ghi rõ trạng thái và điều cần xác minh thay vì dùng một lần khởi động thành công để xóa giới hạn đó.
+If official sources have not confirmed the combination, clearly record the status and what needs verification rather than using one successful startup to erase that limitation.
 
-## 19. Nâng cấp cần quản lý như thay đổi hợp đồng quan sát
+## 19. Upgrades Must Be Managed Like Observability Contract Changes
 
-Khi nâng JDK, Spring Boot, thư viện hoặc tracer:
+When upgrading the JDK, Spring Boot, libraries, or tracer:
 
-1. Ghi tổ hợp hiện tại cùng những khả năng đang dùng.
-2. Đối chiếu yêu cầu và release notes của tổ hợp mới.
-3. Cập nhật inventory dependency resolve và artefact.
-4. Chạy lại các kịch bản ranh giới quan trọng trong lab.
-5. So service, operation, resource, lỗi và context trước/sau.
-6. Đo chức năng cùng tài nguyên trong điều kiện đại diện.
-7. Triển khai phạm vi nhỏ theo quy trình của tổ chức.
-8. Xác nhận những replica đã nhận artefact cùng cấu hình.
-9. Theo dõi dữ liệu và các tài sản phụ thuộc.
+1. Record the current combination and active capabilities.
+2. Cross-check requirements and release notes for the new combination.
+3. Update the resolved dependency and artifact inventory.
+4. Re-run key boundary scenarios in the lab.
+5. Compare service, operation, resource, errors, and context before/after.
+6. Measure functionality and resources under representative conditions.
+7. Roll out to a small scope following organizational process.
+8. Verify that replicas received the artifact and configuration.
+9. Monitor the data and dependent assets.
 
-Một tracer mới có thể đổi tên hoặc ngữ nghĩa span theo integration. Dashboard cùng monitor dựa vào tên cũ có thể mất dữ liệu dù ứng dụng vẫn hoạt động.
+A newer tracer may rename spans or change span semantics per integration. Dashboards and monitors relying on old names can lose data even while the application keeps working.
 
-Ghi mốc thay đổi để giải thích lịch sử. Những spans của thao tác trước đây chưa được instrument không tự xuất hiện lại sau khi nâng cấp.
+Record change milestones to explain history. Spans for previously uninstrumented operations do not retroactively appear after an upgrade.
 
-## 20. Mẫu hồ sơ tương thích Java
+## 20. Java Compatibility Record Template
 
 ```text
-Ứng dụng / môi trường / owner:
-Mục tiêu APM và tính năng bổ sung:
+Application / environment / owner:
+APM goals and add-on features:
 
-Runtime thực tế:
-- Vendor và phiên bản Java đầy đủ
-- OS và kiến trúc
-- Image hoặc artefact cùng digest nếu có
-- Cách khởi chạy
+Actual runtime:
+- Vendor and full Java version
+- OS and architecture
+- Image or artifact with digest if available
+- Launch method
 
 Tracer:
-- Phiên bản, nguồn và xác minh artefact
-- Cách nạp, cấu hình có hiệu lực
-- Các Java agents hoặc SDK cùng tồn tại
+- Version, source, and artifact verification
+- Loading method, effective configuration
+- Coexisting Java agents or SDKs
 
 Framework/dependencies:
-- Spring Boot và Spring Framework resolve
+- Resolved Spring Boot and Spring Framework
 - Servlet/reactive/server
 - HTTP client
-- Driver, data access và pool
-- Messaging, async cùng runtime đặc thù
+- Driver, data access, and pool
+- Messaging, async, and special runtime features
 
-Nguồn hỗ trợ và ngày kiểm tra:
-Giới hạn hoặc điều kiện đã biết:
-Kịch bản lab cùng kết quả:
-Bằng chứng trace đầu cuối:
-Overhead và chức năng đã đo:
-Query / dashboard / monitor phụ thuộc:
-Kết luận theo từng khả năng:
-Mốc cần đánh giá lại:
+Support source and check date:
+Known limitations or conditions:
+Lab scenarios and results:
+End-to-end trace evidence:
+Measured overhead and functionality:
+Dependent queries / dashboards / monitors:
+Per-capability conclusions:
+Re-evaluation trigger:
 ```
 
-Mẫu không chứa API key, mật khẩu hoặc payload người dùng. Chỉ giữ những dữ liệu cần để tái hiện tổ hợp và kiểm tra kết luận.
+The template must not contain API keys, passwords, or user payloads. Keep only the data needed to reproduce the combination and verify conclusions.
 
-## 21. Bài tập thực hành tư duy
+## 21. Critical-Thinking Exercise
 
-Một dự án dùng Boot dependency management nhưng override HTTP client và database driver. CI dùng một JDK, image runtime dùng bản khác. Developer chạy servlet lab trên laptop thành công rồi kết luận production reactive được hỗ trợ đầy đủ. Trên production còn có một Java tracing agent khác.
+A project uses Boot dependency management but overrides the HTTP client and database driver. CI uses one JDK, while the runtime image uses another. A developer runs a servlet lab on a laptop successfully and concludes reactive production is fully supported. Production also has another Java tracing agent present.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những phiên bản thực tế nào còn cần thu thập?
-2. Vì sao Boot version không mô tả đủ dependency runtime?
-3. Kết quả servlet lab chưa chứng minh những phần nào của reactive production?
-4. Nhiều agents cần được kiểm tra những tương tác gì?
-5. Cần đối chiếu tài liệu theo tracer cùng tính năng nào?
-6. Những kịch bản lab đại diện nào xác nhận HTTP, database và async?
-7. Nếu tracer nạp nhưng không kết nối Agent, có đủ cơ sở nói JDK không hỗ trợ không?
-8. Ma trận nên ghi trạng thái nào cho một khả năng chưa có bằng chứng?
+1. Which actual versions still need to be collected?
+2. Why does the Boot version not sufficiently describe runtime dependencies?
+3. Which parts of reactive production does the servlet lab result fail to prove?
+4. What interactions need to be checked when multiple agents are present?
+5. Which tracer and feature documentation needs to be cross-checked?
+6. Which representative lab scenarios verify HTTP, database, and async?
+7. If the tracer loads but fails to connect to the Agent, is there enough basis to say the JDK is unsupported?
+8. What status should the matrix record for a capability lacking evidence?
 
-Bài làm đạt yêu cầu khi kiểm tổ hợp thực chạy, tách coverage với đường gửi và không dùng một phép khởi động làm bằng chứng mọi thư viện.
+A satisfactory answer checks the actually running combination, separates coverage from the shipping path, and does not use a single startup as proof for every library.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. Runtime compatibility, integration support và khả năng tính năng khác nhau như thế nào?
-2. Vì sao cần phiên bản Java đầy đủ cùng vendor, OS và kiến trúc?
-3. `java -version` trong shell chưa tự mô tả tiến trình nào khác?
-4. Dependency resolve và artefact deploy bổ sung bằng chứng cho nhau ra sao?
-5. Những thay đổi servlet/reactive hoặc namespace API cần được kiểm riêng thế nào?
-6. Runtime đặc thù và thành phần native có thể có điều kiện khác APM core ra sao?
-7. Nhiều agents hoặc SDK có thể tạo lỗi coverage và context nào?
-8. Một kết luận hỗ trợ cần có cả nguồn chính thức cùng phép thử ứng dụng ra sao?
-9. Nâng cấp có thể ảnh hưởng tên spans và các downstream nào dù ứng dụng vẫn phục vụ được request?
+1. How do runtime compatibility, integration support, and feature readiness differ?
+2. Why are the full Java version, vendor, OS, and architecture needed?
+3. What other processes does `java -version` in a shell fail to describe on its own?
+4. How do resolved dependencies and deployed artifacts complement each other as evidence?
+5. How must servlet/reactive or API namespace changes be checked separately?
+6. How can special runtimes and native components have different conditions from APM core?
+7. What coverage and context errors can multiple agents or SDKs cause?
+8. How does a support conclusion require both official sources and application tests?
+9. How can upgrades affect span names and downstream assets even while the application keeps serving requests?
 
-Hãy trả lời bằng một tổ hợp runtime, tracer, framework và thư viện cụ thể. Kiểm tra tương thích có giá trị khi nó xác định rõ khả năng nào đã có bằng chứng, điều kiện nào còn phải đáp ứng và cách phát hiện thay đổi khi hệ Java được nâng cấp.
+Answer using a concrete runtime, tracer, framework, and library combination. Compatibility checking is valuable when it clearly identifies which capabilities have evidence, which conditions still need to be met, and how to detect changes when the Java stack is upgraded.

@@ -1,204 +1,204 @@
-# Quản lý API key, scoped application key và client token
+# Managing API Keys, Scoped Application Keys, and Client Tokens
 
-Một Datadog Agent gửi metrics, một script đọc dashboard và một trình duyệt gửi RUM events cần những loại credential khác nhau. Dùng chung một khóa cho tất cả làm khó xác định nơi sử dụng, cấp quyền và thay thế khi cần. Đưa khóa backend vào bundle JavaScript còn làm credential xuất hiện trong môi trường người dùng có thể đọc.
+A Datadog Agent sending metrics, a script reading a dashboard, and a browser sending RUM events require different types of credentials. Sharing one key across everything makes it hard to identify usage locations, grant permissions, and replace keys when needed. Putting a backend key into a JavaScript bundle also exposes the credential in an environment users can read.
 
-Quản lý khóa bao gồm chọn đúng loại, xác định owner, cấp quyền phù hợp, lưu và phân phối đúng chỗ, kiểm tra tác vụ rồi xoay/thu hồi có theo dõi. Mục tiêu là giữ đường thu thập và điều tra hoạt động, đồng thời giới hạn tác động khi một credential bị dùng ngoài dự kiến.
+Key management involves choosing the right type, assigning an owner, granting appropriate permissions, storing and distributing in the right place, testing the task, and rotating/revoking with tracking. The goal is to keep collection and investigation paths working while limiting impact if a credential is used unexpectedly.
 
-Bài học dùng ba thành phần minh họa: Agent của `checkout-api`, job `dashboard-auditor` chỉ đọc một dashboard và ứng dụng `shop-web` gửi RUM. Tên khóa và đường secret bên dưới là thiết kế ví dụ, không chứa giá trị khóa thật và không yêu cầu tạo khóa trong tài khoản để đọc bài.
+This lesson uses three illustrative components: the `checkout-api` Agent, a `dashboard-auditor` job that only reads one dashboard, and the `shop-web` application sending RUM. Key names and secret paths below are example designs, contain no real key values, and do not require creating keys in an account to read the lesson.
 
-## 1. Chọn đúng loại credential theo công việc
+## 1. Choose the Right Credential Type for the Task
 
-| Loại | Công việc điển hình trong bài | Nơi sử dụng phù hợp |
+| Type | Typical Task in Lesson | Appropriate Usage Location |
 | --- | --- | --- |
-| API key | Agent hoặc công cụ gửi telemetry theo API yêu cầu | Backend, Agent, CI hoặc môi trường được kiểm soát |
-| Application key có scope | Job gọi API đọc/quản lý tài nguyên theo quyền được cấp | Backend hoặc automation được kiểm soát |
-| Client token | Browser/mobile gửi dữ liệu qua SDK hỗ trợ | Ứng dụng phía người dùng |
+| API key | Agent or tool sending telemetry per API requirement | Backend, Agent, CI, or controlled environment |
+| Scoped application key | Job calling APIs to read/manage resources per granted permissions | Controlled backend or automation |
+| Client token | Browser/mobile sending data via supported SDK | Client-side application |
 
-Datadog dùng API key cho reporting access; nhiều API truy cập dữ liệu còn cần application key theo cơ chế cặp khóa. Cần xem yêu cầu của endpoint cụ thể, không suy ra mọi API chỉ cần một khóa chỉ vì Agent gửi được dữ liệu. [API Authentication](https://docs.datadoghq.com/api/latest/authentication/).
+Datadog uses API keys for reporting access; many data-access APIs also require an application key under the key-pair mechanism. Check the specific endpoint's requirements rather than assuming every API needs only one key just because the Agent can send data. [API Authentication](https://docs.datadoghq.com/api/latest/authentication/).
 
-API key thuộc organization. Tách credential và hồ sơ theo organization/site thực tế; một tên khóa có chữ `prod` không phải bằng chứng nó thuộc đúng organization production. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+API keys belong to an organization. Separate credentials and records by actual organization/site; a key name containing `prod` is not proof it belongs to the production organization. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-### Lưu ý về lựa chọn cho integration mới
+### Note on Options for New Integrations
 
-Tài liệu Datadog hiện có Personal Access Token và Service Access Token cho API access: chúng dùng độc lập, có scopes và có các lựa chọn thời hạn khác application key. Khi thiết kế integration mới, kiểm tra khuyến nghị và khả năng của công cụ hiện dùng; bài này tập trung quản lý API key, application key và client token trong những luồng cần chúng. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/), [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/).
+Datadog documentation now includes Personal Access Tokens and Service Access Tokens for API access: they work standalone, carry scopes, and offer expiration options different from application keys. When designing new integrations, check current recommendations and tool capabilities; this lesson focuses on managing API keys, application keys, and client tokens in flows that require them. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/), [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/).
 
-Không đổi một deployment đang hoạt động sang loại token mới bằng cách thay chuỗi bất kỳ vào mọi trường cấu hình. Cần xác nhận client/endpoint hỗ trợ cơ chế đó và có phép kiểm tra riêng trước khi chuyển.
+Do not switch a working deployment to a new token type by dropping an arbitrary string into every configuration field. Confirm the client/endpoint supports that mechanism and run separate verification before switching.
 
-## 2. Phân biệt xác thực và quyền thao tác
+## 2. Distinguish Authentication from Action Permissions
 
-Hai câu hỏi cần kiểm tra độc lập:
+Two questions must be verified independently:
 
-- **Credential có hợp lệ không?** Nó có được hệ thống nhận diện trong organization/site đích không?
-- **Tác vụ có được phép không?** Danh tính và scope có cho phép endpoint, hành động cùng tài nguyên cần dùng không?
+- **Is the credential valid?** Is it recognized by the system in the target organization/site?
+- **Is the action permitted?** Do the identity and scopes allow the needed endpoint, action, and resource?
 
-Một API key hợp lệ không chứng minh application key có quyền đọc logs hoặc sửa monitor. Một application key có scope đọc dashboard cũng không chứng minh nó đọc được mọi loại dữ liệu khác mà dashboard sử dụng.
+A valid API key does not prove an application key has permission to read logs or edit monitors. An application key scoped to read dashboards also does not prove it can read every underlying data type a dashboard uses.
 
 ```mermaid
 flowchart LR
-    A["Consumer: Agent / job / SDK"] --> B["Đúng loại credential"]
-    B --> C["Đúng organization và site"]
-    C --> D["Credential hợp lệ"]
-    D --> E["Đủ quyền cho endpoint/tài nguyên"]
-    E --> F["Tác vụ thực tế hoạt động"]
+    A["Consumer: Agent / job / SDK"] --> B["Right credential type"]
+    B --> C["Right organization and site"]
+    C --> D["Valid credential"]
+    D --> E["Sufficient permissions for endpoint/resource"]
+    E --> F["Actual task works"]
 ```
 
-Sơ đồ là trình tự xác minh, không mô tả một cơ chế phân quyền mới. Cần đọc response và yêu cầu API cụ thể ở mỗi bước.
+This diagram is a verification sequence, not a new permission mechanism. Read exact API responses and requirements at each step.
 
-### Không đồng nhất ingestion với quyền quản trị
+### Do Not Equate Ingestion with Administrative Permissions
 
-Agent thường cần credential cho gửi telemetry, không cần nhận thêm application key chỉ để có cảm giác cấu hình đầy đủ. Ngược lại, một job quản lý dashboard/monitor có thể cần quyền API tương ứng; API key dùng cho ingestion không tự cấp quyền đó.
+An Agent typically needs credentials for sending telemetry, without needing an extra application key just to feel fully configured. Conversely, a job managing dashboards/monitors may need corresponding API permissions; an API key used for ingestion does not grant those automatically.
 
-Khi ghi hồ sơ, tránh nhãn “Datadog token” chung chung. Dùng loại credential, mục đích và consumer rõ ràng để người vận hành không đặt nhầm client token vào vị trí API key hoặc để khóa quản trị vào browser.
+When documenting records, avoid generic labels like "Datadog token." Use explicit credential type, purpose, and consumer so operators do not put a client token in an API key slot or place administrative keys in a browser.
 
-## 3. Thiết kế scopes cho application key
+## 3. Design Scopes for Application Keys
 
-Bắt đầu từ danh sách thao tác công cụ thực sự cần làm, không bắt đầu từ quyền của người tạo khóa. Với `dashboard-auditor`, yêu cầu minh họa là đọc định nghĩa một dashboard đã biết, đối chiếu nó với cấu hình kỳ vọng và xuất một báo cáo nội bộ.
+Start from the list of operations the tool actually needs to perform, not from the key creator's permissions. For `dashboard-auditor`, the illustrative requirement is reading a known dashboard definition, comparing it with expected config, and outputting an internal report.
 
-| Yêu cầu của job | Quyền cần xem xét | Không phát sinh từ yêu cầu này |
+| Job Requirement | Permission to Consider | Not Implied by This Requirement |
 | --- | --- | --- |
-| Đọc định nghĩa dashboard | Quyền đọc dashboard của endpoint | Sửa/xóa dashboard |
-| Ghi báo cáo về kết quả kiểm tra | Quyền với nơi lưu báo cáo tương ứng | Quản trị user Datadog |
-| Chạy theo lịch | Danh tính automation ổn định | Dùng application key cá nhân của quản trị viên |
+| Read dashboard definition | Endpoint's dashboard read permission | Edit/delete dashboard |
+| Write check result report | Permission on corresponding report storage | Datadog user administration |
+| Run on schedule | Stable automation identity | Using an administrator's personal application key |
 
-Endpoint `GET /api/v1/dashboard/{dashboard_id}` yêu cầu `dashboards_read`. Dùng tài liệu endpoint để lập danh sách quyền thay vì đoán từ tên sản phẩm. [Get a dashboard](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
+The `GET /api/v1/dashboard/{dashboard_id}` endpoint requires `dashboards_read`. Use endpoint documentation to list permissions instead of guessing from product names. [Get a dashboard](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/).
 
-Với application key theo scope, Datadog chỉ cấp các scopes được chọn; owner cũng phải có quyền cần thiết để ủy quyền. Các scope names phân biệt hoa/thường. Đổi role của owner không tự đổi danh sách scopes đã cấu hình, nên cần rà soát khóa riêng khi thay quyền. [Application key scopes](https://docs.datadoghq.com/account_management/api-app-keys/#scopes).
+With scoped application keys, Datadog grants only selected scopes; the owner must also hold the permissions required to delegate. Scope names are case-sensitive. Changing the owner's role does not automatically update configured scope lists, so keys must be reviewed separately when permissions change. [Application key scopes](https://docs.datadoghq.com/account_management/api-app-keys/#scopes).
 
-### 3.1. Kiểm tra scope đã được lưu, không chỉ màn hình lựa chọn
+### 3.1. Verify Saved Scopes, Not Just the Selection Screen
 
-Quy trình thiết kế có thể là:
+A design workflow can be:
 
-1. Liệt kê endpoint và hành động mà công cụ dùng.
-2. Chọn đúng owner và xác nhận quyền của owner.
-3. Tạo hoặc chỉnh application key với tập scopes có chủ đích.
-4. Đọc lại cấu hình đã lưu và đối chiếu danh sách dự kiến.
-5. Chạy một tác vụ đọc có phạm vi kiểm soát được.
-6. Ghi quyền không cần thiết đã loại khỏi thiết kế.
+1. List endpoints and actions the tool uses.
+2. Select the right owner and confirm owner permissions.
+3. Create or edit the application key with an intentional set of scopes.
+4. Re-read the saved configuration and compare against the expected list.
+5. Run a read operation with controllable scope.
+6. Record unnecessary permissions excluded from design.
 
-Không mặc định application key mới là read-only. Nếu chưa chọn scoping rõ ràng, phải kiểm tra quyền hiệu lực trước khi đưa cho job. Cũng không dùng danh sách scopes trống như một cách tự suy ra “deny all”; cần xác minh hành vi của cơ chế tạo khóa đang sử dụng.
+Do not assume a new application key is read-only by default. If explicit scoping was not chosen, check effective permissions before handing it to a job. Nor should you treat an empty scope list as an automatic "deny all"; verify the behavior of the key creation mechanism in use.
 
-### 3.2. Scope không thay cho mọi ranh giới dữ liệu
+### 3.2. Scopes Do Not Replace All Data Boundaries
 
-`dashboards_read` mô tả khả năng thao tác, không phải một điều kiện như `service:checkout-api` trong query. Không coi đặt tên khóa `checkout-prod-read` hoặc thêm filter trong code là rào phân quyền độc lập.
+`dashboards_read` describes an operational capability, not a condition like `service:checkout-api` in a query. Do not treat naming a key `checkout-prod-read` or adding a filter in code as an independent access boundary.
 
-Nếu có yêu cầu giới hạn tài nguyên hoặc dữ liệu, cần kiểm tra RBAC và cơ chế hạn chế của sản phẩm/tài nguyên tương ứng. Lưu scope cùng owner và các giới hạn đã xác minh; đừng hứa “khóa chỉ đọc một service” khi bằng chứng chỉ là job đang chủ động query một service.
+If there is a requirement to restrict resources or data, inspect RBAC and corresponding product/resource restriction mechanisms. Save scopes alongside owner and verified limits; do not promise "key only reads one service" when the only evidence is that the job intentionally queries one service.
 
-### 3.3. Khi công cụ báo thiếu quyền
+### 3.3. When a Tool Reports Insufficient Permissions
 
-Trước khi thêm nhiều scopes, kiểm tra endpoint thật, HTTP method, organization/site và danh tính sở hữu. Một client có thể gọi thêm endpoint để khám phá tài nguyên hoặc kiểm tra cấu hình; cần biết đó là yêu cầu thật hay phần tính năng không dùng.
+Before adding more scopes, check the actual endpoint, HTTP method, organization/site, and owning identity. A client may call extra endpoints to discover resources or check settings; determine whether that is a real requirement or an unused feature.
 
-Nếu cần thêm một quyền, ghi endpoint tạo ra nhu cầu và kiểm tra lại tác vụ. Không chuyển sang khóa của Admin chỉ để hết 403 rồi để cấu hình đó tồn tại lâu dài. Kết quả “job chạy” chưa chứng minh quyền đã vừa đủ.
+If adding a permission is needed, record the endpoint creating the need and re-test the task. Do not switch to an Admin key just to make 403 go away and leave that configuration in place long term. "The job runs" does not prove permissions are right-sized.
 
-## 4. Chọn owner phù hợp cho automation
+## 4. Choose an Appropriate Owner for Automation
 
-Application key gắn với một user hoặc service account. Với job chạy lâu dài của nhóm, danh tính service account giúp tách vòng đời automation khỏi một cá nhân.
+An application key is tied to a user or service account. For long-running team jobs, a service account identity decouples automation lifecycle from an individual person.
 
-Datadog mô tả service account là tài khoản không tương tác có thể sở hữu application keys. Khóa cá nhân ngừng hoạt động khi tài khoản đó bị vô hiệu hóa; service account tránh phụ thuộc trực tiếp vào việc một nhân viên rời nhóm. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
+Datadog describes service accounts as non-interactive accounts that can own application keys. Personal keys stop working when that user account is disabled; service accounts avoid direct dependency on an employee leaving the team. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 Service account: svc-dashboard-auditor
-Mục đích: đọc cấu hình dashboard để kiểm tra nội bộ
-Owner vận hành: platform-observability
+Purpose: read dashboard config for internal checks
+Operational owner: platform-observability
 Application key: dashboard-auditor-read
-Scope dự kiến: dashboards_read
-Consumer: một scheduled job đã xác định
-Secret reference: đường tham chiếu trong secret manager của tổ chức
+Expected scope: dashboards_read
+Consumer: a defined scheduled job
+Secret reference: reference path in the organization's secret manager
 ```
 
-Tên và owner trong ví dụ là hồ sơ quản lý, không phải câu lệnh tạo tài khoản. Service account vẫn cần role/quyền được chọn; tạo tài khoản không đồng nghĩa mọi khóa của nó tự được giới hạn đúng.
+Names and owners in the example are management records, not account creation commands. A service account still needs selected roles/permissions; creating the account does not mean all its keys are automatically restricted properly.
 
-Nếu dùng personal application key cho một thử nghiệm ngắn, ghi rõ consumer, mục đích và điều kiện thu hồi. Không biến thử nghiệm đó thành hệ thống dùng chung mà không cập nhật owner, hồ sơ và đường phân phối.
+If using a personal application key for a short experiment, clearly record consumer, purpose, and revocation condition. Do not turn that experiment into a shared system without updating owner, records, and distribution paths.
 
-## 5. Lập hồ sơ khóa mà không sao chép secret
+## 5. Document Keys Without Copying Secrets
 
-Hồ sơ quản lý dùng để trả lời ai chịu trách nhiệm, nơi nào đang dùng và có thể thu hồi lúc nào. Nó không phải kho lưu giá trị khóa.
+Management records answer who is accountable, where a key is used, and when it can be revoked. They are not a vault for key values.
 
-| Trường hồ sơ | Ví dụ minh họa | Tác dụng vận hành |
+| Record Field | Illustrative Example | Operational Value |
 | --- | --- | --- |
-| Loại và tên | Application key / `dashboard-auditor-read` | Chọn đúng cách kiểm tra |
-| ID hoặc định danh quản lý | ID lấy từ giao diện quản lý được phép xem | Đối chiếu mà không đưa secret vào ticket |
-| Organization và site | Organization đã xác nhận, site thực tế | Tránh gửi nhầm đích |
-| Owner danh tính | `svc-dashboard-auditor` | Biết vòng đời và quyền liên quan |
-| Owner vận hành | Nhóm platform-observability | Có người xử lý khi job lỗi |
-| Consumer | Job, namespace hoặc nhóm Agent đã biết | Đánh giá tác động khi thay khóa |
-| Scopes đã lưu | `dashboards_read` | Đối chiếu với yêu cầu endpoint |
-| Tham chiếu secret | Đường dẫn và version trong secret manager | Tìm đúng bản được phân phối |
-| Lần xác minh | Thời điểm, loại phép thử, kết quả | Có bằng chứng sử dụng thực tế |
-| Kế hoạch thay thế | Lịch, người phụ trách, điều kiện kết thúc | Tránh giữ khóa không còn mục đích |
+| Type and name | Application key / `dashboard-auditor-read` | Select right verification method |
+| ID or management identifier | ID taken from authorized management UI | Reference without putting secret in tickets |
+| Organization and site | Confirmed organization, actual site | Avoid sending to wrong destination |
+| Identity owner | `svc-dashboard-auditor` | Know related lifecycle and permissions |
+| Operational owner | platform-observability team | Someone to handle job failures |
+| Consumer | Known job, namespace, or Agent group | Assess impact when rotating keys |
+| Saved scopes | `dashboards_read` | Compare against endpoint requirements |
+| Secret reference | Path and version in secret manager | Locate exact distributed version |
+| Last verification | Timestamp, test type, result | Evidence of actual usage |
+| Replacement plan | Schedule, owner, end condition | Avoid keeping keys with no remaining purpose |
 
-Không ghi toàn bộ key vào mô tả dashboard, log triển khai, ticket hay bảng này. Nếu cần trao đổi về một credential, dùng ID, tên quản lý và version của secret. Tham chiếu secret cũng cần được phân phối phù hợp với cách tổ chức quản lý hạ tầng.
+Do not write full keys into dashboard descriptions, deployment logs, tickets, or this table. When discussing a credential, use its ID, management name, and secret version. Secret references must also be distributed in line with how the organization manages infrastructure.
 
-### Tách theo ranh giới có thể quản lý
+### Separate by Manageable Boundaries
 
-Chọn nhóm consumer sao cho có thể biết ai bị ảnh hưởng khi thu hồi: chẳng hạn Agent của một nhóm hạ tầng và job kiểm tra dashboard dùng các hồ sơ khác nhau. Không nhất thiết tạo khóa cho mọi tiến trình; cũng không gom tất cả vào một khóa vì thao tác ban đầu nhanh hơn.
+Group consumers so you know who is affected upon revocation: for instance, one infrastructure group's Agents and a dashboard audit job use separate records. You do not have to create a key per process; nor should you lump everything onto one key simply because initial setup is faster.
 
-Tách khóa là một quyết định về truy vết và vòng đời. Đặt tên theo `env` không tự tạo ranh giới quyền trong Datadog. Hãy xác minh organization và cơ chế quyền thay vì dùng quy ước tên như bằng chứng cô lập.
+Key separation is a traceability and lifecycle decision. Naming by `env` does not create a permission boundary in Datadog. Verify organization and permission mechanisms instead of treating naming conventions as isolation proof.
 
-Một trường “lần dùng cuối” nếu có chỉ là một tín hiệu. Job chạy hàng tháng, máy dự phòng hoặc pipeline ít được kích hoạt có thể chưa xuất hiện trong cửa sổ quan sát. Trước khi thu hồi, đối chiếu cấu hình đã triển khai và danh sách consumer, không chỉ nhìn lưu lượng gần đây.
+A "last used" field, if present, is only one signal. Monthly jobs, standby machines, or rarely triggered pipelines may not appear in the observation window. Before revoking, cross-check deployed configurations and consumer lists, not merely recent traffic.
 
-## 6. Lưu và phân phối khóa backend
+## 6. Store and Distribute Backend Keys
 
-API key và application key phải đi qua cơ chế quản lý secret của hệ thống. Luồng nên có danh tính workload lấy secret được cấp, đường truyền phù hợp và giới hạn quyền đọc secret theo consumer.
+API keys and application keys must go through the system's secret management mechanism. The flow should include a workload identity authorized to fetch secrets, an appropriate transport path, and secret read permissions scoped by consumer.
 
 ```mermaid
 flowchart LR
-    A["Secret manager"] -->|"Workload được cấp quyền lấy"| B["Agent / job backend"]
-    B -->|"Request phù hợp loại credential"| C["Datadog site đã xác nhận"]
-    D["Hồ sơ quản lý: ID, owner, consumer"] -. "Tham chiếu version" .-> A
+    A["Secret manager"] -->|"Authorized workload fetches"| B["Backend Agent / job"]
+    B -->|"Request matching credential type"| C["Confirmed Datadog site"]
+    D["Management record: ID, owner, consumer"] -. "Version reference" .-> A
 ```
 
-Hồ sơ không chứa giá trị secret. Một người đọc hồ sơ không vì thế được quyền lấy khóa từ secret manager.
+The record contains no secret values. Someone reading the record does not thereby gain permission to pull keys from the secret manager.
 
-### 6.1. Secret cần được lưu ngay trong quy trình tạo
+### 6.1. Secrets Must Be Saved Immediately During Creation
 
-Với application key của service account, Datadog chỉ cho thấy giá trị tại thời điểm tạo. Nếu làm mất, phải tạo khóa thay thế theo quy trình phù hợp. Chuẩn bị sẵn nơi lưu và quyền truy cập trước khi bấm tạo, rồi xác nhận secret đã được lưu thành công. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
+For service account application keys, Datadog shows the value only at creation time. If lost, you must create a replacement key via the appropriate process. Prepare the storage location and access permissions before clicking create, then confirm the secret saved successfully. [Service Accounts](https://docs.datadoghq.com/account_management/org_settings/service_accounts/).
 
-Không dùng clipboard hoặc chat nhóm như kho trung chuyển lâu dài. Người tạo khóa cần kết thúc thao tác với một hồ sơ có owner, secret reference và consumer dự kiến; tạo xong nhưng chưa biết nơi lưu không phải một bước triển khai hoàn tất.
+Do not use clipboards or group chats as long-term transit storage. The key creator must finish the task with a record showing owner, secret reference, and intended consumer; finishing creation without knowing where it is stored is not a completed deployment step.
 
-### 6.2. Tham chiếu secret trong cấu hình Agent
+### 6.2. Secret References in Agent Configuration
 
-Datadog Agent hỗ trợ lấy secret qua backend đã cấu hình, với cú pháp tham chiếu `ENC[<secret_id>]`. Ví dụ dưới đây chỉ minh họa trường tham chiếu; nó chưa phải một cấu hình Agent có thể chạy độc lập. Cần chọn backend, quyền workload và cách viết secret ID đúng với backend/phiên bản Agent đang dùng. [Agent Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/).
+Datadog Agent supports fetching secrets via a configured backend using `ENC[<secret_id>]` reference syntax. The example below only illustrates the reference field; it is not a standalone runnable Agent configuration. Select the backend, workload permissions, and secret ID syntax appropriate for the backend/Agent version in use. [Agent Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/).
 
 ```yaml
-# Trích đoạn minh họa; phải cấu hình secret backend tương ứng trước.
-api_key: ENC[<secret_id_theo_backend_da_chon>]
+# Illustrative snippet; the corresponding secret backend must be configured first.
+api_key: ENC[<secret_id_for_chosen_backend>]
 ```
 
-Chuỗi `ENC[...]` không có nghĩa tự mã hóa một API key đã gõ vào file. Nó yêu cầu cơ chế giải quyết secret hoạt động; consumer không có quyền lấy secret vẫn sẽ thất bại.
+The string `ENC[...]` does not mean an API key typed into the file is automatically encrypted. It requires a functioning secret resolution mechanism; a consumer lacking permission to fetch the secret will still fail.
 
-Với job CI, secret store của CI là một lựa chọn phân phối, nhưng cần giới hạn workflow/job nào được đọc. Thay giá trị trong secret store cũng chưa chứng minh tiến trình đang chạy đã nạp bản mới; hãy kiểm tra cách inject, thời điểm khởi động và hành vi reload của consumer.
+For CI jobs, the CI secret store is one distribution option, but you must restrict which workflows/jobs can read it. Updating a value in the secret store also does not prove running processes loaded the new version; verify injection method, startup timing, and consumer reload behavior.
 
-### 6.3. Tránh làm lộ khi chẩn đoán
+### 6.3. Avoid Exposure During Diagnostics
 
-Các ví dụ kiểm tra trong bài đọc secret từ biến môi trường đã được cấp sẵn. Đây là giao diện cho đoạn script minh họa, không phải lời khuyên lưu khóa cố định trong profile shell.
+Verification examples in this lesson read secrets from pre-populated environment variables. This is an interface for illustrative scripts, not advice to store permanent keys in shell profiles.
 
-- Không hardcode khóa vào repository, image container hoặc file cấu hình được chia sẻ.
-- Không truyền khóa trong URL; dùng header theo tài liệu API.
-- Không in toàn bộ môi trường, request headers hay đối tượng cấu hình HTTP để tìm lỗi.
-- Không bật HTTP tracing rồi đưa nguyên output vào ticket có nhiều người đọc.
-- Không dựa hoàn toàn vào tính năng che secret của CI: giá trị biến đổi hoặc công cụ khác có thể xuất theo cách cơ chế che không nhận diện.
+- Do not hardcode keys into repositories, container images, or shared configuration files.
+- Do not pass keys in URLs; use headers per API documentation.
+- Do not print the entire environment, request headers, or HTTP configuration objects when troubleshooting.
+- Do not enable HTTP tracing and paste raw output into widely readable tickets.
+- Do not rely solely on CI secret masking: transformed values or other tools may print in ways masking does not recognize.
 
-Nếu cần gửi bằng chứng, chỉ giữ loại phép thử, mã HTTP, thời điểm, consumer, site và định danh quản lý đã được phép chia sẻ. Kiểm tra nội dung lỗi trước khi đính kèm vì log của client có thể kèm thông tin ngoài dự kiến.
+When sending evidence, keep only test type, HTTP code, timestamp, consumer, site, and permitted management identifiers. Inspect error content before attaching, as client logs can include unexpected details.
 
-## 7. Kiểm tra hợp lệ rồi kiểm tra tác vụ thật
+## 7. Validate Keys First, Then Test the Real Task
 
-Một quy trình triển khai nên có hai tầng: xác thực credential và chạy tác vụ tối thiểu cần thiết. Kết quả tầng trước không thay được tầng sau.
+A deployment workflow should have two layers: credential validation and running the minimal required task. Passing the first layer does not substitute for the second.
 
-### 7.1. Kiểm tra riêng API key
+### 7.1. Validate an API Key Separately
 
-`GET /api/v1/validate` kiểm tra API key. Khi thành công, response có `valid: true`; đây không phải phép kiểm tra application key hoặc các scopes của nó. [Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
+`GET /api/v1/validate` checks an API key. On success, the response includes `valid: true`; this is not a test of an application key or its scopes. [Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
 
-Ví dụ PowerShell dưới đây dành cho một môi trường đã được cấp secret an toàn. Nó không tạo hoặc sửa tài nguyên Datadog. `DD_SITE` phải là site đúng của organization, chẳng hạn `datadoghq.com` hoặc `datadoghq.eu`, không phải URL trang dashboard.
+The PowerShell example below is intended for an environment securely provisioned with secrets. It creates or modifies no Datadog resources. `DD_SITE` must be the organization's exact site, such as `datadoghq.com` or `datadoghq.eu`, not the dashboard page URL.
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:DD_SITE) -or
     [string]::IsNullOrWhiteSpace($env:DD_API_KEY)) {
-    throw 'Thiếu site hoặc API key trong môi trường được cấp.'
+    throw 'Missing site or API key in provisioned environment.'
 }
 
-# DD_SITE do cấu hình triển khai đáng tin cậy cung cấp.
+# DD_SITE is supplied by trusted deployment configuration.
 $baseUri = 'https://api.' + $env:DD_SITE
 $validation = Invoke-RestMethod `
     -Method Get `
@@ -207,24 +207,24 @@ $validation = Invoke-RestMethod `
     -ErrorAction Stop
 
 if ($validation.valid -ne $true) {
-    throw 'API key chưa được xác minh hợp lệ.'
+    throw 'API key not verified as valid.'
 }
 'API_KEY_VALIDATION=PASS'
 ```
 
-Chỉ chạy script với site đã xác nhận trong cấu hình kiểm soát được: script đang gửi credential tới host xây từ giá trị đó. Không nhận tùy ý `DD_SITE` từ input bên ngoài hoặc thay host để thử kết nối.
+Only run the script with a site confirmed in controlled configuration: the script sends credentials to a host built from that value. Do not accept arbitrary `DD_SITE` from external input or swap hosts to probe connections.
 
-Không suy từ một lần validate thành công rằng Agent đã gửi metrics. Sau xác thực còn có cấu hình thu thập, mạng, queue và đường ingestion cần kiểm tra bằng dữ liệu thực tế.
+Do not conclude from a successful validation that the Agent has already sent metrics. Beyond authentication, collection config, networking, queues, and ingestion paths must be verified with real data.
 
-### 7.2. Kiểm tra cặp API key và application key
+### 7.2. Validate the API Key and Application Key Pair
 
-Datadog có `GET /api/v2/validate_keys` để kiểm tra hai khóa được dùng cho request. Với cơ chế cặp khóa, gửi đúng các headers theo tài liệu xác thực; response thành công là `status: ok`. Đó là phép thử xác thực nhẹ, không chứng minh quyền thực hiện mọi API. [Validate API and application keys](https://docs.datadoghq.com/api/latest/key-management/validate-api-and-application-keys/), [API Authentication](https://docs.datadoghq.com/api/latest/authentication/).
+Datadog provides `GET /api/v2/validate_keys` to check the two keys used for requests. With the key-pair mechanism, send the exact headers per authentication documentation; a successful response is `status: ok`. That is a lightweight authentication check, not proof of permission to call every API. [Validate API and application keys](https://docs.datadoghq.com/api/latest/key-management/validate-api-and-application-keys/), [API Authentication](https://docs.datadoghq.com/api/latest/authentication/).
 
-Nếu đang chuyển sang PAT hoặc SAT, kiểm tra riêng cơ chế bearer token tương ứng; không trộn lẫn kết quả của các loại credential trong hồ sơ kiểm tra.
+If migrating to PAT or SAT, test the corresponding bearer token mechanism separately; do not mix results across credential types in audit records.
 
-### 7.3. Thực hiện phép đọc cần thiết cho job
+### 7.3. Execute the Read Needed by the Job
 
-Với `dashboard-auditor`, bằng chứng quan trọng là đọc đúng dashboard dự kiến. Đoạn sau sử dụng cơ chế cặp khóa và giả định `DD_SITE`, `DD_API_KEY`, `DD_APP_KEY`, `DD_DASHBOARD_ID` đã được cấp trong môi trường chạy. `DD_APP_KEY` là tên biến trong ví dụ này.
+For `dashboard-auditor`, key evidence is reading the expected dashboard. The snippet below uses the key-pair mechanism and assumes `DD_SITE`, `DD_API_KEY`, `DD_APP_KEY`, and `DD_DASHBOARD_ID` are provided in the runtime environment. `DD_APP_KEY` is the variable name in this example.
 
 ```powershell
 foreach ($value in @(
@@ -232,7 +232,7 @@ foreach ($value in @(
     $env:DD_APP_KEY, $env:DD_DASHBOARD_ID
 )) {
     if ([string]::IsNullOrWhiteSpace($value)) {
-        throw 'Thiếu cấu hình cho phép thử đọc dashboard.'
+        throw 'Missing configuration for dashboard read check.'
     }
 }
 
@@ -248,155 +248,155 @@ $dashboard = Invoke-RestMethod `
     -ErrorAction Stop
 
 if ($dashboard.id -ne $env:DD_DASHBOARD_ID) {
-    throw 'Kết quả không khớp dashboard cần kiểm tra.'
+    throw 'Result does not match dashboard under test.'
 }
 'DASHBOARD_READ=PASS'
 ```
 
-Đoạn code chỉ xuất kết quả phép thử. Không xuất cả response chứa cấu hình dashboard lên log CI khi báo cáo chỉ cần biết phép đọc thành công.
+This snippet outputs only the test result. Do not print the full response containing dashboard configuration to CI logs when the report only needs to know the read succeeded.
 
-Phép đọc thành công cùng danh sách scopes đã lưu là hai bằng chứng bổ sung cho nhau. Nếu cần xác minh một hành động bị chặn, chọn bài thử trong môi trường riêng, trên tài nguyên dùng cho thử nghiệm và theo quy trình được phép. Không gọi DELETE trên dashboard production để chứng minh khóa không có quyền xóa.
+A successful read together with the saved scopes list provide complementary evidence. If you need to verify a blocked action, run a test in an isolated environment, on test-dedicated resources, following approved procedures. Do not call DELETE on a production dashboard to prove a key lacks delete permission.
 
-## 8. Quản lý client token trong ứng dụng phía người dùng
+## 8. Manage Client Tokens in Client-Side Applications
 
-Client token phục vụ đường gửi dữ liệu của SDK hỗ trợ. Với Browser RUM, token xuất hiện ở phía client và người dùng có thể đọc được. Nó không cấp khả năng đọc dữ liệu Datadog như khóa backend; vẫn phải quản lý để tránh bị dùng gửi dữ liệu ngoài dự kiến. Datadog khuyến nghị xoay token và có các lựa chọn lọc bot hoặc authenticated proxy theo nhu cầu. [RUM Data Security — Client token](https://docs.datadoghq.com/data_security/real_user_monitoring/#client-token).
+Client tokens serve data ingestion paths of supported SDKs. For Browser RUM, the token appears client-side and can be read by users. It does not grant Datadog data read capabilities like backend keys; it still must be managed to prevent unintended ingestion. Datadog recommends rotating tokens and offers bot filtering or authenticated proxy options depending on need. [RUM Data Security — Client token](https://docs.datadoghq.com/data_security/real_user_monitoring/#client-token).
 
-Đừng giải quyết việc token xuất hiện trong bundle bằng cách thay nó bằng API key hoặc application key. Hai loại khóa backend cần được giữ trong môi trường kiểm soát; SDK phải nhận loại credential mà sản phẩm hỗ trợ.
+Do not solve the token appearing in the bundle by replacing it with an API key or application key. Both backend key types must stay inside controlled environments; SDKs must receive the credential type supported by the product.
 
-### 8.1. Gắn token với hồ sơ ứng dụng và bản phát hành
+### 8.1. Tie Tokens to Application Profiles and Releases
 
-Với `shop-web`, hồ sơ có thể ghi:
+For `shop-web`, the record can capture:
 
 ```text
-Consumer: Browser RUM của shop-web
-Loại credential: client token
-Organization/site: giá trị đã xác nhận
-Owner vận hành: nhóm web-platform
-Cấu hình sử dụng: cấu hình SDK của bản phát hành web
-Bằng chứng nhận dữ liệu: phiên thử nghiệm được đánh dấu trong môi trường thử
-Kế hoạch thay thế: cập nhật cấu hình, triển khai, xác minh, thu hồi bản cũ
+Consumer: Browser RUM of shop-web
+Credential type: client token
+Organization/site: confirmed value
+Operational owner: web-platform team
+Usage config: SDK configuration of the web release
+Ingestion evidence: tagged test session in test environment
+Replacement plan: update config, deploy, verify, revoke old version
 ```
 
-Hồ sơ cần biết token đã đi vào những bản phát hành nào và còn những thiết bị/bản bundle nào có thể dùng bản cũ. Mục đích là tránh thu hồi xong mới phát hiện một client chưa được cập nhật.
+Records must track which releases received the token and which devices/bundles might still run old versions. The goal is to avoid revoking a token only to discover an un-updated client still uses it.
 
-Token chỉ là một phần của cấu hình SDK. Nếu RUM không hiện dữ liệu, cần kiểm tra cả cấu hình ứng dụng, site, SDK đã khởi tạo, kết nối và cách tìm đúng phiên/time range. Đừng kết luận ngay token sai khi dữ liệu đang ở một filter hoặc khoảng thời gian khác.
+The token is only one part of SDK configuration. If RUM shows no data, check application config, site, SDK initialization, connectivity, and how the right session/time range is searched. Do not immediately conclude the token is wrong when data sits under another filter or time window.
 
-### 8.2. Công khai không có nghĩa bỏ vòng đời
+### 8.2. Being Public Does Not Mean Abandoning Lifecycle
 
-Một token gửi dữ liệu bị dùng ngoài dự kiến có thể tạo dữ liệu nhiễu và tăng khối lượng thu thập. Theo dõi những biến động như nguồn phát bất thường, lượng sự kiện tăng, dịch vụ/ứng dụng lạ hoặc phiên không khớp với lưu lượng sản phẩm. Đây là tín hiệu để điều tra, không đủ một mình để quy kết token bị lạm dụng.
+An ingestion token used unexpectedly can generate noisy data and increase collection volume. Watch for anomalies such as unusual origins, event spikes, unfamiliar services/apps, or sessions mismatched with product traffic. These are signals to investigate, not standalone proof of token abuse.
 
-Không giả định client token tự khóa theo domain chỉ vì nó được đặt trong một ứng dụng. Nếu cần kiểm soát nguồn gửi chặt hơn, đánh giá cơ chế sản phẩm hỗ trợ và kiến trúc proxy phù hợp; phải kiểm tra bằng request thực tế trong môi trường thử.
+Do not assume a client token automatically locks to a domain just because it is placed in one application. If tighter origin control is needed, evaluate product-supported mechanisms and appropriate proxy architectures; verify with actual requests in a test environment.
 
-Token mới trong một bản deploy web không làm mọi tab đang mở chuyển sang bản mới. Cache, CDN, phiên kéo dài và ứng dụng mobile chưa nâng cấp có thể tiếp tục dùng cấu hình trước đó. Kế hoạch chuyển đổi phải xác định cách xử lý những consumer này, cửa sổ quan sát và thời điểm kết thúc hỗ trợ bản cũ.
+A new token in a web deploy does not switch open browser tabs to the new version. Caches, CDNs, long-lived sessions, and un-upgraded mobile apps may continue using prior configuration. Transition plans must address those consumers, observation windows, and when support for the old version ends.
 
-## 9. Xoay khóa theo một cuộc chuyển đổi có bằng chứng
+## 9. Rotate Keys via an Evidence-Backed Transition
 
-Xoay khóa là chuyển consumer sang credential mới và kết thúc quyền sử dụng credential cũ. Nếu chỉ tạo thêm một khóa rồi để cả hai tồn tại vô thời hạn, số credential cần quản lý tăng lên mà vòng đời cũ chưa kết thúc.
+Key rotation means moving consumers to a new credential and ending usability of the old credential. Merely creating an additional key and leaving both active indefinitely increases the number of credentials to manage without ending the old lifecycle.
 
-Dưới đây là quy trình vận hành đề xuất cho thay định kỳ hoặc thay theo thay đổi owner. Nó cần được điều chỉnh theo cách phân phối secret và đặc điểm consumer của hệ thống.
+Below is a proposed operational procedure for scheduled rotation or owner changes. It must be adapted to the system's secret distribution and consumer characteristics.
 
-| Giai đoạn | Hành động | Bằng chứng để chuyển bước |
+| Phase | Action | Evidence to Advance |
 | --- | --- | --- |
-| Chuẩn bị | Kiểm kê consumer, owner, quyền và cách reload | Biết nơi cần cập nhật và người xử lý |
-| Tạo bản mới | Chọn loại, owner và scopes cần thiết | Cấu hình mới khớp thiết kế |
-| Lưu và kiểm tra | Lưu secret/version, validate và thử tác vụ | Credential mới được nhận và tác vụ chạy |
-| Triển khai thử | Chuyển một consumer có thể quan sát được | Consumer thực sự nạp bản mới |
-| Chuyển toàn bộ | Cập nhật các consumer còn lại | Danh sách triển khai có kết quả từng nơi |
-| Thu hồi bản cũ | Kết thúc quyền của credential cũ | Trạng thái thu hồi được xác nhận |
-| Quan sát sau thu hồi | Theo dõi job lỗi hoặc telemetry gián đoạn | Phát hiện và xử lý phụ thuộc còn sót |
+| Preparation | Inventory consumers, owners, permissions, and reload methods | Know where updates are needed and who handles them |
+| Create new version | Select type, owner, and required scopes | New config matches design |
+| Store and test | Save secret/version, validate, and run task test | New credential accepted and task runs |
+| Canary rollout | Switch one observable consumer | Consumer actually loads new version |
+| Full rollout | Update remaining consumers | Rollout checklist with per-location outcomes |
+| Revoke old version | Terminate old credential access | Revocation status confirmed |
+| Post-revocation watch | Monitor job errors or telemetry gaps | Detect and fix leftover dependencies |
 
-### 9.1. Ví dụ với dashboard-auditor
+### 9.1. Example with dashboard-auditor
 
-Giả sử job chạy mỗi ngày. Tạo một application key mới có owner và scope đã xác định, lưu thành secret version mới, rồi chạy phép đọc dashboard bằng credential mới trong môi trường kiểm soát được.
+Suppose the job runs daily. Create a new application key with defined owner and scopes, store it as a new secret version, then run the dashboard read test using the new credential in a controlled environment.
 
-Tiếp theo chuyển cấu hình job sang version mới và quan sát một lần chạy có bằng chứng của chính job đó. Ghi tên deployment/job, thời điểm, version secret và kết quả. Không ghi secret vào output để chứng minh đã đổi.
+Next, point the job configuration to the new version and observe an actual run with evidence from the job itself. Record deployment/job name, timestamp, secret version, and result. Do not print the secret into output to prove it changed.
 
-Một phép thử thủ công thành công trên máy người vận hành không chứng minh scheduler đã nhận bản mới. Kiểm tra tiến trình thực sự chạy, cấu hình được resolve và lịch chạy; chờ phù hợp với chu kỳ consumer thay vì chọn một thời gian chờ tùy ý.
+A successful manual run on an operator's laptop does not prove the scheduler picked up the new version. Check the actual running process, resolved config, and schedule; wait appropriately for the consumer's cycle rather than picking an arbitrary wait time.
 
-Chỉ thu hồi khóa cũ sau khi hoàn tất điều kiện chuyển đổi đã đặt ra. Sau đó theo dõi lỗi xác thực ở consumer dự kiến và các job khác có thể còn tham chiếu cũ. Nếu phát hiện consumer bỏ sót, cấp bản mới đúng quy trình và cập nhật lại danh sách phụ thuộc.
+Only revoke the old key after meeting defined cutover criteria. Then monitor for authentication errors in the expected consumer and any other jobs that might still hold old references. If a missed consumer is found, provision the new version properly and update the dependency list.
 
-### 9.2. Ví dụ với nhóm Agent
+### 9.2. Example with an Agent Fleet
 
-Với một nhóm Agent, tạo API key mới và đưa vào đường phân phối secret đã chọn. Chuyển một nhóm nhỏ trước, xác nhận nó nạp cấu hình mới và vẫn gửi dữ liệu mong đợi. Sau đó triển khai tiếp theo phạm vi được kiểm soát.
+For an Agent fleet, create a new API key and push it through the chosen secret distribution path. Switch a small subset first, confirm it loads the new config and continues sending expected data. Then roll out across controlled scopes.
 
-Bằng chứng bao gồm cả rollout và tín hiệu ở Datadog: host/consumer dự kiến, khoảng thời gian sau thay đổi và các metrics/logs cần thiết. Không xem biểu đồ tổng toàn hệ thống còn dữ liệu là đủ, vì một phần Agent ngừng gửi có thể bị che bởi phần còn lại.
+Evidence includes both rollout status and signals in Datadog: expected hosts/consumers, post-change time window, and necessary metrics/logs. Do not consider an overall system chart still showing data sufficient, because a subset of Agents stopping sends can be hidden by the rest.
 
-Nếu consumer cache secret hoặc chỉ đọc lúc khởi động, phải dùng cách reload/restart được hỗ trợ. Đổi version trong kho secret mà không đổi trạng thái consumer chưa hoàn tất chuyển đổi.
+If consumers cache secrets or read them only at startup, use supported reload/restart procedures. Updating the version in the secret store without updating consumer state has not completed the transition.
 
-### 9.3. Không dùng khóa cũ bị lộ làm phương án khôi phục
+### 9.3. Do Not Use an Exposed Old Key as a Rollback Plan
 
-Trong thay định kỳ, phương án khôi phục có thể là sửa cách phân phối bản mới hoặc đưa consumer về cấu hình hoạt động theo kế hoạch đã thống nhất. Khi nghi bị lộ, ưu tiên chặn việc tiếp tục sử dụng credential đó và triển khai credential sạch; đưa lại khóa đã lộ vào sử dụng không giải quyết sự cố.
+During scheduled rotation, rollback may involve fixing new version distribution or returning consumers to a working configuration per an agreed plan. When exposure is suspected, prioritize blocking continued use of that credential and deploying a clean credential; putting an exposed key back into service does not resolve the incident.
 
-Trước khi thu hồi cần hiểu hành vi của đúng loại credential và công cụ đang dùng. Đừng xem thao tác thu hồi là thử nghiệm có thể undo tùy ý; nhất là với application key, cần có đường cấp và phân phối khóa thay thế. [Revoke keys](https://docs.datadoghq.com/account_management/api-app-keys/#revoke-keys).
+Before revoking, understand the exact behavior of the credential type and tool in use. Do not treat revocation as an arbitrarily undoable experiment; especially for application keys, ensure a path exists to issue and distribute a replacement key. [Revoke keys](https://docs.datadoghq.com/account_management/api-app-keys/#revoke-keys).
 
-## 10. Thu hồi khi thay người, đổi nhiệm vụ hoặc có sự cố
+## 10. Revoke on Staff Changes, Role Changes, or Incidents
 
-Offboarding không kết thúc bằng việc vô hiệu hóa user. Datadog nêu API keys và client tokens có thể tiếp tục tồn tại sau khi người tạo bị vô hiệu hóa; cần kiểm kê và xử lý chúng theo vòng đời riêng. [Remove keys or client tokens](https://docs.datadoghq.com/account_management/api-app-keys/#remove-api-keys-or-client-tokens).
+Offboarding does not end with disabling a user. Datadog notes API keys and client tokens can continue existing after their creator is disabled; they must be inventoried and managed under their own lifecycle. [Remove keys or client tokens](https://docs.datadoghq.com/account_management/api-app-keys/#remove-api-keys-or-client-tokens).
 
-Khi một người rời nhóm hoặc đổi vai trò, đối chiếu những credential họ tạo/quản lý, automation đang sử dụng và owner mới. Với application key của automation, xác minh cả danh tính owner, quyền/scopes và đường secret; chuyển trách nhiệm trong tài liệu thôi chưa làm consumer đổi danh tính.
+When someone leaves a team or changes roles, cross-check credentials they created/managed, active automations, and new owners. For automation application keys, verify owning identity, permissions/scopes, and secret paths; transferring responsibility on paper alone does not change the consumer's identity.
 
-### Khi nghi secret backend đã lộ
+### When Backend Secret Exposure Is Suspected
 
-Một trình tự xử lý đề xuất:
+A proposed response sequence:
 
-1. Xác định loại credential, ID, organization/site và các consumer liên quan. Không dán giá trị khóa vào kênh xử lý sự cố.
-2. Đánh giá khả năng lạm dụng và tác động của việc thu hồi tới các đường thu thập/job đang chạy.
-3. Cấp và phân phối credential thay thế theo điều kiện xử lý sự cố; thu hồi credential bị ảnh hưởng theo mức khẩn cấp đã xác định.
-4. Tìm nơi làm lộ: repository, lịch sử build, artifact, log, cấu hình máy hoặc hệ thống chia sẻ. Xóa một chuỗi ở vị trí hiện tại không tự thu hồi những bản đã bị sao chép.
-5. Kiểm tra những hành động hoặc dữ liệu bất thường trong phạm vi credential có thể tác động. Giữ bằng chứng dưới dạng ID, thời gian và sự kiện đã được xử lý phù hợp.
-6. Xác nhận consumer hoạt động bằng credential mới và kết thúc hồ sơ cũ trong inventory.
+1. Identify credential type, ID, organization/site, and related consumers. Do not paste the key value into incident channels.
+2. Assess abuse potential and the impact of revocation on running ingestion/jobs.
+3. Issue and distribute a replacement credential per incident conditions; revoke the affected credential per determined urgency.
+4. Find the exposure point: repository, build history, artifacts, logs, host configs, or shared systems. Deleting a string in its current location does not revoke copies already made.
+5. Inspect unusual actions or data within the credential's blast radius. Preserve evidence as IDs, timestamps, and properly sanitized events.
+6. Confirm consumers run on the new credential and close the old record in the inventory.
 
-Với client token xuất hiện trong JavaScript theo thiết kế, chỉ nhìn thấy token chưa phải bằng chứng rò rỉ khóa backend. Xử lý theo dấu hiệu lạm dụng đường gửi dữ liệu và vòng đời token, đồng thời xác minh không có API key/application key bị đưa nhầm vào client.
+For client tokens present in JavaScript by design, merely seeing the token is not evidence of backend key leakage. Handle via ingestion-abuse signals and token lifecycle while verifying no API key/application key was mistakenly bundled into the client.
 
-### Giảm quyền quản lý credential
+### Reduce Credential Management Permissions
 
-Quyền dùng một credential và quyền tạo/xem/quản lý credential là hai nhu cầu khác nhau. Hãy kiểm tra role của người quản lý khóa, service account và quyền đọc secret store. Không cấp quyền quản lý tất cả khóa chỉ vì một job cần gọi một endpoint đọc.
+Using a credential and creating/viewing/managing credentials are two distinct needs. Check roles of key managers, service accounts, and secret store read permissions. Do not grant permission to manage all keys merely because a job needs to call one read endpoint.
 
-Tài liệu RBAC của Datadog liệt kê quyền quản lý keys/tokens và các quyền sản phẩm. Dùng chúng để thiết kế vai trò thực tế thay vì xem mọi thao tác quản lý khóa là mặc định cho mọi người. [Datadog Role Permissions](https://docs.datadoghq.com/account_management/rbac/permissions/).
+Datadog RBAC documentation lists permissions for managing keys/tokens alongside product permissions. Use them to design realistic roles rather than treating all key management actions as default for everyone. [Datadog Role Permissions](https://docs.datadoghq.com/account_management/rbac/permissions/).
 
-## 11. Chẩn đoán lỗi theo lớp
+## 11. Diagnose Errors by Layer
 
-| Hiện tượng | Kiểm tra tiếp | Hành động chưa có đủ cơ sở |
+| Symptom | Check Next | Actions Lacking Sufficient Basis |
 | --- | --- | --- |
-| API key validate thất bại | Site, organization, secret/version được nạp, trạng thái khóa, response | Tạo application key quyền rộng |
-| Cặp khóa validate được nhưng GET dashboard bị 403 | Scope endpoint, owner, quyền/tài nguyên liên quan, method thật | Kết luận tất cả credential đều hỏng |
-| Một job chạy được, scheduler lỗi | Danh tính workload, secret injection, môi trường và version | Sao chép khóa của người chạy thủ công |
-| Job đọc dashboard được nhưng phép đọc logs lỗi | Endpoint logs cần quyền nào và job có thực sự cần gọi không | Thêm mọi scope đọc dữ liệu |
-| Agent không còn gửi sau chuyển khóa | Rollout, nạp secret, mạng và tín hiệu của từng nhóm host | Khẳng định khóa đúng vì dashboard tổng vẫn có dữ liệu |
-| RUM giảm sau đổi client token | Bản SDK/cấu hình, site, bản phát hành, client cũ và bộ lọc tìm kiếm | Đặt API key vào SDK browser |
-| Credential cũ vẫn thấy trong cấu hình | Consumer đã nạp bản mới chưa, hồ sơ chuyển đổi còn nơi nào | Thu hồi tiếp hàng loạt khi chưa biết tác động |
-| Request trả 429 | Giới hạn request, lịch gọi và chính sách retry | Đổi sang khóa quyền cao hơn |
+| API key validation fails | Site, organization, loaded secret/version, key status, response | Create an overly broad application key |
+| Key pair validates, GET dashboard returns 403 | Endpoint scopes, owner, relevant permissions/resources, actual method | Conclude all credentials are broken |
+| Job runs manually, scheduler fails | Workload identity, secret injection, environment, and version | Copy the manual runner's key |
+| Job reads dashboard, log read fails | Which permissions logs endpoint needs and whether job actually needs to call it | Add all data read scopes |
+| Agent stops sending after key switch | Rollout, secret loading, network, and signals per host group | Claim key works because overall dashboard still has data |
+| RUM drops after client token change | SDK/config version, site, release, legacy clients, and search filters | Put an API key into browser SDK |
+| Old credential still seen in configs | Have consumers loaded the new version, where else in transition record | Revoke remaining keys en masse without knowing impact |
+| Request returns 429 | Rate limits, call schedule, and retry policy | Switch to a higher-privileged key |
 
-401/403 là dấu hiệu cần đọc thêm ngữ cảnh, không phải quy tắc một-một “401 luôn do API key, 403 luôn do scope”. Phân biệt request validate với request thao tác tài nguyên và giữ response đã được làm sạch nếu cần điều tra.
+401/403 are cues to read additional context, not a one-to-one rule that "401 is always API key, 403 is always scope." Distinguish validation requests from resource operation requests and retain sanitized responses if investigation is needed.
 
-Khi một thay đổi vừa được thực hiện, dùng retry có giới hạn theo cơ chế client và tài liệu API, ghi thời điểm cùng kết quả. Không lặp vô hạn, không liên tục tạo thêm khóa và không bỏ qua lỗi chỉ vì một phép thử khác đã thành công.
+When a change was just made, use bounded retries per client mechanisms and API docs, recording timestamps and results. Do not loop infinitely, repeatedly create extra keys, or ignore errors just because another check succeeded.
 
-## 12. Bài thực hành trong môi trường riêng
+## 12. Practice Exercise in an Isolated Environment
 
-Bài thực hành dùng một dashboard thử nghiệm, một consumer thử và credential do người có quyền cấp. Không cần thử quyền ghi/xóa trên tài nguyên đang vận hành.
+The exercise uses a test dashboard, a test consumer, and credentials provisioned by an authorized person. There is no need to test write/delete permissions on live operational resources.
 
-### Bước 1 — Lập yêu cầu
+### Step 1 — Define Requirements
 
-Ghi rõ: job chỉ đọc định nghĩa dashboard đã biết, không cần sửa dashboard, quản trị user hay truy vấn mọi sản phẩm. Chọn owner automation và lập inventory cho cặp credential cần dùng theo cơ chế API của công cụ.
+State clearly: the job only reads a known dashboard definition, without needing to edit dashboards, administer users, or query all products. Select an automation owner and build an inventory for the credential pair per the tool's API mechanism.
 
-### Bước 2 — Cấu hình và kiểm tra
+### Step 2 — Configure and Verify
 
-Xác nhận organization/site, lưu secret trong cơ chế phân phối của môi trường thử và đọc lại scopes đã lưu. Chạy phép validate phù hợp, sau đó chạy phép đọc dashboard cần thiết.
+Confirm organization/site, store the secret in the test environment's distribution mechanism, and re-read saved scopes. Run the appropriate validation test, then run the required dashboard read test.
 
-Bằng chứng đạt là đúng consumer đọc được đúng tài nguyên và có hồ sơ quyền phù hợp. Chỉ có response validate thành công thì chưa đạt yêu cầu tác vụ.
+Passing evidence is the exact consumer reading the exact resource with an appropriate permission record. A successful validation response alone does not satisfy the task requirement.
 
-### Bước 3 — Thực hiện một lần chuyển đổi
+### Step 3 — Execute One Cutover
 
-Tạo credential thay thế cho consumer thử, lưu version mới, chạy phép thử rồi chuyển consumer. Ghi nhận lần chạy thực tế dùng cấu hình mới. Thu hồi bản cũ theo kế hoạch và xác minh consumer vẫn hoạt động.
+Create a replacement credential for the test consumer, save the new version, run checks, then switch the consumer. Record an actual run using the new configuration. Revoke the old version per plan and verify the consumer continues working.
 
-Nếu một lần chạy còn dùng version cũ, xử lý cấu hình/reload rồi thử lại; không đánh dấu hoàn tất chỉ vì đã cập nhật giao diện secret store.
+If a run still uses the old version, fix config/reload and re-test; do not mark complete merely because the secret store UI was updated.
 
-### Bước 4 — Diễn tập với client token
+### Step 4 — Drill with a Client Token
 
-Vẽ đường từ cấu hình Browser RUM tới bản bundle và trình duyệt đang mở. Liệt kê nơi cấu hình token mới phải đi qua và client nào có thể còn dùng bản cũ. Đặt điều kiện xác minh dữ liệu và thu hồi cho tình huống này, không áp dụng nguyên lịch chuyển đổi của scheduled job backend.
+Trace the path from Browser RUM configuration to the bundle and open browsers. List where the new token configuration must pass through and which clients might still run the old version. Define data verification and revocation conditions for this scenario rather than copying the backend scheduled job's cutover schedule verbatim.
 
-### Bước 5 — Bàn giao hồ sơ
+### Step 5 — Hand Over Records
 
-Hồ sơ cuối bài gồm loại credential, owner, site/organization, consumer, scopes đã xác nhận, secret reference, bằng chứng tác vụ và trạng thái khóa cũ. Không chứa giá trị khóa.
+Final records include credential type, owner, site/organization, consumer, verified scopes, secret reference, task evidence, and old key status. No key values included.
 
-Người tiếp nhận cần trả lời được bốn câu hỏi: consumer nào còn phụ thuộc vào credential này, ai được quyền thay nó, làm sao xác minh bản mới hoạt động và khi nào có thể thu hồi bản cũ. Khi những câu hỏi đó có bằng chứng cụ thể, nhóm vận hành mới có thể thay khóa mà không dựa vào trí nhớ của người đã tạo.
+Recipients must be able to answer four questions: which consumers still depend on this credential, who is permitted to replace it, how to verify the new version works, and when the old version can be revoked. Only when those questions have concrete evidence can operations teams rotate keys without relying on the creator's memory.

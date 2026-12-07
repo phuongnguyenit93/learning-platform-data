@@ -1,55 +1,55 @@
-# Gauge trả NaN do mất đối tượng nguồn hoặc lỗi hàm đọc
+# Gauge returns NaN due to lost source object or reader function error
 
-Gauge của Micrometer là phép đo một giá trị tức thời. Khi registry lấy mẫu, Gauge gọi hàm đọc trên đối tượng nguồn và xuất giá trị tại thời điểm đó. Nếu Gauge trả `NaN`, cần kiểm tra hai nguyên nhân thường gặp trước tiên: đối tượng nguồn chỉ còn weak reference nên đã bị garbage collector thu gom, hoặc hàm đọc ném exception. Một số trường hợp khác cũng tạo ra `NaN`, chẳng hạn hàm đọc chủ động trả `Double.NaN`, nguồn dữ liệu đang null hoặc phép tính tạo ra giá trị không hữu hạn.
+A Micrometer Gauge is a measurement of an instantaneous value. When the registry samples it, the Gauge calls a value function on a source object and outputs the value at that point in time. If a Gauge returns `NaN`, check two common causes first: the source object only had a weak reference and was collected by the garbage collector, or the value function threw an exception. Several other cases also produce `NaN`, such as the value function explicitly returning `Double.NaN`, the data source being null, or a calculation producing a non-finite value.
 
-Micrometer giữ weak reference đến đối tượng được đo để meter không vô tình kéo dài vòng đời của state object. Vì vậy, code ứng dụng phải giữ strong reference đến đối tượng đó trong suốt thời gian Gauge cần hoạt động. Với hàm đọc, cần bảo đảm nó nhanh, thread-safe, không blocking và có thể đọc trạng thái hiện tại mà không gây side effect.
+Micrometer holds a weak reference to the measured object so the meter does not inadvertently extend the lifetime of a state object. Therefore, application code must keep a strong reference to that object for as long as the Gauge needs to operate. For the value function, ensure it is fast, thread-safe, non-blocking, and able to read current state without side effects.
 
-## 1. Gauge được lấy mẫu khi nào?
+## 1. When is a Gauge sampled?
 
-Gauge không tích lũy các thay đổi giữa hai lần đọc. Nó giữ một tham chiếu đến nguồn dữ liệu và gọi hàm đọc khi registry quan sát hoặc publish metric.
+A Gauge does not accumulate changes between two reads. It holds a reference to a data source and invokes the value function when the registry observes or publishes metrics.
 
-Ví dụ, Gauge theo dõi số phần tử trong queue:
+For example, a Gauge tracking the number of items in a queue:
 
 ~~~java
 Gauge.builder("worker.queue.size", queue, Queue::size)
     .register(registry);
 ~~~
 
-Mỗi lần scrape hoặc publish, Micrometer gọi `Queue.size()` để lấy giá trị hiện tại. Nếu queue tăng từ 2 lên 10 rồi giảm về 4 giữa hai lần scrape, backend chỉ nhìn thấy giá trị được lấy mẫu tại thời điểm đọc. Gauge không ghi lại các giá trị trung gian.
+On each scrape or publish, Micrometer calls `Queue.size()` to fetch the current value. If the queue grows from 2 to 10 and drops back to 4 between two scrapes, the backend only sees the value sampled at read time. A Gauge does not record intermediate values.
 
-Vòng đời lấy mẫu có thể hình dung như sau:
+The sampling lifecycle can be visualized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Gauge as Micrometer Gauge
     participant Registry as MeterRegistry
     participant Backend as Backend
 
-    App->>Gauge: Đăng ký source object + value function
-    Note over Gauge: Giữ weak reference đến source
-    Registry->>Gauge: Đọc value khi scrape/publish
-    Gauge->>Gauge: Lấy source từ WeakReference
-    alt Source còn sống
-        Gauge->>App: Gọi value function
-        App-->>Gauge: Giá trị hiện tại
+    App->>Gauge: Register source object + value function
+    Note over Gauge: Holds weak reference to source
+    Registry->>Gauge: Read value on scrape/publish
+    Gauge->>Gauge: Get source from WeakReference
+    alt Source is still alive
+        Gauge->>App: Call value function
+        App-->>Gauge: Current value
         Gauge-->>Registry: VALUE
         Registry-->>Backend: Publish sample
-    else Source đã bị GC
-        Gauge-->>Registry: NaN hoặc không có sample
-        Registry-->>Backend: Tùy registry/exporter
+    else Source was GC'd
+        Gauge-->>Registry: NaN or no sample
+        Registry-->>Backend: Depends on registry/exporter
     end
 ~~~
 
-Các registry có thể biểu diễn Gauge đã mất nguồn khác nhau. Một số xuất `NaN`; một số không xuất sample hoặc series có thể biến mất. Vì vậy, cần kiểm tra cả Gauge trong ứng dụng lẫn payload của exporter.
+Registries can represent a Gauge whose source is lost differently. Some export `NaN`; others emit no sample or the series may disappear. Therefore, check both the Gauge inside the application and the exporter payload.
 
-## 2. Nguyên nhân 1: đối tượng nguồn chỉ còn weak reference
+## 2. Cause 1: the source object only has a weak reference
 
-Các cách đăng ký Gauge thông thường của Micrometer không giữ strong reference đến state object. Thiết kế này tránh việc một meter vô tình giữ lại collection, cache, pool hoặc object nghiệp vụ đã hết vòng đời.
+Standard Micrometer Gauge registration methods do not hold a strong reference to the state object. This design prevents a meter from accidentally retaining collections, caches, pools, or business objects whose lifecycles have ended.
 
-Hàm đọc được Gauge giữ lại. Vì vậy, tránh tạo callback có capture chính source object ngoài tham số của hàm. Ví dụ `queue::size` là bound method reference và giữ receiver `queue`; `Queue::size` là unbound method reference, nhận queue qua tham số. Dùng callback không capture state object giúp weak-reference semantics hoạt động như dự kiến.
+The value function is retained by the Gauge. Therefore, avoid creating a callback that captures the source object itself outside the function parameter. For example, `queue::size` is a bound method reference that retains the receiver `queue`; `Queue::size` is an unbound method reference receiving the queue via parameter. Using a callback that does not capture the state object lets weak-reference semantics work as intended.
 
-Đoạn code sau có lỗi vòng đời:
+The following code has a lifecycle bug:
 
 ~~~java
 void registerQueueGauge(MeterRegistry registry) {
@@ -60,13 +60,13 @@ void registerQueueGauge(MeterRegistry registry) {
 }
 ~~~
 
-Khi method kết thúc, biến cục bộ `queue` không còn strong reference từ code ứng dụng. Gauge chỉ giữ weak reference, nên queue đủ điều kiện bị garbage collector thu gom. Khi Micrometer lấy mẫu sau đó, source không còn tồn tại và Gauge trả `NaN` hoặc không xuất giá trị.
+When the method exits, the local variable `queue` no longer has any strong reference from application code. The Gauge holds only a weak reference, so the queue becomes eligible for garbage collection. When Micrometer samples it later, the source no longer exists and the Gauge returns `NaN` or exports no value.
 
-Triệu chứng thường gặp là metric có giá trị lúc ứng dụng vừa khởi động, sau đó chuyển thành `NaN` hoặc biến mất sau một khoảng thời gian. Thời điểm chính xác phụ thuộc lịch chạy GC, không nhất thiết xảy ra ngay khi method return.
+A typical symptom is that the metric has values right after application startup, then turns into `NaN` or disappears after some time. The exact timing depends on GC scheduling and does not necessarily happen immediately when the method returns.
 
-## 3. Giữ strong reference trong bean hoặc component sở hữu state
+## 3. Keeping a strong reference in the bean or component that owns state
 
-Cách khắc phục thường tốt nhất là giữ đối tượng được đo trong một field có vòng đời dài hơn Gauge. Ví dụ, một Spring singleton bean sở hữu queue và đăng ký Gauge từ chính queue đó:
+Usually the best fix is to keep the measured object in a field whose lifetime exceeds that of the Gauge. For example, a Spring singleton bean owns the queue and registers the Gauge from that queue itself:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -83,7 +83,7 @@ public class JobQueueMetrics {
 
     public JobQueueMetrics(MeterRegistry registry) {
         Gauge.builder("worker.queue.size", queue, Queue::size)
-            .description("Số job đang chờ xử lý")
+            .description("Number of jobs waiting to be processed")
             .register(registry);
     }
 
@@ -97,21 +97,21 @@ public class JobQueueMetrics {
 }
 ~~~
 
-Field `queue` giữ strong reference trong suốt vòng đời bean. Gauge có thể đọc queue khi scrape mà không ngăn queue bị giải phóng sau khi component kết thúc vòng đời.
+The `queue` field holds a strong reference throughout the bean's lifecycle. The Gauge can read the queue during scrapes without preventing the queue from being freed once the component's lifecycle ends.
 
-Có thể dùng cùng cách cho:
+You can use the same pattern for:
 
-- Collection đang theo dõi số phần tử.
-- Map đang theo dõi số entry.
-- Connection pool hoặc executor có vòng đời ổn định.
-- State object lưu số lượng task đang hoạt động.
-- Cache hoặc buffer do một service quản lý.
+- Collections tracking item counts.
+- Maps tracking entry counts.
+- Connection pools or executors with stable lifecycles.
+- State objects storing active task counts.
+- Caches or buffers managed by a service.
 
-Đối tượng phải được giữ ở nơi có quyền sở hữu vòng đời rõ ràng. Đừng tạo một biến static chỉ để giữ Gauge source nếu state thực tế thuộc về một component có vòng đời ngắn hơn.
+The object must be held where lifecycle ownership is clear. Do not create a static variable just to keep a Gauge source alive if the actual state belongs to a shorter-lived component.
 
-## 4. Dùng AtomicInteger hoặc AtomicLong cho giá trị có thể thay đổi
+## 4. Using AtomicInteger or AtomicLong for mutable numbers
 
-Nếu chỉ cần theo dõi một số có thể tăng hoặc giảm, hãy giữ một atomic number làm state object:
+If you only need to track a number that can increase or decrease, keep an atomic number as the state object:
 
 ~~~java
 @Component
@@ -125,7 +125,7 @@ public class ActiveRequestMetrics {
                 activeRequests,
                 AtomicInteger::doubleValue
             )
-            .description("Số request đang được xử lý")
+            .description("Number of requests currently being processed")
             .register(registry);
     }
 
@@ -139,15 +139,15 @@ public class ActiveRequestMetrics {
 }
 ~~~
 
-AtomicInteger vừa là nguồn dữ liệu, vừa cung cấp thao tác cập nhật thread-safe. Field final giữ object sống cùng bean. Gauge đọc giá trị hiện tại khi được lấy mẫu.
+`AtomicInteger` serves as both the data source and a thread-safe update mechanism. The `final` field keeps the object alive with the bean. The Gauge reads the current value when sampled.
 
-Nếu số lượng có thể vượt giới hạn Integer, dùng AtomicLong. Không tạo AtomicInteger mới mỗi lần cập nhật và đăng ký lại Gauge; registry nhận diện meter bằng name và tags nên lần đăng ký sau có thể trả về meter đã tồn tại.
+If counts can exceed `Integer` limits, use `AtomicLong`. Do not create a new `AtomicInteger` on each update and re-register the Gauge; the registry identifies meters by name and tags, so subsequent registrations may simply return the existing meter.
 
-## 5. Khi cần thay thế source object trong lúc ứng dụng chạy
+## 5. When the source object needs to be replaced at runtime
 
-Một số component có thể được khởi tạo lại, ví dụ connection pool đổi cấu hình hoặc cache được thay thế. Nếu đăng ký Gauge trực tiếp trên object cũ, việc tạo Gauge mới với cùng name và tags không tự thay nguồn của meter cũ.
+Some components can be reinitialized, such as a connection pool changing configuration or a cache being swapped. If a Gauge is registered directly on the old object, creating a new Gauge with the same name and tags does not automatically swap the source of the existing meter.
 
-Có thể dùng một holder ổn định như `AtomicReference`:
+You can use a stable holder such as `AtomicReference`:
 
 ~~~java
 @Component
@@ -165,7 +165,7 @@ public class PoolMetrics {
                     return stats == null ? Double.NaN : stats.active();
                 }
             )
-            .description("Số connection đang được sử dụng")
+            .description("Number of connections currently in use")
             .register(registry);
     }
 
@@ -179,13 +179,13 @@ public class PoolMetrics {
 }
 ~~~
 
-Gauge giữ weak reference đến holder `currentPool`. Bean giữ holder bằng field final. Khi pool thay thế, chỉ cần cập nhật reference bên trong holder; Gauge vẫn đọc được nguồn hiện tại qua cùng một meter ID.
+The Gauge holds a weak reference to the `currentPool` holder. The bean keeps the holder via a `final` field. When the pool is replaced, simply update the reference inside the holder; the Gauge still reads the current source through the same meter ID.
 
-Ví dụ trả `NaN` khi pool chưa sẵn sàng là một lựa chọn thể hiện “chưa có dữ liệu”. Nếu hệ thống cần phân biệt trạng thái này, hãy xuất thêm Gauge trạng thái như `database.pool.available` với giá trị 0 hoặc 1. Không đổi trạng thái unknown thành 0 nếu 0 có nghĩa nghiệp vụ là “không có connection đang active”.
+Returning `NaN` when the pool is not ready is a choice expressing "no data yet." If the system needs to distinguish this state, emit an availability Gauge such as `database.pool.available` with value `0` or `1`. Do not turn an unknown state into `0` if `0` carries the business meaning "no active connections."
 
-## 6. Dùng strongReference(true) khi thật sự cần
+## 6. Using strongReference(true) only when truly needed
 
-Micrometer có fluent builder cho phép giữ strong reference trực tiếp:
+Micrometer provides a fluent builder option to hold a strong reference directly:
 
 ~~~java
 Gauge.builder("worker.queue.size", queue, Queue::size)
@@ -193,20 +193,20 @@ Gauge.builder("worker.queue.size", queue, Queue::size)
     .register(registry);
 ~~~
 
-Với lựa chọn này, Gauge giữ đối tượng nguồn sống cùng meter. API `strongReference(boolean)` được đánh dấu incubating trong Javadoc hiện hành; hãy kiểm tra phiên bản Micrometer được BOM của dự án quản lý trước khi sử dụng.
+With this option, the Gauge keeps the source object alive alongside the meter. The `strongReference(boolean)` API is marked incubating in current Javadoc; check the Micrometer version managed by your project's BOM before using it.
 
-Strong reference có thể phù hợp khi:
+Strong reference can be appropriate when:
 
-- Đối tượng nguồn được tạo chỉ để phục vụ Gauge.
-- Vòng đời của Gauge và object được chủ động quản lý cùng nhau.
-- Không có component khác phù hợp để sở hữu object.
-- Việc giữ object đến khi registry hoặc meter đóng là hành vi mong muốn.
+- The source object was created solely to serve the Gauge.
+- The Gauge and object lifecycles are intentionally managed together.
+- No other component is suitable to own the object.
+- Keeping the object alive until the registry or meter closes is the desired behavior.
 
-Không bật strong reference một cách máy móc cho object lớn hoặc object có vòng đời thay đổi. Registry có thể giữ meter trong thời gian dài, khiến object nguồn cũng không được thu gom. Trong nhiều ứng dụng, field trong bean hoặc một holder ổn định là cách thể hiện quyền sở hữu rõ ràng hơn.
+Do not mechanically enable strong reference for large objects or objects with changing lifecycles. The registry can retain meters for a long time, preventing the source object from being collected as well. In many applications, a bean field or a stable holder expresses ownership more clearly.
 
-## 7. Nguyên nhân 2: hàm đọc ném exception
+## 7. Cause 2: the value function throws an exception
 
-Ngay cả khi source object còn sống, hàm đọc vẫn có thể lỗi. Ví dụ:
+Even when the source object is alive, the value function can still fail. Example:
 
 ~~~java
 Gauge.builder(
@@ -217,21 +217,21 @@ Gauge.builder(
     .register(registry);
 ~~~
 
-Nếu `getPoolStats()` trả null hoặc ném exception khi pool chưa khởi tạo, việc đọc Gauge sẽ thất bại.
+If `getPoolStats()` returns null or throws an exception before the pool is initialized, reading the Gauge will fail.
 
-Trong implementation `DefaultGauge` hiện hành, Micrometer bắt lỗi phát sinh khi gọi value function, ghi log và trả `Double.NaN`. Logger dùng chính sách cảnh báo rồi giảm mức log cho các lần lặp tiếp theo. Do đó, lỗi có thể xuất hiện dưới dạng `NaN` mà không làm request scrape thất bại hoàn toàn.
+In the current `DefaultGauge` implementation, Micrometer catches errors thrown while invoking the value function, logs them, and returns `Double.NaN`. The logger uses a warn-once/rate-reduced logging policy for repeated occurrences. Thus, errors can surface as `NaN` without failing the scrape request completely.
 
-Thông điệp log cần tìm thường có dạng:
+The log message to look for typically looks like:
 
 ~~~text
 Failed to apply the value function for the gauge 'database.pool.active'.
 ~~~
 
-Hãy xem stack trace đi kèm để tìm method hoặc dependency gây lỗi. Hành vi logging và cách exporter biểu diễn giá trị có thể khác theo phiên bản hoặc registry; kiểm tra implementation và log của phiên bản dự án đang chạy.
+Inspect the accompanying stack trace to locate the failing method or dependency. Logging behavior and how exporters represent values can vary by version or registry; check the implementation and logs of your running project version.
 
-## 8. Kiểm tra hàm đọc độc lập trước khi đăng ký Gauge
+## 8. Testing the value function independently before registering a Gauge
 
-Một cách chẩn đoán nhanh là gọi cùng hàm đọc trực tiếp trong unit test hoặc qua một phương thức kiểm tra nội bộ:
+A quick diagnostic approach is to invoke the same reader function directly in a unit test or via an internal check method:
 
 ~~~java
 double readActiveConnections(PoolStats pool) {
@@ -239,9 +239,9 @@ double readActiveConnections(PoolStats pool) {
 }
 ~~~
 
-Nếu hàm đọc ném exception khi gọi trực tiếp, vấn đề nằm ở state hoặc logic truy cập, không phải ở bộ scrape.
+If the value function throws an exception when called directly, the issue lies in state or access logic, not in the scraper.
 
-Với một getter có nhiều bước:
+For a multi-step getter:
 
 ~~~java
 double readQueueSize(WorkerManager manager) {
@@ -255,20 +255,20 @@ double readQueueSize(WorkerManager manager) {
 }
 ~~~
 
-Hãy xác định rõ null có phải trạng thái hợp lệ hay không. Nếu pool chưa sẵn sàng, có thể:
+Clearly define whether null is a valid state. If the pool is not ready yet, you can:
 
-- Trả `NaN` để biểu thị chưa có số đo.
-- Không đăng ký Gauge cho đến khi pool tồn tại.
-- Dùng holder ổn định và xuất thêm metric availability.
-- Trả giá trị dự phòng chỉ khi giá trị đó có nghĩa nghiệp vụ rõ ràng.
+- Return `NaN` to indicate no measurement yet.
+- Defer registering the Gauge until the pool exists.
+- Use a stable holder and expose an availability metric.
+- Return a fallback value only when that value has clear business meaning.
 
-Không trả 0 chỉ để dashboard hết hiển thị NaN. Số 0 có thể bị hiểu là queue thật sự rỗng hoặc pool không có connection đang dùng.
+Do not return 0 just to stop dashboards from showing NaN. A value of 0 can be misinterpreted as a genuinely empty queue or a pool with zero active connections.
 
-## 9. Hàm đọc phải nhanh, thread-safe và không blocking
+## 9. Value functions must be fast, thread-safe, and non-blocking
 
-Gauge được lấy mẫu bởi registry khi scrape hoặc publish. Hàm đọc có thể chạy trên thread của exporter, scheduler hoặc request endpoint metrics. Vì vậy, không nên thực hiện I/O hoặc phép tính nặng trong callback.
+Gauges are sampled by the registry on scrape or publish. The value function may execute on an exporter thread, scheduler thread, or metrics endpoint request thread. Therefore, avoid I/O or heavy computation inside the callback.
 
-Không nên:
+Avoid:
 
 ~~~java
 Gauge.builder(
@@ -279,9 +279,9 @@ Gauge.builder(
     .register(registry);
 ~~~
 
-Nếu gọi hệ thống bên ngoài mỗi lần scrape, endpoint metrics có thể chậm, timeout hoặc gây tải phụ lên dependency. Một lỗi mạng cũng có thể biến Gauge thành NaN.
+Calling an external system on every scrape can make the metrics endpoint slow, cause timeouts, or place extra load on dependencies. A single network error can also turn the Gauge into NaN.
 
-Nên cập nhật snapshot ở một luồng refresh riêng, rồi để Gauge đọc snapshot trong bộ nhớ:
+Instead, update a snapshot on a separate refresh thread and let the Gauge read the in-memory snapshot:
 
 ~~~java
 public final class InventorySnapshot {
@@ -307,34 +307,34 @@ Gauge.builder(
     .register(registry);
 ~~~
 
-Hàm đọc nên:
+The value function should:
 
-- Chỉ đọc state hiện có trong bộ nhớ.
-- Có thời gian thực thi ngắn và ổn định.
-- Thread-safe khi nhiều registry hoặc scrape đồng thời.
-- Không mutate object hoặc gọi API có side effect.
-- Có chính sách rõ ràng cho null và trạng thái chưa sẵn sàng.
-- Trả về số hữu hạn khi dữ liệu hợp lệ.
+- Only read existing state in memory.
+- Have short, predictable execution time.
+- Be thread-safe across multiple registries or concurrent scrapes.
+- Not mutate objects or invoke APIs with side effects.
+- Have an explicit policy for null and not-ready states.
+- Return a finite number when data is valid.
 
-Nếu state được cập nhật từ nhiều thread, dùng AtomicInteger, AtomicLong, AtomicReference, volatile hoặc cấu trúc đồng bộ phù hợp. Không giả định Gauge tự đồng bộ hóa object nguồn.
+If state is updated from multiple threads, use `AtomicInteger`, `AtomicLong`, `AtomicReference`, `volatile`, or suitable synchronization. Do not assume Gauge synchronizes the source object for you.
 
-## 10. Phân biệt NaN, Infinity, null và giá trị 0
+## 10. Distinguishing NaN, Infinity, null, and 0
 
-Các trạng thái này có ý nghĩa khác nhau:
+These states have distinct meanings:
 
-| Giá trị | Ý nghĩa có thể có | Cách xử lý |
+| Value | Possible meaning | How to handle |
 |---|---|---|
-| `NaN` | Không có số đo hợp lệ, source đã mất, callback lỗi hoặc phép tính không xác định | Kiểm tra source, callback và trạng thái dữ liệu |
-| `+Infinity` / `-Infinity` | Phép tính vượt miền hoặc chia cho 0 | Kiểm tra công thức và mẫu số |
-| `null` | State hoặc dữ liệu chưa được tạo | Xác định rõ chính sách null trước khi đọc |
-| `0` | Giá trị thực bằng 0 | Chỉ trả 0 khi đó là trạng thái hợp lệ |
-| Không có series | Meter chưa đăng ký, bị filter, exporter bỏ sample hoặc nguồn không được xuất | Kiểm tra registry, filter và scrape output |
+| `NaN` | No valid measurement, lost source, callback error, or undefined calculation | Inspect source, callback, and data state |
+| `+Infinity` / `-Infinity` | Out-of-range calculation or division by 0 | Inspect formula and denominator |
+| `null` | State or data not yet created | Define null policy explicitly before reading |
+| `0` | Actual value is zero | Return 0 only when it is a valid state |
+| Missing series | Meter not registered, filtered, exporter dropped sample, or source not emitted | Check registry, filters, and scrape output |
 
-Với builder nhận `ToDoubleFunction<T>`, hàm phải trả primitive double. Nếu dereference null hoặc ném exception, implementation mặc định có thể trả NaN. Một số overload nhận Supplier trong API hiện hành cũng chuyển kết quả null thành NaN; đừng dựa vào hành vi này nếu chưa xác nhận phiên bản Micrometer của ứng dụng.
+With builders taking `ToDoubleFunction<T>`, the function must return primitive `double`. If it dereferences null or throws an exception, the default implementation can return NaN. Some overloads accepting `Supplier` in current APIs also convert null results to NaN; do not rely on this behavior without verifying your application's Micrometer version.
 
-## 11. Không đăng ký lại Gauge để thay giá trị hoặc nguồn
+## 11. Do not re-register a Gauge to change its value or source
 
-MeterRegistry chỉ giữ một meter cho mỗi tổ hợp name và tags. Khi gọi builder rồi register lần nữa với cùng ID, registry trả về meter đã tồn tại; nguồn object mới không thay thế nguồn cũ.
+MeterRegistry retains only one meter per combination of name and tags. Calling builder and registering again with the same ID returns the already-registered meter; the new source object does not replace the old source.
 
 ~~~java
 AtomicInteger firstSource = new AtomicInteger(10);
@@ -355,13 +355,13 @@ Gauge second = Gauge.builder(
     .register(registry);
 ~~~
 
-Hai biến `first` và `second` có thể tham chiếu cùng một Gauge đã đăng ký. Việc đăng ký lần hai không có nghĩa Gauge bắt đầu đọc `secondSource`. Nếu `firstSource` bị thu gom, Gauge vẫn có thể trả NaN dù `secondSource` còn sống.
+Both `first` and `second` can refer to the same registered Gauge. Registering a second time does not make the Gauge start reading `secondSource`. If `firstSource` is collected, the Gauge can still return NaN even though `secondSource` is alive.
 
-Cách đúng là giữ một source ổn định và cập nhật giá trị bên trong nó, hoặc dùng holder như AtomicReference để trỏ tới source hiện hành. Nếu cần một meter độc lập, hãy dùng name hoặc tags khác có ý nghĩa riêng.
+The right approach is to keep one stable source and update the value inside it, or use a holder such as `AtomicReference` pointing to the current source. If an independent meter is needed, use a distinct name or meaningful tags.
 
-## 12. Kiểm thử Gauge đọc giá trị và cập nhật state
+## 12. Testing that a Gauge reads values and state updates
 
-Dùng SimpleMeterRegistry để kiểm tra Gauge mà không phụ thuộc backend:
+Use `SimpleMeterRegistry` to test a Gauge without depending on a backend:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -395,11 +395,11 @@ class GaugeValueTest {
 }
 ~~~
 
-Test giữ biến `queueSize` trong scope và xác nhận Gauge đọc trạng thái hiện tại thay vì snapshot lúc đăng ký. Trong ứng dụng thật, field của bean đảm nhận vai trò giữ strong reference tương tự.
+The test keeps `queueSize` in scope and confirms the Gauge reads live state rather than a registration-time snapshot. In a real application, a bean field plays the same role of holding a strong reference.
 
-## 13. Kiểm thử hàm đọc ném exception
+## 13. Testing a value function that throws an exception
 
-Có thể dùng cờ để mô phỏng lỗi tạm thời:
+You can use a flag to simulate a transient error:
 
 ~~~java
 @Test
@@ -433,11 +433,11 @@ void gaugeReturnsNaNWhenValueFunctionThrows() {
 }
 ~~~
 
-Test này xác nhận lỗi callback tạo NaN trong implementation mặc định, đồng thời Gauge có thể đọc lại thành công khi nguồn phục hồi. Log cảnh báo có thể được phát ra trong lúc test; cấu hình logging của test nên cho phép nhìn thấy lỗi nếu cần chẩn đoán.
+This test confirms that a callback error yields NaN in the default implementation, and that the Gauge can read successfully again when the source recovers. Warning logs may be emitted during the test; test logging configuration should allow errors to be visible when needed for diagnosis.
 
-Không nên viết test phụ thuộc vào `System.gc()` để chứng minh weak reference bị thu gom. GC không được bảo đảm chạy ngay hoặc chạy theo một lịch xác định, khiến test dễ chập chờn. Kiểm tra ownership qua code review và giữ strong reference rõ ràng; nếu cần test hành vi GC, dùng ReferenceQueue và timeout có kiểm soát trong một test chuyên biệt.
+Avoid writing tests that rely on `System.gc()` to prove a weak reference was collected. GC is not guaranteed to run immediately or on a deterministic schedule, making tests flaky. Verify ownership via code review and explicit strong references; if GC behavior truly must be tested, use a `ReferenceQueue` and controlled timeout in a dedicated test.
 
-## 14. Kiểm thử holder khi nguồn có thể chưa sẵn sàng
+## 14. Testing a holder when the source may not be ready
 
 ~~~java
 @Test
@@ -464,84 +464,83 @@ void stableHolderCanRepresentUnavailableSource() {
 }
 ~~~
 
-Trong ví dụ, holder luôn còn sống; chỉ nội dung bên trong có thể null. Khi pool được tạo, cập nhật holder làm Gauge có giá trị mà không cần đăng ký meter lần nữa.
+In the example, the holder remains alive; only its inner content can be null. Once the pool is created, updating the holder gives the Gauge a value without re-registering the meter.
 
-Trong production, nên có thêm metric availability nếu dashboard hoặc alert cần phân biệt “pool chưa sẵn sàng” với “pool có 0 connection active”.
+In production, add an availability metric if dashboards or alerts need to distinguish "pool not ready" from "pool has 0 active connections."
 
-## 15. Kiểm tra Gauge qua Actuator và exporter
+## 15. Inspecting Gauges via Actuator and exporter
 
-Nếu ứng dụng dùng Spring Boot Actuator và endpoint metrics được expose, có thể đọc một meter cụ thể:
+If the application uses Spring Boot Actuator and the metrics endpoint is exposed, you can read a specific meter:
 
 ~~~text
 GET /actuator/metrics/worker.queue.size
 ~~~
 
-Endpoint Prometheus có thể được dùng để kiểm tra payload đã chuẩn hóa:
+The Prometheus endpoint can be used to inspect the normalized payload:
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Khi điều tra, so sánh ba lớp:
+When investigating, compare three layers:
 
-1. Gọi trực tiếp `Gauge.value()` trong test hoặc debugger.
-2. Đọc `/actuator/metrics/{name}` để xem Micrometer cung cấp measurement gì.
-3. Đọc payload exporter để xác định registry đã xuất sample nào.
+1. Call `Gauge.value()` directly in a test or debugger.
+2. Read `/actuator/metrics/{name}` to see which measurement Micrometer provides.
+3. Read the exporter payload to determine which sample the registry emitted.
 
-Nếu Gauge.value() hợp lệ nhưng Actuator hoặc exporter không có series, kiểm tra meter có thực sự được đăng ký, endpoint exposure, MeterFilter, naming convention và cách registry xử lý NaN. Nếu Gauge.value() đã là NaN, tập trung vào source object và callback trước khi điều tra dashboard.
+If `Gauge.value()` is valid but Actuator or the exporter lacks the series, check whether the meter is actually registered, endpoint exposure, MeterFilter, naming conventions, and how the registry handles NaN. If `Gauge.value()` is already NaN, focus on the source object and callback before investigating dashboards.
 
-## 16. Quy trình chẩn đoán từng bước
+## 16. Step-by-step diagnostic workflow
 
-Khi nhận cảnh báo Gauge trả NaN, thực hiện theo thứ tự:
+When receiving an alert that a Gauge returns NaN, proceed in order:
 
-1. **Xác nhận meter identity**: kiểm tra đúng name, tags và registry; tránh nhầm hai meter cùng tên nhưng khác tags.
-2. **Đọc trực tiếp giá trị**: gọi Gauge.value() trong test hoặc debugger để tách lỗi instrumentation khỏi exporter.
-3. **Kiểm tra source ownership**: tìm nơi giữ strong reference đến object được đo; nếu chỉ có biến cục bộ hoặc object tạm, sửa vòng đời.
-4. **Kiểm tra callback**: tìm log “Failed to apply the value function”, rồi xem exception, null dereference hoặc dependency chưa sẵn sàng.
-5. **Kiểm tra giá trị trả về**: xác minh công thức không tạo NaN hoặc Infinity và không đổi unknown thành 0.
-6. **Kiểm tra đăng ký trùng**: xác nhận một meter ID không bị đăng ký lại với source object mới và tưởng rằng nguồn đã thay đổi.
-7. **Kiểm tra exporter**: đối chiếu Actuator metrics endpoint và payload scrape; xem registry có bỏ sample NaN hay không.
-8. **Kiểm tra tải và concurrency**: bảo đảm callback không blocking, không đua dữ liệu và không đọc object đang đóng.
+1. **Confirm meter identity**: check the exact name, tags, and registry; avoid confusing two meters with the same name and different tags.
+2. **Read the value directly**: invoke `Gauge.value()` in a test or debugger to separate instrumentation errors from the exporter.
+3. **Check source ownership**: find where a strong reference to the measured object is held; if it is only a local variable or temporary object, fix its lifecycle.
+4. **Check the callback**: look for the log `"Failed to apply the value function"`, then inspect the exception, null dereference, or unready dependency.
+5. **Check the return value**: verify the formula does not produce NaN or Infinity and does not turn unknown into 0.
+6. **Check duplicate registration**: ensure one meter ID is not being re-registered with a new source object under the assumption that the source changed.
+7. **Check the exporter**: compare the Actuator metrics endpoint and scrape payload; see whether the registry drops NaN samples.
+8. **Check load and concurrency**: ensure the callback is non-blocking, free of data races, and does not read an object that is closing.
 
-Không chỉ sửa dashboard hoặc truy vấn Prometheus để loại bỏ NaN. Nếu nguồn object đã bị GC hoặc callback lỗi, thay đổi ở backend chỉ che dấu vấn đề.
+Do not simply edit a dashboard or Prometheus query to filter out NaN. If the source object was GC'd or the callback fails, backend adjustments only mask the issue.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Lỗi | Triệu chứng | Cách xử lý |
+| Mistake | Symptom | Resolution |
 |---|---|---|
-| Truyền object tạm vào Gauge | NaN sau khi GC | Giữ object trong field hoặc holder |
-| Nghĩ MeterRegistry giữ source object sống | Object vẫn bị GC | Nhớ rằng source mặc định chỉ được weakly referenced |
-| Bật strongReference cho mọi Gauge | Object lớn sống lâu hơn dự kiến | Chỉ bật khi vòng đời được quản lý rõ |
-| Callback dereference null | NaN và log exception | Xử lý trạng thái chưa sẵn sàng |
-| Callback gọi API từ xa | Scrape chậm, timeout hoặc NaN | Đọc snapshot trong bộ nhớ |
-| Callback không thread-safe | Giá trị sai hoặc lỗi cạnh tranh | Dùng atomic/volatile/synchronization phù hợp |
-| Trả 0 khi dữ liệu không biết | Dashboard hiểu sai là giá trị thật bằng 0 | Biểu diễn unknown riêng |
-| Đăng ký lại cùng name và tags với source mới | Gauge vẫn đọc source cũ | Dùng holder ổn định hoặc meter ID khác |
-| Chỉ nhìn Prometheus mà không đọc Gauge.value() | Khó phân biệt lỗi nguồn và lỗi exporter | Kiểm tra từng lớp registry |
-| Test dựa vào System.gc() | Test chập chờn | Kiểm tra ownership; dùng ReferenceQueue chỉ khi cần test GC chuyên biệt |
+| Passing a temporary object to Gauge | NaN after GC | Keep the object in a field or holder |
+| Thinking MeterRegistry keeps source objects alive | Object still gets GC'd | Remember sources are weakly referenced by default |
+| Enabling strongReference on every Gauge | Large objects live longer than expected | Enable only when lifecycle is explicitly managed |
+| Callback dereferences null | NaN and logged exception | Handle not-ready state |
+| Callback calls a remote API | Slow scrapes, timeouts, or NaN | Read an in-memory snapshot |
+| Non-thread-safe callback | Wrong values or race conditions | Use appropriate atomic/volatile/synchronization |
+| Returning 0 when data is unknown | Dashboard misreads it as an actual 0 | Represent unknown separately |
+| Re-registering same name and tags with a new source | Gauge still reads old source | Use a stable holder or a different meter ID |
+| Looking only at Prometheus without reading Gauge.value() | Hard to tell source error from exporter error | Check each registry layer |
+| Tests relying on System.gc() | Flaky tests | Check ownership; use ReferenceQueue only for dedicated GC tests |
 
-## 18. Checklist phòng tránh Gauge trả NaN
+## 18. Checklist for preventing Gauges from returning NaN
 
-- [ ] Source object được giữ strong reference trong toàn bộ vòng đời Gauge.
-- [ ] Không đăng ký Gauge với object tạm hoặc collection chỉ tồn tại trong method.
-- [ ] Source có vòng đời phù hợp với bean hoặc component sở hữu nó.
-- [ ] Dùng AtomicInteger/AtomicLong hoặc holder ổn định cho state thay đổi.
-- [ ] Chỉ dùng `strongReference(true)` khi chủ động chấp nhận giữ object cùng meter.
-- [ ] Callback không blocking, không I/O và có thời gian thực thi ổn định.
-- [ ] Callback thread-safe và không có side effect.
-- [ ] Xử lý null và trạng thái chưa sẵn sàng có chủ đích.
-- [ ] Phân biệt NaN, Infinity, null, 0 và series không tồn tại.
-- [ ] Không đăng ký lại cùng name/tags với kỳ vọng thay source object.
-- [ ] Có unit test cho giá trị bình thường, exception và phục hồi.
-- [ ] Kiểm tra log “Failed to apply the value function”.
-- [ ] Xác minh Actuator và exporter sau khi sửa.
+- [ ] Source object is held via a strong reference for the entire Gauge lifecycle.
+- [ ] Do not register a Gauge with a temporary object or a method-local collection.
+- [ ] Source has a lifecycle matching the bean or component that owns it.
+- [ ] Use AtomicInteger/AtomicLong or a stable holder for mutable state.
+- [ ] Use `strongReference(true)` only when intentionally accepting keeping the object alive with the meter.
+- [ ] Callback is non-blocking, performs no I/O, and has stable execution time.
+- [ ] Callback is thread-safe and free of side effects.
+- [ ] Null and not-ready states are handled deliberately.
+- [ ] Distinguish NaN, Infinity, null, 0, and non-existent series.
+- [ ] Do not re-register the same name/tags expecting to swap the source object.
+- [ ] Have unit tests for normal values, exceptions, and recovery.
+- [ ] Check logs for `"Failed to apply the value function"`.
+- [ ] Verify Actuator and the exporter after fixing.
 
-Gauge trả NaN thường là dấu hiệu Micrometer không đọc được một giá trị hợp lệ tại thời điểm lấy mẫu. Hãy giữ source object sống bằng strong reference do ứng dụng quản lý, kiểm tra exception trong value function và bảo đảm callback chỉ đọc state nhanh, thread-safe. Khi source có thể được thay thế hoặc chưa sẵn sàng, dùng holder ổn định và biểu diễn trạng thái unknown riêng; không đăng ký lại cùng meter ID để mong registry tự thay nguồn.
+A Gauge returning NaN usually signals that Micrometer could not read a valid value at sampling time. Keep the source object alive via an application-managed strong reference, check for exceptions inside the value function, and ensure the callback only reads state quickly and thread-safely. When the source can be replaced or is not yet ready, use a stable holder and represent unknown state separately; do not re-register the same meter ID expecting the registry to swap the source.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html)
 - [Gauge API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Gauge.html)
 - [Gauge.Builder API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Gauge.Builder.html)
 - [DefaultGauge implementation](https://github.com/micrometer-metrics/micrometer/blob/main/micrometer-core/src/main/java/io/micrometer/core/instrument/internal/DefaultGauge.java)
-

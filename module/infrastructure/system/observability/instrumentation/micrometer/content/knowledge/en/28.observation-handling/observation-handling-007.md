@@ -1,46 +1,46 @@
-# Xử lý event, error và dữ liệu metric được hỗ trợ theo phiên bản
+# Handling Events, Errors, and Version-Supported Metric Data
 
-Micrometer Observation mô tả một thao tác bằng vòng đời thống nhất: bắt đầu, mở scope, phát event, ghi nhận lỗi và kết thúc. Các thành phần như metrics, tracing và logging đăng ký ObservationHandler để phản ứng với vòng đời đó. Nhờ vậy, mã nghiệp vụ có thể instrument một lần, còn mỗi handler quyết định tạo Timer, Counter, span hoặc log như thế nào.
+Micrometer Observation describes an operation with a unified lifecycle: starting, opening a scope, emitting events, recording errors, and stopping. Components such as metrics, tracing, and logging register `ObservationHandler` instances to react to that lifecycle. Consequently, business code can instrument once, while each handler decides how to create Timers, Counters, spans, or logs.
 
-Điểm cần chú ý là Observation event/error không tự động đồng nghĩa với một metric cụ thể. Observation.error() đánh dấu lỗi trên context và thông báo cho handler; Observation.event() phát một sự kiện trong lúc Observation đang chạy. Việc chuyển chúng thành meter phụ thuộc handler được đăng ký, loại meter mà handler hỗ trợ và phiên bản Micrometer đang dùng.
+An important point is that an Observation event or error does not automatically equate to a specific metric. `Observation.error()` marks an error on the context and notifies handlers; `Observation.event()` emits an event while the Observation is running. Turning them into meters depends on the registered handlers, the meter types those handlers support, and the Micrometer version in use.
 
-Bài này thuộc module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, tập trung vào cách xử lý event, error, low/high-cardinality key-value, DefaultMeterObservationHandler, ObservationConvention, ObservationFilter và các khác biệt đáng chú ý giữa những phiên bản Micrometer.
+This lesson belongs to the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module and focuses on handling events, errors, low/high-cardinality key-values, `DefaultMeterObservationHandler`, `ObservationConvention`, `ObservationFilter`, and notable differences across Micrometer versions.
 
-## 1. Observation có một vòng đời, nhiều handler
+## 1. One Observation Lifecycle, Many Handlers
 
-Một Observation được tạo trong ObservationRegistry cùng một Observation.Context. Khi code gọi các phương thức vòng đời, những handler hỗ trợ loại context đó sẽ được gọi tương ứng.
+An `Observation` is created in an `ObservationRegistry` together with an `Observation.Context`. When code calls lifecycle methods, handlers supporting that context type are invoked accordingly.
 
-| Thao tác | Thời điểm | Handler thường nhận |
+| Operation | Timing | Handler typically receives |
 |---|---|---|
-| start() | Observation bắt đầu | onStart(context) |
-| openScope() | Đặt Observation hiện hành trên thread | onScopeOpened(context) nếu handler cần |
-| event(event) | Một sự kiện nghiệp vụ hoặc kỹ thuật xảy ra | onEvent(event, context) |
-| error(exception) | Công việc gặp lỗi | onError(context) |
-| Scope.close() | Rời scope hiện hành | onScopeClosed(context) nếu handler cần |
-| stop() | Observation kết thúc | Filter chạy trước, sau đó onStop(context) |
+| start() | Observation begins | `onStart(context)` |
+| openScope() | Sets current Observation on the thread | `onScopeOpened(context)` if needed by handler |
+| event(event) | A business or technical event occurs | `onEvent(event, context)` |
+| error(exception) | Work encounters an error | `onError(context)` |
+| Scope.close() | Leaves current scope | `onScopeClosed(context)` if needed by handler |
+| stop() | Observation ends | Filters run first, then `onStop(context)` |
 
-Observation.Context là vùng dữ liệu dùng chung giữa instrumentation và các handler. Nó có thể giữ thông tin tùy chỉnh như loại thanh toán, tên queue hoặc dữ liệu phục vụ xử lý ở onStop(). Context không tự tạo meter; handler quyết định đọc dữ liệu nào và chuyển nó thành tín hiệu nào.
+`Observation.Context` is the shared data container between instrumentation and handlers. It can carry custom information such as payment type, queue name, or data for processing in `onStop()`. The context does not create meters itself; handlers decide which data to read and what signals to emit.
 
-Một ObservationHandler có thể chỉ hỗ trợ một loại context thông qua supportsContext(). Ví dụ, handler cho client HTTP có thể chỉ xử lý ClientRequestObservationContext; handler cho context thanh toán riêng có thể chỉ xử lý PaymentContext. Điều này giúp một registry chứa nhiều handler mà mỗi handler chỉ xử lý loại dữ liệu phù hợp.
+An `ObservationHandler` can support only one context type via `supportsContext()`. For example, an HTTP client handler may handle only `ClientRequestObservationContext`; a handler for a custom payment context may handle only `PaymentContext`. This lets one registry hold many handlers where each processes only matching data.
 
-## 2. Phân biệt event, error và stop
+## 2. Distinguishing Event, Error, and Stop
 
-Ba thao tác này trả lời ba câu hỏi khác nhau:
+These three operations answer three distinct questions:
 
-- **Event**: điều gì vừa xảy ra trong lúc thao tác đang diễn ra?
-- **Error**: thao tác này gặp lỗi nào?
-- **Stop**: toàn bộ thao tác đã kết thúc lúc nào?
+- **Event**: what just happened while the operation was running?
+- **Error**: what error did this operation encounter?
+- **Stop**: when did the entire operation finish?
 
-Ví dụ một lần thanh toán có thể phát event authorization.retry khi phải thử lại, ghi error nếu gateway cuối cùng thất bại và stop khi luồng xử lý kết thúc. Event không kết thúc Observation; error cũng không tự động stop Observation.
+For example, a payment attempt might emit an `authorization.retry` event when retrying, record an error if the gateway ultimately fails, and stop when processing ends. An event does not stop the Observation; an error does not automatically stop the Observation either.
 
 ~~~text
-Observation bắt đầu
+Observation starts
        |
        +---- event: authorization.retry
        |
-       +---- error(exception), nếu có
+       +---- error(exception), if any
        |
-       +---- các xử lý tiếp theo
+       +---- subsequent processing
        |
 Observation.stop()
        |
@@ -49,11 +49,11 @@ Observation.stop()
        +---- ObservationHandler.onStop()
 ~~~
 
-Observation.observe(() -> ...) là cách dùng tiện lợi cho thao tác đồng bộ: Micrometer start Observation, mở scope, chạy lambda, đánh dấu lỗi nếu lambda ném exception, đóng scope và stop Observation. Nếu cần điều khiển event hoặc scope tường minh, có thể dùng start(), event(), error() và stop() riêng.
+`Observation.observe(() -> ...)` is the convenient shortcut for synchronous operations: Micrometer starts the Observation, opens a scope, runs the lambda, marks an error if the lambda throws an exception, closes the scope, and stops the Observation. When explicit control over events or scopes is needed, `start()`, `event()`, `error()`, and `stop()` can be used separately.
 
-## 3. Ghi nhận event trong lúc Observation đang chạy
+## 3. Recording Events While an Observation Is Running
 
-Observation.event() phát một event tới các handler đã đăng ký. Một event có tên ổn định và có thể kèm mô tả ngắn:
+`Observation.event()` emits an event to registered handlers. An event has a stable name and can include a brief contextual description:
 
 ~~~java
 observation.event(Observation.Event.of("authorization.retry"));
@@ -62,23 +62,23 @@ observation.event(
 );
 ~~~
 
-Một số tracing handler có thể chuyển event thành annotation/event trên span. Handler tùy chỉnh có thể ghi log hoặc cập nhật hệ thống khác. DefaultMeterObservationHandler trong các phiên bản được tài liệu hóa hỗ trợ event sẽ tăng Counter cho mỗi event.
+Some tracing handlers can turn events into span annotations/events. Custom handlers can log or update another system. `DefaultMeterObservationHandler` in documented versions that support events increments a Counter for each event.
 
-Event phù hợp với các mốc có ý nghĩa vận hành:
+Events fit operationally meaningful milestones:
 
-- cache.hit hoặc cache.miss.
-- message.retry.
-- payment.authorized.
-- fallback.used.
-- validation.rejected.
+- `cache.hit` or `cache.miss`.
+- `message.retry`.
+- `payment.authorized`.
+- `fallback.used`.
+- `validation.rejected`.
 
-Không tạo tên event từ dữ liệu thay đổi theo từng request, chẳng hạn order.12345.failed hoặc nội dung exception. Tên event sẽ tham gia cấu trúc meter name trong default meter handler; tên không giới hạn có thể tạo quá nhiều meter và làm dashboard khó quản lý.
+Do not build event names from per-request data, such as `order.12345.failed` or exception messages. Event names become part of the meter name structure in the default meter handler; unbounded names can create too many meters and make dashboards hard to manage.
 
-Nếu cần mang thông tin riêng của một lần xảy ra, dùng context/event metadata cho tracing hoặc handler phù hợp. Đừng nhét user ID, order ID, token hay exception message vào tên event hoặc metric tag.
+To carry occurrence-specific details, use context/event metadata for tracing or an appropriate handler. Do not stuff user IDs, order IDs, tokens, or exception messages into event names or metric tags.
 
-## 4. Đánh dấu lỗi bằng error()
+## 4. Marking Errors with error()
 
-Khi một thao tác thất bại, gọi observation.error(exception) để lưu lỗi vào context và thông báo cho handler:
+When an operation fails, call `observation.error(exception)` to store the error in the context and notify handlers:
 
 ~~~java
 Observation observation = Observation.start("checkout.authorize", registry);
@@ -95,64 +95,64 @@ finally {
 }
 ~~~
 
-error() không thay thế xử lý exception trong nghiệp vụ. Nếu exception cần được truyền cho caller, vẫn phải throw hoặc trả kết quả lỗi theo contract của ứng dụng. Nếu ứng dụng chủ động xử lý và không ném exception tiếp, vẫn có thể gọi error() để observability ghi nhận thất bại.
+`error()` does not replace exception handling in business logic. If an exception must propagate to the caller, still rethrow it or return an error result according to the application's contract. If the application handles the failure without rethrowing, `error()` can still be called so observability records the failure.
 
-error() cũng không tự kết thúc Observation. Gọi stop() trong finally hoặc dùng observe() để bảo đảm lifecycle được đóng ngay cả khi có lỗi.
+`error()` also does not end the Observation. Call `stop()` in `finally` or use `observe()` to ensure the lifecycle closes even on failure.
 
-Không đánh dấu mọi kết quả nghiệp vụ không thành công thành exception. Ví dụ, một lần kiểm tra tồn kho trả về "không đủ hàng" có thể là kết quả hợp lệ theo nghiệp vụ. Hãy quyết định có gọi error() dựa trên ý nghĩa của thao tác và quy ước instrumentation.
+Do not treat every unsuccessful business outcome as an exception. For instance, an inventory check returning "out of stock" might be a normal business result. Decide whether to call `error()` based on the operation's semantics and instrumentation conventions.
 
-## 5. Error được chuyển thành metric như thế nào?
+## 5. How Are Errors Converted into Metrics?
 
-Khi DefaultMeterObservationHandler được đăng ký, handler tạo Timer khi Observation dừng. Timer dùng các low-cardinality key-value và một tag error:
+When `DefaultMeterObservationHandler` is registered, it creates a Timer when the Observation stops. The Timer uses low-cardinality key-values and an `error` tag:
 
-- Nếu Observation có error, giá trị error là tên lớp exception.
-- Nếu không có error, giá trị error là none.
+- If the Observation has an error, the `error` value is the exception class name.
+- If there is no error, the `error` value is `none`.
 
-Ví dụ:
+Example:
 
 ~~~text
 checkout.authorize{payment.method="card", error="none"}
 checkout.authorize{payment.method="card", error="java.net.SocketTimeoutException"}
 ~~~
 
-Đây là hai chuỗi thời gian khác nhau vì giá trị tag error khác nhau. Có thể dùng truy vấn backend để xem số lần authorize thành công và lỗi, hoặc tính tỷ lệ lỗi trên tổng số lần gọi.
+These are two separate time series because the `error` tag value differs. Backend queries can inspect successful vs. failed authorization counts, or compute error rates over total calls.
 
-Điều quan trọng: DefaultMeterObservationHandler không tự tạo một error Counter riêng chỉ vì observation.error(exception) được gọi. Timer vẫn ghi một lần khi Observation stop; tag error cho biết kết quả. Nếu cần đếm riêng một loại lỗi nghiệp vụ, có thể phát event có tên ổn định hoặc tạo Counter chuyên biệt với tag hữu hạn.
+Crucially, `DefaultMeterObservationHandler` does not automatically create a separate error Counter just because `observation.error(exception)` was called. The Timer still records once when the Observation stops; the `error` tag indicates the outcome. To count a specific business failure separately, emit a stably named event or create a dedicated Counter with bounded tags.
 
-Không đưa exception message, stack trace hoặc nội dung request vào metric tag. Chúng có thể chứa dữ liệu nhạy cảm và tạo cardinality không giới hạn. Nếu cần chẩn đoán sâu, dùng trace/log có kiểm soát và chính sách che dữ liệu phù hợp.
+Do not put exception messages, stack traces, or request contents into metric tags. They may contain sensitive data and create unbounded cardinality. For deep diagnosis, use traces/logs with controlled access and appropriate redaction policies.
 
-## 6. Event được chuyển thành Counter như thế nào?
+## 6. How Are Events Converted into Counters?
 
-Trong các phiên bản Micrometer có mapping event được tài liệu hóa, DefaultMeterObservationHandler tạo Counter theo quy tắc:
+In Micrometer versions with documented event mapping, `DefaultMeterObservationHandler` creates a Counter following the pattern:
 
 ~~~text
 <observation-name>.<event-name>
 ~~~
 
-Ví dụ Observation checkout.authorize phát event authorization.retry thì Counter có tên logic:
+For example, if Observation `checkout.authorize` emits event `authorization.retry`, the Counter's logical name is:
 
 ~~~text
 checkout.authorize.authorization.retry
 ~~~
 
-Counter nhận các low-cardinality key-value có sẵn tại thời điểm event được phát. Mỗi lần cùng event được phát, Counter tương ứng được tăng thêm một.
+The Counter receives the low-cardinality key-values present at the time the event is emitted. Each time the same event is emitted, the corresponding Counter increments by one.
 
-Event counter hữu ích để đo số lần một mốc xảy ra trong Observation, chẳng hạn số lần retry hoặc số lần fallback. Nếu cần số lần event trên từng đơn vị thời gian, backend có thể tính rate từ Counter theo quy tắc của registry.
+Event counters are useful for counting how often a milestone occurs inside an Observation, such as retry counts or fallback counts. If event rates per unit time are needed, the backend can calculate rates from the Counter per registry conventions.
 
-Không dùng event để thay thế Timer. Counter cho biết số lần event xảy ra; Timer cho biết số lượng và thời lượng của toàn bộ Observation. Một Observation có thể phát nhiều event nhưng vẫn chỉ có một Timer được ghi khi stop.
+Do not use events to replace a Timer. Counters track how many times events occurred; Timers track the count and duration of the entire Observation. One Observation can emit multiple events while still recording only one Timer when stopped.
 
-## 7. Low-cardinality và high-cardinality key-value
+## 7. Low-Cardinality and High-Cardinality Key-Values
 
-Observation chia metadata thành hai nhóm:
+Observation separates metadata into two groups:
 
-| Loại | Ví dụ | Mục đích |
+| Type | Example | Purpose |
 |---|---|---|
-| Low cardinality | payment.method=card, outcome=approved, region=ap-southeast-1 | Dùng làm tag của metrics và metadata của tracing |
-| High cardinality | order.id=ORD-..., user.id=..., trace.id=... | Dữ liệu chi tiết cho tracing/logging hoặc handler hỗ trợ |
+| Low cardinality | `payment.method=card`, `outcome=approved`, `region=ap-southeast-1` | Used as metric tags and tracing metadata |
+| High cardinality | `order.id=ORD-...`, `user.id=...`, `trace.id=...` | Detailed data for tracing/logging or supporting handlers |
 
-Low cardinality phải có tập giá trị hữu hạn và có thể kiểm soát. High cardinality có thể có rất nhiều giá trị khác nhau, thường là ID hoặc định danh duy nhất.
+Low cardinality must have a finite, controllable value set. High cardinality can have a very large number of distinct values, typically IDs or unique identifiers.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -164,59 +164,59 @@ Observation observation = Observation.createNotStarted(
 .highCardinalityKeyValue("customer.id", customerId);
 ~~~
 
-DefaultMeterObservationHandler chỉ sử dụng low-cardinality key-value làm meter tags. High-cardinality key-value không được đưa vào metrics vì chúng có thể làm tăng số time series rất lớn. Tracing handler hoặc custom handler vẫn có thể dùng chúng theo khả năng của backend.
+`DefaultMeterObservationHandler` uses only low-cardinality key-values as meter tags. High-cardinality key-values are excluded from metrics because they can blow up the time series count. Tracing handlers or custom handlers can still use them as supported by their backends.
 
-Một số quy tắc thiết kế:
+Some design guidelines:
 
-- Dùng HTTP route template như /orders/{id} thay vì URL chứa ID thật.
-- Dùng status class hoặc outcome hữu hạn thay vì message tự do.
-- Dùng tên service, region hoặc loại nghiệp vụ đã chuẩn hóa.
-- Không đưa request ID, user ID, order ID hoặc trace ID thành metric tag.
-- Không đưa exception message vào event name.
+- Use HTTP route templates like `/orders/{id}` rather than URLs containing real IDs.
+- Use status classes or finite outcomes instead of free-form messages.
+- Use standardized service names, regions, or business types.
+- Never turn request IDs, user IDs, order IDs, or trace IDs into metric tags.
+- Never embed exception messages into event names.
 
-## 8. Dữ liệu được chốt ở những thời điểm khác nhau
+## 8. Data Is Locked In at Different Times
 
-Một chi tiết quan trọng là các meter được tạo ở những thời điểm khác nhau:
+An important detail is that meters are created at different points in the lifecycle:
 
-| Meter | Thời điểm tạo/ghi | Low-cardinality key-value được lấy khi nào? |
+| Meter | When created/recorded | When low-cardinality key-values are read |
 |---|---|---|
-| Timer của Observation | Khi stop() | Sau filter, tại thời điểm stop |
-| Counter của event | Khi event() được phát | Tại thời điểm event |
-| LongTaskTimer active | Khi start() nếu handler được cấu hình tạo meter này | Tại thời điểm start |
+| Observation Timer | On `stop()` | After filters, at stop time |
+| Event Counter | When `event()` is emitted | At event time |
+| Active LongTaskTimer | On `start()` if handler is configured to create it | At start time |
 
-Hệ quả:
+Implications:
 
-- Key-value thêm sau start() không xuất hiện trên LongTaskTimer đã tạo trước đó.
-- Key-value thêm sau một event không thể thay đổi tag của Counter event đã được tăng.
-- ObservationFilter chạy trước onStop(), nên có thể bổ sung key-value cho Timer cuối cùng; nó chạy quá muộn để thay đổi tag của event counter hoặc LongTaskTimer đã tạo.
+- Key-values added after `start()` do not appear on an already-created `LongTaskTimer`.
+- Key-values added after an event cannot alter tags of the event Counter already incremented.
+- `ObservationFilter` runs before `onStop()`, so it can add key-values to the final Timer; it runs too late to change tags on event counters or already-created `LongTaskTimer`s.
 
-Nếu cần tag trên LongTaskTimer, thêm low-cardinality key-value trước khi gọi start(). Nếu muốn event counter có tag nào, thêm key-value trước khi phát event. Nếu tag chỉ cần cho Timer cuối cùng, filter trước stop có thể là nơi phù hợp.
+If a tag is needed on `LongTaskTimer`, add the low-cardinality key-value before calling `start()`. If an event counter needs a tag, add the key-value before emitting the event. If a tag is needed only on the final Timer, a filter before stop can be an appropriate place.
 
-## 9. DefaultMeterObservationHandler tạo những meter nào?
+## 9. Which Meters Does DefaultMeterObservationHandler Create?
 
-DefaultMeterObservationHandler chuyển Observation thành các meter phổ biến:
+`DefaultMeterObservationHandler` converts Observations into common meters:
 
-| Meter | Ý nghĩa | Tag |
+| Meter | Meaning | Tags |
 |---|---|---|
-| Timer <observation-name> | Số lần hoàn tất và tổng thời lượng của Observation | Low-cardinality key-value và error |
-| Counter <observation-name>.<event-name> | Số lần event được phát | Low-cardinality key-value tại thời điểm event |
-| LongTaskTimer <observation-name>.active | Theo dõi Observation đang chạy | Low-cardinality key-value có tại thời điểm start |
+| Timer `<observation-name>` | Completion count and total duration of the Observation | Low-cardinality key-values and `error` |
+| Counter `<observation-name>.<event-name>` | Number of times the event was emitted | Low-cardinality key-values at event time |
+| LongTaskTimer `<observation-name>.active` | Tracks running Observations | Low-cardinality key-values present at start time |
 
-LongTaskTimer hữu ích khi muốn biết có bao nhiêu Observation đang chạy và chúng đã chạy bao lâu. Nó đặc biệt hữu ích với công việc dài như batch job hoặc request xử lý lâu. Tuy nhiên, nó tạo thêm meter và có thể tăng chi phí theo số lượng Observation và tổ hợp tag.
+`LongTaskTimer` is useful when knowing how many Observations are currently running and how long they have been running. It is especially helpful for long work like batch jobs or long-running requests. However, it creates extra meters and increases cost based on active Observations and tag combinations.
 
-LongTaskTimer không thay thế Timer. LongTaskTimer phản ánh công việc còn đang chạy; Timer ghi kết quả khi Observation hoàn tất. Chọn loại meter theo nhu cầu dashboard và khả năng của backend.
+`LongTaskTimer` does not replace `Timer`. `LongTaskTimer` reflects still-running work; `Timer` records results once the Observation completes. Choose meter types based on dashboard needs and backend capacity.
 
-## 10. Khác biệt đáng chú ý giữa các phiên bản Micrometer
+## 10. Notable Differences Across Micrometer Versions
 
-Không nên suy luận hành vi từ ví dụ của một phiên bản rồi áp dụng cho mọi dự án. Tài liệu chính thức của các nhánh ổn định thể hiện một thay đổi quan trọng ở LongTaskTimer:
+Do not infer behavior from examples of one version and blindly apply it to every project. Official documentation of stable branches shows an important change around `LongTaskTimer`:
 
-| Phiên bản tài liệu | Timer khi stop | Event Counter | LongTaskTimer active |
+| Documented version | Timer on stop | Event Counter | Active LongTaskTimer |
 |---|---|---|---|
-| 1.13.x–1.14.x | Observation API và handler đã có; cần kiểm tra mapping của release cụ thể | Có DefaultMeterObservationHandler trong ví dụ, nhưng trang tài liệu chưa mô tả đầy đủ mapping như các bản sau | Không nên giả định theo tài liệu phiên bản mới |
-| 1.15.x–1.17.x | Có, kèm tag error | Có, tên <observation>.<event> | Tài liệu mô tả được tạo khi start theo mặc định; có thể tắt bằng API IgnoredMeters ở các bản hỗ trợ |
-| 1.18.x | Có, kèm tag error | Có, tên <observation>.<event> | Chuyển thành opt-in; builder mặc định không tạo LongTaskTimer |
+| 1.13.x–1.14.x | Observation API and handler exist; verify exact release mappings | `DefaultMeterObservationHandler` appears in examples, though docs do not detail all mappings as fully as later releases | Do not assume newer-version behavior |
+| 1.15.x–1.17.x | Yes, with `error` tag | Yes, named `<observation>.<event>` | Documented as created at start by default; can be disabled via `IgnoredMeters` API in supporting releases |
+| 1.18.x | Yes, with `error` tag | Yes, named `<observation>.<event>` | Changed to opt-in; default builder does not create `LongTaskTimer` |
 
-Với Micrometer 1.15–1.17, tài liệu minh họa cách đăng ký handler bằng constructor:
+In Micrometer 1.15–1.17, docs demonstrate registering the handler via constructor:
 
 ~~~java
 registry.observationConfig()
@@ -225,7 +225,7 @@ registry.observationConfig()
         );
 ~~~
 
-Trong các phiên bản này, nếu không muốn tạo LongTaskTimer, tài liệu 1.16–1.17 cung cấp IgnoredMeters.LONG_TASK_TIMER:
+In those versions, if you do not want to create a `LongTaskTimer`, the 1.16–1.17 documentation provides `IgnoredMeters.LONG_TASK_TIMER`:
 
 ~~~java
 registry.observationConfig()
@@ -237,7 +237,7 @@ registry.observationConfig()
         );
 ~~~
 
-Với Micrometer 1.18, cách cấu hình được tài liệu hướng dẫn dùng builder:
+In Micrometer 1.18, configuration is documented using the builder:
 
 ~~~java
 registry.observationConfig()
@@ -246,7 +246,7 @@ registry.observationConfig()
         );
 ~~~
 
-Trong 1.18, cấu hình mặc định không tạo LongTaskTimer. Nếu cần theo dõi Observation đang chạy, bật rõ ràng:
+In 1.18, the default configuration does not create a `LongTaskTimer`. To track running Observations, enable it explicitly:
 
 ~~~java
 registry.observationConfig()
@@ -257,15 +257,15 @@ registry.observationConfig()
         );
 ~~~
 
-Micrometer Observation và ObservationHandler được giới thiệu từ 1.10. Tài liệu 1.13–1.14 đã có Observation API, event/error và ví dụ dùng DefaultMeterObservationHandler; phần mapping meter được mô tả rõ hơn trong tài liệu 1.15 trở đi. Khi dự án dùng bản cũ hoặc patch release khác, hãy kiểm tra API trong Javadoc/source đúng phiên bản và viết test xác nhận meter thực tế.
+Micrometer Observation and `ObservationHandler` were introduced in 1.10. The 1.13–1.14 docs already cover the Observation API, events/errors, and examples using `DefaultMeterObservationHandler`; meter mappings are documented in greater detail from 1.15 onward. When a project uses an older release or a different patch version, inspect the Javadoc/source for that exact version and write tests verifying the actual meters.
 
-Không dùng constructor, IgnoredMeters hoặc builder của một phiên bản khác nếu dependency hiện tại không có API đó. Spring Boot cũng quản lý phiên bản Micrometer thông qua dependency management; kiểm tra phiên bản Micrometer thực tế được resolve thay vì chỉ nhìn version khai báo trong một dependency riêng lẻ.
+Do not use constructors, `IgnoredMeters`, or builders from another version if your current dependency lacks that API. Spring Boot also manages Micrometer versions through dependency management; check the resolved Micrometer version rather than looking solely at one declared dependency.
 
-## 11. Đăng ký DefaultMeterObservationHandler
+## 11. Registering DefaultMeterObservationHandler
 
-Một ObservationRegistry trống không tự xuất metrics chỉ vì code tạo Observation. Cần có handler chuyển Observation sang MeterRegistry, hoặc dùng cấu hình auto-configuration của framework.
+An empty `ObservationRegistry` will not automatically export metrics just because code creates Observations. A handler is needed to bridge Observations to `MeterRegistry`, or you rely on framework auto-configuration.
 
-Ví dụ với API builder hiện hành:
+Example with the current builder API:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -287,13 +287,13 @@ public class ObservationMetricsConfiguration {
 }
 ~~~
 
-Trong Spring Boot, các handler có thể đã được cấu hình tự động khi Actuator và MeterRegistry phù hợp hiện diện. Trước khi tự đăng ký thêm, kiểm tra ObservationRegistry đang được dùng có handler nào rồi để tránh tạo meter trùng hoặc xử lý cùng event hai lần.
+In Spring Boot, handlers may already be auto-configured when Actuator and a compatible `MeterRegistry` are present. Before registering another handler manually, check which handlers are already on the active `ObservationRegistry` to avoid creating duplicate meters or handling the same event twice.
 
-Metrics backend chỉ nhận meter do handler tạo và registry xuất. Tracing backend có thể nhận span và event qua tracing handler riêng. Một Observation có thể tạo nhiều tín hiệu, nhưng từng tín hiệu cần handler tương ứng.
+The metrics backend receives only meters created by handlers and exported by the registry. The tracing backend can receive spans and events through dedicated tracing handlers. One Observation can produce multiple signals, yet each signal requires its corresponding handler.
 
-## 12. Ví dụ đầy đủ: event, error và metric
+## 12. Full Example: Event, Error, and Metric
 
-Ví dụ sau tạo Observation thanh toán, phát event retry, ghi nhận lỗi nếu gateway thất bại và kết thúc Observation:
+The following example creates a payment Observation, emits a retry event, records an error if the gateway fails, and stops the Observation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -339,13 +339,13 @@ public class CheckoutService {
 }
 ~~~
 
-Nếu gateway thành công, Timer được ghi với error=none. Nếu gateway ném exception, Timer được ghi với tag error chứa tên lớp exception. Event retry làm tăng Counter event tương ứng khi handler hỗ trợ mapping này.
+If the gateway succeeds, the Timer records with `error=none`. If the gateway throws an exception, the Timer records with an `error` tag holding the exception class name. The retry event increments the matching event Counter when the handler supports that mapping.
 
-Ví dụ này phát event retry để minh họa. Trong code thực tế, chỉ phát event khi thực sự có lần retry; không phát event retry cho mọi request. Nếu có nhiều attempt, có thể phát cùng tên event nhiều lần để Counter phản ánh tổng số lần retry.
+This example emits a retry event for illustration. In real code, emit the retry event only when an actual retry occurs; do not emit a retry event on every request. If multiple attempts occur, emit the same event name multiple times so the Counter reflects the total retry count.
 
-## 13. ObservationFilter bổ sung hoặc chuẩn hóa dữ liệu trước stop
+## 13. ObservationFilter Enriches or Normalizes Data Before Stop
 
-ObservationFilter nhận context và trả về context đã được chỉnh sửa. Filter chạy trước khi handler nhận onStop(). Dùng nó khi cần bổ sung metadata chung hoặc chuẩn hóa dữ liệu cho Timer cuối cùng.
+`ObservationFilter` receives a context and returns a modified context. Filters run before handlers receive `onStop()`. Use them when adding common metadata or normalizing data for the final Timer.
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -363,22 +363,22 @@ public class EnvironmentObservationFilter implements ObservationFilter {
 }
 ~~~
 
-Đăng ký filter:
+Registering the filter:
 
 ~~~java
 observationRegistry.observationConfig()
         .observationFilter(new EnvironmentObservationFilter());
 ~~~
 
-Filter có thể áp dụng cho nhiều Observation trong registry. Hãy giữ giá trị thêm vào low-cardinality ở mức hữu hạn. Nếu filter truy vấn cloud metadata hoặc cấu hình ngoài, tránh thực hiện I/O chậm trên mỗi lần stop; nên lấy snapshot cấu hình trước và dùng giá trị đã có.
+A filter can apply across many Observations in the registry. Keep added low-cardinality values bounded. If a filter queries cloud metadata or external configuration, avoid slow I/O on every stop; snapshot configuration upfront and reuse the cached value.
 
-Filter chạy ở stop, nên tag do filter thêm không xuất hiện trên event Counter đã được tạo trước đó. Nó cũng không xuất hiện trên LongTaskTimer nếu LongTaskTimer được tạo ở start.
+Filters run at stop, so tags added by a filter do not appear on event Counters already created earlier. Nor do they appear on `LongTaskTimer` if `LongTaskTimer` was created at start.
 
-## 14. ObservationConvention chuẩn hóa tên và key-value
+## 14. ObservationConvention Standardizes Names and Key-Values
 
-ObservationConvention tách quy tắc đặt tên và metadata khỏi code thực thi. Instrumentation tạo Observation với context phù hợp; convention quyết định tên, contextual name và low/high-cardinality key-value.
+`ObservationConvention` separates naming and metadata rules from execution code. Instrumentation creates an Observation with an appropriate context; the convention determines the name, contextual name, and low/high-cardinality key-values.
 
-Ví dụ context riêng cho thao tác tính thuế:
+Example custom context for tax calculation:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -433,13 +433,13 @@ class TaxObservationConvention
 }
 ~~~
 
-Trong ví dụ, loại thuế có tập giá trị hữu hạn nên là low cardinality. Customer ID là định danh riêng nên là high cardinality. Default meter handler chỉ dùng phần low-cardinality cho metric tags.
+In the example, tax type has a bounded value set so it is low cardinality. Customer ID is an individual identifier so it is high cardinality. The default meter handler uses only the low-cardinality portion for metric tags.
 
-Nếu instrumentation cho phép truyền convention riêng, convention do caller truyền có ưu tiên cao hơn global convention phù hợp; nếu không có convention riêng, global convention phù hợp được chọn; cuối cùng mới dùng default convention. Nếu cần thêm metadata bất kể convention nào được chọn, dùng ObservationFilter.
+If instrumentation allows passing a custom convention, the caller-supplied convention takes precedence over a matching global convention; if none is supplied, a matching global convention is chosen; finally, the default convention is used. To add metadata regardless of which convention was chosen, use an `ObservationFilter`.
 
-## 15. ObservationPredicate quyết định có tạo Observation hay không
+## 15. ObservationPredicate Decides Whether to Create an Observation
 
-ObservationPredicate được gọi khi tạo Observation và quyết định Observation có được thực thi hay trở thành no-op. Nó phù hợp để bỏ qua những Observation không cần thiết theo điều kiện đã biết trước.
+`ObservationPredicate` is invoked when creating an Observation and decides whether the Observation executes or becomes a no-op. It fits skipping unnecessary Observations based on conditions known upfront.
 
 ~~~java
 observationRegistry.observationConfig()
@@ -448,13 +448,13 @@ observationRegistry.observationConfig()
         );
 ~~~
 
-Nếu predicate trả false, Observation được tạo thành no-op và các handler không ghi nhận lifecycle như một Observation bình thường. Predicate không phải nơi để bổ sung tag hoặc thay đổi context; dùng convention hoặc filter cho việc đó.
+If the predicate returns `false`, the Observation becomes a no-op and handlers do not record lifecycle signals as a normal Observation. Predicates are not the place to add tags or modify context; use conventions or filters for that.
 
-Không dùng predicate để loại bỏ mọi lỗi hoặc mọi request chậm. Làm vậy có thể che khuất tín hiệu cần điều tra. Nếu muốn bỏ qua một loại hoạt động, cần có lý do rõ ràng và kiểm tra ảnh hưởng đến cả metrics lẫn tracing.
+Do not use predicates to suppress all errors or all slow requests. Doing so can hide signals needed for investigation. Whenever skipping an activity type, ensure there is a clear rationale and check the impact on both metrics and tracing.
 
-## 16. Viết handler tùy chỉnh cho event và error
+## 16. Writing Custom Handlers for Events and Errors
 
-Khi cần xử lý riêng một loại event/error, có thể viết ObservationHandler. Handler chỉ nhận context mà nó hỗ trợ:
+When custom handling of a specific event/error type is needed, you can write an `ObservationHandler`. The handler receives only contexts it supports:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -485,20 +485,20 @@ public class PaymentAuditHandler
 }
 ~~~
 
-Đăng ký handler với registry:
+Registering the handler with the registry:
 
 ~~~java
 observationRegistry.observationConfig()
         .observationHandler(new PaymentAuditHandler());
 ~~~
 
-Đây là ví dụ minh họa; PaymentContext và auditLogger là các thành phần của ứng dụng. Handler tùy chỉnh không nên làm công việc mạng đồng bộ kéo dài trong callback vòng đời Observation. Nếu cần gửi log/audit ra ngoài, cân nhắc queue hoặc cơ chế ghi nhận không chặn phù hợp.
+This is an illustrative example; `PaymentContext` and `auditLogger` represent application components. Custom handlers should not perform long synchronous network work inside Observation lifecycle callbacks. To emit logs/audits externally, consider a bounded queue or non-blocking recording mechanism.
 
-Nếu handler ghi metrics thủ công, phải giữ tên meter và tag hữu hạn. Tránh tạo Counter mới theo từng exception class/message hoặc event name động. Có thể dùng DefaultMeterObservationHandler cho Timer và event counter tiêu chuẩn, rồi thêm custom handler cho nghiệp vụ riêng.
+If a handler records metrics manually, keep meter names and tags bounded. Avoid creating new Counters per exception class/message or dynamic event name. You can use `DefaultMeterObservationHandler` for standard Timers and event counters, and add custom handlers for domain-specific needs.
 
-## 17. Kiểm thử mapping event/error thành metrics
+## 17. Testing Event/Error Mapping to Metrics
 
-Dùng SimpleMeterRegistry để kiểm tra meter được tạo từ Observation. Ví dụ sau dùng API builder của Micrometer 1.18:
+Use `SimpleMeterRegistry` to check meters created from Observations. The following example uses the Micrometer 1.18 builder API:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -545,66 +545,66 @@ class ObservationMetricsTest {
 }
 ~~~
 
-Bài test xác nhận:
+The test verifies:
 
-- Timer được ghi khi Observation stop.
-- Error tag chứa tên exception class.
-- Event tạo Counter với tên theo Observation và event.
-- Low-cardinality tag có mặt trên meter.
-- High-cardinality order.id không trở thành meter tag.
+- The Timer is recorded when the Observation stops.
+- The `error` tag holds the exception class name.
+- The event creates a Counter named from the Observation and event.
+- Low-cardinality tags appear on the meters.
+- High-cardinality `order.id` does not become a meter tag.
 
-Nếu kiểm tra LongTaskTimer, test cần khác theo version: ở Micrometer 1.15–1.17 tài liệu mô tả meter active được tạo mặc định; ở 1.18 phải bật includeActiveObservationLongTaskTimer(true) mới mong đợi meter đó. Không viết một assertion chung cho tất cả version.
+When testing `LongTaskTimer`, tests must adapt by version: in Micrometer 1.15–1.17 docs, active meters are described as created by default; in 1.18, `includeActiveObservationLongTaskTimer(true)` must be enabled to expect that meter. Do not write a single assertion assuming identical behavior across all versions.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Observation có nhưng không thấy Timer | Không có meter handler hoặc Observation chưa stop | Kiểm tra registry/handler và lifecycle |
-| Có Timer nhưng thiếu tag error | Không gọi observation.error(exception) trước stop | Ghi nhận lỗi ở catch hoặc dùng observe() |
-| Có error tag nhưng không có error Counter | Default handler biểu diễn error trên Timer; không tạo error Counter riêng | Dùng event hoặc Counter nghiệp vụ nếu cần |
-| Phát event nhưng không có Counter | Handler/version/registry không hỗ trợ mapping event hoặc event không được phát | Kiểm tra DefaultMeterObservationHandler và version |
-| Event Counter thiếu một tag | Key-value được thêm sau lúc event xảy ra | Thêm low-cardinality key-value trước event |
-| LongTaskTimer thiếu tag | Key-value được thêm sau start | Thêm tag trước start và kiểm tra version |
-| High-cardinality key không thấy trong metrics | Handler loại high-cardinality khỏi meter tags theo thiết kế | Tìm metadata đó trong trace/log nếu handler hỗ trợ |
-| Meter tăng bất thường | Event phát nhiều lần, handler đăng ký trùng hoặc tên event động | Kiểm tra số lần phát event và cấu hình registry |
-| Observation bị bỏ qua | ObservationPredicate trả false | Kiểm tra điều kiện predicate |
+| Observation exists but no Timer appears | No meter handler registered or Observation not stopped | Check registry/handlers and lifecycle |
+| Timer exists without error tag | `observation.error(exception)` not called before stop | Record error in catch or use `observe()` |
+| Error tag exists but no error Counter | Default handler represents errors on the Timer; does not create a separate error Counter | Use events or domain Counters if needed |
+| Event emitted but no Counter | Handler/version/registry does not support event mapping or event was not emitted | Check `DefaultMeterObservationHandler` and version |
+| Event Counter missing a tag | Key-value added after the event occurred | Add low-cardinality key-values before emitting the event |
+| LongTaskTimer missing a tag | Key-value added after start | Add tags before start and verify version |
+| High-cardinality key missing in metrics | Handler excludes high-cardinality values from meter tags by design | Look up that metadata in traces/logs if supported by handlers |
+| Meter increments unexpectedly | Event emitted multiple times, handler registered twice, or dynamic event names | Check emission count and registry configuration |
+| Observation skipped | `ObservationPredicate` returned false | Inspect predicate conditions |
 
-## 19. Quy trình kiểm tra theo phiên bản dự án
+## 19. Verification Process by Project Version
 
-Khi nâng cấp Micrometer hoặc Spring Boot, kiểm tra lần lượt:
+When upgrading Micrometer or Spring Boot, verify step by step:
 
-1. Xác định phiên bản Micrometer thực tế được resolve trong dependency tree.
-2. Kiểm tra API DefaultMeterObservationHandler có constructor hay builder ở phiên bản đó.
-3. Kiểm tra mapping Timer, event Counter và LongTaskTimer trong tài liệu/Javadoc của đúng version.
-4. Xác nhận LongTaskTimer là mặc định hay opt-in.
-5. Kiểm tra ObservationHandler và custom handler có được đăng ký đúng ObservationRegistry không.
-6. Kiểm tra ObservationFilter chạy trước onStop và các tag được thêm đúng thời điểm.
-7. Chạy test với SimpleMeterRegistry để xác nhận tên meter, tag và số lần ghi.
-8. Kiểm tra endpoint export thực tế vì registry có thể chuẩn hóa tên meter theo backend.
+1. Identify the actual Micrometer version resolved in the dependency tree.
+2. Check whether `DefaultMeterObservationHandler` uses a constructor or builder in that version.
+3. Check Timer, event Counter, and `LongTaskTimer` mappings in the docs/Javadoc for that exact version.
+4. Confirm whether `LongTaskTimer` is default-on or opt-in.
+5. Verify `ObservationHandler` and custom handlers are registered on the right `ObservationRegistry`.
+6. Verify `ObservationFilter` runs before `onStop` and tags are added at the right time.
+7. Run tests with `SimpleMeterRegistry` to confirm meter names, tags, and recording counts.
+8. Check the actual export endpoint because registries may normalize meter names per backend.
 
-Không lấy một ví dụ code từ nhánh tài liệu mới rồi dùng nguyên trạng trong dự án có dependency cũ. Hãy kiểm tra version, compile và test mapping thay vì giả định các API builder/constructor giống nhau.
+Do not take code snippets from a newer documentation branch and drop them verbatim into a project with older dependencies. Check the version, compile, and test the mappings rather than assuming identical builder/constructor APIs.
 
-## 20. Checklist vận hành
+## 20. Operational Checklist
 
-Trước khi dùng event và error để tạo metrics, xác nhận:
+Before relying on events and errors to produce metrics, verify:
 
-- Observation có handler tương ứng được đăng ký.
-- Mọi Observation được stop đúng một lần.
-- Lỗi được đánh dấu bằng error() trước khi stop.
-- Exception vẫn được xử lý theo contract nghiệp vụ.
-- Event name ổn định và có tập giá trị hữu hạn.
-- Event được phát đúng lúc và không bị phát lặp ngoài ý muốn.
-- Low-cardinality key-value được thêm trước thời điểm meter cần đọc.
-- High-cardinality key-value không bị đưa vào metric tags.
-- Đã xác định DefaultMeterObservationHandler mapping theo version.
-- Đã xác định LongTaskTimer mặc định hay opt-in.
-- Không đăng ký handler trùng với auto-configuration của Spring Boot.
-- Test xác nhận Timer, event Counter, error tag và tag cardinality.
-- Đã kiểm tra meter name và tag trên endpoint export thực tế.
+- Observations have the corresponding handlers registered.
+- Every Observation is stopped exactly once.
+- Errors are marked with `error()` before stopping.
+- Exceptions still follow the business contract.
+- Event names are stable and have finite value sets.
+- Events are emitted at the right moments and not accidentally duplicated.
+- Low-cardinality key-values are added before the meter needs to read them.
+- High-cardinality key-values are never put into metric tags.
+- `DefaultMeterObservationHandler` mappings are verified for your version.
+- Whether `LongTaskTimer` is default or opt-in is confirmed.
+- Handlers are not duplicated alongside Spring Boot auto-configuration.
+- Tests verify Timers, event Counters, error tags, and tag cardinality.
+- Actual meter names and tags are checked on the export endpoint.
 
-Observation cung cấp một vòng đời thống nhất để các handler phản ứng với event, error và stop. DefaultMeterObservationHandler biến thời lượng thành Timer, event thành Counter và có thể theo dõi Observation đang chạy bằng LongTaskTimer tùy phiên bản/cấu hình. Hiểu thời điểm từng meter lấy key-value, phân biệt low/high cardinality và kiểm tra API của đúng phiên bản sẽ giúp metrics phản ánh đúng hoạt động mà không tạo thêm time series không cần thiết.
+Observation provides a unified lifecycle for handlers to react to events, errors, and stops. `DefaultMeterObservationHandler` turns duration into a Timer, events into Counters, and optionally tracks running Observations with a `LongTaskTimer` depending on version and configuration. Understanding when each meter reads key-values, separating low from high cardinality, and checking your exact version's API ensures metrics accurately reflect operations without creating unnecessary time series.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer 1.18 - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)
 - [Micrometer 1.17 - Observation Components](https://docs.micrometer.io/micrometer/reference/1.17/observation/components.html)

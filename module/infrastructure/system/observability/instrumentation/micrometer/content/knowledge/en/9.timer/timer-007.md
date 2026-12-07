@@ -1,41 +1,41 @@
-# Đảm bảo kết thúc phép đo trên đường thành công và đường ngoại lệ
+# Ensuring Measurement Completion on Both Success and Exception Paths
 
-## Mục tiêu
+## Objectives
 
-Khi đo thời gian xử lý một request hoặc một thao tác nghiệp vụ, phép đo phải được ghi nhận dù thao tác kết thúc bình thường hay ném exception. Nếu chỉ dừng Timer ở cuối nhánh thành công, các lần xử lý lỗi sẽ không có latency tương ứng. Dashboard khi đó có thể cho thấy thời gian xử lý tốt hơn thực tế, đặc biệt khi hệ thống đang gặp timeout hoặc lỗi phụ thuộc.
+When measuring the processing time of a request or a business operation, the measurement must be recorded whether the operation completes normally or throws an exception. If you only stop the Timer at the end of the success branch, failed executions will lack corresponding latency measurements. Dashboards may then show better processing times than reality, especially when the system is experiencing timeouts or dependency failures.
 
-Micrometer cung cấp hai cách phổ biến để bảo đảm Timer được kết thúc:
+Micrometer provides two common ways to guarantee a Timer completes:
 
-- Dùng các phương thức bao quanh khối thực thi như Timer.record(Runnable) hoặc Timer.recordCallable(...). Micrometer tự ghi thời lượng sau khi khối thực thi kết thúc, kể cả khi khối đó ném exception.
-- Dùng Timer.Sample khi cần điều khiển điểm bắt đầu, điểm kết thúc hoặc xác định tag sau khi đã biết kết quả. Đặt sample.stop(...) trong khối finally để phép đo được dừng trên mọi đường thoát thông thường.
+- Use methods wrapping the execution block such as `Timer.record(Runnable)` or `Timer.recordCallable(...)`. Micrometer automatically records the duration after the execution block finishes, even if that block throws an exception.
+- Use `Timer.Sample` when you need control over the start point, end point, or determining tags after knowing the outcome. Place `sample.stop(...)` inside a `finally` block so the measurement stops on every normal exit path.
 
-Bài này giải thích cách chọn giữa hai cách trên, cách giữ nguyên exception để tầng gọi xử lý, cách đo thao tác bất đồng bộ và cách kiểm thử để chứng minh cả đường thành công lẫn đường lỗi đều tạo observation.
+This lesson explains how to choose between those two approaches, how to preserve exceptions for the calling layer to handle, how to measure asynchronous operations, and how to test to prove both success and failure paths generate observations.
 
-## Vì sao phải kết thúc Timer trên mọi đường thực thi?
+## Why Must a Timer Finish on Every Execution Path?
 
-Giả sử một dịch vụ thanh toán đo thời gian gọi payment provider. Trong một khoảng thời gian, hệ thống có:
+Suppose a payment service measures the time to call a payment provider. During an interval, the system has:
 
-| Kết quả | Số lần | Thời lượng trung bình |
+| Outcome | Count | Average Duration |
 |---|---:|---:|
-| Thành công | 900 | 180 ms |
-| Timeout | 80 | 3.000 ms |
-| Lỗi khác | 20 | 250 ms |
+| Success | 900 | 180 ms |
+| Timeout | 80 | 3,000 ms |
+| Other errors | 20 | 250 ms |
 
-Nếu Timer chỉ được dừng ở nhánh thành công, metrics chỉ phản ánh 900 lần xử lý. 100 lần thất bại biến mất khỏi phân bố thời gian. Khi đó, latency p95 và mean có thể thấp hơn đáng kể so với thời gian mà hệ thống thực sự tiêu tốn.
+If the Timer is only stopped on the success branch, metrics only reflect 900 executions. The 100 failures vanish from the duration distribution. In that case, p95 and mean latency can appear significantly lower than the time the system actually spent.
 
-Một Timer được thiết kế để đo thời lượng của một thao tác. Mỗi lần ghi nhận tạo một observation gồm thời lượng; Timer đồng thời theo dõi count, total time và các thống kê phân bố đã cấu hình. Nếu một lần gọi mất ba giây rồi ném timeout, ba giây đó vẫn là thời gian hệ thống đã tiêu tốn và cần được ghi nhận.
+A Timer is designed to measure the duration of an operation. Each recording creates an observation containing a duration; the Timer simultaneously tracks `count`, `total time`, and configured distribution statistics. If a call takes three seconds and then throws a timeout, those three seconds are still time the system spent and must be recorded.
 
-Điều quan trọng là xác định rõ phạm vi của phép đo:
+It is important to clearly define the scope of the measurement:
 
-- Đo toàn bộ business operation nếu muốn phản ánh thời gian người dùng chờ, bao gồm retry.
-- Đo từng lần gọi dependency nếu muốn theo dõi latency của từng attempt.
-- Đo riêng phần xử lý thành công nếu đó là câu hỏi vận hành cụ thể, nhưng cần đặt tên metric và mô tả thể hiện rõ phạm vi này.
+- Measure the entire business operation if you want to reflect user wait time, including retries.
+- Measure each dependency call if you want to track the latency of individual attempts.
+- Measure only successful processing if that is a specific operational question, but give the metric a name and description that make that scope explicit.
 
-Không trộn các định nghĩa khác nhau vào cùng một Timer.
+Do not mix different definitions into the same Timer.
 
-## Dùng Timer.record(Runnable) cho khối đồng bộ
+## Using Timer.record(Runnable) for Synchronous Blocks
 
-Khi chỉ cần đo một khối code và không cần chọn tag dựa trên kết quả, có thể dùng Timer.record(Runnable):
+When you only need to measure a block of code and do not need to select tags based on the outcome, you can use `Timer.record(Runnable)`:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -52,7 +52,7 @@ public class PaymentService {
             PaymentGateway paymentGateway) {
         this.paymentGateway = paymentGateway;
         this.paymentTimer = Timer.builder("business.payment.processing")
-                .description("Thời gian xử lý một lần thanh toán")
+                .description("Duration of processing a payment")
                 .register(registry);
     }
 
@@ -62,14 +62,14 @@ public class PaymentService {
 }
 ~~~
 
-Timer.record(Runnable) thực hiện các bước:
+`Timer.record(Runnable)` executes these steps:
 
-1. Lấy thời điểm bắt đầu từ clock monotonic của registry.
-2. Chạy Runnable.
-3. Trong finally nội bộ, lấy thời điểm kết thúc và ghi thời lượng vào Timer.
-4. Nếu Runnable ném RuntimeException hoặc Error, exception tiếp tục truyền ra ngoài sau khi thời lượng đã được ghi.
+1. Captures the start timestamp from the registry's monotonic clock.
+2. Runs the `Runnable`.
+3. Inside an internal `finally`, captures the end timestamp and records the duration into the Timer.
+4. If the `Runnable` throws a `RuntimeException` or `Error`, the exception continues propagating outward after the duration has been recorded.
 
-Vì vậy, đoạn code sau vẫn ghi một observation khi paymentGateway.charge(...) ném exception:
+Therefore, the following code still records an observation when `paymentGateway.charge(...)` throws an exception:
 
 ~~~java
 paymentTimer.record((Runnable) () -> {
@@ -77,9 +77,9 @@ paymentTimer.record((Runnable) () -> {
 });
 ~~~
 
-Exception vẫn được ném ra cho tầng gọi. Timer chỉ bổ sung phép đo; nó không bắt exception để biến lỗi thành kết quả thành công.
+The exception is still thrown to the calling layer. The Timer only adds the measurement; it does not catch exceptions to turn failures into successful results.
 
-Đây là cách ngắn gọn cho khối đồng bộ không cần tag động. Nếu muốn đo một hàm trả về kết quả, có thể dùng Supplier overload của record. Nếu hàm có checked exception, dùng recordCallable:
+This is a concise approach for synchronous blocks that do not need dynamic tags. If you want to measure a function that returns a result, you can use the `Supplier` overload of `record`. If the function has checked exceptions, use `recordCallable`:
 
 ~~~java
 public PaymentReceipt charge(PaymentCommand command) throws Exception {
@@ -89,13 +89,13 @@ public PaymentReceipt charge(PaymentCommand command) throws Exception {
 }
 ~~~
 
-recordCallable(...) trả lại kết quả của Callable và khai báo throws Exception. Khi Callable ném exception, exception được truyền ra ngoài sau khi thời lượng đã được ghi. Hãy giữ chữ ký throws phù hợp với API nghiệp vụ của ứng dụng hoặc chuyển exception tại lớp xử lý lỗi theo quy ước của domain.
+`recordCallable(...)` returns the `Callable`'s result and declares `throws Exception`. When the `Callable` throws an exception, the exception propagates outward after the duration is recorded. Keep the `throws` signature aligned with the application's business API, or translate the exception at the error-handling layer per domain conventions.
 
-## Dùng Timer.Sample với try/finally
+## Using Timer.Sample with try/finally
 
-Timer.Sample phù hợp khi muốn tự kiểm soát điểm bắt đầu và kết thúc. Sample lưu thời điểm bắt đầu theo clock của registry; khi gọi stop(timer), Micrometer tính thời lượng và ghi vào Timer được truyền vào.
+`Timer.Sample` fits when you want direct control over start and end points. The sample stores the start timestamp using the registry's clock; when `stop(timer)` is called, Micrometer computes the duration and records it into the passed-in Timer.
 
-Mẫu cơ bản:
+Basic pattern:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -106,17 +106,17 @@ try {
 }
 ~~~
 
-Khối finally được thực thi khi:
+The `finally` block executes when:
 
-- Khối try hoàn tất bình thường.
-- Khối try ném checked exception.
-- Khối try ném RuntimeException.
-- Khối try ném Error.
-- Khối try thoát bằng return hoặc break.
+- The `try` block completes normally.
+- The `try` block throws a checked exception.
+- The `try` block throws a `RuntimeException`.
+- The `try` block throws an `Error`.
+- The `try` block exits via `return` or `break`.
 
-Nhờ đó, sample.stop(...) được gọi trên mọi đường thoát của khối try. Exception vẫn tiếp tục truyền ra ngoài sau khi finally hoàn tất.
+As a result, `sample.stop(...)` is called on every exit path of the `try` block. Any exception continues propagating outward after `finally` completes.
 
-### Ví dụ đầy đủ trong service
+### Complete Service Example
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -147,13 +147,13 @@ public class PaymentService {
 }
 ~~~
 
-Ở đây, return trong khối try không bỏ qua finally. Trước khi phương thức trả PaymentReceipt, sample.stop(...) vẫn được gọi. Nếu paymentGateway.charge(...) ném exception, finally vẫn ghi thời lượng rồi exception tiếp tục truyền đến caller.
+Here, returning inside the `try` block does not bypass `finally`. Before the method returns `PaymentReceipt`, `sample.stop(...)` is still called. If `paymentGateway.charge(...)` throws an exception, `finally` still records the duration before the exception propagates to the caller.
 
-Đừng đặt sample.stop(...) sau khối try nếu có đường thực thi có thể ném exception trước khi tới câu lệnh đó. Đó là lỗi phổ biến khiến các lần thất bại không được đo.
+Do not place `sample.stop(...)` after the `try` block if an execution path can throw an exception before reaching that statement. That is a common mistake causing failed runs not to be measured.
 
-## Gắn tag kết quả mà vẫn bảo đảm stop
+## Attaching Outcome Tags While Still Guaranteeing Stop
 
-Một lợi ích của Timer.Sample là Timer đích có thể được chọn tại thời điểm kết thúc. Điều này hữu ích khi tag phụ thuộc kết quả mà chỉ biết sau khi thao tác chạy xong, chẳng hạn success, timeout hoặc error.
+One advantage of `Timer.Sample` is that the target Timer can be chosen at completion time. This is useful when tags depend on an outcome only known after the operation finishes, such as `success`, `timeout`, or `error`.
 
 ~~~java
 public PaymentReceipt charge(PaymentCommand command) throws Exception {
@@ -177,22 +177,22 @@ public PaymentReceipt charge(PaymentCommand command) throws Exception {
 }
 ~~~
 
-Mẫu này có ba đặc điểm:
+This pattern has three characteristics:
 
-1. Thành công giữ outcome là success.
-2. Timeout được phân loại thành timeout; các exception hoặc Error khác được phân loại thành error.
-3. finally luôn dừng sample và chọn Timer theo outcome cuối cùng.
+1. Success keeps `outcome` as `success`.
+2. Timeouts are classified as `timeout`; other exceptions or `Error`s are classified as `error`.
+3. `finally` always stops the sample and picks the Timer based on the final `outcome`.
 
-Các nhánh catch chỉ cập nhật tag rồi ném lại exception. Chúng không nuốt lỗi, không trả về kết quả giả và không thay đổi hành vi xử lý lỗi của tầng gọi.
+The `catch` branches only update the tag and rethrow the exception. They do not swallow errors, return fake results, or alter the error-handling behavior of the calling layer.
 
-Tag phải có tập giá trị hữu hạn. Không đưa exception message, stack trace, request ID hoặc tên host vào tag. Nếu cần chi tiết để điều tra, ghi exception vào log hoặc trace. Phần thiết kế tag cần tuân thủ cùng quy tắc cardinality của module Micrometer.
+Tags must have a bounded set of values. Do not put exception messages, stack traces, request IDs, or host names into tags. If you need details for investigation, log the exception or add it to a trace. Tag design should adhere to the same cardinality rules of the Micrometer module.
 
-### Tránh gọi stop hai lần
+### Avoiding Calling Stop Twice
 
-Khi đã dùng finally để dừng sample, không gọi sample.stop(...) thêm trong catch:
+Once you use `finally` to stop the sample, do not also call `sample.stop(...)` inside `catch`:
 
 ~~~java
-// Sai: một lần thất bại có thể được ghi hai lần.
+// Incorrect: a single failure can be recorded twice.
 Timer.Sample sample = Timer.start(registry);
 try {
     paymentGateway.charge(command);
@@ -204,19 +204,19 @@ try {
 }
 ~~~
 
-Đoạn code sai trên có thể ghi hai observation cho một lần gọi bị lỗi: một lần vào errorTimer và một lần vào successTimer. Hãy chọn đúng một điểm stop. Nếu tag phụ thuộc kết quả, cập nhật biến outcome trong catch rồi gọi stop duy nhất trong finally.
+The incorrect snippet above can record two observations for a single failed call: once into `errorTimer` and once into `successTimer`. Choose exactly one `stop` point. If tags depend on the result, update an `outcome` variable inside `catch` and perform the single `stop` call in `finally`.
 
-## Đo thao tác bất đồng bộ
+## Measuring Asynchronous Operations
 
-Một lỗi khác thường gặp là đo một phương thức chỉ khởi chạy công việc bất đồng bộ:
+Another common mistake is measuring a method that only kicks off asynchronous work:
 
 ~~~java
 timer.record((Runnable) () -> paymentGateway.chargeAsync(command));
 ~~~
 
-Nếu chargeAsync(...) trả về ngay một CompletionStage hoặc CompletableFuture, Timer ở trên chỉ đo thời gian tạo và trả về stage. Nó không đo thời gian chờ payment provider hoàn tất.
+If `chargeAsync(...)` immediately returns a `CompletionStage` or `CompletableFuture`, the Timer above only measures the time to create and return the stage. It does not measure the time spent waiting for the payment provider to finish.
 
-Với thao tác bất đồng bộ, hãy dừng sample khi stage hoàn tất:
+For asynchronous operations, stop the sample when the stage completes:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -237,7 +237,7 @@ public CompletionStage<PaymentReceipt> chargeAsync(
                     ));
                 });
     } catch (Exception | Error ex) {
-        // Lời gọi khởi tạo stage thất bại đồng bộ trước khi trả về.
+        // The stage-initiating call failed synchronously before returning.
         sample.stop(registry.timer(
                 "business.payment.processing",
                 "outcome", "error"
@@ -247,15 +247,15 @@ public CompletionStage<PaymentReceipt> chargeAsync(
 }
 ~~~
 
-whenComplete(...) chạy khi stage hoàn tất bình thường hoặc hoàn tất với lỗi. Nếu stage bị hủy và biểu diễn việc hủy bằng completion lỗi, callback cũng nhận được error khác null. Trường hợp lời gọi chargeAsync(...) ném exception đồng bộ trước khi trả về stage được xử lý trong catch và sample cũng được dừng.
+`whenComplete(...)` runs when the stage completes normally or completes with an error. If the stage is cancelled and represents cancellation as an exceptional completion, the callback also receives a non-null `error`. The case where calling `chargeAsync(...)` throws a synchronous exception before returning a stage is handled in `catch`, where the sample is also stopped.
 
-Đoạn code này ghi một observation cho toàn bộ thời gian chờ kết quả. Nó không đo từng lần retry nội bộ nếu paymentGateway tự retry. Nếu cần latency của từng attempt, hãy instrument tại nơi thực hiện attempt.
+This snippet records one observation for the total wait for the result. It does not measure individual internal retries if `paymentGateway` retries on its own. If you need latency per attempt, instrument where each attempt is executed.
 
-Nếu stage không bao giờ hoàn tất, callback không chạy và sample không được dừng. Hãy xác định timeout, cancellation và chính sách kết thúc của công việc bất đồng bộ. Với công việc dài hạn có thể chạy hàng phút hoặc hàng giờ, cân nhắc LongTaskTimer để quan sát tác vụ đang chạy thay vì giữ một Timer thông thường cho toàn bộ vòng đời dài.
+If the stage never completes, the callback never runs and the sample is never stopped. Define timeouts, cancellations, and completion policies for asynchronous work. For long-running tasks that can take minutes or hours, consider `LongTaskTimer` to observe active tasks instead of holding a regular Timer across a long lifecycle.
 
-## Những lỗi khiến phép đo không được kết thúc
+## Mistakes That Prevent Measurements from Completing
 
-### Chỉ stop ở nhánh thành công
+### Stopping Only in the Success Branch
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -267,45 +267,45 @@ try {
 }
 ~~~
 
-Khi service.execute() ném exception, sample.stop(timer) không được gọi. Đưa lệnh stop vào finally để bao phủ cả hai đường.
+When `service.execute()` throws an exception, `sample.stop(timer)` is never called. Move the `stop` call into `finally` to cover both paths.
 
-### Nuốt exception để ghi metrics
+### Swallowing Exceptions to Record Metrics
 
 ~~~java
 try {
     service.execute();
 } catch (Exception ex) {
     log.error("Operation failed", ex);
-    // Không ném lại exception và không trả kết quả lỗi rõ ràng.
+    // Does not rethrow the exception and does not return a clear error result.
 } finally {
     sample.stop(timer);
 }
 ~~~
 
-finally giúp kết thúc phép đo, nhưng catch đã thay đổi hành vi nghiệp vụ bằng cách nuốt lỗi. Không bắt exception chỉ để Timer có thể dừng. Hãy để exception tiếp tục đến tầng chịu trách nhiệm xử lý, hoặc chuyển đổi nó theo contract của ứng dụng.
+`finally` finishes the measurement, but `catch` altered business behavior by swallowing the error. Do not catch exceptions just so the Timer can stop. Let exceptions continue to the layer responsible for handling them, or translate them according to the application's contract.
 
-### Dừng sample trước khi công việc thực sự hoàn tất
+### Stopping the Sample Before Work Actually Completes
 
-Với API bất đồng bộ, dừng sample ngay sau khi nhận CompletionStage chỉ đo thời gian khởi tạo. Hãy đăng ký callback hoàn tất và dừng sample tại callback đó.
+With asynchronous APIs, stopping the sample right after receiving a `CompletionStage` only measures initiation time. Register a completion callback and stop the sample in that callback.
 
-### Dùng thời gian đồng hồ dân sự
+### Using Wall-Clock Time
 
-Không nên tự đo thời lượng bằng cách lấy hiệu hai giá trị Instant.now() hoặc LocalDateTime.now(). Đồng hồ hệ thống có thể được đồng bộ hoặc điều chỉnh, khiến hiệu thời gian bị sai. Timer.Sample sử dụng clock monotonic của registry, phù hợp cho đo elapsed time.
+Do not measure durations by subtracting two `Instant.now()` or `LocalDateTime.now()` values. The system clock can be synchronized or adjusted, making the time difference inaccurate. `Timer.Sample` uses the registry's monotonic clock, which is suited for measuring elapsed time.
 
-Nếu tự đo bằng Java, dùng System.nanoTime() để lấy hiệu thời gian. Không dùng System.currentTimeMillis() để đo latency.
+If measuring manually in Java, use `System.nanoTime()` to take time differences. Do not use `System.currentTimeMillis()` to measure latency.
 
-### Ghi hai Timer cho cùng một thao tác ngoài ý muốn
+### Unintentionally Recording Two Timers for One Operation
 
-Nếu vừa gọi timer.record(...) vừa tự tạo Timer.Sample cho cùng một đoạn code, cùng thao tác có thể bị ghi hai lần. Chọn một cơ chế làm điểm ghi nhận chính. Có thể dùng các Timer riêng ở nhiều tầng nếu chúng đo các phạm vi khác nhau và có tên mô tả rõ.
+If you both call `timer.record(...)` and manually create a `Timer.Sample` for the same code block, the same operation can be recorded twice. Choose one mechanism as the primary recording point. Separate Timers can be used across layers if they measure distinct scopes and have clear, descriptive names.
 
-## Kiểm thử đường thành công và đường ngoại lệ
+## Testing Success and Exception Paths
 
-Kiểm thử cần chứng minh hai điều:
+Tests must prove two things:
 
-- Khi thao tác thành công, count của Timer tăng một.
-- Khi thao tác ném exception, count vẫn tăng một và exception vẫn được truyền ra ngoài.
+- When the operation succeeds, the Timer's `count` increases by one.
+- When the operation throws an exception, `count` still increases by one and the exception still propagates outward.
 
-SimpleMeterRegistry phù hợp cho unit test vì không cần kết nối backend:
+`SimpleMeterRegistry` is well-suited for unit tests because it requires no backend connection:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -323,7 +323,7 @@ class TimerCompletionTest {
             Timer timer = registry.timer("test.operation");
 
             timer.record(() -> {
-                // Thao tác hoàn tất bình thường.
+                // Operation completes normally.
             });
 
             assertThat(timer.count()).isEqualTo(1);
@@ -351,9 +351,9 @@ class TimerCompletionTest {
 }
 ~~~
 
-Test thứ hai kiểm tra đồng thời việc ghi nhận và việc truyền exception. Chỉ kiểm tra count mà không kiểm tra exception có thể bỏ sót lỗi nuốt exception trong code instrumentation.
+The second test verifies both recording and exception propagation. Checking only `count` without verifying the exception could miss a bug where instrumentation code swallows exceptions.
 
-### Kiểm thử Timer.Sample với finally
+### Testing Timer.Sample with finally
 
 ~~~java
 @Test
@@ -379,52 +379,52 @@ void sampleIsStoppedWhenOperationThrows() {
 }
 ~~~
 
-Test này chứng minh finally dừng sample và exception gốc vẫn được truyền ra ngoài. Với code có tag outcome, nên kiểm tra cả Timer success và Timer error để xác nhận mỗi đường chỉ tăng đúng một meter.
+This test proves `finally` stops the sample and the original exception still propagates outward. For code with an `outcome` tag, test both the `success` Timer and the `error` Timer to confirm each path increments only the intended meter.
 
-### Kiểm thử bất đồng bộ
+### Testing Asynchronous Paths
 
-Với CompletionStage, hãy tạo CompletableFuture trong test và kiểm tra:
+For `CompletionStage`, create a `CompletableFuture` in the test and verify:
 
-1. Trước khi future hoàn tất, count của Timer vẫn bằng 0.
-2. Khi complete(...) thành công, Timer tương ứng với outcome success tăng một.
-3. Khi completeExceptionally(...) hoặc cancel(...), Timer outcome error tăng một.
-4. Khi phương thức khởi tạo future ném exception đồng bộ, Timer vẫn được ghi một lần.
+1. Before the future completes, the Timer's `count` remains 0.
+2. When `complete(...)` succeeds, the Timer corresponding to `outcome=success` increments by one.
+3. When `completeExceptionally(...)` or `cancel(...)` occurs, the Timer for `outcome=error` increments by one.
+4. When the future-initiating method throws a synchronous exception, the Timer is still recorded once.
 
-Các test này giúp phát hiện việc dừng Timer quá sớm hoặc không dừng khi callback lỗi.
+These tests help detect stopping the Timer too early or failing to stop when a callback errors.
 
-## Chọn cách đo phù hợp
+## Choosing the Right Measurement Approach
 
-| Tình huống | Cách dùng phù hợp | Lý do |
+| Scenario | Recommended Approach | Reason |
 |---|---|---|
-| Đo một Runnable đồng bộ | timer.record(runnable) | Micrometer tự ghi thời lượng sau khi khối kết thúc |
-| Đo Callable có kết quả và checked exception | timer.recordCallable(callable) | Trả kết quả và truyền exception |
-| Chọn tag dựa trên response hoặc outcome | Timer.Sample + try/finally | Chọn Timer đích khi thao tác đã kết thúc |
-| Nhiều đường return/throw | Timer.Sample + finally | Một điểm stop chung cho mọi đường thoát |
-| CompletionStage hoặc CompletableFuture | Timer.Sample + whenComplete | Đo đến khi công việc bất đồng bộ hoàn tất |
-| Tác vụ chạy rất lâu | LongTaskTimer | Quan sát thời gian tác vụ vẫn đang chạy |
+| Measuring a synchronous `Runnable` | `timer.record(runnable)` | Micrometer automatically records duration after the block finishes |
+| Measuring a `Callable` with result and checked exceptions | `timer.recordCallable(callable)` | Returns result and propagates exceptions |
+| Selecting tags based on response or outcome | `Timer.Sample` + `try`/`finally` | Picks the target Timer once the operation finishes |
+| Multiple return/throw paths | `Timer.Sample` + `finally` | One shared `stop` point for all exit paths |
+| `CompletionStage` or `CompletableFuture` | `Timer.Sample` + `whenComplete` | Measures until asynchronous work finishes |
+| Very long-running tasks | `LongTaskTimer` | Observes elapsed time of tasks still in progress |
 
-## Checklist khi đưa Timer vào ứng dụng
+## Checklist for Adding a Timer to an Application
 
-1. Định nghĩa chính xác thao tác bắt đầu và kết thúc ở đâu.
-2. Xác định có cần đo cả request lỗi, timeout và retry hay không.
-3. Dùng Timer.record hoặc recordCallable cho khối đồng bộ đơn giản.
-4. Dùng Timer.Sample khi cần chọn tag hoặc Timer ở thời điểm kết thúc.
-5. Với Timer.Sample, đặt sample.stop(...) trong finally và chỉ gọi đúng một lần.
-6. Nếu cần tag outcome, cập nhật giá trị trong catch rồi ném lại exception.
-7. Không nuốt exception chỉ để ghi nhận metrics.
-8. Với bất đồng bộ, dừng sample trong callback hoàn tất thay vì sau khi khởi tạo stage.
-9. Dùng clock monotonic để đo elapsed time.
-10. Kiểm thử cả success, checked exception, runtime exception, Error và completion bất đồng bộ.
-11. Xác minh count tăng đúng một cho mỗi thao tác thuộc phạm vi đo.
-12. Kiểm tra metric export và dashboard có phân biệt outcome như dự định.
+1. Define precisely where the operation starts and ends.
+2. Decide whether failed, timed-out, and retried requests should also be measured.
+3. Use `Timer.record` or `recordCallable` for simple synchronous blocks.
+4. Use `Timer.Sample` when tags or the Timer must be chosen at completion time.
+5. With `Timer.Sample`, place `sample.stop(...)` inside `finally` and call it only once.
+6. If an `outcome` tag is needed, update its value in `catch` and rethrow the exception.
+7. Do not swallow exceptions just to record metrics.
+8. For asynchronous operations, stop the sample in the completion callback instead of after initiating the stage.
+9. Use a monotonic clock to measure elapsed time.
+10. Test success, checked exceptions, runtime exceptions, `Error`, and asynchronous completion.
+11. Verify `count` increments by exactly one per operation within the measurement scope.
+12. Verify exported metrics and dashboards distinguish outcomes as intended.
 
-## Kết luận
+## Conclusion
 
-Để Timer phản ánh đúng latency, phép đo phải kết thúc dù thao tác thành công hay thất bại. Với khối đồng bộ đơn giản, Timer.record(Runnable) và recordCallable(...) là lựa chọn gọn vì Micrometer tự ghi thời lượng sau khi khối thực thi kết thúc. Khi cần điều khiển tag hoặc nhiều đường return/throw, dùng Timer.Sample và gọi stop duy nhất trong finally. Với tác vụ bất đồng bộ, dừng sample khi CompletionStage hoàn tất. Cuối cùng, kiểm thử cả count lẫn việc exception vẫn được truyền ra ngoài để bảo đảm instrumentation không làm sai số liệu hoặc thay đổi hành vi nghiệp vụ.
+For a Timer to reflect latency accurately, the measurement must complete whether the operation succeeds or fails. For simple synchronous blocks, `Timer.record(Runnable)` and `recordCallable(...)` are clean choices because Micrometer records duration automatically after the execution block completes. When tag control or multiple return/throw paths are needed, use `Timer.Sample` and call `stop` once in `finally`. For asynchronous tasks, stop the sample when the `CompletionStage` finishes. Finally, test both `count` and exception propagation to ensure instrumentation neither skews metrics nor changes business behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): record(Runnable), recordCallable, wrap và Timer.Sample.
-- [Micrometer - Timer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.html): chữ ký API và hợp đồng các phương thức ghi nhận thời lượng.
-- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): vòng đời observation và cách dùng Timer.Sample với try/finally.
-- [Micrometer - Long Task Timer](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html): theo dõi các tác vụ vẫn đang chạy.
+- [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `record(Runnable)`, `recordCallable`, `wrap`, and `Timer.Sample`.
+- [Micrometer - Timer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/Timer.html): API signatures and contracts for duration-recording methods.
+- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): observation lifecycle and using `Timer.Sample` with `try`/`finally`.
+- [Micrometer - Long Task Timer](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html): tracking tasks that are still running.

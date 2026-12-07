@@ -1,12 +1,12 @@
-# @Timed và cấu hình TimedAspect khi framework chưa cung cấp hỗ trợ
+# `@Timed` and Configuring `TimedAspect` When the Framework Does Not Provide Built-in Support
 
-Micrometer cung cấp annotation `@Timed` để khai báo một phương thức cần đo thời gian thực thi. Annotation mô tả tên metric, description, tag bổ sung và tùy chọn histogram. Nó không tự thực thi phép đo: một aspect phải phát hiện annotation, bao quanh lời gọi phương thức và ghi thời lượng vào `MeterRegistry`.
+Micrometer provides the `@Timed` annotation to declare that a method's execution time should be measured. The annotation describes the metric name, description, extra tags, and histogram options. It does not execute the measurement itself: an aspect must detect the annotation, wrap the method call, and record the duration in `MeterRegistry`.
 
-Trong Spring, `TimedAspect` là thành phần AOP của Micrometer thực hiện công việc đó. Khi ứng dụng chưa có cấu hình tự động cung cấp aspect, hãy đăng ký một bean `TimedAspect` và bảo đảm Spring AOP được bật. Cũng cần hiểu giới hạn proxy: lời gọi nội bộ trong cùng object thường không đi qua proxy, nên annotation có thể không được áp dụng dù đã có trên method.
+In Spring, `TimedAspect` is Micrometer's AOP component that performs this work. When an application does not yet have auto-configuration supplying the aspect, register a `TimedAspect` bean and ensure Spring AOP is enabled. You also need to understand proxy limitations: internal calls within the same object usually do not pass through the proxy, so the annotation may not be applied even though it is present on the method.
 
-## 1. @Timed khai báo phép đo như thế nào?
+## 1. How Does `@Timed` Declare a Measurement?
 
-`@Timed` thuộc package `io.micrometer.core.annotation`. Có thể đặt annotation trên method để khai báo một Timer cho thời gian thực thi của method đó.
+`@Timed` belongs to the `io.micrometer.core.annotation` package. You can place the annotation on a method to declare a `Timer` for that method's execution time.
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -17,7 +17,7 @@ public class CatalogService {
 
     @Timed(
         value = "catalog.product.lookup",
-        description = "Thời gian tìm kiếm sản phẩm trong catalog"
+        description = "Time taken to look up a product in the catalog"
     )
     public Product findProduct(String productId) {
         return repository.findById(productId)
@@ -26,23 +26,23 @@ public class CatalogService {
 }
 ~~~
 
-Các thành phần chính:
+Main attributes:
 
-- `value`: tên metric được đăng ký.
-- `description`: mô tả ý nghĩa của Timer.
-- `extraTags`: các cặp tag key/value tĩnh bổ sung.
-- `histogram`: yêu cầu cấu hình histogram cho phân phối thời gian.
-- `percentiles`: yêu cầu percentile cục bộ nếu implementation hỗ trợ và được cấu hình tương ứng.
-- `serviceLevelObjectives`: các ngưỡng thời lượng cần theo dõi khi registry hỗ trợ.
+- `value`: the registered metric name.
+- `description`: describes the meaning of the `Timer`.
+- `extraTags`: additional static tag key/value pairs.
+- `histogram`: requests histogram configuration for duration distribution.
+- `percentiles`: requests client-side percentiles if supported by the implementation and configured accordingly.
+- `serviceLevelObjectives`: duration thresholds to track when supported by the registry.
 
-Không nên dùng tên metric hoặc tag value thay đổi theo từng lần gọi. Một annotation có thể được thực thi hàng triệu lần; tên và tag cần ổn định để registry tái sử dụng cùng meter.
+Do not use metric names or tag values that vary per invocation. An annotation may be executed millions of times; names and tags must remain stable so the registry reuses the same meter.
 
-Ví dụ thêm tag có cardinality thấp:
+Example of adding low-cardinality tags:
 
 ~~~java
 @Timed(
     value = "catalog.product.lookup",
-    description = "Thời gian tìm kiếm sản phẩm",
+    description = "Product lookup duration",
     extraTags = {"operation", "lookup", "component", "catalog"},
     histogram = true
 )
@@ -52,15 +52,15 @@ public Product findProduct(String productId) {
 }
 ~~~
 
-Ở đây các tag được cố định trong code. Không đưa productId, userId, requestId hoặc giá trị đầu vào tùy ý vào extraTags. Các giá trị đó có thể tạo một time series mới cho mỗi request và làm cardinality tăng rất nhanh.
+Here, the tags are fixed in code. Do not put `productId`, `userId`, `requestId`, or arbitrary input values into `extraTags`. Those values can create a new time series for every request and cause cardinality to grow rapidly.
 
-## 2. @Timed cần TimedAspect để thực thi
+## 2. `@Timed` Requires `TimedAspect` to Execute
 
-Annotation chỉ là metadata. Nếu không có thành phần đọc annotation và bao quanh lời gọi, method vẫn chạy bình thường nhưng Timer có thể không được tạo.
+An annotation is only metadata. Without a component to read the annotation and wrap the call, the method still executes normally, but the `Timer` may never be created.
 
-Micrometer cung cấp `TimedAspect` trong package `io.micrometer.core.aop`. Aspect này nhận `MeterRegistry` và xử lý các method được đánh dấu `@Timed`.
+Micrometer provides `TimedAspect` in the `io.micrometer.core.aop` package. This aspect accepts a `MeterRegistry` and processes methods annotated with `@Timed`.
 
-Trong ứng dụng Spring, có thể đăng ký bean:
+In a Spring application, you can register the bean:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -78,13 +78,13 @@ public class MetricsAopConfiguration {
 }
 ~~~
 
-Khi Spring tạo bean `TimedAspect`, các method phù hợp có thể được đo qua AOP proxy. Registry được inject từ Spring Boot Actuator hoặc cấu hình Micrometer của ứng dụng.
+When Spring creates the `TimedAspect` bean, eligible methods can be measured through the AOP proxy. The registry is injected from Spring Boot Actuator or the application's Micrometer configuration.
 
-Chỉ nên có một `TimedAspect` áp dụng cho cùng nhóm method. Nếu tự khai báo bean trong khi framework hoặc thư viện khác đã cung cấp aspect tương đương, hãy kiểm tra application context để tránh đo trùng hoặc đăng ký nhiều aspect cho cùng pointcut.
+There should only be one `TimedAspect` applying to the same group of methods. If you declare the bean manually while another framework or library already provides an equivalent aspect, inspect the application context to avoid duplicate measurements or registering multiple aspects for the same pointcut.
 
-## 3. Dependency cần thiết trong Spring Boot
+## 3. Required Dependencies in Spring Boot
 
-Một cấu hình Gradle thường dùng:
+A commonly used Gradle configuration:
 
 ~~~groovy
 dependencies {
@@ -94,21 +94,21 @@ dependencies {
 }
 ~~~
 
-Vai trò:
+Roles:
 
-- `spring-boot-starter-actuator` cung cấp tích hợp Actuator và Micrometer trong ứng dụng Spring Boot.
-- `spring-boot-starter-aop` cung cấp Spring AOP và các thành phần AspectJ cần cho proxy-based aspect.
-- `micrometer-registry-prometheus` cung cấp registry xuất dữ liệu cho Prometheus.
+- `spring-boot-starter-actuator` provides Actuator and Micrometer integration in a Spring Boot application.
+- `spring-boot-starter-aop` provides Spring AOP and the AspectJ components needed for proxy-based aspects.
+- `micrometer-registry-prometheus` provides the registry that exports data to Prometheus.
 
-Phiên bản Spring Boot quản lý phiên bản Micrometer tương thích thông qua dependency management. Không tự ghim một phiên bản `micrometer-core` hoặc registry khác BOM nếu chưa kiểm tra tương thích.
+The Spring Boot version manages compatible Micrometer versions through dependency management. Do not pin a different `micrometer-core` or registry version outside the BOM without verifying compatibility.
 
-Không phải mọi framework hoặc cấu hình Spring Boot đều tự tạo `TimedAspect`. Hãy kiểm tra application context và cấu hình đang dùng. Nếu chưa có bean, khai báo bean như phần trước. Nếu đã có hỗ trợ tương đương, không đăng ký thêm một aspect thứ hai.
+Not every framework or Spring Boot setup creates `TimedAspect` automatically. Check your application context and active configuration. If no bean exists yet, declare one as shown in the previous section. If equivalent support is already present, do not register a second aspect.
 
-## 4. Cấu hình AOP và cơ chế proxy
+## 4. AOP Configuration and the Proxy Mechanism
 
-Spring AOP thường áp dụng advice bằng proxy. Khi một bean được inject vào bean khác, đối tượng nhận được có thể là proxy bao quanh target object. Lời gọi đi qua proxy mới có cơ hội được aspect xử lý.
+Spring AOP typically applies advice using proxies. When one bean is injected into another, the received reference may be a proxy wrapping the target object. Only calls passing through the proxy have the opportunity to be handled by the aspect.
 
-Luồng gọi:
+Call flow:
 
 ~~~text
 Controller / caller
@@ -116,71 +116,71 @@ Controller / caller
         v
 Spring AOP proxy
         |
-        | tìm @Timed và áp dụng advice
+        | find @Timed and apply advice
         v
 TimedAspect
         |
-        | bắt đầu đo
+        | start timing
         v
 Target method
         |
-        | hoàn tất hoặc ném exception
+        | complete or throw exception
         v
-TimedAspect ghi Timer
+TimedAspect records Timer
         |
         v
 MeterRegistry
 ~~~
 
-Khi dùng Spring Boot starter AOP, auto-configuration thường bật cơ chế proxy cần thiết. Trong ứng dụng Spring cấu hình thủ công, có thể cần bật AOP proxy bằng cấu hình phù hợp, chẳng hạn `@EnableAspectJAutoProxy`. Không thêm annotation này một cách máy móc nếu starter hoặc cấu hình hiện tại đã bật proxy.
+When using the Spring Boot AOP starter, auto-configuration normally enables the required proxy mechanism. In manually configured Spring applications, you may need to enable AOP proxies with appropriate configuration, such as `@EnableAspectJAutoProxy`. Do not add this annotation mechanically if the starter or existing configuration already enables proxying.
 
-### Self-invocation không đi qua proxy
+### Self-Invocation Does Not Pass Through the Proxy
 
-Một giới hạn quan trọng của proxy-based AOP là lời gọi method từ method khác trong cùng object thường gọi trực tiếp qua `this`, không đi qua proxy.
+An important limitation of proxy-based AOP is that calling a method from another method within the same object normally invokes it directly via `this`, bypassing the proxy.
 
 ~~~java
 @Service
 public class CatalogService {
 
     public void refreshCatalog() {
-        // Lời gọi nội bộ, không đi qua Spring proxy.
+        // Internal call, does not go through the Spring proxy.
         rebuildIndex();
     }
 
     @Timed("catalog.index.rebuild")
     public void rebuildIndex() {
-        // Công việc xây dựng lại index.
+        // Work to rebuild the index.
     }
 }
 ~~~
 
-Nếu refreshCatalog() gọi rebuildIndex() nội bộ, `TimedAspect` thường không nhìn thấy lời gọi rebuildIndex(). Annotation vẫn nằm trên method nhưng advice không được kích hoạt.
+If `refreshCatalog()` calls `rebuildIndex()` internally, `TimedAspect` typically will not see the `rebuildIndex()` call. The annotation remains on the method, but the advice is not triggered.
 
-Cách xử lý:
+How to handle this:
 
-- Chuyển method cần đo sang một Spring bean khác và inject bean đó.
-- Gọi method qua proxy từ một bean khác.
-- Dùng instrumentation thủ công bằng Timer nếu ranh giới đo không phù hợp với proxy.
-- Chọn weaving hoặc cơ chế AOP khác nếu ứng dụng thật sự cần intercept self-invocation.
+- Move the method to be measured into another Spring bean and inject that bean.
+- Call the method through a proxy from another bean.
+- Use manual instrumentation with `Timer` if the measurement boundary does not fit proxying.
+- Choose weaving or another AOP mechanism if the application genuinely needs to intercept self-invocation.
 
-Không tự inject bean vào chính nó chỉ để lách self-invocation nếu có thể tách trách nhiệm thành một service rõ ràng hơn.
+Do not inject a bean into itself solely to work around self-invocation if you can separate responsibilities into a cleaner service.
 
-### Visibility và method final
+### Visibility and `final` Methods
 
-Proxy dựa trên interface chỉ intercept các method được gọi qua interface proxy. Proxy dựa trên subclass không thể override method final hoặc private. Vì vậy, method cần đo nên có visibility và cấu trúc phù hợp với loại proxy đang dùng.
+Interface-based proxies only intercept methods invoked through the proxy interface. Subclass-based proxies cannot override `final` or `private` methods. Therefore, methods to be measured should have visibility and structure compatible with the proxy type in use.
 
-Nếu annotation không tạo metric, hãy kiểm tra cách bean được proxy hóa, method có được gọi qua proxy không và method có bị giới hạn bởi final/private hay không.
+If an annotation does not produce metrics, check how the bean is proxied, whether the method is invoked through the proxy, and whether the method is restricted by `final` or `private`.
 
-## 5. Đặt tên Timer và chọn tag ổn định
+## 5. Naming Timers and Choosing Stable Tags
 
-Tên Timer nên mô tả thao tác nghiệp vụ hoặc kỹ thuật rõ ràng, ví dụ:
+Timer names should clearly describe a business or technical operation, for example:
 
 - `catalog.product.lookup`
 - `payment.authorization`
 - `inventory.reservation`
 - `report.export`
 
-Tag bổ sung phù hợp với các chiều có tập giá trị nhỏ:
+Extra tags work well for dimensions with a small set of values:
 
 ~~~java
 @Timed(
@@ -192,9 +192,9 @@ public AuthorizationResult authorize(Payment payment) {
 }
 ~~~
 
-Nếu cần phân biệt provider theo một tập nhà cung cấp được cấu hình trước, tag provider có thể hữu ích. Nếu giá trị provider đến từ input tự do hoặc có thể tăng không giới hạn, cần chuẩn hóa nó trước khi dùng làm tag.
+If you need to distinguish providers from a pre-configured set of vendors, a `provider` tag can be useful. If the `provider` value comes from free-form input or can grow without bound, normalize it before using it as a tag.
 
-Tránh:
+Avoid:
 
 ~~~java
 @Timed(
@@ -203,16 +203,16 @@ Tránh:
 )
 ~~~
 
-Tag payment_id làm mỗi payment có thể tạo một series riêng. Metrics phù hợp để quan sát tổng thể và phân nhóm hữu hạn; dùng tracing hoặc log có kiểm soát cho dữ liệu định danh từng request.
+A `payment_id` tag can cause every payment to create a separate time series. Metrics are suited for aggregate observation and bounded grouping; use tracing or controlled logging for per-request identifiers.
 
-## 6. Histogram, percentile và SLO trên @Timed
+## 6. Histograms, Percentiles, and SLOs on `@Timed`
 
-`@Timed` có thể khai báo một số cấu hình phân phối để Timer tạo dữ liệu phù hợp với câu hỏi vận hành.
+`@Timed` can declare distribution settings so the `Timer` produces data suited to operational questions.
 
 ~~~java
 @Timed(
     value = "catalog.search",
-    description = "Thời gian tìm kiếm catalog",
+    description = "Catalog search duration",
     histogram = true,
     percentiles = {0.5, 0.9, 0.95, 0.99},
     serviceLevelObjectives = {"100ms", "300ms", "1s"}
@@ -222,28 +222,28 @@ public SearchResult search(SearchCriteria criteria) {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Histogram xuất các bucket để backend có thể tổng hợp phân phối.
-- Percentile là các quantile được tính tại registry/process khi implementation hỗ trợ.
-- SLO là các ranh giới thời lượng cụ thể để đếm tỷ lệ quan sát nằm trong ngưỡng.
+- Histogram exports buckets so the backend can aggregate distributions.
+- Percentiles are quantiles computed in the registry/process when supported by the implementation.
+- SLOs are specific duration boundaries used to count the proportion of observations within thresholds.
 
-Percentile cục bộ của từng instance không thể được cộng hoặc lấy trung bình để tạo percentile chính xác toàn hệ thống. Nếu cần p95/p99 tổng hợp nhiều instance trên Prometheus, hãy cấu hình histogram phù hợp và tính quantile từ bucket ở backend.
+Per-instance client-side percentiles cannot be summed or averaged to produce accurate system-wide percentiles. If you need p95/p99 aggregated across multiple instances in Prometheus, configure histograms appropriately and compute quantiles from buckets on the backend.
 
-Cấu hình trong annotation cần tương thích với registry và phiên bản Micrometer đang dùng. Nếu đã có chính sách phân phối tập trung qua MeterFilter hoặc Spring Boot properties, tránh cấu hình mâu thuẫn giữa annotation và registry.
+Configuration in the annotation must be compatible with the active registry and Micrometer version. If centralized distribution policies already exist via `MeterFilter` or Spring Boot properties, avoid conflicting configurations between the annotation and the registry.
 
-Không bật histogram và nhiều percentile cho mọi method theo mặc định. Mỗi histogram có thể tạo nhiều bucket series trên mỗi tổ hợp tag; chỉ bật khi có nhu cầu phân tích phân phối rõ ràng.
+Do not enable histograms and many percentiles on every method by default. Each histogram can generate multiple bucket series per tag combination; enable them only when there is a clear need for distribution analysis.
 
-## 7. Đo method ném exception
+## 7. Measuring Methods That Throw Exceptions
 
-Thời gian thực thi vẫn có ý nghĩa khi method kết thúc bằng exception. Khi aspect bao quanh lời gọi, nó có thể ghi nhận thời lượng của lần gọi lỗi trước khi exception được truyền lại cho caller.
+Execution time is still meaningful when a method terminates with an exception. When an aspect wraps the call, it can record the duration of the failed call before propagating the exception back to the caller.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Timed(
     value = "catalog.product.lookup",
-    description = "Thời gian tìm kiếm sản phẩm"
+    description = "Product lookup duration"
 )
 public Product findProduct(String id) {
     return repository.findById(id)
@@ -251,28 +251,28 @@ public Product findProduct(String id) {
 }
 ~~~
 
-Hãy kiểm tra hành vi cụ thể của phiên bản Micrometer và aspect đang sử dụng, đặc biệt các tag exception hoặc cách phân biệt kết quả thành công/thất bại. Nếu cần một chiều outcome rõ ràng, có thể dùng meter riêng hoặc instrumentation thủ công với tag hữu hạn như success, not_found, failure.
+Check the exact behavior of your Micrometer version and aspect, particularly exception tags or how success/failure outcomes are distinguished. If you need an explicit `outcome` dimension, you can use separate meters or manual instrumentation with bounded tags such as `success`, `not_found`, and `failure`.
 
-Không đưa message exception vào tag. Message thường chứa ID hoặc dữ liệu đầu vào và có thể có vô hạn giá trị.
+Do not put exception messages into tags. Messages often contain IDs or input data and can take infinitely many values.
 
-## 8. Phân biệt @Timed với metrics tự động của Spring Boot
+## 8. Distinguishing `@Timed` from Spring Boot Automatic Metrics
 
-Spring Boot Actuator và Micrometer có thể tự động ghi nhận metrics cho các thành phần framework như HTTP server requests, JVM, process, datasource hoặc cache khi các binder tương ứng được cấu hình.
+Spring Boot Actuator and Micrometer can automatically record metrics for framework components such as HTTP server requests, JVM, process, datasource, or cache when the corresponding binders are configured.
 
-Ví dụ, HTTP server metrics có thể đo thời gian request mà không cần đặt `@Timed` lên từng controller method. Metric HTTP server thường phản ánh vòng đời request ở tầng web.
+For example, HTTP server metrics already measure request duration without placing `@Timed` on every controller method. HTTP server metrics typically reflect the request lifecycle at the web layer.
 
-`@Timed` hữu ích khi muốn đo một thao tác cụ thể trong domain hoặc service layer, ví dụ:
+`@Timed` is useful when you want to measure a specific operation in the domain or service layer, for example:
 
-- Thời gian tính giá đơn hàng.
-- Thời gian gọi một bước xử lý thanh toán.
-- Thời gian xây dựng báo cáo.
-- Thời gian tìm kiếm hoặc cập nhật index.
+- Order pricing calculation time.
+- Duration of a payment processing step.
+- Report generation time.
+- Search or index update duration.
 
-Không đặt @Timed lên mọi method chỉ vì có thể. Nhiều method nhỏ lồng nhau có thể tạo ra nhiều Timer trùng lặp về mặt ý nghĩa và làm khó đọc dashboard. Chọn ranh giới đo đại diện cho một hoạt động có ý nghĩa vận hành.
+Do not place `@Timed` on every method just because you can. Many small nested methods can produce semantically overlapping `Timer` metrics and make dashboards harder to read. Choose measurement boundaries that represent operationally meaningful work.
 
-## 9. Đo tác vụ bất đồng bộ
+## 9. Measuring Asynchronous Tasks
 
-Với method trả về future hoặc kiểu reactive, cần xác định thời gian muốn đo là thời gian tạo đối tượng kết quả hay thời gian hoàn tất công việc bất đồng bộ.
+For methods returning futures or reactive types, decide whether the time you want to measure is the time to create the result object or the time to complete the asynchronous work.
 
 ~~~java
 @Timed("report.export")
@@ -284,9 +284,9 @@ public CompletableFuture<Report> exportAsync(ReportRequest request) {
 }
 ~~~
 
-Không giả định mọi phiên bản aspect đều đo cùng một cách cho mọi kiểu return. Hỗ trợ hoàn tất asynchronous phụ thuộc phiên bản Micrometer và loại abstraction. Hãy kiểm tra tài liệu phiên bản đang dùng và viết integration test xác minh Timer chỉ dừng ở thời điểm mong muốn.
+Do not assume every aspect version measures every return type the same way. Asynchronous completion support depends on the Micrometer version and the abstraction type. Check the documentation for your version and write integration tests verifying that the `Timer` only stops at the intended moment.
 
-Nếu cần kiểm soát chính xác vòng đời, có thể dùng Timer.Sample và dừng khi future hoàn tất:
+If you need precise lifecycle control, you can use `Timer.Sample` and stop it when the future completes:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -302,19 +302,19 @@ return CompletableFuture.supplyAsync(
     );
 ~~~
 
-Trong ví dụ, thời gian được đo từ trước khi submit cho đến khi future hoàn tất, bao gồm cả thời gian chờ executor. Nếu chỉ muốn đo thời gian xử lý trên worker, hãy bắt đầu Sample bên trong supplier. Chọn ranh giới đo theo câu hỏi cần trả lời.
+In this example, time is measured from before submission until the future completes, including executor queue wait time. If you only want to measure worker execution time, start the `Sample` inside the supplier. Choose the measurement boundary based on the question you need to answer.
 
-## 10. Khi nào nên dùng Timer thủ công?
+## 10. When Should You Use a Manual `Timer`?
 
-Annotation phù hợp khi ranh giới đo trùng với lời gọi method và metadata tĩnh. Timer thủ công phù hợp hơn khi:
+Annotations fit well when the measurement boundary matches a method call with static metadata. A manual `Timer` is better suited when:
 
-- Chỉ đo một đoạn bên trong method.
-- Cần tag outcome được xác định sau khi xử lý.
-- Cần đo từ thời điểm submit đến khi async hoàn tất hoặc chỉ thời gian worker chạy.
-- Cần điều khiển chính xác exception và nhánh kết thúc.
-- Cần gộp nhiều method vào một thao tác nghiệp vụ.
+- Measuring only a section inside a method.
+- Needing an `outcome` tag determined after processing finishes.
+- Measuring from submission until async completion, or measuring only worker execution time.
+- Needing exact control over exceptions and exit branches.
+- Grouping multiple methods into a single business operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -332,11 +332,11 @@ try {
 }
 ~~~
 
-Nếu muốn phân biệt outcome, tạo các Timer có tag hữu hạn hoặc dùng API phù hợp để stop Sample với Timer được chọn sau khi biết kết quả. Không tạo tag dựa trên exception message hoặc dữ liệu request.
+If you want to distinguish outcomes, create `Timer` instances with bounded tags or use the appropriate API to stop the `Sample` with a `Timer` selected once the result is known. Do not build tags from exception messages or request data.
 
-## 11. Kiểm thử TimedAspect
+## 11. Testing `TimedAspect`
 
-Kiểm thử tích hợp nên xác minh lời gọi đi qua Spring proxy thực sự tạo và cập nhật Timer. Ví dụ:
+Integration tests should verify that calls passing through the Spring proxy actually create and update the `Timer`. Example:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -352,7 +352,7 @@ public class CatalogLookupService {
 }
 ~~~
 
-Cấu hình aspect trong test context:
+Configure the aspect in the test context:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -370,7 +370,7 @@ class TestMetricsConfiguration {
 }
 ~~~
 
-Kiểm thử:
+Test:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -405,45 +405,44 @@ class TimedAspectIntegrationTest {
 }
 ~~~
 
-Test cần chạy trong Spring context có AOP proxy, bean service và một MeterRegistry. Nếu ứng dụng đã có TimedAspect bean, không import thêm cấu hình test tạo aspect thứ hai.
+The test must run in a Spring context with AOP proxying, the service bean, and a `MeterRegistry`. If the application already provides a `TimedAspect` bean, do not import an additional test configuration that creates a second aspect.
 
-Nên kiểm thử thêm:
+Additional cases worth testing:
 
-- Method được gọi từ bean khác qua proxy.
-- Self-invocation không được đo như kỳ vọng nếu không đi qua proxy.
-- Method ném exception vẫn có hành vi ghi nhận đúng theo phiên bản.
-- Tag và histogram được tạo theo cấu hình.
-- Method async được đo tới thời điểm hoàn tất mong muốn.
-- Không có hai aspect ghi trùng cùng một method.
+- Methods called from another bean through a proxy.
+- Confirming self-invocation is not measured as expected when bypassing the proxy.
+- Methods throwing exceptions still record as expected for your version.
+- Tags and histograms are created according to configuration.
+- Async methods are measured until the intended completion point.
+- No two aspects record the same method twice.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-- **Chỉ thêm @Timed nhưng không có TimedAspect:** annotation không tự tạo Timer.
-- **Đăng ký TimedAspect nhiều lần:** có thể tạo advice trùng và đo sai.
-- **Tự gọi method trong cùng bean:** lời gọi thường không đi qua proxy.
-- **Đặt annotation trên private/final method:** proxy không thể intercept theo cách mong muốn.
-- **Bean không do Spring quản lý:** Spring AOP không tự áp dụng proxy cho object được tạo bằng new.
-- **Dùng tag động từ method argument:** cardinality tăng theo dữ liệu request.
-- **Đo mọi method nhỏ:** tạo nhiều metric và làm dashboard khó hiểu.
-- **Nhầm HTTP auto metrics với @Timed:** hai lớp đo có ranh giới và ý nghĩa khác nhau.
-- **Giả định async luôn đo đến khi hoàn tất:** cần xác minh theo return type và phiên bản.
-- **Bật histogram/percentile quá rộng:** tăng số series và chi phí lưu trữ.
-- **Không kiểm tra registry thực tế:** method chạy nhưng Timer có thể không được tạo do aspect chưa hoạt động.
+- **Adding only `@Timed` without `TimedAspect`:** the annotation does not create a `Timer` by itself.
+- **Registering `TimedAspect` multiple times:** can create duplicate advice and distort measurements.
+- **Calling a method internally within the same bean:** the call typically bypasses the proxy.
+- **Placing the annotation on `private`/`final` methods:** the proxy cannot intercept them as expected.
+- **Beans not managed by Spring:** Spring AOP does not automatically proxy objects created with `new`.
+- **Using dynamic tags from method arguments:** cardinality grows with request data.
+- **Measuring every small method:** produces metric clutter and makes dashboards hard to understand.
+- **Confusing HTTP auto-metrics with `@Timed`:** the two measurement layers have different boundaries and meanings.
+- **Assuming async always measures until completion:** verify based on return type and version.
+- **Enabling histograms/percentiles too broadly:** increases series count and storage cost.
+- **Not checking the actual registry:** the method runs, yet the `Timer` may never be created because the aspect is inactive.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Xác định method đại diện cho thao tác cần đo.
-- [ ] Dùng tên metric và description ổn định.
-- [ ] Chỉ dùng extraTags có cardinality thấp.
-- [ ] Thêm Spring AOP dependency nếu ứng dụng cần proxy-based aspect.
-- [ ] Xác minh application context có đúng một TimedAspect.
-- [ ] Inject MeterRegistry từ cấu hình Actuator/Micrometer.
-- [ ] Đảm bảo method được gọi qua Spring proxy.
-- [ ] Tránh self-invocation hoặc chọn instrumentation thủ công.
-- [ ] Kiểm tra method visibility và loại proxy.
-- [ ] Chỉ bật histogram, percentile và SLO khi có nhu cầu.
-- [ ] Kiểm thử method thành công, exception và async.
-- [ ] Xác minh metric xuất hiện trong registry và backend.
+- [ ] Identify a method representing the operation to measure.
+- [ ] Use a stable metric name and description.
+- [ ] Use only low-cardinality `extraTags`.
+- [ ] Add the Spring AOP dependency if the application needs proxy-based aspects.
+- [ ] Verify the application context contains exactly one `TimedAspect`.
+- [ ] Inject `MeterRegistry` from Actuator/Micrometer configuration.
+- [ ] Ensure the method is called through a Spring proxy.
+- [ ] Avoid self-invocation or choose manual instrumentation.
+- [ ] Check method visibility and proxy type.
+- [ ] Enable histograms, percentiles, and SLOs only when needed.
+- [ ] Test success, exception, and async paths.
+- [ ] Verify the metric appears in the registry and backend.
 
-`@Timed` giúp khai báo phép đo ngay tại method, còn `TimedAspect` biến annotation đó thành Timer thực tế. Khi framework chưa cung cấp aspect, hãy đăng ký bean đúng một lần, bật Spring AOP và bảo đảm lời gọi đi qua proxy. Chọn ranh giới đo có ý nghĩa, tag ổn định và kiểm thử cả các giới hạn proxy để số liệu phản ánh đúng thời gian thực thi của nghiệp vụ.
-
+`@Timed` lets you declare a measurement directly on a method, while `TimedAspect` turns that annotation into an actual `Timer`. When the framework does not already supply the aspect, register the bean exactly once, enable Spring AOP, and ensure calls go through the proxy. Choose meaningful measurement boundaries, keep tags stable, and test proxy limits so your metrics accurately reflect business execution time.

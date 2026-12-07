@@ -1,49 +1,49 @@
-# Số đếm tăng hai lần do nhiều tầng cùng đo một thao tác
+# Counts doubled due to multiple layers measuring the same operation
 
-Một dashboard hiển thị 200 đơn hàng đã thanh toán trong khi hệ thống nghiệp vụ chỉ có 100 đơn thường là dấu hiệu cần kiểm tra ngữ nghĩa và vị trí ghi nhận metric. Nguyên nhân có thể là controller và service cùng tăng một Counter, một domain event bị xử lý lặp, retry tạo thêm lần ghi, hoặc một truy vấn backend cộng hai luồng dữ liệu vốn đang mô tả cùng một thao tác.
+A dashboard showing 200 paid orders when the business system only has 100 orders is usually a sign to inspect metric semantics and recording sites. The cause may be a controller and service both incrementing one Counter, a domain event being processed repeatedly, retries creating extra recordings, or a backend query summing two data streams that describe the same operation.
 
-Không phải mọi số liệu xuất hiện ở nhiều tầng đều là đếm trùng. Một HTTP request, một lần gọi use case, một lần truy vấn database và một domain event là những đơn vị khác nhau. Chúng có thể cùng xảy ra trong một luồng xử lý và đều đáng đo. Vấn đề xuất hiện khi nhiều tầng cùng cập nhật một meter với cùng ý nghĩa, hoặc dashboard cộng các series có cùng ý nghĩa như thể chúng là các sự kiện độc lập.
+Not every figure appearing across multiple layers is double counting. An HTTP request, a use case invocation, a database query, and a domain event are different units. They can all occur within one processing flow and are all worth measuring. The problem arises when multiple layers update the same meter with the same meaning, or a dashboard sums series sharing the same meaning as if they were independent events.
 
-Cách xử lý bền vững là định nghĩa rõ đơn vị được đếm, chọn một điểm ghi nhận có thẩm quyền cho từng metric, giữ metric name phản ánh đúng ranh giới thao tác và xác minh toàn bộ đường đi từ code đến backend.
+The durable fix is to clearly define the counted unit, pick one authoritative recording point per metric, keep metric names reflecting exact operation boundaries, and verify the full path from code to backend.
 
-## 1. Nhận diện dấu hiệu đếm trùng
+## 1. Recognizing signs of double counting
 
-Một số biểu hiện thường gặp:
+Some common symptoms:
 
-- Counter tăng gần gấp đôi sau khi thêm instrumentation ở service layer.
-- Số đơn thanh toán trong dashboard cao hơn số bản ghi PAID trong database.
-- Một request tạo hai lần tăng cho cùng metric name và tag set.
-- Timer count cao gấp đôi số lần gọi nghiệp vụ dự kiến.
-- Sau khi thêm Observation tùy chỉnh, metrics HTTP hoặc business metrics tăng bất thường.
-- Chạy một request duy nhất nhưng metric tăng hai lần.
-- Dashboard tổng hợp hai job hoặc hai instance cùng scrape một endpoint.
+- A Counter nearly doubles after adding instrumentation at the service layer.
+- Paid order counts on a dashboard exceed PAID records in the database.
+- A single request produces two increments for the same metric name and tag set.
+- Timer count is double the expected number of business invocations.
+- After adding custom Observations, HTTP metrics or business metrics spike unexpectedly.
+- Running a single request increments the metric twice.
+- A dashboard aggregates two jobs or two instances scraping the same endpoint.
 
-Không nên kết luận ngay rằng Micrometer tự tăng Counter hai lần. Micrometer ghi nhận những lần ứng dụng gọi `increment()`, `record()` hoặc những lần handler hoàn tất Observation. Cần lần theo tất cả nơi có thể tạo ra các lần ghi đó.
+Do not immediately conclude Micrometer is incrementing Counters twice on its own. Micrometer records the calls the application makes to `increment()`, `record()`, or Observation handler completions. Trace every place capable of producing those recordings.
 
-## 2. Trước hết phải định nghĩa “một lần” là gì
+## 2. First define what "once" means
 
-Cùng một luồng xử lý có thể có nhiều loại đơn vị đo:
+A single processing flow can involve multiple measurement units:
 
-| Đơn vị | Ý nghĩa | Ví dụ |
+| Unit | Meaning | Example |
 |---|---|---|
-| HTTP request | Một request đi vào server | Một lần gọi `POST /orders` |
-| Use case invocation | Một lần application service được gọi | Một lần chạy `PlaceOrder` |
-| Dependency call | Một lần gọi database hoặc payment provider | Một lần gọi `authorize()` |
-| Domain event | Một sự kiện nghiệp vụ đã phát sinh | `OrderPaid` |
-| Business entity | Một đối tượng duy nhất đạt trạng thái nào đó | Một order chuyển sang PAID một lần |
-| Delivery attempt | Một lần broker giao message cho consumer | Một lần nhận message, kể cả retry |
+| HTTP request | One request entering the server | One call to `POST /orders` |
+| Use case invocation | One call to an application service | One run of `PlaceOrder` |
+| Dependency call | One call to a database or payment provider | One call to `authorize()` |
+| Domain event | One business event emitted | `OrderPaid` |
+| Business entity | One unique entity reaching a given state | One order transitioning to PAID once |
+| Delivery attempt | One broker delivery of a message to a consumer | One message receipt, including retries |
 
-Các đơn vị này không thể thay thế cho nhau. Một HTTP request có thể gọi service nhiều lần; một use case có thể gọi payment provider hai lần do retry; một domain event có thể được broker giao lại nhiều lần; một order chỉ nên được tính là đã thanh toán một lần nếu metric định nghĩa theo entity chuyển trạng thái.
+These units are not interchangeable. One HTTP request may call a service multiple times; one use case may call a payment provider twice due to retries; one domain event may be redelivered by a broker multiple times; one order should only be counted as paid once if the metric is defined per entity state transition.
 
-Trước khi sửa code, viết định nghĩa metric thành một câu hoàn chỉnh. Ví dụ:
+Before editing code, write the metric definition as a complete sentence. Example:
 
-> `business.orders.paid` tăng đúng một lần cho mỗi order khi chuyển trạng thái sang PAID đã được commit thành công.
+> `business.orders.paid` increments exactly once per order when the transition to PAID is successfully committed.
 
-Định nghĩa này xác định entity, trạng thái và thời điểm ghi nhận. Nó cũng loại trừ việc tăng Counter ở mỗi lần HTTP request hoặc mỗi lần message delivery.
+This definition specifies the entity, state, and recording timing. It also rules out incrementing the Counter on each HTTP request or each message delivery.
 
-## 3. Nhiều tầng cùng đo một thao tác có thể hợp lệ hoặc sai
+## 3. Multiple layers measuring one flow can be valid or wrong
 
-Xét luồng:
+Consider the flow:
 
 ```text
 HTTP Controller
@@ -55,23 +55,23 @@ HTTP Controller
             -> OrderPaidListener
 ```
 
-Mỗi tầng có thể có một phép đo hợp lệ:
+Each layer can have a valid measurement:
 
-| Tầng | Metric phù hợp | Đơn vị |
+| Layer | Appropriate metric | Unit |
 |---|---|---|
 | HTTP controller/server instrumentation | `http.server.requests` | HTTP request |
-| Application service | `business.order.process` | Lần chạy use case |
-| Payment service | `business.payment.authorize` | Lần thử authorize |
-| Repository | `repository.calls` hoặc Timer riêng | Lần gọi repository |
-| Domain event listener | `business.orders.paid` | Sự kiện/order được xác nhận theo định nghĩa |
+| Application service | `business.order.process` | Use case execution |
+| Payment service | `business.payment.authorize` | Authorization attempt |
+| Repository | `repository.calls` or separate Timer | Repository call |
+| Domain event listener | `business.orders.paid` | Confirmed event/order per definition |
 
-Các metric này không trùng nếu chúng có tên và ngữ nghĩa riêng. Đếm trùng xảy ra khi controller và service cùng tăng `business.orders.created` cho một lần tạo đơn, hoặc listener và service cùng tăng `business.orders.paid` cho cùng một lần chuyển trạng thái.
+These metrics do not duplicate each other if they have distinct names and semantics. Double counting happens when the controller and service both increment `business.orders.created` for one order creation, or when the listener and service both increment `business.orders.paid` for the same state transition.
 
-Đừng xóa instrumentation ở các tầng khác chỉ vì dashboard có nhiều con số. Hãy phân biệt ranh giới đo và chỉ loại bỏ những lần ghi lặp cùng một ngữ nghĩa.
+Do not delete instrumentation in other layers just because the dashboard has multiple numbers. Distinguish measurement boundaries and only eliminate repeated recordings of the exact same semantics.
 
-## 4. Anti-pattern: controller và service cùng tăng một Counter
+## 4. Anti-pattern: controller and service incrementing the same Counter
 
-Ví dụ lỗi:
+Buggy example:
 
 ```java
 @RestController
@@ -109,9 +109,9 @@ class OrderService {
 }
 ```
 
-Một request gọi controller rồi gọi service. Cả hai Counter có cùng tên và tag set, vì vậy cùng đại diện cho một meter identity trong registry. Mỗi nơi gọi `increment()` làm giá trị tăng một lần; tổng cộng tăng hai.
+A single request hits the controller and then calls the service. Both Counters share the same name and tag set, thus representing the same meter identity in the registry. Calling `increment()` in each place adds one each time; total increment is two.
 
-Sửa bằng cách chọn một nơi chịu trách nhiệm cho metric. Nếu định nghĩa là số order được tạo thành công, service nên tăng sau khi thao tác lưu thành công:
+Fix by selecting one owner responsible for the metric. If the definition is the number of successfully created orders, the service should increment after persistence succeeds:
 
 ```java
 @Service
@@ -133,15 +133,15 @@ class OrderService {
 }
 ```
 
-Controller chỉ điều phối HTTP và không tăng lại business Counter. Nếu cần đếm request, dùng HTTP server metric vốn được framework instrument hoặc một metric riêng như `api.order.create.requests` với định nghĩa request rõ ràng.
+The controller only coordinates HTTP and does not re-increment the business Counter. If requests need to be counted, use the HTTP server metric already instrumented by the framework or a separate metric such as `api.order.create.requests` with an explicit request definition.
 
-## 5. Cùng meter identity không có nghĩa Micrometer tự khử lần ghi
+## 5. Same meter identity does not mean Micrometer deduplicates writes
 
-Micrometer xác định meter dựa trên tên và các thuộc tính nhận dạng như tag set. Khi gọi `registry.counter(name, tags...)` nhiều lần với cùng identity, registry thường trả về meter đã đăng ký tương ứng thay vì tạo một Counter độc lập cho mỗi lời gọi.
+Micrometer identifies meters by name and identifying attributes such as the tag set. When `registry.counter(name, tags...)` is called multiple times with the same identity, the registry typically returns the corresponding registered meter instead of creating an independent Counter per call.
 
-Điều này tránh tạo meter duplicate cùng identity, nhưng không tự phát hiện hai tầng đang đo cùng một sự kiện.
+This prevents creating duplicate meters with the same identity, but does not automatically detect two layers measuring the same event.
 
-Ví dụ:
+Example:
 
 ```java
 Counter first = registry.counter(
@@ -158,22 +158,22 @@ first.increment();
 second.increment();
 ```
 
-Hai biến tham chiếu đến cùng meter identity trong registry; hai lần gọi `increment()` vẫn tạo tổng tăng là 2. Registry không biết rằng ứng dụng chỉ có một order.
+Both variables point to the same meter identity in the registry; two `increment()` calls still add up to a total increase of 2. The registry has no way of knowing the application only processed one order.
 
-Ngược lại, nếu tag khác nhau, đó là hai meter identity riêng:
+Conversely, if tags differ, those are two separate meter identities:
 
 ```java
 registry.counter("business.orders.created", "channel", "web");
 registry.counter("business.orders.created", "channel", "mobile");
 ```
 
-Hai meter này có thể hợp lệ nếu channel là chiều phân tích mong muốn. Trước khi tìm lỗi, hãy so sánh cả tên và toàn bộ tag set, không chỉ tên metric.
+These two meters can be valid if `channel` is an intended breakdown dimension. Before hunting for a bug, compare both the name and the entire tag set, not just the metric name.
 
-## 6. Timer cũng có thể bị đếm hai lần
+## 6. Timers can also be double counted
 
-Timer không chỉ đo thời gian. Mỗi lần record một duration, Timer cũng tăng count. Nếu cùng một thao tác được record hai lần vào cùng Timer identity, cả count và total time đều tăng hai lần.
+A Timer does not only measure duration. Every time a duration is recorded, the Timer also increments its count. If the same operation is recorded twice into the same Timer identity, both count and total time double.
 
-Ví dụ lỗi:
+Buggy example:
 
 ```java
 Timer orderTimer = registry.timer("business.order.process");
@@ -197,28 +197,28 @@ class OrderApplicationService {
 }
 ```
 
-Một lần gọi controller đo toàn bộ service; service lại đo cùng workflow bằng cùng tên và tag. Timer count tăng hai, total time là tổng duration của cả hai lần đo. Vì hai khoảng đo có thể lồng nhau, không thể diễn giải tổng time như thời gian thực tế của hai thao tác độc lập.
+One call in the controller measures the entire service; the service measures the same workflow using the same name and tags. Timer count increases by two, and total time is the sum of both measurements. Because the two intervals overlap, total time cannot be interpreted as the real duration of two independent operations.
 
-Nếu cần đo cả hai ranh giới, đặt tên riêng:
+If both boundaries need measurement, use distinct names:
 
-- `http.server.requests` cho request.
-- `business.order.process` cho workflow.
-- `business.payment.authorize` cho lời gọi payment.
+- `http.server.requests` for the request.
+- `business.order.process` for the workflow.
+- `business.payment.authorize` for the payment call.
 
-Nếu cả hai tầng chỉ nhằm đo cùng một workflow, giữ một Timer tại ranh giới được chọn.
+If both layers are merely trying to measure the same workflow, keep a single Timer at the chosen boundary.
 
-## 7. Observation lồng nhau không mặc nhiên là double count
+## 7. Nested Observations are not inherently double counts
 
-Observation cha và con thường đại diện cho các thao tác khác nhau. Ví dụ `business.order.process` bao quanh `business.payment.authorize`. Khi meter handler tạo Timer cho mỗi Observation, hai Timer có tên khác nhau sẽ đo hai ranh giới khác nhau và đây là điều mong muốn.
+Parent and child Observations usually represent distinct operations. For example, `business.order.process` wraps `business.payment.authorize`. When a meter handler creates a Timer per Observation, two differently named Timers measure two distinct boundaries, which is desirable.
 
-Cần kiểm tra các trường hợp sau:
+Check for the following cases:
 
-- Parent và child vô tình dùng cùng Observation name và cùng low-cardinality tags.
-- Cùng một thao tác được instrument tự động bởi framework và lại được bọc bằng Observation tùy chỉnh có cùng semantics.
-- Một meter handler bị đăng ký nhiều lần vào cùng ObservationRegistry.
-- Custom handler tự ghi Timer trong khi handler metrics mặc định cũng ghi Timer cùng tên/tag.
+- Parent and child accidentally share the same Observation name and same low-cardinality tags.
+- The same operation is auto-instrumented by the framework and wrapped again in a custom Observation with identical semantics.
+- A meter handler is registered multiple times into the same ObservationRegistry.
+- A custom handler manually records a Timer while the default metrics handler also records a Timer with the same name/tags.
 
-Ví dụ parent và child cùng dùng tên:
+Example where parent and child share the same name:
 
 ```java
 Observation.createNotStarted("business.operation", registry)
@@ -228,9 +228,9 @@ Observation.createNotStarted("business.operation", registry)
     );
 ```
 
-Nếu cả hai Observation cùng được meter handler chuyển thành cùng Timer identity, một lần workflow có thể ghi hai mẫu vào Timer đó: một mẫu cho parent và một mẫu cho child. Điều này không phải lỗi của Observation API; instrumentation đã chọn cùng một metric identity cho hai ranh giới.
+If both Observations are converted by the meter handler into the exact same Timer identity, one workflow execution can record two samples into that Timer: one for the parent and one for the child. This is not a bug in the Observation API; the instrumentation chose the same metric identity for two boundaries.
 
-Đặt tên rõ ràng cho từng cấp:
+Name each level clearly:
 
 ```java
 Observation.createNotStarted("business.order.process", registry)
@@ -240,43 +240,43 @@ Observation.createNotStarted("business.order.process", registry)
     );
 ```
 
-Trace vẫn thể hiện quan hệ cha con, còn metrics được tổng hợp riêng theo từng loại thao tác.
+Traces still express the parent–child relationship, while metrics are aggregated separately per operation type.
 
-## 8. Phân biệt Observation metrics handler và tracing handler
+## 8. Distinguishing Observation metrics handlers and tracing handlers
 
-Một ObservationRegistry có thể có nhiều handler. Một handler metrics tạo Timer hoặc meter; tracing handler tạo span. Chúng cùng nhận lifecycle nhưng tạo ra loại tín hiệu khác nhau.
+An ObservationRegistry can have multiple handlers. A metrics handler creates Timers or meters; a tracing handler creates spans. They receive the same lifecycle callbacks but produce different signal types.
 
-Không nhầm việc có cả hai handler với double count. Một Observation có thể tạo một Timer và một span mà không phải ghi hai Counter.
+Do not confuse having both handlers with double counting. One Observation can create one Timer and one span without recording two Counters.
 
-Nguy cơ xuất hiện khi:
+Risk arises when:
 
-- Đăng ký hai meter handlers có cùng chức năng.
-- Tự tạo một Timer thủ công quanh thao tác đã được Observation metrics handler đo bằng cùng tên/tag.
-- Framework đã instrument HTTP server/client nhưng ứng dụng lại instrument thêm cùng boundary bằng cùng meter name.
-- Handler tùy chỉnh gọi `record()` hoặc `increment()` cùng meter identity với handler khác.
+- Registering two meter handlers with identical functionality.
+- Manually creating a Timer around an operation already measured by an Observation metrics handler with the same name/tags.
+- The framework already instruments HTTP server/client while the application adds extra instrumentation at the same boundary with the same meter name.
+- A custom handler calls `record()` or `increment()` on the same meter identity as another handler.
 
-Trong Spring Boot, kiểm tra các handler đã được auto-configure trước khi tự đăng ký thêm. Không thêm `DefaultMeterObservationHandler` thủ công nếu registry đã có handler metrics tương ứng. Khi custom handler cần metric riêng, dùng tên và semantics riêng, hoặc thay thế cấu hình có chủ đích theo phiên bản framework.
+In Spring Boot, check which handlers are already auto-configured before manually registering more. Do not manually add `DefaultMeterObservationHandler` if the registry already has the corresponding metrics handler. When a custom handler needs its own metrics, use distinct names and semantics, or replace the configuration intentionally per your framework version.
 
-## 9. Đăng ký nhiều MeterRegistry và CompositeMeterRegistry
+## 9. Multiple MeterRegistries and CompositeMeterRegistry
 
-Composite registry chuyển phép ghi đến các registry con đã được gắn. Nếu một Counter được ghi qua CompositeMeterRegistry, các registry con có thể nhận cùng phép đo để export đến các backend khác nhau.
+A composite registry forwards recordings to attached child registries. When a Counter is recorded via `CompositeMeterRegistry`, child registries receive the same measurements to export to different backends.
 
-Điều đó thường là fan-out có chủ đích, không có nghĩa một lần increment trở thành nhiều sự kiện nghiệp vụ trong cùng một backend.
+That is usually intentional fan-out, meaning one increment does not turn into multiple business events within the same backend.
 
-Tuy nhiên, dashboard có thể cộng trùng nếu:
+However, dashboards can double-sum if:
 
-- Cùng service được scrape bởi hai Prometheus jobs.
-- Cùng metrics được gửi đến hai tenant/project rồi dashboard hợp nhất dữ liệu.
-- Query bỏ qua label phân biệt `job`, `cluster`, `replica` hoặc nguồn export.
-- Cả registry trực tiếp và collector cùng gửi một bộ metrics vào cùng nơi nhận.
+- The same service is scraped by two Prometheus jobs.
+- The same metrics are sent to two tenants/projects and then merged on a dashboard.
+- A query drops labels distinguishing `job`, `cluster`, `replica`, or export source.
+- Both a direct registry and a collector send the same set of metrics into the same destination.
 
-Kiểm tra đường đi dữ liệu và label nguồn trước khi thay đổi instrumentation. Không gỡ child registry chỉ vì thấy cùng metric xuất hiện ở hai backend nếu đó là cấu hình fan-out mong muốn.
+Inspect the data path and source labels before changing instrumentation. Do not remove a child registry just because the same metric appears in two backends if that is the intended fan-out setup.
 
-## 10. Event listener và message redelivery
+## 10. Event listeners and message redelivery
 
-Một nguồn đếm trùng phổ biến là event được xử lý nhiều lần. Broker có thể giao message theo cơ chế at-least-once; consumer có thể xử lý xong nghiệp vụ nhưng chết trước khi acknowledge. Message được giao lại và listener chạy lần nữa.
+A common source of double counting is an event processed multiple times. Brokers can deliver messages with at-least-once semantics; a consumer may finish business processing yet crash before acknowledging. The message is redelivered and the listener runs again.
 
-Nếu listener tăng Counter mỗi lần nhận message:
+If the listener increments a Counter on every message receipt:
 
 ```java
 @KafkaListener(topics = "order-paid")
@@ -286,9 +286,9 @@ void onOrderPaid(OrderPaidEvent event) {
 }
 ```
 
-Cùng một event có thể làm Counter tăng nhiều lần. Nếu định nghĩa metric là số delivery attempt, cách đếm này có thể đúng nhưng cần đổi tên thành `messaging.order_paid.deliveries`. Nếu định nghĩa là số order duy nhất đã thanh toán, listener phải idempotent trước khi tăng Counter.
+The same event can increment the Counter multiple times. If the metric is defined as delivery attempts, this counting may be right, but it should be renamed `messaging.order_paid.deliveries`. If the metric is defined as unique paid orders, the listener must be idempotent before incrementing the Counter.
 
-Một mẫu xử lý:
+One pattern:
 
 ```java
 @KafkaListener(topics = "order-paid")
@@ -304,11 +304,11 @@ void onOrderPaid(OrderPaidEvent event) {
 }
 ```
 
-Đây chỉ là phác thảo. Trong hệ thống thật, việc ghi nhận event ID và cập nhật trạng thái cần được bảo vệ bằng transaction hoặc cơ chế idempotency bền vững phù hợp. Một cấu trúc in-memory như Set không đủ cho nhiều instance hoặc restart.
+This is only a sketch. In a real system, recording the event ID and updating state must be protected by a transaction or appropriate durable idempotency mechanism. An in-memory structure like a `Set` is insufficient across multiple instances or restarts.
 
-## 11. Retry không nhất thiết là một entity mới
+## 11. Retries do not necessarily create a new entity
 
-Một lần thanh toán có thể thử gọi provider nhiều lần:
+A single payment may attempt to call a provider multiple times:
 
 ```text
 Payment intent P-42
@@ -317,24 +317,24 @@ Payment intent P-42
     Attempt 3 -> approved
 ```
 
-Các metric sau trả lời câu hỏi khác nhau:
+The following metrics answer different questions:
 
-| Metric | Giá trị dự kiến | Ý nghĩa |
+| Metric | Expected value | Meaning |
 |---|---:|---|
-| `business.payment.intents` | 1 | Một ý định thanh toán |
-| `business.payment.attempts` | 3 | Ba lần thử gọi provider |
-| `business.payment.approved` | 1 | Một kết quả được chấp thuận |
-| `business.orders.paid` | 1 | Một order chuyển sang PAID |
+| `business.payment.intents` | 1 | One payment intent |
+| `business.payment.attempts` | 3 | Three provider call attempts |
+| `business.payment.approved` | 1 | One approved outcome |
+| `business.orders.paid` | 1 | One order transitioned to PAID |
 
-Nếu cùng một Counter `business.orders.paid` được tăng ở mỗi attempt, retry làm số order đã thanh toán tăng sai. Hãy đếm attempt tại vòng retry và đếm business outcome tại điểm trạng thái được xác nhận.
+If the same `business.orders.paid` Counter is incremented on each attempt, retries inflate the count of paid orders. Count attempts inside the retry loop and count business outcomes where the state is confirmed.
 
-Không dùng payment reference hoặc order ID làm tag để khử trùng. Deduplication phải dựa trên khóa nghiệp vụ/event ID trong kho trạng thái phù hợp; metric tag chỉ phục vụ nhóm dữ liệu.
+Do not use payment references or order IDs as tags to deduplicate. Deduplication must rely on business keys/event IDs in an appropriate state store; metric tags only serve to group data.
 
-## 12. Transaction rollback và thời điểm ghi nhận
+## 12. Transaction rollback and recording timing
 
-Nếu Counter tăng trước khi transaction commit, transaction có thể rollback nhưng Counter không tự giảm. Đây không nhất thiết là double count, nhưng tạo số liệu vượt số entity đã commit và dễ bị hiểu là lỗi đếm.
+If a Counter increments before transaction commit, the transaction can roll back while the Counter does not automatically decrement. This is not strictly double counting, yet it produces numbers exceeding committed entities and is easily mistaken for a counting bug.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -349,9 +349,9 @@ public Order createOrder(CreateOrderRequest request) {
 }
 ```
 
-Nếu `validateSomethingThatMayFail` ném exception và transaction rollback, Counter vẫn đã tăng.
+If `validateSomethingThatMayFail` throws an exception and the transaction rolls back, the Counter has still incremented.
 
-Với business event gắn với commit, có thể phát event trong transaction và xử lý metric sau commit:
+For business events tied to commit, you can publish an event inside the transaction and record the metric after commit:
 
 ```java
 @Transactional
@@ -377,37 +377,37 @@ class OrderMetricsListener {
 }
 ```
 
-Cách này tránh tăng metric khi transaction rollback. Nhưng listener sau commit trong cùng process vẫn có thể không chạy nếu process dừng đúng thời điểm sau commit; nếu cần độ tin cậy cao cho business event, dùng transactional outbox hoặc event pipeline bền vững. Metrics vẫn là số liệu vận hành tổng hợp, không phải sổ cái.
+This avoids incrementing the metric when the transaction rolls back. However, an in-process post-commit listener can still miss execution if the process stops right after commit; if high reliability is required for business events, use a transactional outbox or durable event pipeline. Metrics remain aggregated operational indicators, not a ledger.
 
-## 13. Đừng cộng Timer count với Counter count cho cùng một khái niệm
+## 13. Do not sum Timer count and Counter count for the same concept
 
-Timer đã có count biểu thị số lần record duration. Nếu đồng thời có Counter `business.order.processed` được tăng đúng một lần cho mỗi lần Timer record, cộng hai giá trị sẽ đếm cùng sự kiện hai lần.
+A Timer already has a count indicating how many times duration was recorded. If a `business.order.processed` Counter is also incremented once per Timer recording, summing both values counts the same event twice.
 
-Ví dụ:
+Example:
 
 - `business.order.process` Timer count = 100.
 - `business.orders.processed` Counter = 100.
 
-Không tính `100 + 100 = 200` order processed. Hai meter biểu diễn hai phép đo cho cùng 100 lần xử lý. Nếu chỉ cần số lần xử lý, chọn một nguồn count rõ ràng. Nếu cần cả duration và business event, giữ cả hai nhưng dashboard không cộng chúng.
+Do not compute `100 + 100 = 200` orders processed. The two meters represent two measurements for the same 100 runs. If only the processing count is needed, pick one clear count source. If both duration and the business event are needed, keep both without having dashboards add them together.
 
-Với Prometheus Timer, series `_count` thường biểu diễn số lần record; `_sum` biểu diễn tổng thời lượng. Tên export thực tế phụ thuộc registry và naming convention. Kiểm tra exposition trước khi viết query.
+With a Prometheus Timer, the `_count` series typically represents the recording count; `_sum` represents total duration. Actual exported names depend on the registry and naming convention. Inspect exposition before writing queries.
 
-## 14. Kiểm tra toàn bộ điểm ghi trong code
+## 14. Checking all write points in code
 
-Khi phát hiện tăng gấp đôi, tìm mọi điểm cập nhật cùng meter:
+When double increments appear, locate every place updating the same meter:
 
 - `registry.counter(...).increment()`
 - `Counter.builder(...).register(...).increment()`
 - `Timer.record(...)`
 - `Timer.Sample.stop(...)`
 - `DistributionSummary.record(...)`
-- Observation handlers và custom handlers
-- Event listeners, message consumers và retry callbacks
-- AOP interceptor, servlet filter và framework auto-instrumentation
+- Observation handlers and custom handlers
+- Event listeners, message consumers, and retry callbacks
+- AOP interceptors, servlet filters, and framework auto-instrumentation
 
-So sánh meter name, tag keys, tag values và loại meter. Cùng tên nhưng khác tag không phải cùng meter identity; cùng tên và cùng tag có thể được registry gộp vào một meter.
+Compare meter name, tag keys, tag values, and meter type. Same name with different tags is not the same meter identity; same name and same tags may be merged by the registry into one meter.
 
-Có thể duyệt registry trong môi trường phát triển:
+You can inspect the registry in a development environment:
 
 ```java
 registry.getMeters().stream()
@@ -417,11 +417,11 @@ registry.getMeters().stream()
     ));
 ```
 
-Inventory cho biết meter identities đã đăng ký. Nó không cho biết code path nào gọi increment. Để xác định nơi ghi, dùng tìm kiếm code, debugger, profiler hoặc custom test handler; không bật log từng lần increment trong production nếu volume cao.
+This inventory reveals registered meter identities. It does not reveal which code paths call increment. To find recording sites, use code search, debuggers, profilers, or custom test handlers; do not log every increment in production under high volume.
 
-## 15. Dùng test để tái hiện đúng một thao tác
+## 15. Using tests to reproduce a single operation
 
-Unit test với `SimpleMeterRegistry` có thể chứng minh một lần gọi service làm Counter tăng đúng một lần:
+A unit test with `SimpleMeterRegistry` can prove one service call increments the Counter exactly once:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -447,9 +447,9 @@ class OrderServiceMetricsTest {
 }
 ```
 
-Đây là test cho service. Nếu controller cũng tăng cùng meter, hãy viết integration test gọi HTTP endpoint và kiểm tra kết quả cuối cùng là một. Test từng lớp riêng lẻ có thể đều pass trong khi toàn bộ call chain vẫn tăng hai lần.
+This tests the service. If the controller also increments the same meter, write an integration test calling the HTTP endpoint and asserting the final result is one. Individual layer tests can all pass while the full call chain increments twice.
 
-Một test bổ sung có thể xác nhận retry count khác với entity count:
+An additional test can confirm retry counts stay separate from entity counts:
 
 ```java
 @Test
@@ -466,11 +466,11 @@ void countsAttemptsSeparatelyFromPaidOrders() {
 }
 ```
 
-Các class và fake gateway trong ví dụ là thành phần minh họa. Trong dự án thật, dùng fixture phù hợp và bảo đảm registry mới cho mỗi test để trạng thái meter không rò rỉ giữa các test.
+The classes and fake gateway in this example are illustrative components. In a real project, use appropriate fixtures and ensure a fresh registry per test so meter state does not leak across tests.
 
-## 16. Test duplicate event và transaction semantics
+## 16. Testing duplicate events and transaction semantics
 
-Với event consumer, test hai lần nhận cùng event ID và xác nhận business metric chỉ tăng một lần:
+For event consumers, test receiving the same event ID twice and confirm the business metric increments only once:
 
 ```java
 @Test
@@ -485,15 +485,15 @@ void duplicateDeliveryDoesNotCountAnotherPaidOrder() {
 }
 ```
 
-Test cần dùng implementation idempotency thật hoặc test double phản ánh đúng semantics của kho lưu event ID. Nếu idempotency chỉ nằm trong memory của một instance, integration test nhiều instance hoặc restart vẫn có thể phát hiện lỗi.
+Tests should use the real idempotency implementation or a test double faithfully reflecting the event ID store's semantics. If idempotency only lives in one instance's memory, multi-instance or restart integration tests will still catch the bug.
 
-Với transaction, cần xác nhận rollback không làm tăng metric nếu metric định nghĩa theo sự kiện đã commit. Nếu dùng `@TransactionalEventListener(AFTER_COMMIT)`, integration test cần chạy trong transaction thực và xác nhận listener không chạy khi rollback.
+For transactions, confirm rollbacks do not increment metrics defined on committed events. If using `@TransactionalEventListener(AFTER_COMMIT)`, integration tests should execute inside real transactions and confirm the listener does not run on rollback.
 
-## 17. Kiểm tra dashboard và PromQL
+## 17. Checking dashboards and PromQL
 
-Một query có thể cộng trùng dù code chỉ tăng một lần nếu dashboard chọn nhiều series hoặc nhiều nguồn scrape.
+A query can double-count even when code increments once if the dashboard selects multiple series or multiple scrape sources.
 
-Ví dụ đếm tốc độ đơn hàng theo service:
+Example computing order rate by service:
 
 ```promql
 sum by (service) (
@@ -501,7 +501,7 @@ sum by (service) (
 )
 ```
 
-Nếu cùng service được scrape bởi hai job, query có thể cộng cả hai. Kiểm tra các label nguồn:
+If the same service is scraped by two jobs, the query can sum both. Inspect source labels:
 
 ```promql
 sum by (job, instance, service) (
@@ -509,62 +509,61 @@ sum by (job, instance, service) (
 )
 ```
 
-Query thứ hai giúp thấy từng luồng `job` và `instance`. Nếu hai job scrape cùng một endpoint, sửa discovery/scrape config hoặc chọn một nguồn có thẩm quyền; không tùy tiện dùng `max` để che duplicate vì có thể làm mất số liệu thật khi nhiều instance xử lý traffic riêng.
+The second query reveals each `job` and `instance` stream. If two jobs scrape the same endpoint, fix discovery/scrape configuration or choose one authoritative source; do not arbitrarily use `max` to hide duplicates because that can discard real counts when multiple instances handle distinct traffic.
 
-Khi aggregate nhiều replica, `sum` thường đúng nếu mỗi replica chỉ ghi các sự kiện nó thực sự xử lý. Nếu cùng một event được broadcast đến nhiều consumer group hoặc xử lý lặp ở nhiều replica, cần sửa semantics/idempotency ở nguồn trước khi aggregate.
+When aggregating across replicas, `sum` is generally right if each replica only records events it actually processed. If the same event is broadcast to multiple consumer groups or processed repeatedly across replicas, fix semantics/idempotency at the source before aggregating.
 
-## 18. Phân biệt lỗi đếm trùng trong ứng dụng và trong backend
+## 18. Distinguishing in-app double counting from backend double counting
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| Một request trong test làm Counter tăng 2 | Hai điểm increment trong call chain | Tìm tất cả nơi ghi cùng meter identity |
-| Timer count gấp đôi sau thêm Observation | Timer thủ công và Observation handler cùng record | So sánh tên/tag và handler |
-| Counter tăng lại sau redelivery | Consumer không idempotent | Gửi lại cùng event ID |
-| Counter tăng dù transaction rollback | Ghi trước commit | Test rollback và kiểm tra listener timing |
-| Registry có một meter nhưng backend có hai luồng | Hai scrape jobs hoặc hai exporters | Kiểm tra job, instance, remote-write path |
-| Chỉ dashboard tổng bị gấp đôi | Query cộng hai label sets hoặc panel cộng hai metric | Xem raw series và expression |
-| Chỉ sau deploy mới tăng gấp đôi | Hai version/pod cùng phát event hoặc rollout overlap | Kiểm tra deployment, consumer group và source labels |
+| One request in a test increments Counter by 2 | Two increment points in the call chain | Find all places writing the same meter identity |
+| Timer count doubles after adding Observation | Manual Timer and Observation handler both record | Compare names/tags and handlers |
+| Counter increments again after redelivery | Consumer is not idempotent | Replay the same event ID |
+| Counter increments despite transaction rollback | Recorded before commit | Test rollback and check listener timing |
+| Registry has one meter, backend has two streams | Two scrape jobs or two exporters | Check job, instance, remote-write path |
+| Only the summary dashboard doubles | Query sums two label sets or panel adds two metrics | Inspect raw series and expression |
+| Doubles only after deploy | Two versions/pods emit events or rollout overlap | Check deployment, consumer groups, and source labels |
 
-Cần xác định nơi số liệu bị nhân đôi trước khi thay đổi code. Nếu raw meter trong một instance đã tăng hai lần, lỗi nằm trước hoặc tại registry. Nếu raw meter đúng nhưng backend query gấp đôi, tập trung vào export, scrape, labels và query.
+Determine where numbers duplicate before modifying code. If the raw meter inside a single instance already increments twice, the bug is before or at the registry. If the raw meter is right while the backend query doubles, focus on export, scrape, labels, and queries.
 
-## 19. Quy tắc thiết kế để tránh đếm trùng
+## 19. Design rules to avoid double counting
 
-- Mỗi business metric có một định nghĩa và một owner chịu trách nhiệm ghi.
-- Đếm entity/state transition tại điểm nghiệp vụ có thẩm quyền.
-- Đếm HTTP request ở HTTP instrumentation; đếm use case ở application boundary; đếm dependency call tại adapter.
-- Dùng tên riêng cho các ranh giới khác nhau.
-- Không tăng cùng business Counter ở cả controller và service.
-- Không thêm meter handler mặc định trùng với handler Spring Boot đã cấu hình.
-- Dùng idempotency bền vững cho event consumer và retry.
-- Ghi business event sau commit hoặc qua outbox khi cần độ tin cậy cao.
-- Không cộng Timer count và Counter count nếu chúng cùng biểu diễn một tập sự kiện.
-- Kiểm tra label nguồn khi tổng hợp nhiều registry, job hoặc replica.
+- Each business metric has one definition and one responsible owner for recording.
+- Count entity/state transitions at the authoritative business point.
+- Count HTTP requests in HTTP instrumentation; count use cases at application boundaries; count dependency calls in adapters.
+- Use distinct names for different boundaries.
+- Do not increment the same business Counter in both controller and service.
+- Do not add default meter handlers that duplicate handlers already configured by Spring Boot.
+- Use durable idempotency for event consumers and retries.
+- Record business events after commit or via outbox when high reliability is required.
+- Do not add Timer count and Counter count together if they represent the same set of events.
+- Check source labels when aggregating across registries, jobs, or replicas.
 
-## 20. Checklist điều tra khi số đếm tăng hai lần
+## 20. Investigation checklist for double counts
 
-- [ ] Metric đang đếm request, invocation, attempt, delivery, event hay entity?
-- [ ] Định nghĩa “một lần” đã được viết rõ chưa?
-- [ ] Có nhiều tầng cùng gọi `increment()` cho cùng meter name/tag không?
-- [ ] Có Timer hoặc Observation handler ghi cùng ranh giới hai lần không?
-- [ ] Parent và child Observation có vô tình dùng cùng name/tag không?
-- [ ] Framework auto-instrumentation có đo thao tác rồi không?
-- [ ] Có custom handler bị đăng ký trùng không?
-- [ ] Có retry hoặc message redelivery không?
-- [ ] Consumer có idempotency theo event ID/business key không?
-- [ ] Counter có tăng trước transaction commit không?
-- [ ] Dashboard có cộng Counter với Timer count không?
-- [ ] Prometheus có scrape cùng endpoint từ nhiều job không?
-- [ ] Query có bỏ qua label `job`, `instance` hoặc cluster không?
-- [ ] Integration test gọi toàn bộ call chain đã xác nhận đúng một lần chưa?
+- [ ] Is the metric counting requests, invocations, attempts, deliveries, events, or entities?
+- [ ] Has the definition of "once" been written down clearly?
+- [ ] Are multiple layers calling `increment()` for the same meter name/tags?
+- [ ] Are a Timer and an Observation handler recording the same boundary twice?
+- [ ] Do parent and child Observations accidentally share the same name/tags?
+- [ ] Is framework auto-instrumentation already measuring the operation?
+- [ ] Is a custom handler registered more than once?
+- [ ] Are retries or message redeliveries occurring?
+- [ ] Does the consumer enforce idempotency by event ID/business key?
+- [ ] Is the Counter incremented before transaction commit?
+- [ ] Does the dashboard sum a Counter with a Timer count?
+- [ ] Is Prometheus scraping the same endpoint from multiple jobs?
+- [ ] Does the query omit `job`, `instance`, or cluster labels?
+- [ ] Has an integration test exercising the full call chain verified an increment of exactly one?
 
-Đếm trùng thường là vấn đề về ngữ nghĩa và quyền sở hữu phép đo. Micrometer gộp các lần đăng ký cùng meter identity nhưng vẫn ghi nhận mọi lần ứng dụng gọi increment hoặc record. Hãy xác định rõ đơn vị được đếm, đặt một điểm ghi có thẩm quyền cho metric đó và đặt tên riêng cho request, use case, dependency call, attempt và business event. Sau đó kiểm thử toàn bộ call chain, event retry, transaction và query backend để tìm đúng nơi số liệu bị nhân đôi.
+Double counting is usually a problem of measurement semantics and ownership. Micrometer merges registrations sharing the same meter identity, yet still records every increment or record call made by the application. Clearly define the counted unit, establish one authoritative write point for that metric, and assign distinct names to requests, use cases, dependency calls, attempts, and business events. Then test the full call chain, event retries, transactions, and backend queries to pinpoint exactly where counts are duplicated.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — semantics của Counter và cách tăng số đếm.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — count, total time và cách record duration.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Observation lifecycle và handlers.
-- [Micrometer Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — meter identity và registry behavior.
-- [Spring Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — xử lý event theo transaction phase.
-- [Prometheus Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/) — label sets và cách truy vấn series.
-
+- [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — Counter semantics and how counts increment.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — count, total time, and duration recording.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — Observation lifecycle and handlers.
+- [Micrometer Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — meter identity and registry behavior.
+- [Spring Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — handling events by transaction phase.
+- [Prometheus Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/) — label sets and querying series.

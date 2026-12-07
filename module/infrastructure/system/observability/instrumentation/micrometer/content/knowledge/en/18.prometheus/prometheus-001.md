@@ -1,12 +1,12 @@
-# PrometheusMeterRegistry và cách cung cấp nội dung scrape
+# PrometheusMeterRegistry and how to serve scrape content
 
-`PrometheusMeterRegistry` là implementation của Micrometer dùng để chuyển các meter của ứng dụng thành dữ liệu theo định dạng exposition mà Prometheus có thể scrape. Ứng dụng ghi nhận số liệu qua API chung của Micrometer; registry quản lý các meter, áp dụng quy ước tên và nhãn của Prometheus, rồi cung cấp nội dung scrape.
+`PrometheusMeterRegistry` is the Micrometer implementation used to convert an application's meters into data in the exposition format that Prometheus can scrape. The application records measurements through the common Micrometer API; the registry manages the meters, applies Prometheus naming and label conventions, and serves the scrape content.
 
-Trong ứng dụng Spring Boot, cách phổ biến là thêm Prometheus registry và Spring Boot Actuator, sau đó expose endpoint `/actuator/prometheus`. Prometheus chủ động gửi HTTP request đến endpoint này theo chu kỳ, đọc snapshot metrics và lưu các mẫu theo thời gian. Trong ứng dụng Java độc lập, có thể gọi `PrometheusMeterRegistry.scrape()` để lấy nội dung exposition rồi tự cung cấp nội dung đó qua một HTTP server.
+In a Spring Boot application, the common approach is to add the Prometheus registry and Spring Boot Actuator, then expose the `/actuator/prometheus` endpoint. Prometheus actively sends HTTP requests to this endpoint on a periodic schedule, reads the metrics snapshot, and stores samples over time. In a standalone Java application, you can call `PrometheusMeterRegistry.scrape()` to obtain the exposition content and serve that content yourself via an HTTP server.
 
-## 1. Luồng dữ liệu từ Micrometer đến Prometheus
+## 1. Data flow from Micrometer to Prometheus
 
-Micrometer tách mã instrumentation khỏi backend giám sát. Component nghiệp vụ đăng ký `Counter`, `Gauge`, `Timer` hoặc `DistributionSummary` thông qua `MeterRegistry`. Khi dùng Prometheus registry, các meter được chuyển thành tên metric và label phù hợp với Prometheus.
+Micrometer decouples instrumentation code from the monitoring backend. Business components register `Counter`, `Gauge`, `Timer`, or `DistributionSummary` meters via `MeterRegistry`. When using the Prometheus registry, meters are converted into metric names and labels suitable for Prometheus.
 
 ```mermaid
 flowchart LR
@@ -18,19 +18,19 @@ flowchart LR
     F --> G[PromQL and dashboards]
 ```
 
-Các bước diễn ra như sau:
+The steps proceed as follows:
 
-1. Mã ứng dụng cập nhật meter khi sự kiện hoặc thao tác xảy ra.
-2. `PrometheusMeterRegistry` quản lý các meter đã đăng ký và ánh xạ tên, tag, đơn vị sang quy ước Prometheus.
-3. Endpoint scrape yêu cầu registry tạo nội dung exposition tại thời điểm được gọi.
-4. Prometheus gửi HTTP request đến endpoint theo cấu hình scrape, đọc nội dung và lưu mẫu cùng timestamp.
-5. Người vận hành dùng PromQL để tính rate, tổng hợp histogram, tạo dashboard và alert.
+1. Application code updates the meter when an event or operation occurs.
+2. `PrometheusMeterRegistry` manages the registered meters and maps names, tags, and units to Prometheus conventions.
+3. The scrape endpoint asks the registry to generate exposition content at the time it is called.
+4. Prometheus sends an HTTP request to the endpoint according to the scrape configuration, reads the content, and stores samples along with timestamps.
+5. Operators use PromQL to compute rates, aggregate histograms, and build dashboards and alerts.
 
-Prometheus thường sử dụng mô hình pull. Ứng dụng không cần chủ động gửi từng sự kiện đến Prometheus; nó duy trì trạng thái meter và cung cấp snapshot khi được scrape.
+Prometheus typically uses a pull model. The application does not need to actively send each event to Prometheus; it maintains meter state and provides a snapshot when scraped.
 
-## 2. Thêm Prometheus registry vào ứng dụng
+## 2. Adding the Prometheus registry to the application
 
-Với Maven và Spring Boot, hai dependency thường dùng là Actuator và Prometheus registry:
+With Maven and Spring Boot, the two commonly used dependencies are Actuator and the Prometheus registry:
 
 ```xml
 <dependency>
@@ -43,9 +43,9 @@ Với Maven và Spring Boot, hai dependency thường dùng là Actuator và Pro
 </dependency>
 ```
 
-Nên để Spring Boot dependency management quản lý phiên bản tương thích. Không tự chọn phiên bản Micrometer registry lệch khỏi phiên bản Spring Boot đang dùng nếu chưa kiểm tra compatibility.
+You should let Spring Boot dependency management handle compatible versions. Do not manually choose a Micrometer registry version that diverges from the Spring Boot version in use without checking compatibility.
 
-Khi registry nằm trên classpath, Spring Boot Actuator có thể tự cấu hình `PrometheusMeterRegistry` và endpoint Prometheus. Component nghiệp vụ chỉ cần inject `MeterRegistry`, vì vậy vẫn phụ thuộc API chung của Micrometer:
+When the registry is on the classpath, Spring Boot Actuator can auto-configure `PrometheusMeterRegistry` and the Prometheus endpoint. Business components only need to inject `MeterRegistry`, so they remain dependent only on the common Micrometer API:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -68,11 +68,11 @@ public class OrderMetrics {
 }
 ```
 
-Spring Boot inject registry đã được cấu hình. Khi `recordCreated()` được gọi, counter cập nhật trong registry; lần scrape kế tiếp sẽ phản ánh giá trị mới.
+Spring Boot injects the configured registry. When `recordCreated()` is called, the counter is updated in the registry; the next scrape will reflect the new value.
 
-## 3. Expose endpoint /actuator/prometheus
+## 3. Exposing the /actuator/prometheus endpoint
 
-Actuator endpoint Prometheus cần được expose qua web endpoint. Ví dụ `application.yml`:
+The Prometheus Actuator endpoint needs to be exposed over the web endpoint. Example `application.yml`:
 
 ```yaml
 management:
@@ -85,29 +85,29 @@ management:
           - prometheus
 ```
 
-Với cấu hình mặc định của ứng dụng chạy ở cổng 8080, endpoint thường là:
+With the default configuration for an application running on port 8080, the endpoint is typically:
 
 ```text
 http://localhost:8080/actuator/prometheus
 ```
 
-Có thể kiểm tra nhanh bằng curl:
+You can quickly verify it with curl:
 
 ```bash
 curl -i http://localhost:8080/actuator/prometheus
 ```
 
-Phản hồi thành công thường có status HTTP 200, content type phù hợp với định dạng exposition và body chứa các dòng metric. Endpoint có thể trả về nhiều nhóm metrics: metric nghiệp vụ do ứng dụng đăng ký, metric JVM, HTTP server, datasource và các binder tự động khác nếu dependency tương ứng có mặt.
+A successful response typically has HTTP status 200, a content type matching the exposition format, and a body containing metric lines. The endpoint may return multiple groups of metrics: business metrics registered by the application, JVM metrics, HTTP server metrics, datasource metrics, and other auto-configured binders if the corresponding dependencies are present.
 
-Nếu Actuator chạy ở management port riêng, có base path khác hoặc ứng dụng nằm sau reverse proxy, URL scrape phải phản ánh cấu hình triển khai thực tế. Hãy xác minh port, context path, base path và network route thay vì mặc định mọi ứng dụng đều dùng `8080/actuator/prometheus`.
+If Actuator runs on a separate management port, has a different base path, or the application sits behind a reverse proxy, the scrape URL must reflect the actual deployment configuration. Verify the port, context path, base path, and network route instead of assuming every application uses `8080/actuator/prometheus`.
 
-Chỉ expose endpoint cần thiết. Trong production, nên giới hạn đường truy cập metrics ở mạng nội bộ hoặc cấu hình xác thực/ủy quyền phù hợp. Nội dung metrics có thể tiết lộ tên service, route, trạng thái dependency và thông tin vận hành.
+Only expose the endpoints that are needed. In production, restrict access to the metrics path to the internal network or configure appropriate authentication/authorization. Metrics content can reveal service names, routes, dependency states, and operational information.
 
-## 4. PrometheusMeterRegistry cung cấp nội dung scrape như thế nào?
+## 4. How does PrometheusMeterRegistry provide scrape content?
 
-`PrometheusMeterRegistry` là registry chuyên biệt cho Prometheus. Khi endpoint scrape được gọi, registry chuyển trạng thái meter hiện tại thành nội dung exposition. Nội dung thường gồm metadata `HELP`, `TYPE` và một hoặc nhiều sample metric kèm label.
+`PrometheusMeterRegistry` is a specialized registry for Prometheus. When the scrape endpoint is called, the registry converts the current meter state into exposition content. The content typically includes `HELP` and `TYPE` metadata and one or more metric samples with labels.
 
-Ví dụ minh họa cho counter đơn hàng:
+Illustrative example for an order counter:
 
 ```text
 # HELP shop_orders_created_total Number of successfully created orders
@@ -115,11 +115,11 @@ Ví dụ minh họa cho counter đơn hàng:
 shop_orders_created_total{application="order-service",channel="web"} 42.0
 ```
 
-Đây là ví dụ rút gọn để minh họa cấu trúc. Tên metric, hậu tố, label chung và cách định dạng thực tế phụ thuộc naming convention, loại meter, registry variant và cấu hình của ứng dụng. Hãy xem trực tiếp endpoint để biết tên mà Prometheus nhận được.
+This is a condensed example to illustrate the structure. The actual metric name, suffix, common labels, and formatting depend on the naming convention, meter type, registry variant, and application configuration. Inspect the endpoint directly to see the names that Prometheus receives.
 
-### 4.1. Gọi scrape() trong Java độc lập
+### 4.1. Calling scrape() in standalone Java
 
-Khi không dùng Actuator endpoint, có thể gọi `scrape()` trên `PrometheusMeterRegistry` để lấy nội dung exposition:
+When not using an Actuator endpoint, you can call `scrape()` on `PrometheusMeterRegistry` to obtain the exposition content:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -142,27 +142,27 @@ public class PrometheusScrapeExample {
 }
 ```
 
-Ví dụ dùng package của Prometheus Java client 1.x. Với integration dựa trên Prometheus simpleclient cũ, package của `PrometheusConfig` và `PrometheusMeterRegistry` khác; hãy dùng package đúng với artifact Micrometer đang cài. Phần API cần chú ý ở đây là registry có phương thức `scrape()` để tạo payload exposition.
+The example uses the Prometheus Java client 1.x package. With integrations based on the legacy Prometheus simpleclient, the packages for `PrometheusConfig` and `PrometheusMeterRegistry` are different; use the package matching the Micrometer artifact installed. The API detail to note here is that the registry has a `scrape()` method to produce the exposition payload.
 
-`scrape()` chỉ tạo nội dung. Nó không tự mở HTTP port, không tạo endpoint web và không cấu hình Prometheus server. Ứng dụng độc lập vẫn cần một HTTP server hoặc framework web để trả payload qua một URL mà Prometheus có thể truy cập.
+`scrape()` only generates content. It does not open an HTTP port, create a web endpoint, or configure a Prometheus server. A standalone application still needs an HTTP server or web framework to return the payload over a URL accessible to Prometheus.
 
-### 4.2. Không tạo endpoint tùy chỉnh nếu Actuator đã đáp ứng
+### 4.2. Do not create a custom endpoint if Actuator already meets your needs
 
-Trong Spring Boot, endpoint Actuator đã tích hợp registry và xử lý việc cung cấp nội dung scrape. Không cần viết controller riêng chỉ để gọi `scrape()` nếu `/actuator/prometheus` đã đáp ứng nhu cầu.
+In Spring Boot, the Actuator endpoint already integrates the registry and handles serving the scrape content. There is no need to write a separate controller just to call `scrape()` if `/actuator/prometheus` already meets your requirements.
 
-Nếu có yêu cầu đặc biệt phải tự phục vụ payload, HTTP handler cần:
+If there is a special requirement to serve the payload yourself, the HTTP handler needs to:
 
-- Gọi `scrape()` trên đúng Prometheus registry đang nhận các meter của ứng dụng.
-- Trả body nguyên vẹn, không bọc thành JSON hoặc HTML.
-- Đặt content type tương ứng với định dạng exposition được registry tạo ra.
-- Không tạo registry mới bên trong mỗi HTTP request.
-- Áp dụng timeout, network policy và bảo vệ endpoint phù hợp.
+- Call `scrape()` on the exact Prometheus registry receiving the application's meters.
+- Return the body intact, without wrapping it in JSON or HTML.
+- Set the content type matching the exposition format generated by the registry.
+- Not create a new registry inside each HTTP request.
+- Apply appropriate timeouts, network policies, and endpoint protection.
 
-Không nên lấy một `SimpleMeterRegistry` khác để tạo payload, vì các meter của ứng dụng có thể đang được ghi vào registry Prometheus do Spring Boot quản lý.
+Do not take a separate `SimpleMeterRegistry` to generate the payload, because the application's meters may be recorded into the Prometheus registry managed by Spring Boot.
 
-## 5. Cấu hình Prometheus scrape target
+## 5. Configuring the Prometheus scrape target
 
-Sau khi endpoint có thể truy cập từ máy Prometheus, thêm job vào cấu hình Prometheus. Ví dụ `prometheus.yml`:
+Once the endpoint is accessible from the Prometheus machine, add a job to the Prometheus configuration. Example `prometheus.yml`:
 
 ```yaml
 scrape_configs:
@@ -174,30 +174,30 @@ scrape_configs:
           - order-service:8080
 ```
 
-Trong ví dụ:
+In the example:
 
-- `job_name` định danh nhóm target trong Prometheus.
-- `metrics_path` trỏ đến endpoint Actuator.
-- `scrape_interval` quy định tần suất Prometheus thu thập dữ liệu.
-- `targets` là địa chỉ host và port mà Prometheus có thể truy cập từ network của nó.
+- `job_name` identifies the target group in Prometheus.
+- `metrics_path` points to the Actuator endpoint.
+- `scrape_interval` specifies how often Prometheus collects data.
+- `targets` is the host and port address that Prometheus can reach from its network.
 
-Nếu Prometheus chạy trong container hoặc Kubernetes, `localhost` có thể trỏ đến chính container hoặc pod Prometheus chứ không phải ứng dụng. Dùng service DNS, Kubernetes service discovery hoặc địa chỉ mạng đúng với topology triển khai.
+If Prometheus runs in a container or Kubernetes, `localhost` may point to the Prometheus container or pod itself rather than the application. Use service DNS, Kubernetes service discovery, or the network address appropriate for the deployment topology.
 
-Khi cấu hình nhiều instance của cùng service, mỗi target cần được Prometheus nhận diện riêng. Các label target như `job` và `instance` giúp phân biệt nguồn dữ liệu. Không đưa `instance` vào tag do mã ứng dụng tự tạo nếu Prometheus đã gắn label target tương ứng.
+When configuring multiple instances of the same service, each target needs to be uniquely identified by Prometheus. Target labels such as `job` and `instance` help distinguish data sources. Do not put `instance` into tags generated by application code if Prometheus already attaches the corresponding target label.
 
-## 6. Đọc cấu trúc exposition và quy ước tên
+## 6. Reading the exposition structure and naming conventions
 
-Prometheus biểu diễn metrics bằng tên metric, label và sample value. Micrometer áp dụng naming convention để chuyển tên meter và tag sang định dạng phù hợp.
+Prometheus represents metrics using a metric name, labels, and a sample value. Micrometer applies a naming convention to convert meter names and tags into the appropriate format.
 
-Một số quy tắc thường gặp:
+Some common rules:
 
-- Dấu chấm trong tên Micrometer thường được chuyển thành dấu gạch dưới.
-- Counter có thể được xuất với hậu tố `_total`.
-- Timer xuất thời lượng theo đơn vị chuẩn của registry, thường là giây với Prometheus.
-- Tag của Micrometer trở thành label của Prometheus.
-- Description được dùng cho dòng `HELP`; loại meter được biểu diễn bằng `TYPE` khi định dạng hỗ trợ.
+- Dots in Micrometer names are typically converted to underscores.
+- Counters may be exported with the `_total` suffix.
+- Timers export durations in the registry's base unit, typically seconds for Prometheus.
+- Micrometer tags become Prometheus labels.
+- Description is used for the `HELP` line; meter type is represented by `TYPE` when the format supports it.
 
-Ví dụ timer có thể tạo các sample dạng:
+For example, a timer can produce samples of the form:
 
 ```text
 # TYPE shop_http_request_duration_seconds summary
@@ -206,39 +206,39 @@ shop_http_request_duration_seconds_sum{method="GET"} 8.42
 shop_http_request_duration_seconds_max{method="GET"} 0.31
 ```
 
-Đây là ví dụ minh họa cấu trúc count, sum và max; loại metric và các sample thực tế phụ thuộc cấu hình histogram/percentile cùng registry variant. Nếu bật percentile histogram, registry có thể xuất thêm bucket như `_bucket` và nhãn `le`.
+This is an illustrative example of the count, sum, and max structure; the actual metric type and samples depend on the histogram/percentile configuration and the registry variant. If percentile histograms are enabled, the registry can also export buckets such as `_bucket` and the `le` label.
 
-### 6.1. Counter và rate
+### 6.1. Counter and rate
 
-Counter là số tích lũy. Không nên so sánh giá trị raw giữa hai instance hoặc dùng raw counter làm tốc độ tức thời. Trong Prometheus, `rate()` tính tốc độ tăng trung bình trên một cửa sổ thời gian:
+A Counter is a cumulative count. You should not compare raw values between two instances or use a raw counter as an instantaneous rate. In Prometheus, `rate()` calculates the per-second average rate of increase over a time window:
 
 ```promql
 sum(rate(shop_orders_created_total[5m]))
 ```
 
-Nếu cần tổng số đơn hàng tăng thêm trong 15 phút:
+If you need the total increase in orders over 15 minutes:
 
 ```promql
 sum(increase(shop_orders_created_total[15m]))
 ```
 
-Các hàm này có thể xử lý counter reset khi tiến trình restart theo semantics của Prometheus. Chúng hoạt động tốt nhất khi metric thực sự tuân thủ semantics counter và không bị ứng dụng chủ động giảm trong cùng vòng đời.
+These functions can handle counter resets when a process restarts according to Prometheus semantics. They work best when the metric genuinely follows counter semantics and is not actively decremented by the application within the same lifecycle.
 
 ### 6.2. Gauge
 
-Gauge biểu diễn trạng thái tại thời điểm scrape, ví dụ số request đang xử lý hoặc độ dài queue:
+A Gauge represents state at scrape time, such as the number of in-flight requests or queue depth:
 
 ```promql
 app_queue_depth
 ```
 
-Gauge có thể tăng hoặc giảm. Không áp dụng `rate()` cho gauge thông thường để suy ra tốc độ sự kiện; nếu cần đếm số lần thay đổi hoặc sự kiện, hãy instrument bằng counter riêng.
+A Gauge can go up or down. Do not apply `rate()` to an ordinary gauge to infer event rates; if you need to count changes or events, instrument them with a separate counter.
 
-## 7. Histogram và percentile trong Prometheus
+## 7. Histograms and percentiles in Prometheus
 
-Khi cần tính percentile trên nhiều instance, hãy cấu hình histogram cho Timer hoặc DistributionSummary. Histogram cung cấp số lượng mẫu theo bucket để Prometheus tổng hợp trước khi tính quantile.
+When you need to compute percentiles across multiple instances, configure histograms on a Timer or DistributionSummary. Histograms provide sample counts per bucket so Prometheus can aggregate them before calculating quantiles.
 
-Ví dụ cấu hình timer:
+Example timer configuration:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -267,7 +267,7 @@ public class HttpMetrics {
 }
 ```
 
-PromQL để tính p95 toàn service từ classic histogram:
+PromQL to calculate service-wide p95 from a classic histogram:
 
 ```promql
 histogram_quantile(
@@ -278,7 +278,7 @@ histogram_quantile(
 )
 ```
 
-Để tính p95 theo route nhưng gộp qua các instance:
+To calculate p95 per route while aggregating across instances:
 
 ```promql
 histogram_quantile(
@@ -289,52 +289,52 @@ histogram_quantile(
 )
 ```
 
-Phải cộng bucket tương ứng trước rồi mới tính percentile. Không lấy trung bình p95 của từng instance để suy ra p95 toàn service. Histogram tạo thêm chuỗi thời gian theo bucket, do đó cần giới hạn tag cardinality và chỉ bật histogram cho metric cần phân tích phân phối.
+You must sum the corresponding buckets first before calculating the percentile. Do not average per-instance p95 values to derive the service-wide p95. Histograms create additional time series per bucket, so you must limit tag cardinality and only enable histograms for metrics that need distribution analysis.
 
-## 8. Kiểm tra endpoint và xử lý lỗi scrape
+## 8. Verifying the endpoint and troubleshooting scrape errors
 
-Khi Prometheus không thu thập được metrics, hãy kiểm tra theo thứ tự từ ứng dụng đến server:
+When Prometheus fails to collect metrics, check in order from the application to the server:
 
-1. Ứng dụng đã có Prometheus registry trên classpath và registry được tạo thành công chưa?
-2. Actuator endpoint Prometheus đã được expose chưa?
-3. Endpoint có trả HTTP 200 khi gọi từ máy hoặc container Prometheus không?
-4. Địa chỉ target, port, scheme và metrics path trong `prometheus.yml` có chính xác không?
-5. Network policy, firewall, service routing hoặc reverse proxy có chặn request không?
-6. Prometheus có báo target `UP` trong trang Targets không?
-7. Nội dung scrape có metric mong đợi, tên và tag đúng không?
+1. Does the application have the Prometheus registry on the classpath and was the registry created successfully?
+2. Is the Prometheus Actuator endpoint exposed?
+3. Does the endpoint return HTTP 200 when called from the Prometheus machine or container?
+4. Are the target address, port, scheme, and metrics path in `prometheus.yml` accurate?
+5. Is a network policy, firewall, service routing, or reverse proxy blocking the request?
+6. Does Prometheus report the target as `UP` on the Targets page?
+7. Does the scrape content include the expected metrics with the right names and tags?
 
-Một số lỗi thường gặp:
+Some common errors:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| HTTP 404 | Sai path hoặc endpoint chưa expose | Kiểm tra `management.endpoints.web.exposure.include` và base path. |
-| HTTP 401/403 | Endpoint yêu cầu xác thực hoặc thiếu quyền | Kiểm tra security chain và cấu hình truy cập metrics. |
-| Connection refused | Sai host/port hoặc ứng dụng chưa listen | Kiểm tra process, management port và network namespace. |
-| Timeout | Endpoint chậm, callback meter tốn thời gian hoặc network lỗi | Kiểm tra scrape duration và callback gauge/function meter. |
-| Target DOWN | Prometheus không truy cập được endpoint | Xem lỗi scrape trong Targets và kiểm tra từ chính môi trường Prometheus. |
-| Endpoint có dữ liệu nhưng thiếu metric | Meter chưa được đăng ký hoặc chưa có sample | Kiểm tra bean instrumentation, điều kiện kích hoạt và tên metric. |
-| Tên metric khác dự kiến | Naming convention hoặc đơn vị registry chuẩn hóa | Đọc trực tiếp exposition và cập nhật truy vấn. |
+| HTTP 404 | Wrong path or endpoint not exposed | Check `management.endpoints.web.exposure.include` and the base path. |
+| HTTP 401/403 | Endpoint requires authentication or lacks permissions | Check the security chain and metrics access configuration. |
+| Connection refused | Wrong host/port or application not listening | Check the process, management port, and network namespace. |
+| Timeout | Slow endpoint, expensive meter callback, or network error | Check scrape duration and gauge/function meter callbacks. |
+| Target DOWN | Prometheus cannot reach the endpoint | View the scrape error in Targets and test from the Prometheus environment itself. |
+| Endpoint has data but metric is missing | Meter not registered or no samples recorded yet | Check the instrumentation bean, activation conditions, and metric name. |
+| Metric name differs from expected | Naming convention or registry unit normalization | Read the exposition directly and update the query. |
 
-Endpoint trả HTTP 200 không đồng nghĩa instrumentation đã đúng. Hãy kiểm tra cả nội dung, tên metric, label và giá trị sample.
+An endpoint returning HTTP 200 does not mean instrumentation is correct. Check the content, metric names, labels, and sample values as well.
 
-## 9. Bảo mật và vận hành endpoint metrics
+## 9. Securing and operating the metrics endpoint
 
-Metrics endpoint thường được scrape nội bộ, nhưng vẫn cần kiểm soát truy cập:
+The metrics endpoint is usually scraped internally, yet it still needs access control:
 
-- Chỉ expose endpoint Prometheus và các endpoint vận hành thật sự cần thiết.
-- Giới hạn truy cập theo mạng nội bộ, security group, network policy hoặc cơ chế xác thực phù hợp.
-- Không đưa password, token, email, ID cá nhân hoặc dữ liệu nhạy cảm vào tên metric hay label.
-- Không dùng label có cardinality cao như request ID, trace ID hoặc URL đầy đủ chứa ID động.
-- Theo dõi thời gian scrape, kích thước response và số chuỗi thời gian để phát hiện endpoint trở nên quá nặng.
-- Khi chạy nhiều instance, bảo đảm Prometheus scrape đúng từng target và không scrape trùng qua nhiều đường mạng ngoài dự kiến.
+- Only expose the Prometheus endpoint and operational endpoints that are genuinely needed.
+- Restrict access by internal network, security group, network policy, or an appropriate authentication mechanism.
+- Do not put passwords, tokens, emails, personal IDs, or sensitive data into metric names or labels.
+- Do not use high-cardinality labels such as request ID, trace ID, or full URLs containing dynamic IDs.
+- Monitor scrape duration, response size, and time series count to detect when the endpoint becomes too heavy.
+- When running multiple instances, ensure Prometheus scrapes each target properly and does not duplicate scrapes across unexpected network paths.
 
-Metrics endpoint nên có chi phí đọc thấp. Callback của Gauge và FunctionCounter cần nhanh, không gọi database hoặc HTTP client trong mỗi lần scrape. Nếu endpoint scrape chậm, kiểm tra cả số lượng meter, cardinality và logic callback.
+The metrics endpoint should have low read cost. Gauge and FunctionCounter callbacks must be fast and must not call databases or HTTP clients on each scrape. If the scrape endpoint is slow, inspect the number of meters, cardinality, and callback logic.
 
-## 10. Kiểm thử Prometheus exposition
+## 10. Testing Prometheus exposition
 
-Có thể kiểm tra registry trực tiếp trong unit test bằng Prometheus registry và xác minh nội dung scrape chứa metric đã đăng ký. Package và constructor cụ thể phụ thuộc registry variant mà dự án sử dụng.
+You can test the registry directly in a unit test using the Prometheus registry and verify that the scrape output contains the registered metrics. The specific package and constructor depend on the registry variant used by the project.
 
-Ví dụ minh họa với Prometheus Java client 1.x:
+Illustrative example with Prometheus Java client 1.x:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -363,35 +363,35 @@ class PrometheusScrapeTest {
 }
 ```
 
-Nếu dùng simpleclient integration, thay package import theo artifact tương ứng. Test nên xác minh metric và label thực tế mà registry xuất ra, vì naming convention có thể thay đổi cách viết tên so với tên builder.
+If using the simpleclient integration, change the import packages according to the corresponding artifact. Tests should verify the actual metrics and labels exported by the registry, because the naming convention can alter the spelling compared to the builder name.
 
-Với Spring Boot, nên có integration test xác minh endpoint `/actuator/prometheus` trả HTTP 200 và chứa metric tùy chỉnh sau khi thực hiện thao tác nghiệp vụ tương ứng. Integration test cũng có thể xác nhận endpoint không được expose ngoài cấu hình mong muốn.
+With Spring Boot, you should have an integration test verifying that the `/actuator/prometheus` endpoint returns HTTP 200 and contains custom metrics after performing the corresponding business operation. Integration tests can also verify that the endpoint is not exposed outside the intended configuration.
 
-## 11. Những lỗi thường gặp
+## 11. Common pitfalls
 
-- **Chỉ thêm dependency registry nhưng quên expose endpoint:** Prometheus không có URL để scrape.
-- **Nhầm `scrape()` với HTTP server:** phương thức này tạo payload, ứng dụng vẫn phải cung cấp payload qua HTTP nếu không dùng Actuator.
-- **Tạo registry mới trong controller:** registry mới không chứa meter mà application đang cập nhật.
-- **Cấu hình target bằng localhost sai ngữ cảnh:** localhost trong container Prometheus không phải host ứng dụng.
-- **Dùng tên metric theo cách Micrometer mà không kiểm tra tên export:** naming convention có thể chuẩn hóa dấu chấm, hậu tố và đơn vị.
-- **Không expose đúng content type hoặc bọc payload thành JSON:** Prometheus không parse được exposition như mong đợi.
-- **Dùng raw counter để biểu diễn tốc độ:** hãy dùng `rate()` hoặc `increase()`.
-- **Lấy trung bình percentile giữa instance:** cần histogram bucket và tính quantile sau khi tổng hợp.
-- **Bật histogram cho mọi metric:** làm tăng số chuỗi thời gian và chi phí lưu trữ.
-- **Mở metrics endpoint công khai:** có thể tiết lộ thông tin vận hành nội bộ.
+- **Adding only the registry dependency while forgetting to expose the endpoint:** Prometheus has no URL to scrape.
+- **Confusing `scrape()` with an HTTP server:** this method generates the payload; the application still must serve the payload over HTTP if not using Actuator.
+- **Creating a new registry inside a controller:** the new registry does not contain the meters the application is updating.
+- **Configuring targets with localhost in the wrong context:** localhost inside a Prometheus container is not the application host.
+- **Using Micrometer-style metric names without checking exported names:** the naming convention can normalize dots, suffixes, and units.
+- **Failing to serve the right content type or wrapping the payload in JSON:** Prometheus cannot parse the exposition as expected.
+- **Using a raw counter to represent a rate:** use `rate()` or `increase()` instead.
+- **Averaging percentiles across instances:** you need histogram buckets and to calculate quantiles after aggregation.
+- **Enabling histograms on every metric:** increases time series count and storage cost.
+- **Exposing the metrics endpoint publicly:** can leak internal operational information.
 
-## 12. Checklist triển khai Prometheus scrape
+## 12. Prometheus scrape implementation checklist
 
-- [ ] Thêm Actuator và Prometheus registry dependency tương thích với Spring Boot.
-- [ ] Xác nhận Spring Boot tạo `PrometheusMeterRegistry`.
-- [ ] Expose endpoint `prometheus` qua Actuator.
-- [ ] Gọi endpoint và xác minh HTTP status, content type cùng exposition body.
-- [ ] Cấu hình `scrape_configs` với đúng target và metrics path.
-- [ ] Kiểm tra target `UP` từ Prometheus server.
-- [ ] Xác minh tên metric, label và đơn vị trong dữ liệu export.
-- [ ] Dùng `rate()`/`increase()` cho counter và histogram khi cần percentile tổng hợp.
-- [ ] Kiểm soát cardinality và số bucket.
-- [ ] Giới hạn truy cập endpoint và theo dõi scrape duration.
-- [ ] Có unit test cho registry output và integration test cho Actuator endpoint.
+- [ ] Add Actuator and Prometheus registry dependencies compatible with Spring Boot.
+- [ ] Confirm Spring Boot creates `PrometheusMeterRegistry`.
+- [ ] Expose the `prometheus` endpoint via Actuator.
+- [ ] Call the endpoint and verify HTTP status, content type, and exposition body.
+- [ ] Configure `scrape_configs` with the correct target and metrics path.
+- [ ] Check that the target is `UP` from the Prometheus server.
+- [ ] Verify metric names, labels, and units in the exported data.
+- [ ] Use `rate()`/`increase()` for counters and histograms when aggregated percentiles are needed.
+- [ ] Control cardinality and bucket count.
+- [ ] Restrict endpoint access and monitor scrape duration.
+- [ ] Have unit tests for registry output and integration tests for the Actuator endpoint.
 
-`PrometheusMeterRegistry` là cầu nối giữa meter của Micrometer và định dạng exposition mà Prometheus thu thập. Trong Spring Boot, Actuator cung cấp endpoint scrape tích hợp; trong ứng dụng độc lập, `scrape()` tạo payload để HTTP server phục vụ. Khi endpoint có thể truy cập, Prometheus scrape theo chu kỳ và lưu dữ liệu để truy vấn. Hãy xác minh cả cấu hình target, nội dung exposition, semantics từng loại meter và bảo mật endpoint để pipeline metrics hoạt động tin cậy.
+`PrometheusMeterRegistry` is the bridge between Micrometer meters and the exposition format collected by Prometheus. In Spring Boot, Actuator provides a built-in scrape endpoint; in standalone applications, `scrape()` generates the payload for an HTTP server to serve. Once the endpoint is reachable, Prometheus scrapes periodically and stores data for querying. Verify target configuration, exposition content, meter type semantics, and endpoint security to keep the metrics pipeline operating reliably.

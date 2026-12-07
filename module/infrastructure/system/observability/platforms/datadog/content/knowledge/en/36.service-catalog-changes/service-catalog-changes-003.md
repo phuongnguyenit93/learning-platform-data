@@ -1,176 +1,176 @@
-# Gắn đội sở hữu, repository, tài liệu và thông tin trực
+# Attaching owning teams, repositories, documentation, and on-call information
 
-Khi một service có lỗi hoặc độ trễ tăng, người điều tra cần nhanh chóng biết ai chịu trách nhiệm, code nằm ở đâu, hướng dẫn xử lý nào còn đúng và phải liên hệ người trực qua đường nào. Catalog hữu ích khi nối được những thông tin đó với đúng service đang quan sát.
+When a service experiences errors or rising latency, investigators need to know quickly who is responsible, where the code lives, which troubleshooting guide is still valid, and how to reach the on-call responder. Catalog is useful when it connects that information to the exact service being observed.
 
-Bài học thuộc chương **Catalog và thay đổi**, hướng dẫn bổ sung ownership, repository, tài liệu và thông tin trực cho entity trong Datadog Catalog. Các service, đội, địa chỉ và URL dưới đây là tự dựng cho lab; URL `example.com` là placeholder, không phải tài nguyên đã được kiểm tra. Bài viết không tự sửa Catalog, kết nối repository, tạo lịch trực hoặc gửi Page thật.
+This lesson belongs to the **Catalog and changes** chapter, guiding how to add ownership, repositories, documentation, and on-call information for entities in Datadog Catalog. The services, teams, addresses, and URLs below are self-constructed for a lab; `example.com` URLs are placeholders, not verified resources. This article does not itself modify Catalog, connect repositories, create on-call schedules, or send real Pages.
 
-## 1. Thiết kế Catalog theo câu hỏi của người vận hành
+## 1. Designing Catalog around operator questions
 
-Một entry nên giúp trả lời bốn nhóm câu hỏi:
+An entry should help answer four groups of questions:
 
-| Thông tin | Câu hỏi cần trả lời | Giá trị khi xử lý sự cố |
+| Information | Question to answer | Value during incident handling |
 |---|---|---|
-| Owner | Đội nào chịu trách nhiệm về service? | Tìm nơi tiếp nhận và quyết định thay đổi |
-| Repository | Code/config liên quan nằm ở đâu? | Tìm component, lịch sử và người duy trì |
-| Tài liệu | Service hoạt động thế nào, điều tra từ đâu? | Hiểu kiến trúc, runbook và bước xác minh |
-| Thông tin trực | Ai/đội nào phản hồi lúc này và bằng cơ chế nào? | Nối điều tra với tiếp nhận công việc |
+| Owner | Which team is responsible for the service? | Find intake point and change decision-makers |
+| Repository | Where do related code/configs live? | Find components, history, and maintainers |
+| Documentation | How does the service work, and where to start investigating? | Understand architecture, runbooks, and verification steps |
+| On-call info | Who/which team responds right now and via what mechanism? | Connect investigation with operational handoff |
 
-Catalog tập trung ownership và các tham chiếu vận hành cùng context observability; xem [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/software_catalog/).
+Catalog centralizes ownership and operational references alongside observability context; see [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/software_catalog/).
 
-Có thể hình dung các liên kết như sau:
+The links can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    S[Entity service] --> T[Đội sở hữu]
-    S --> R[Repository và vị trí code]
-    S --> D[Tài liệu và runbook]
-    S --> O[Thông tin trực và đường tiếp nhận]
-    S --> M[Context metrics, logs, traces]
+    S[Service entity] --> T[Owning team]
+    S --> R[Repository and code location]
+    S --> D[Documentation and runbooks]
+    S --> O[On-call info and intake path]
+    S --> M[Metrics, logs, traces context]
 ```
 
-Sơ đồ mô tả quan hệ thông tin, không khẳng định mọi mũi tên đã được cấu hình hoặc có quyền truy cập. Một URL có mặt mới chứng minh metadata có tham chiếu; cần kiểm tra nội dung, quyền và khả năng sử dụng thực.
+The diagram describes informational relationships; it does not assert every arrow is configured or accessible. A URL being present only proves metadata holds a reference; content, permissions, and actual usability must be checked.
 
-Mục tiêu không phải thêm càng nhiều link càng tốt. Chọn các điểm vào rõ, có owner duy trì và giúp người mới tới đúng chỗ trong lúc cần xử lý.
+The goal is not adding as many links as possible. Choose clear entry points maintained by owners that help newcomers reach the right place when action is needed.
 
-## 2. Xác định đúng entity trước khi gắn thông tin
+## 2. Identifying the right entity before attaching information
 
-Owner đúng trên một entity sai vẫn khiến quá trình điều tra lệch hướng. Trước khi sửa metadata, xác định organization/site, kind, tên entity và service thực đang phát telemetry.
+The right owner on the wrong entity still misdirects an investigation. Before editing metadata, confirm the organization/site, kind, entity name, and actual service emitting telemetry.
 
-Để tự động liên kết entity với telemetry, Datadog yêu cầu tên trong definition khớp chính xác primary identifier của dữ liệu; với đa số service, đó là tag `service`. Xem [Set Up Catalog — Create entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/#create-entities).
+To automatically link an entity with telemetry, Datadog requires the name in the definition to match the data's primary identifier exactly; for most services, that is the `service` tag. See [Set Up Catalog — Create entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/#create-entities).
 
-Ví dụ lab:
+Lab example:
 
 ```text
 Kind: service
 Entity name: checkout-lab
-Telemetry service tag được xác nhận: checkout-lab
-Đội sở hữu dự kiến: checkout-operations-lab
+Confirmed telemetry service tag: checkout-lab
+Expected owning team: checkout-operations-lab
 ```
 
-Nếu telemetry đang dùng `checkout-api` mà definition tạo `checkout-lab`, không nên giả định hai entry tự hợp nhất vì description tương tự. Đối chiếu nguồn dữ liệu và quyết định danh tính service trước.
+If telemetry uses `checkout-api` while the definition creates `checkout-lab`, do not assume two entries will automatically merge just because their descriptions are similar. Reconcile data sources and decide service identity first.
 
-Tên hiển thị cho con người có thể khác tên định danh. Dùng `displayName` để làm rõ mục đích khi schema hỗ trợ; tránh đổi định danh chỉ để title trông đẹp hơn mà chưa biết tham chiếu khác bị ảnh hưởng thế nào.
+The human-readable display name can differ from the identifier name. Use `displayName` to clarify purpose when the schema supports it; avoid changing the identifier just to make a title look nicer without knowing how other references are affected.
 
-Service cũng có thể phục vụ nhiều environment. Xác minh mô hình entity hiện tại trước khi tự thêm hậu tố environment vào tên. Ví dụ trong bài cố ý dùng service riêng cho lab; nó không phải quy tắc mọi tổ chức phải tạo entity tách theo `env`.
+A service may also serve multiple environments. Verify the existing entity model before adding environment suffixes to the name. The example in this lesson intentionally uses a separate lab service; it is not a rule that every organization must create separate entities per `env`.
 
-## 3. Liên kết owner với Datadog Team thực
+## 3. Linking owner to a real Datadog Team
 
-Ownership cần dẫn tới một Team có thật, membership và trách nhiệm phù hợp. Theo [Define ownership for Catalog entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/), có thể mở entity, chọn **Edit in UI**, đặt **Owner**, thêm **Additional owners** nếu cần rồi **Save Entry**. Trong file cấu hình, handle owner phải khớp Team hiện có.
+Ownership should lead to an actual Team with appropriate membership and responsibility. Per [Define ownership for Catalog entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/), you can open the entity, choose **Edit in UI**, set **Owner**, add **Additional owners** if needed, then **Save Entry**. In configuration files, the owner handle must match an existing Team.
 
-Trước khi gắn `checkout-operations-lab`, xác minh:
+Before attaching `checkout-operations-lab`, verify:
 
-- Đây đúng là Team chịu trách nhiệm service, không chỉ có tên gần giống.
-- Team có người quản lý/membership còn phù hợp.
-- Đội biết mục tiêu và đã có cách tiếp nhận công việc liên quan.
-- Có đầu mối phối hợp khi vấn đề nằm ở platform hoặc dependency.
+- It is genuinely the Team responsible for the service, not just one with a similar name.
+- The Team has managers/membership that are still accurate.
+- The team knows the goal and has an intake mechanism for related work.
+- There is a coordination point when issues lie in the platform or a dependency.
 
-Ưu tiên một owner chính chịu trách nhiệm rõ ràng; dùng các owner bổ sung khi có vai trò thực. Ví dụ checkout sở hữu behavior nghiệp vụ còn platform hỗ trợ hạ tầng thu thập. Không thêm tất cả đội để tránh phải xác định ai quyết định cuối cùng.
+Prefer one primary owner with clear accountability; use additional owners when real supporting roles exist. For example, checkout owns business behavior while platform supports collection infrastructure. Do not add every team just to avoid determining who makes the final decision.
 
-Tên người tạo entry hoặc người commit file không tự là owner vận hành lâu dài. Khi người đó rời nhóm, service vẫn cần đội duy trì và đường liên hệ hoạt động.
+The person who created the entry or committed the file is not automatically the long-term operational owner. When that person leaves the group, the service still needs a maintaining team and working contact path.
 
-Tag tự do `team:...` và liên kết owner tới Team không nên bị coi là tương đương chỉ vì chữ giống nhau. Kiểm tra UI có nhận đúng Team và hiển thị quan hệ mong muốn, thay vì chỉ nhìn chuỗi trong YAML.
+Free-form `team:...` tags and owner links to a Team should not be treated as equivalent just because the text looks alike. Check that the UI resolves the right Team and displays the intended relationship, rather than only looking at strings in YAML.
 
-## 4. Phân biệt owner, contact và người đang trực
+## 4. Distinguishing owner, contact, and on-call responder
 
-Ba khái niệm có thể liên quan nhưng trả lời câu hỏi khác nhau:
+Three concepts may be related yet answer different questions:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Owner chính | Đội chịu trách nhiệm về service và metadata |
-| Contact | Kênh liên lạc hoặc địa chỉ tham khảo |
-| Additional owner | Đội liên quan với vai trò được mô tả |
-| Người/đội đang trực | Đích phản hồi theo lịch và policy tại thời điểm cụ thể |
+| Primary owner | Team responsible for the service and metadata |
+| Contact | Communication channel or reference address |
+| Additional owner | Involved team with a described role |
+| On-call person/team | Response target per schedule and policy at a specific time |
 
-Một kênh Slack đông thành viên không tự là lịch trực. Một email nhóm có người đọc giờ hành chính không tự đáp ứng nhu cầu khẩn ngoài giờ. Một additional owner có nhãn `operator` cũng không tự tạo escalation policy.
+A crowded Slack channel is not automatically an on-call schedule. A group email read during business hours does not automatically meet urgent after-hours needs. Nor does an additional owner labeled `operator` automatically create an escalation policy.
 
-Trong mô hình v3, `metadata.contacts` mô tả contact và `metadata.additionalOwners` mô tả owner bổ sung theo schema. Xem [schema metadata v3 của Datadog](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
+In the v3 model, `metadata.contacts` describes contacts and `metadata.additionalOwners` describes additional owners per schema. See [Datadog v3 metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
 
-Mô tả trách nhiệm có thể viết theo ví dụ lab:
+Responsibility descriptions can follow a lab example:
 
 ```text
-Owner chính: checkout-operations-lab.
-Đội phối hợp hạ tầng: platform-lab.
-Contact thông thường: email nhóm lab.
-Đường khẩn: đội/lịch paging lab đã được cấu hình theo quy trình riêng.
-Ngoài phạm vi: paging production không thuộc bài thực hành này.
+Primary owner: checkout-operations-lab.
+Infrastructure partner team: platform-lab.
+Routine contact: lab group email.
+Urgent path: lab paging team/schedule configured under a separate process.
+Out of scope: production paging does not belong to this practice exercise.
 ```
 
-Không ghi tên một người làm thông tin trực cố định nếu đội đang dùng lịch luân phiên. Thông tin động nên dẫn tới nguồn lịch hiện hành, còn Catalog giữ quan hệ service → đội/nguồn trực cần tìm.
+Do not hardcode one individual's name as permanent on-call information if the team uses a rotating schedule. Dynamic information should point to the live schedule source, while Catalog holds the service → team/on-call source relationship to look up.
 
-## 5. Gắn repository theo đúng component
+## 5. Attaching repositories to the right component
 
-Repository link nên dẫn tới phần code hoặc cấu hình thực sự liên quan tới service. Một trang tổ chức GitHub chung hoặc một repo đã archive có thể không giúp người trực tìm đúng component.
+Repository links should lead to the code or configuration actually related to the service. A generic GitHub organization page or an archived repository will not help an on-call engineer find the right component.
 
-Với mỗi link, chọn tên có ý nghĩa:
+For each link, choose a meaningful name:
 
-| Link dự kiến | Tên dễ hiểu trong lab |
+| Expected link | Clear name in lab |
 |---|---|
 | Source code | `Source — checkout component` |
-| Cấu hình triển khai | `Deployment config — checkout lab` |
-| Tài nguyên hạ tầng | `Infrastructure config — checkout lab` |
+| Deployment configuration | `Deployment config — checkout lab` |
+| Infrastructure resources | `Infrastructure config — checkout lab` |
 
-Nếu một repo chứa nhiều service, link tới thư mục phù hợp thay vì chỉ thư mục gốc. Nếu service có code ở nhiều repo, ghi các nguồn cần thiết và vai trò của chúng, tránh gắn một repo ngẫu nhiên rồi coi mọi thứ đã được ánh xạ.
+If a single repository holds multiple services, link to the relevant directory instead of only the root directory. If the service's code spans multiple repositories, list the needed sources and their roles rather than attaching one random repository and assuming everything is mapped.
 
-Repository link trong metadata là điểm vào tham khảo. Datadog Source Code Integration có thiết lập riêng để liên kết telemetry với source và các tính năng code context; xem [Source Code Integration](https://docs.datadoghq.com/source_code/). Dán URL vào Catalog không tự cấp quyền đọc repo hoặc hoàn thành mọi ánh xạ source code.
+A repository link in metadata is a reference entry point. Datadog Source Code Integration has its own setup to connect telemetry with source and code context features; see [Source Code Integration](https://docs.datadoghq.com/source_code/). Pasting a URL into Catalog does not automatically grant repo read permissions or complete source code mapping.
 
-Một link branch hiện tại giúp tìm code đang duy trì, nhưng không tự chứng minh version đang chạy được build từ branch đó. Khi điều tra release cụ thể, còn cần version/commit hoặc provenance phù hợp của artifact và deployment.
+A link to the current branch helps find maintained code, yet does not prove the running version was built from that branch. When investigating a specific release, you also need the version/commit or appropriate artifact and deployment provenance.
 
-Với repo private, kiểm tra người xử lý có quyền vào phần cần thiết. Không chuyển repo sang public chỉ để làm link từ Catalog mở được.
+For private repositories, verify responders have access to the needed parts. Do not switch a repository to public merely so a link from Catalog opens.
 
-## 6. Gắn tài liệu theo nhiệm vụ cần làm
+## 6. Attaching documentation by task to perform
 
-Có ít nhất ba loại tài liệu hữu ích nhưng không thay thế nhau:
+There are at least three useful types of documentation that do not replace one another:
 
-| Tài liệu | Giúp người đọc |
+| Document | Helps the reader |
 |---|---|
-| Tổng quan/kiến trúc | Hiểu service, dependencies và luồng dữ liệu |
-| Runbook | Xác minh triệu chứng, tìm bằng chứng và thực hiện quy trình xử lý phù hợp |
-| Hướng dẫn thay đổi/vận hành | Hiểu release, cấu hình, kiểm tra và bàn giao |
+| Overview/architecture | Understand the service, dependencies, and data flow |
+| Runbook | Verify symptoms, gather evidence, and execute appropriate remediation steps |
+| Change/operations guide | Understand releases, configuration, checks, and handoffs |
 
-Một entry lab có thể chọn vài link quan trọng: kiến trúc, runbook điều tra latency/error và trang quy trình tiếp nhận. Đặt tên thể hiện nội dung thay vì nhiều link cùng tên “Docs”.
+A lab entry can pick a few key links: architecture, a latency/error investigation runbook, and an intake procedure page. Name them to reflect their content instead of creating multiple links all named “Docs”.
 
-Runbook nên nói rõ bước đọc dữ liệu và điều kiện cần kiểm tra trước khi can thiệp. Không biến một link có tên runbook thành chỉ dẫn mặc định restart service hoặc xóa dữ liệu khi chưa biết nguyên nhân.
+A runbook should specify data-reading steps and conditions to check before intervening. Do not turn a document labeled runbook into a default instruction to restart the service or delete data before knowing the cause.
 
-Khi gắn link, kiểm tra:
+When attaching links, check:
 
-- Tài liệu có đúng service/environment và kiến trúc hiện tại không?
-- Ai là người duy trì nội dung, và thay đổi service có kéo theo việc cập nhật không?
-- Người trực với quyền phù hợp có mở được không?
-- Dashboard/query mẫu trong tài liệu có scope và thời gian dễ hiểu không?
-- Có nội dung hoặc credential không nên xuất hiện trong tài liệu chung không?
+- Does the document match the current service/environment and architecture?
+- Who maintains the content, and do service changes trigger documentation updates?
+- Can an on-call engineer with appropriate permissions open it?
+- Do sample dashboards/queries in the doc have understandable scopes and time ranges?
+- Is there any content or credential that should not appear in shared documentation?
 
-URL hợp lệ về cú pháp chưa chứng minh nội dung còn đúng. Một trang mở được nhưng nói về service đã thay thế vẫn có thể làm mất thời gian trong incident.
+A syntactically valid URL does not prove the content is still accurate. A reachable page describing a replaced service can still waste time during an incident.
 
-## 7. Gắn thông tin trực tới nguồn đang có hiệu lực
+## 7. Attaching on-call info to an active, effective source
 
-Thông tin trực cần trả lời “đội/người nào tiếp nhận lúc này?” và “dùng đường nào?”. Không chỉ lưu một ảnh chụp lịch hoặc tên cá nhân đã từng trực.
+On-call information must answer “which team/person takes over right now?” and “via what path?”. Do not store only a schedule snapshot or the name of someone who was once on call.
 
-Nếu dùng Datadog On-Call, Teams là đơn vị nhận Page và lịch/escalation quyết định thành viên phù hợp. Team đã tồn tại chưa tự có nghĩa đã onboard On-Call; xem [Onboard a Team](https://docs.datadoghq.com/incident_response/on-call/teams/).
+If using Datadog On-Call, Teams are the unit receiving Pages, and schedules/escalations determine the right member. An existing Team does not automatically mean it is onboarded to On-Call; see [Onboard a Team](https://docs.datadoghq.com/incident_response/on-call/teams/).
 
-Cần đối chiếu các lớp:
+Reconcile these layers:
 
-| Lớp | Điều cần xác minh |
+| Layer | What to verify |
 |---|---|
-| Owner service | Entity dẫn tới đúng đội chịu trách nhiệm |
-| Nguồn lịch | Lịch thuộc đúng đội/service và còn được quản lý |
-| Thời gian | Múi giờ, khoảng trực và người được phân công đúng thời điểm |
-| Escalation | Đường chuyển tiếp khi chưa có người nhận trách nhiệm |
-| Contact methods | Người trực có cấu hình liên lạc phù hợp |
-| Routing từ cảnh báo | Monitor/incident thực sự gửi tới đội hoặc service paging cần thiết |
+| Service owner | Entity points to the right responsible team |
+| Schedule source | Schedule belongs to the right team/service and is actively maintained |
+| Time | Timezone, shift window, and assigned responder match the moment |
+| Escalation | Forwarding path when no one acknowledges responsibility |
+| Contact methods | Responder has appropriate contact methods configured |
+| Alert routing | Monitor/incident actually sends to the required team or paging service |
 
-Một link `On-call — checkout lab` có thể là điểm vào tốt tới nguồn lịch đã chọn, nhưng link không tự tạo lịch, contact method hoặc escalation. Cũng không suy rằng mọi thành viên owner Team đều là người đang trực.
+A link `On-call — checkout lab` can be a good entry point to the chosen schedule source, yet a link does not create schedules, contact methods, or escalations. Nor should you infer that every member of the owner Team is currently on call.
 
-Để gửi Page từ monitor tới Datadog On-Call, dùng cơ chế handle đội đã được cấu hình, như dạng `@oncall-<team-handle>`; xem [Pages — Trigger Pages from monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors). Đây là thao tác routing riêng với việc khai báo Catalog owner.
+To send a Page from a monitor to Datadog On-Call, use the configured team handle mechanism, such as `@oncall-<team-handle>`; see [Pages — Trigger Pages from monitors](https://docs.datadoghq.com/incident_response/on-call/pages/#trigger-pages-from-monitors). That is a routing action separate from declaring the Catalog owner.
 
-Ownership có thể được policy/routing đã cấu hình sử dụng. Vì vậy, đổi owner cần xem tác động thực tới đường nhận việc, không coi đó luôn chỉ là thay tên hiển thị. Ngược lại, đừng giả định dán link lịch đã làm mọi monitor tự paging đúng người.
+Ownership may be referenced by configured policies/routing. Therefore, changing owner requires checking actual effects on work intake, rather than treating it as always just changing a display name. Conversely, do not assume pasting a schedule link makes every monitor automatically page the right people.
 
-## 8. Phân biệt link tham khảo với integration trực
+## 8. Distinguishing reference links from on-call integrations
 
-Một URL ở `metadata.links` giúp người đọc mở tài nguyên. Integration phù hợp có thể giúp Catalog lấy context động từ hệ thống bên ngoài theo kết nối được thiết lập.
+A URL in `metadata.links` lets readers open a resource. An appropriate integration can help Catalog pull dynamic context from an external system per established connections.
 
-Datadog có tích hợp PagerDuty để bổ sung thông tin như ai đang trực và incident liên quan cho service Catalog; việc hiển thị cần thiết lập integration và mapping đúng service bên ngoài. Xem [Internal Developer Portal — Integrations](https://docs.datadoghq.com/internal_developer_portal/integrations/).
+Datadog provides a PagerDuty integration to enrich Catalog services with information such as who is on call and related incidents; display requires setting up the integration and mapping the right external service. See [Internal Developer Portal — Integrations](https://docs.datadoghq.com/internal_developer_portal/integrations/).
 
-Trong schema v3, một mảnh cấu hình PagerDuty có hình dạng:
+In schema v3, a PagerDuty configuration snippet looks like:
 
 ```yaml
 integrations:
@@ -178,17 +178,17 @@ integrations:
     serviceURL: https://example.com/pagerduty/service-directory/PLAB
 ```
 
-URL trên là placeholder để minh họa vị trí field, không phải PagerDuty service đã tồn tại. Khi dùng thật phải thay bằng Service Directory URL của service đúng và có cấu hình kết nối phù hợp. `serviceURL` là tên field v3 theo [schema PagerDuty v3](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/integration_pagerduty.schema.json).
+The URL above is a placeholder illustrating the field location, not an existing PagerDuty service. In real use, replace it with the Service Directory URL of the right service with proper connection configuration. `serviceURL` is the v3 field name per the [PagerDuty v3 schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/integration_pagerduty.schema.json).
 
-Không đặt API key, integration key hay webhook secret vào `serviceURL`, `contacts` hoặc description. Catalog definition chứa tham chiếu metadata; credential dùng để kết nối hệ thống phải theo cơ chế quản lý integration/secret của môi trường.
+Never put API keys, integration keys, or webhook secrets into `serviceURL`, `contacts`, or description. Catalog definitions hold metadata references; credentials for connecting systems must follow the environment's integration/secret management mechanism.
 
-Đồng thời tách việc lấy thông tin trực khỏi việc kích hoạt một incident. Chỉ nhìn thấy service PagerDuty trên Catalog chưa chứng minh notification handle của monitor đã được chọn đúng. Kiểm chứng routing theo quy trình của công cụ đang dùng.
+Also separate retrieving on-call status from triggering an incident. Simply seeing a PagerDuty service on Catalog does not prove a monitor's notification handle was chosen properly. Verify routing according to the workflow of the tool in use.
 
-Nếu tổ chức dùng một công cụ khác, chọn phương thức được hỗ trợ và schema tương ứng. Không đổi tên field tùy ý hoặc thêm một block integration đoán được chỉ vì tên sản phẩm nghe hợp lý.
+If the organization uses another tool, choose a supported method and corresponding schema. Do not invent field names or add a guessed integration block simply because the product name sounds plausible.
 
-## 9. Mẫu entity v3 cho lab
+## 9. Lab v3 entity template
 
-Ví dụ sau tập trung bốn loại thông tin của bài. Các Team phải được thay bằng handle thực đã xác nhận; mọi URL `example.com` và email đều là giá trị giả định, chưa được đăng ký hoặc kiểm tra.
+The example below brings together the four information types of this lesson. Teams must be replaced with confirmed real handles; all `example.com` URLs and emails are hypothetical values, neither registered nor verified.
 
 ```yaml
 apiVersion: v3
@@ -196,26 +196,26 @@ kind: service
 metadata:
   name: checkout-lab
   displayName: Checkout Lab
-  description: Service checkout dành cho bài thực hành quan sát hệ thống.
+  description: Checkout service for observability practice labs.
   owner: checkout-operations-lab
   additionalOwners:
     - name: platform-lab
       type: operator
   contacts:
-    - name: Email đội checkout lab
+    - name: Checkout lab team email
       type: email
       contact: checkout-lab@example.com
   links:
     - name: Source — checkout component
       type: repo
       url: https://example.com/repos/commerce-platform/tree/main/services/checkout
-    - name: Kiến trúc checkout lab
+    - name: Checkout lab architecture
       type: doc
       url: https://example.com/docs/checkout-lab/architecture
-    - name: Runbook điều tra checkout lab
+    - name: Checkout lab investigation runbook
       type: runbook
       url: https://example.com/docs/checkout-lab/runbook
-    - name: Lịch trực checkout lab
+    - name: Checkout lab on-call schedule
       type: other
       url: https://example.com/oncall/checkout-lab
   tags:
@@ -223,42 +223,42 @@ metadata:
     - env:lab
 ```
 
-Các field `owner`, `additionalOwners`, `contacts` và `links` của ví dụ đặt trong metadata v3. Tham khảo [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) và [schema metadata v3](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
+The `owner`, `additionalOwners`, `contacts`, and `links` fields in the example sit in v3 metadata. Reference [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) and [v3 metadata schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
 
-`type: operator` mô tả vai trò additional owner trong ví dụ, không tự cấp quyền hay tạo lịch trực. Link lịch dùng `type: other` để thể hiện một tham chiếu, không giả làm cấu hình paging native.
+`type: operator` describes the additional owner's role in the example; it does not grant permissions or create an on-call schedule. The schedule link uses `type: other` to represent a reference, not to mimic native paging configuration.
 
-Không nhất thiết mọi service đều có additional owner. Bỏ phần không cần thiết nếu chỉ có một đội chịu trách nhiệm và không có vai trò bổ sung thực. Ngược lại, khi có nhiều đội, giữ primary owner rõ để người điều tra không phải tự đoán ai tiếp nhận đầu tiên.
+Not every service must have an additional owner. Omit unnecessary parts if only one team is responsible and no real supporting role exists. Conversely, when multiple teams are involved, keep the primary owner clear so investigators do not have to guess who takes intake first.
 
-File ví dụ chưa được import. Tên `checkout-lab` chỉ đúng khi identity telemetry và mô hình entity của lab đã được xác nhận như phần đầu.
+This example file has not been imported. The name `checkout-lab` is only right once lab telemetry identity and entity model have been confirmed as described earlier.
 
-## 10. Không trộn field giữa các phiên bản schema
+## 10. Do not mix fields across schema versions
 
-Datadog còn hỗ trợ các phiên bản definition khác nhau. Trước khi sửa file đang có, đọc phiên bản schema và kiểm tra cơ chế import/site đang dùng. Không bắt buộc nâng schema chỉ để thêm một link nếu môi trường đang quản lý phiên bản khác phù hợp.
+Datadog also supports different definition versions. Before editing an existing file, read its schema version and check the active import mechanism/site. Upgrading schema is not mandatory just to add one link if the environment manages another suitable version.
 
-Một số khác biệt minh họa giữa v2.2 và v3:
+Some illustrative differences between v2.2 and v3:
 
-| Thông tin | v2.2 | v3 |
+| Information | v2.2 | v3 |
 |---|---|---|
-| Phiên bản | `schema-version: v2.2` | `apiVersion: v3` |
-| Loại entity | Mô hình service của schema | `kind: service` |
-| Tên service | `dd-service` | `metadata.name` |
+| Version | `schema-version: v2.2` | `apiVersion: v3` |
+| Entity kind | Schema's service model | `kind: service` |
+| Service name | `dd-service` | `metadata.name` |
 | Owner | `team` | `metadata.owner` |
-| Contacts/links | Ở root theo schema | Trong `metadata` |
+| Contacts/links | At root per schema | Inside `metadata` |
 | PagerDuty service URL | `integrations.pagerduty.service-url` | `integrations.pagerduty.serviceURL` |
 
-Đối chiếu phiên bản và ví dụ chính thức trong [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) và [Migrate Your Service Definitions to v3](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/v3_migration/).
+Compare versions and official examples in [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) and [Migrate Your Service Definitions to v3](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/v3_migration/).
 
-Bảng chỉ nêu các field liên quan bài học, không là hướng dẫn migration toàn bộ entity. Các schema cũ khác cũng có chi tiết riêng; đừng suy cấu trúc PagerDuty của mọi v2.x đều giống v2.2.
+The table lists only fields relevant to this lesson, not a full entity migration guide. Other legacy schemas have their own specifics; do not assume every v2.x PagerDuty structure matches v2.2.
 
-Một file parse được YAML chưa chứng minh hợp lệ theo schema hoặc ánh xạ đúng service. Cần cả validation và readback kết quả import khi thực hành được phép.
+A YAML-parseable file does not prove schema validity or correct service mapping. Both validation and post-import readback are needed when practice is permitted.
 
-Trong UI, có thể tìm Team bằng tên/handle và nhìn dạng tham chiếu do giao diện hỗ trợ. Khi viết YAML, theo field/giá trị mà schema và mô hình đội đang dùng yêu cầu; không chép tùy tiện prefix hiển thị vào một trường chỉ vì thấy chuỗi đó trong một màn hình khác.
+In the UI, you can search for Teams by name/handle and view UI-supported reference formats. When writing YAML, follow the fields/values required by the schema and active team model; do not copy a display prefix arbitrarily into a field just because you saw that string on another screen.
 
-## 11. Monorepo cần phân biệt repo link với code mapping
+## 11. Monorepos require distinguishing repo links from code mapping
 
-Nếu `commerce-platform` chứa nhiều service, repo link giúp người đọc mở thư mục. Khi cần ánh xạ đường dẫn code tới service cho tính năng hỗ trợ, v3 có `datadog.codeLocations` với repository URL và các glob path.
+If `commerce-platform` contains multiple services, a repo link helps readers open the folder. When you need to map code paths to a service for supported features, v3 provides `datadog.codeLocations` with a repository URL and glob paths.
 
-Mảnh minh họa bổ sung cho entity lab:
+Illustrative snippet to add to the lab entity:
 
 ```yaml
 datadog:
@@ -269,234 +269,234 @@ datadog:
         - libraries/checkout-contract/**
 ```
 
-Đây là placeholder và fragment cần đặt đúng trong một definition phù hợp, chưa được import. Đối chiếu [codeLocations trong Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) và [schema code locations v3](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/datadog_code_locations.schema.json).
+This is a placeholder and fragment that must be placed properly inside a valid definition; it has not been imported. Compare with [codeLocations in Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/) and [code locations v3 schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/datadog_code_locations.schema.json).
 
-Chọn paths theo code thực của component. Glob quá rộng có thể gán thay đổi của service khác vào checkout; glob quá hẹp có thể bỏ thư viện chung có liên quan. Mapping phục vụ tính năng nào còn phụ thuộc khả năng và thiết lập của tính năng đó.
+Choose paths based on the component's actual code. Overly broad globs may attribute another service's changes to checkout; overly narrow globs may miss relevant shared libraries. Which features a mapping serves also depends on each feature's capabilities and settings.
 
-Không coi `CODEOWNERS`, repo owner và Catalog owner là cùng một nguồn tự động đồng bộ trong mọi tổ chức. File code ownership có thể nói ai review một đường dẫn, trong khi đội vận hành service có trách nhiệm khác. Nếu dùng integration để suy ownership, xác minh mapping và chủ sở hữu cuối cùng.
+Do not treat `CODEOWNERS`, repository owner, and Catalog owner as one automatically synced source in every organization. A code ownership file may state who reviews a path, while the service-operating team has different responsibilities. If using an integration to infer ownership, verify the mapping and final owner.
 
-Một repo link cũng không tự cấp Datadog quyền scan toàn repository. Integration source code và quyền người dùng cần được quản lý riêng theo phạm vi cần thiết.
+A repo link also does not grant Datadog permission to scan the entire repository. Source code integration and user permissions must be managed separately according to required scope.
 
-## 12. Chọn nguồn quản lý để tránh metadata bị ghi đè
+## 12. Choosing an authoritative source to prevent metadata overwrites
 
-Catalog definitions có thể được quản lý qua UI, source code integration hoặc automation. Khi lưu trong repository, Datadog hỗ trợ các tên như `service.datadog.yaml` và `entity.datadog.yaml` theo luồng import được cấu hình. Xem [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
+Catalog definitions can be managed via UI, source code integration, or automation. When stored in a repository, Datadog supports names like `service.datadog.yaml` and `entity.datadog.yaml` per the configured import flow. See [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
 
-Tài liệu cũng cảnh báo cập nhật cùng service bằng cả source code integration và API có thể gây ghi đè ngoài ý muốn. Vì vậy, nhóm cần biết nơi nào quản lý field và đường cập nhật được công nhận.
+Documentation also warns that updating the same service via both source code integration and the API can cause unintended overwrites. Therefore, the team must know which place manages each field and which update path is recognized.
 
-Ví dụ mô hình lab:
+Lab model example:
 
-| Thông tin | Nguồn chịu trách nhiệm giả định |
+| Information | Hypothetical authoritative source |
 |---|---|
-| Team membership | Nguồn danh tính/Teams theo quy trình tổ chức |
-| Owner service và các link | Definition được nhóm quản lý |
-| Tài liệu | Nơi lưu tài liệu có owner nội dung |
-| Lịch trực | Công cụ trực vận hành đã chọn |
-| Routing alert | Monitor/rules và cấu hình paging riêng |
+| Team membership | Identity/Teams source per organizational process |
+| Service owner and links | Definition managed by the team |
+| Documentation | Documentation store with content owners |
+| On-call schedule | Selected operational on-call tool |
+| Alert routing | Monitors/rules and separate paging configuration |
 
-Đây là ví dụ phân công, không yêu cầu mọi trường đều phải nằm trong Git. Điểm quan trọng là không để nhiều bên cùng sửa một thuộc tính mà không biết nguồn nào sẽ áp lại sau đó.
+This is an example division of responsibilities, not a requirement that every field live in Git. The key point is avoiding multiple parties editing one attribute without knowing which source will reapply later.
 
-Nếu cần sửa khẩn qua UI trong môi trường có đồng bộ, ghi cách đưa thay đổi hợp lệ về nguồn quản lý. Việc màn hình hiện đúng ngay lúc lưu chưa chứng minh lần sync kế tiếp sẽ giữ nguyên.
+If an urgent UI edit is needed in a synced environment, record how to bring valid changes back to the authoritative source. Seeing the screen display correctly upon saving does not prove the next sync will preserve it.
 
-Khi Team được quản lý qua hệ thống danh tính, việc sửa membership có thể phải thực hiện ở nguồn đó thay vì UI Datadog. Đối chiếu trạng thái quản lý của đội trong [Team Management](https://docs.datadoghq.com/account_management/teams/manage/).
+When a Team is managed via an identity system, editing membership may have to happen in that source rather than the Datadog UI. Check the team's management status in [Team Management](https://docs.datadoghq.com/account_management/teams/manage/).
 
-## 13. Luồng bổ sung metadata trong môi trường được phép
+## 13. Workflow for adding metadata in a permitted environment
 
-Có thể dùng luồng sau khi đã xác định nguồn quản lý và phạm vi bài thực hành:
+Use this workflow after identifying the authoritative source and practice scope:
 
-1. Tìm đúng entity bằng kind/name và context telemetry.
-2. Đối chiếu owner Team thực, repo, tài liệu và nguồn trực với bên chịu trách nhiệm.
-3. Chọn đúng đường chỉnh: UI hoặc definition/automation đang quản lý.
-4. Điền các field theo schema đang dùng, giữ các metadata khác có ý nghĩa.
-5. Xem validation/warnings và kiểm tra trước khi lưu/import.
-6. Sau khi lưu, mở lại entity và đối chiếu kết quả hiển thị với dữ liệu mong muốn.
-7. Ghi bằng chứng, owner duy trì và phần chưa xác minh.
+1. Find the right entity by kind/name and telemetry context.
+2. Confirm the real owner Team, repo, documentation, and on-call source with responsible parties.
+3. Choose the right editing path: UI or the managing definition/automation.
+4. Fill in fields per the active schema, preserving other meaningful metadata.
+5. Inspect validation/warnings and check before saving/importing.
+6. After saving, reopen the entity and compare the displayed result with intended data.
+7. Record evidence, maintaining owner, and unverified parts.
 
-Trong UI, Datadog có luồng tạo/chỉnh metadata, chuyển xem YAML/JSON và báo dữ liệu không hợp lệ; thao tác lưu cần Catalog Write phù hợp. Tham khảo [Create Entities — Through the Datadog UI](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/#through-the-datadog-ui).
+In the UI, Datadog provides workflows to create/edit metadata, switch between YAML/JSON views, and flag invalid data; saving requires appropriate Catalog Write permissions. See [Create Entities — Through the Datadog UI](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/#through-the-datadog-ui).
 
-Nếu chỉ thêm thông tin cho một service đã có, không tạo một entry gần giống để tránh phải tìm đúng tài nguyên. Trước hết kiểm tra danh tính và nguồn entry hiện tại.
+If only adding information to an existing service, do not create a similar-looking entry just to avoid finding the right resource. First check the identity and source of the current entry.
 
-Với nguồn repository, việc commit file và việc Catalog đã nhận bản mới là hai mốc. Xác minh kết quả đồng bộ, không chỉ nhìn diff của file. Không có quyền xem nguồn hoặc entity thì ghi giới hạn đó thay vì khẳng định import thành công.
+With repository sources, committing the file and Catalog receiving the new version are two separate milestones. Verify the sync result rather than only looking at the file diff. Without permission to view the source or entity, record that limitation instead of claiming import succeeded.
 
-Trường hợp có metadata kế thừa hoặc nhiều nguồn enrichment, cần hiểu giá trị đang hiển thị đến từ đâu. Đừng sửa một file rồi kết luận platform bỏ qua thay đổi nếu giá trị còn được một nguồn khác quản lý.
+When inherited metadata or multiple enrichment sources exist, understand where the displayed value comes from. Do not edit one file and conclude the platform ignored the change if another source still manages that value.
 
-## 14. Kiểm tra bốn mức: schema, tham chiếu, nội dung và khả năng dùng
+## 14. Four-level check: schema, reference, content, and usability
 
-Một entry có thể pass ở mức đầu nhưng chưa hữu ích ở mức cuối:
+An entry can pass at the first level yet fail to be useful at the last:
 
-| Mức kiểm tra | Ví dụ câu hỏi |
+| Check level | Example questions |
 |---|---|
-| Schema | Field đúng vị trí, type và phiên bản chưa? |
-| Tham chiếu | Owner dẫn tới Team thật; repo/link trỏ đúng tài nguyên chưa? |
-| Nội dung | Tài liệu còn mô tả đúng service và quy trình hiện tại không? |
-| Khả năng dùng | Người xử lý có thể mở tài nguyên và tìm đường tiếp nhận đúng không? |
+| Schema | Are fields in the right place, type, and version? |
+| Reference | Does owner resolve to a real Team; do repo/links point to the right resources? |
+| Content | Does documentation still describe the current service and procedures? |
+| Usability | Can responders open resources and find the right intake path? |
 
-Schema validation không tự chứng minh một URL có nội dung đúng hay một owner đã nhận trách nhiệm. Chuỗi Team viết đúng kiểu string cũng chưa chứng minh khớp đối tượng mong muốn.
+Schema validation does not prove a URL has accurate content or that an owner has accepted responsibility. A properly typed Team string also does not prove it matches the intended target.
 
-Với GitHub ingestion, Datadog hướng dẫn xem sự kiện lỗi bằng filter sau trong Event Management:
+For GitHub ingestion, Datadog instructs checking error events using this filter in Event Management:
 
 ```text
 source:software_catalog status:error
 ```
 
-Đối chiếu [Create Entities — Integration validation](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/#integration-validation). Đây là query tham khảo, chưa chạy trong bài. Chọn timeframe và entry tương ứng; không thấy lỗi trong khoảng chưa phù hợp không tự là bằng chứng mọi thứ đã cập nhật.
+See [Create Entities — Integration validation](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/#integration-validation). This is a reference query, not executed in this lesson. Select the matching timeframe and entry; seeing no errors in an inappropriate window is not by itself proof that everything updated.
 
-Sau khi metadata được nhận, đọc lại từng nhóm:
+After metadata is ingested, read back each group:
 
-- Owner: đúng Team và vai trò các đội bổ sung rõ ràng.
-- Repository: đúng repo/component, biết nguồn đang duy trì và quan hệ với code mapping nếu cần.
-- Tài liệu: link mở được bằng quyền phù hợp, nội dung có người duy trì.
-- Thông tin trực: dẫn tới đúng lịch/đội/service paging, biết phần nào mới chỉ là tham chiếu.
+- Owner: right Team and clear roles for additional teams.
+- Repository: right repo/component, clear maintaining source, and relationship to code mapping if needed.
+- Documentation: links open with appropriate permissions, content has a maintainer.
+- On-call info: leads to the right schedule/team/paging service, distinguishing what is only a reference.
 
-Kiểm tra thông tin trực không tự yêu cầu bấm Page hoặc gửi email thử. Nếu bài thực hành bao gồm kiểm thử delivery, thực hiện theo đích và phạm vi được giao; ghi kết quả đó riêng với việc metadata đã được lưu.
+Checking on-call info does not require triggering a Page or sending a test email. If the lab includes delivery testing, perform it according to the assigned target and scope; record that result separately from metadata being saved.
 
-## 15. Quản lý quyền và nội dung được chia sẻ
+## 15. Managing permissions and shared content
 
-Các quyền liên quan không tự chuyển qua nhau:
+Related permissions do not automatically transfer to one another:
 
-| Quyền/khả năng | Không tự bảo đảm |
+| Permission/capability | Does not automatically guarantee |
 |---|---|
-| Sửa Catalog entry | Có quyền đổi Team membership, repo hoặc lịch trực |
-| Đọc Catalog | Mở được repo private hay tài liệu bị giới hạn |
-| Là owner service | Có mọi quyền sửa tài nguyên trong các hệ thống liên quan |
-| Là thành viên Team | Đang ở ca trực hoặc được gọi bằng mọi notification |
-| Integration có credential hợp lệ | Người đọc có quyền xem mọi dữ liệu integration có thể cung cấp |
+| Edit Catalog entry | Permission to change Team membership, repos, or on-call schedules |
+| Read Catalog | Ability to open private repos or restricted documentation |
+| Being service owner | Full edit rights across all related systems |
+| Being a Team member | Currently being on shift or paged by all notifications |
+| Integration having valid credentials | Readers having permission to view all data the integration can supply |
 
-Nếu tổ chức dùng Team để quản lý access/routing, ownership có thể tham gia các policy đó. Cần kiểm tra chính sách hữu hiệu, không suy từ một tên owner hoặc một link.
+If the organization uses Teams to manage access/routing, ownership may participate in those policies. Check effective policies rather than inferring from an owner name or link.
 
-Khi người trực không mở được tài liệu, tìm cách cấp phạm vi đọc phù hợp theo quy trình hiện có hoặc dùng tài liệu đã giảm thông tin đúng mục tiêu. Không đăng công khai tài nguyên nội bộ chỉ để giải quyết một link từ Catalog.
+When an on-call engineer cannot open documentation, seek appropriate read scope through existing processes or use documentation scoped down to the target purpose. Do not make internal resources public just to make a Catalog link openable.
 
-Trong metadata, dùng liên kết tới nơi quản lý secret thay vì chép secret. Tránh email cá nhân, số điện thoại hoặc chi tiết nhạy cảm không cần thiết nếu nguồn trực/đội đã cung cấp cách liên hệ được quản lý.
+In metadata, use links to secret-management locations instead of copying secrets. Avoid personal emails, phone numbers, or unnecessary sensitive details when team/on-call sources already provide managed contact methods.
 
-Description và contacts có thể được dùng ở nhiều màn hình hoặc workflow. Chọn nội dung mà người xem hợp lệ của Catalog được phép thấy; quyền của tài liệu nguồn không tự bảo vệ một phần nội dung đã được chép vào description.
+Descriptions and contacts may appear across multiple screens or workflows. Choose content that valid Catalog viewers are permitted to see; source document permissions do not automatically protect text copied into a description.
 
-Không tạo thêm Team hoặc đồng bộ mọi nhóm danh tính chỉ để một entry có owner. Bắt đầu từ đội vận hành thực, trách nhiệm được xác nhận và nguồn membership có chủ sở hữu.
+Do not create extra Teams or sync every identity group just so an entry has an owner. Start from actual operational teams, confirmed responsibilities, and owned membership sources.
 
-## 16. Bàn giao khi service, repository hoặc đội thay đổi
+## 16. Handoff when a service, repository, or team changes
 
-Metadata thường sai dần sau các thay đổi bình thường: service đổi tên, repo tách/gộp, chuyển đội hoặc thay công cụ trực. Gắn bước cập nhật vào chính quy trình thay đổi đó giúp giảm link và owner lỗi thời.
+Metadata often drifts after normal changes: service renames, repo splits/merges, team transfers, or on-call tool changes. Attaching update steps to those change processes helps reduce stale links and owners.
 
-Ví dụ service lab chuyển từ `checkout-operations-lab` sang `commerce-operations-lab`:
+Example lab service transferring from `checkout-operations-lab` to `commerce-operations-lab`:
 
-| Thành phần | Cần bàn giao |
+| Element | What needs handoff |
 |---|---|
-| Primary owner | Đội mới xác nhận trách nhiệm và handle đúng |
-| Additional owners | Giữ/bỏ các đội phối hợp theo vai trò hiện tại |
-| Contacts | Kênh/email còn người tiếp nhận; bỏ liên hệ cũ ngoài ý muốn |
-| Repository | Link và code path sau khi di chuyển/tách component |
-| Tài liệu | Nội dung, người duy trì và quyền đọc |
-| On-call | Nguồn lịch, service paging và routing liên quan |
-| Nguồn definition | Cập nhật nguồn chuẩn để lần sync sau không quay về giá trị cũ |
-| Tham chiếu khác | Monitor, SLO, dashboard hoặc công cụ dựa vào owner/service mapping |
+| Primary owner | New team confirms responsibility and correct handle |
+| Additional owners | Keep/remove collaborating teams per current roles |
+| Contacts | Active channels/emails; remove unintended old contacts |
+| Repository | Links and code paths after moving/splitting components |
+| Documentation | Content, maintainer, and read permissions |
+| On-call | Schedule source, paging service, and related routing |
+| Definition source | Update canonical source so the next sync does not revert to old values |
+| Other references | Monitors, SLOs, dashboards, or tools relying on owner/service mapping |
 
-Đổi Team owner không tự chuyển lịch sử, quyền hoặc Page đang mở giữa các đội/công cụ. Nếu có công việc đang xử lý, bàn giao người tiếp nhận và context theo quy trình incident riêng.
+Changing the Team owner does not automatically transfer history, permissions, or open Pages across teams/tools. If work is currently in progress, hand over the assignee and context through the separate incident process.
 
-Repo rename có thể được nhà cung cấp redirect, nhưng không nên coi redirect là kế hoạch quản lý lâu dài cho mọi link và code mapping. Xác minh URL/path, nhánh và integration đã cập nhật đúng mục tiêu.
+Repo renames may be redirected by the provider, yet redirects should not be relied upon as a long-term plan for all links and code mappings. Verify URLs/paths, branches, and integrations are updated to the proper target.
 
-Service rename còn tác động tới identity telemetry. Chỉ sửa `metadata.name` mà nguồn vẫn phát service tag cũ có thể làm quan hệ không còn như mong muốn. Cần kế hoạch cho tên và tham chiếu thay vì đổi chữ ở một nơi.
+Service renames also impact telemetry identity. Changing only `metadata.name` while sources still emit the old service tag can break intended relationships. Plan name and reference updates together rather than changing text in one place.
 
-Với hệ thống kế thừa metadata, kiểm tra giá trị sau bàn giao ở entity con liên quan. Một thay đổi cấp hệ thống/đội có thể ảnh hưởng nhiều entry hơn một service đang mở trên màn hình.
+With metadata inheritance systems, check values after handoff on related child entities. A system-level or team-level change can affect more entries than the single service open on screen.
 
-## 17. Tình huống minh họa: từ latency tới người có thể xử lý
+## 17. Illustrative scenario: from latency to someone who can act
 
-Giả sử người trực lab thấy latency checkout tăng và mở service tương ứng trong Datadog. Đây là tình huống tự dựng, không phải incident đang xảy ra.
+Suppose a lab on-call engineer sees checkout latency rising and opens the corresponding service in Datadog. This is a self-constructed scenario, not an active incident.
 
-Một Catalog entry hữu ích hỗ trợ trình tự:
+A useful Catalog entry supports this sequence:
 
-1. Xác nhận entity liên quan đúng service/environment đang điều tra.
-2. Tìm owner `checkout-operations-lab` và biết đội phối hợp platform khi cần.
-3. Mở runbook điều tra latency, xem bước kiểm tra metric/log/trace phù hợp.
-4. Từ repo link hoặc code mapping, tìm component và thay đổi liên quan.
-5. Mở nguồn trực hiện hành để xác định đường tiếp nhận theo quy trình lab.
-6. Bàn giao context và bằng chứng cho đội phù hợp nếu vượt phạm vi của người đang điều tra.
+1. Confirm the entity matches the right service/environment under investigation.
+2. Find owner `checkout-operations-lab` and see the platform partner team if needed.
+3. Open the latency investigation runbook and review the right metric/log/trace checks.
+4. From the repo link or code mapping, locate the component and relevant changes.
+5. Open the live on-call source to identify the intake path per lab procedures.
+6. Hand off context and evidence to the right team if it falls outside the investigator's scope.
 
-Các lỗi Catalog có thể làm trình tự đứt ở những đoạn khác nhau:
+Catalog defects can break the sequence at different points:
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Owner là đội đã giải thể | Ai tiếp nhận service sau tái tổ chức và nguồn metadata nào còn cũ? |
-| Repo mở được nhưng sai component | Identity/mapping và vị trí code thực |
-| Runbook nói về kiến trúc cũ | Owner tài liệu và thay đổi chưa được cập nhật |
-| Link lịch trực chỉ là ảnh từ tháng trước | Nguồn lịch động và người chịu trách nhiệm duy trì |
-| Có on-call box nhưng route cảnh báo vẫn sai | Tách mapping hiển thị với monitor/rule và cấu hình paging |
-| Đã sửa UI nhưng hôm sau quay lại | Nguồn definition/sync đang ghi đè |
-| Một người mở được doc, người trực khác không mở được | Quyền của từng danh tính và tài nguyên liên quan |
+| Owner is a disbanded team | Who took over the service after reorganization and which metadata source is stale? |
+| Repo opens but points to wrong component | Identity/mapping and actual code location |
+| Runbook describes an old architecture | Document owner and un-updated changes |
+| On-call link is only an image from last month | Dynamic schedule source and responsible maintainer |
+| On-call box exists but alert routing is still wrong | Separate display mapping from monitor/rule and paging configuration |
+| Edited UI yet reverted the next day | Authoritative definition/sync source overwriting it |
+| One person can open the doc, another on-call responder cannot | Permissions of each identity and linked resource |
 
-Một link hoặc owner sai là vấn đề cần sửa, nhưng không tự là nguyên nhân latency. Tiếp tục phân biệt dữ liệu điều tra hệ thống với dữ liệu giúp tìm người/tài liệu; cả hai đều cần để xử lý hiệu quả.
+A wrong link or owner is a defect to fix, not by itself the cause of latency. Continue distinguishing system-investigation data from data that helps find people/documentation; both are necessary for effective handling.
 
-Nếu không tìm được owner chắc chắn, ghi khoảng hở và theo đường tiếp nhận chung đã có của tổ chức. Không gán ngẫu nhiên đội có tên giống service để làm entry trông hoàn chỉnh.
+If no definite owner can be found, record the gap and follow the organization's existing general escalation path. Do not randomly assign a team whose name resembles the service just to make the entry look complete.
 
-## 18. Bài thực hành với một service lab
+## 18. Practice exercise with a lab service
 
-Mục tiêu là hoàn thành một hồ sơ metadata có thể kiểm chứng. Có thể làm phần thiết kế bằng ví dụ v3 khi chưa có quyền cập nhật tài khoản; không cần gửi Page hay cài integration để chứng minh đã hiểu cấu trúc.
+The goal is to complete a verifiable metadata record. You can do the design portion using v3 examples if you do not yet have account update permissions; there is no need to send a Page or install an integration to demonstrate understanding of the structure.
 
-### Bước 1: xác định danh tính và nguồn quản lý
+### Step 1: identify identity and authoritative source
 
-Ghi kind/name, telemetry identifier, organization/site và schema đang dùng. Xác nhận entry hiện có được quản lý từ UI, repository hay automation nào.
+Record kind/name, telemetry identifier, organization/site, and active schema. Confirm whether the existing entry is managed via UI, repository, or automation.
 
-Nếu chưa biết, giữ phần đó là chưa xác minh. Không tạo entry khác để né nguồn cũ.
+If unknown, leave that part as unverified. Do not create another entry just to bypass an old source.
 
-### Bước 2: lập ánh xạ bốn nhóm thông tin
+### Step 2: map the four information groups
 
 ```text
 Primary owner Team:
-Additional owners và vai trò nếu có:
-Contact thông thường:
+Additional owners and roles if any:
+Routine contact:
 Repository/component:
-Tài liệu kiến trúc:
-Runbook điều tra:
-Nguồn lịch/đội/service trực:
-Đường paging được cấu hình ở đâu, nếu có:
+Architecture documentation:
+Investigation runbook:
+On-call schedule/team/service source:
+Where paging path is configured, if any:
 ```
 
-Dùng Team và tài nguyên lab được phép. Với phần thiết kế giả định, giữ rõ placeholder; không báo các URL mẫu là link hoạt động.
+Use permitted lab Teams and resources. For hypothetical design parts, keep placeholders clear; do not report sample URLs as live working links.
 
-### Bước 3: soạn definition theo đúng schema
+### Step 3: draft the definition per the right schema
 
-Dùng mẫu v3 nếu môi trường hỗ trợ và đã chọn v3. Nếu đang dùng v2.2, theo schema v2.2 tương ứng hoặc lập kế hoạch migration riêng; không ghép field hai phiên bản.
+Use the v3 template if the environment supports and has adopted v3. If using v2.2, follow the corresponding v2.2 schema or plan migration separately; do not mix fields from two versions.
 
-Chỉ thêm codeLocations hoặc integration block khi có mục tiêu và mapping cụ thể. Đừng thêm các phần không được dùng chỉ để YAML giống một ví dụ đầy đủ trên internet.
+Only add `codeLocations` or integration blocks when there is a concrete target and mapping. Do not add unused sections just to make the YAML look like a complete internet example.
 
-### Bước 4: xác minh theo phạm vi bài tập
+### Step 4: verify within exercise scope
 
-Nếu được phép import/update, thực hiện ở đúng nguồn quản lý rồi readback Catalog. Đối chiếu owner, contacts, links và các cảnh báo schema. Nếu chỉ được đọc, kiểm tra cấu hình có sẵn và lập thay đổi đề xuất; ghi rõ chưa áp dụng.
+If permitted to import/update, perform it at the right authoritative source and read back Catalog. Compare owner, contacts, links, and schema warnings. If read-only, inspect existing configuration and draft proposed changes; state clearly they are not applied.
 
-Thử mở tài nguyên bằng danh tính cần sử dụng với quyền phù hợp. Đọc lịch và mapping; để kiểm thử Page/delivery thành một bước riêng chỉ khi nằm trong bài được giao.
+Attempt to open resources using the intended identity with appropriate permissions. Inspect schedules and mappings; keep Page/delivery testing as a separate step only when part of the assigned exercise.
 
-### Bước 5: bàn giao kết quả đúng mức
+### Step 5: hand off results accurately
 
-Tách các kết luận:
+Separate conclusions:
 
-- Definition đã được soạn hay đã được Catalog nhận.
-- Team đã được liên kết thật hay mới là handle giả định.
-- URL đúng cú pháp, mở được, và nội dung đã được xác nhận tới mức nào.
-- Thông tin trực là link, integration context hay routing đã kiểm chứng.
-- Nguồn quản lý và owner duy trì đã rõ hay còn thiếu.
+- Whether the definition was drafted or accepted by Catalog.
+- Whether the Team is truly linked or only a hypothetical handle.
+- To what degree URLs are syntactically valid, openable, and content-verified.
+- Whether on-call info is a link, integration context, or verified routing.
+- Whether authoritative source and maintaining owner are clear or still missing.
 
-Đầu ra của bài tập là một entry/hồ sơ giúp người khác tìm được đúng đội, code, hướng dẫn và nguồn trực. Việc YAML không báo lỗi chưa đủ để tuyên bố toàn bộ quy trình vận hành đã sẵn sàng.
+The exercise deliverable is an entry/record that helps others find the right team, code, guides, and on-call source. Error-free YAML alone is not enough to declare the entire operational process ready.
 
-## 19. Mẫu hồ sơ duy trì Catalog entry
+## 19. Catalog entry maintenance record template
 
-Có thể dùng mẫu sau để bàn giao:
+The following template can be used for handoff:
 
 ```text
 Entity kind/name / telemetry identifier / site:
-Schema và nguồn definition đang quản lý:
-Primary owner Team và bằng chứng xác nhận:
-Additional owners, vai trò và phạm vi phối hợp:
-Contact thông thường và người duy trì kênh:
-Repository/component và mục đích từng link:
-Code mapping/glob nếu có; tính năng đang sử dụng:
-Tài liệu kiến trúc/runbook và owner nội dung:
-Nguồn lịch trực, đội/service paging và múi giờ liên quan:
-Mapping thông tin trực và routing được cấu hình ở đâu:
-Quyền đọc/sửa cần thiết cho người sử dụng:
-Mốc kiểm tra schema, readback và link/content:
-Phần delivery/tiếp nhận đã hoặc chưa kiểm chứng:
-Thay đổi gần đây và tham chiếu có thể chịu tác động:
-Điều kiện cần rà lại khi service, đội, repo hoặc lịch đổi:
-Người chịu trách nhiệm và khoảng hở còn lại:
+Schema and managing definition source:
+Primary owner Team and verification evidence:
+Additional owners, roles, and coordination scope:
+Routine contact and channel maintainer:
+Repository/component and purpose of each link:
+Code mapping/glob if any; active features using it:
+Architecture/runbook documentation and content owner:
+On-call schedule source, paging team/service, and relevant timezone:
+Where on-call mapping and routing are configured:
+Read/write permissions required for users:
+Schema check, readback, and link/content milestones:
+Delivery/intake parts verified or unverified:
+Recent changes and references potentially impacted:
+Conditions requiring review when service, team, repo, or schedule changes:
+Responsible person and remaining gaps:
 ```
 
-Giữ thông tin tham chiếu đủ dùng, không đưa token hoặc dữ liệu nhạy cảm vào hồ sơ. Khi một chi tiết chưa xác minh, nêu đúng giới hạn và người cần phối hợp.
+Keep reference info sufficient for use without putting tokens or sensitive data into the record. When a detail is unverified, state the exact limitation and whom to coordinate with.
 
-Owner, repository, tài liệu và thông tin trực tạo thành đường nối giữa tín hiệu quan sát và khả năng hành động. Gắn chúng vào đúng entity, kiểm tra quan hệ thực và duy trì cùng vòng đời thay đổi giúp Datadog Catalog trở thành điểm vào hữu ích khi điều tra và vận hành service.
+Owner, repository, documentation, and on-call info form the bridge between observational signals and the ability to act. Attaching them to the right entity, checking real relationships, and maintaining them alongside the change lifecycle turns Datadog Catalog into a useful entry point for investigating and operating services.

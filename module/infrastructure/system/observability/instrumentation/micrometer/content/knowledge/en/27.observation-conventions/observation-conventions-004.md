@@ -1,12 +1,12 @@
-# ObservationConvention để tách quy ước khỏi mã thực thi thao tác
+# ObservationConvention to Separate Conventions from Operation Execution Code
 
-Micrometer Observation cung cấp một vòng đời chung để ứng dụng quan sát thao tác: tạo Observation, bắt đầu, mở scope, ghi nhận lỗi hoặc sự kiện, rồi kết thúc. Mã nghiệp vụ cần biết thao tác nào đang chạy và dữ liệu ngữ cảnh nào liên quan. Tuy nhiên, mã nghiệp vụ không nên phải quyết định tên metric, tên span hay cách đặt mọi tag cho từng backend.
+Micrometer Observation provides a unified lifecycle for applications to observe operations: create an Observation, start it, open a scope, record errors or events, and stop it. Business code needs to know which operation is running and which contextual data is relevant. However, business code should not have to decide metric names, span names, or how every tag is formatted for each backend.
 
-ObservationConvention giải quyết phần cấu hình đó. Nó nhận một Observation.Context và chuyển dữ liệu ngữ cảnh thành tên Observation cùng các key-value có cardinality thấp hoặc cao. Nhờ vậy, instrumentation chỉ mô tả vòng đời thao tác và cung cấp context; quy ước đặt tên và metadata có thể được thay đổi riêng mà không phải sửa logic thực thi.
+`ObservationConvention` handles that configuration concern. It accepts an `Observation.Context` and translates contextual data into an Observation name along with low- and high-cardinality key-values. As a result, instrumentation only describes the operation lifecycle and supplies context; naming and metadata conventions can be changed independently without modifying execution logic.
 
-## 1. Vấn đề khi đặt tên và tag ngay trong mã thực thi
+## 1. The Problem with Placing Names and Tags Inside Execution Code
 
-Giả sử ứng dụng có thao tác xác nhận đơn hàng. Mã thực thi có thể tự tạo Observation như sau:
+Suppose an application has an order confirmation operation. Execution code might create an Observation directly like this:
 
 ~~~java
 Observation.createNotStarted("orders.confirm", registry)
@@ -16,18 +16,18 @@ Observation.createNotStarted("orders.confirm", registry)
         .observe(() -> orderService.confirm(order));
 ~~~
 
-Đoạn mã hoạt động, nhưng đang trộn hai trách nhiệm:
+This snippet works, but it mixes two responsibilities:
 
-- Điều phối vòng đời thao tác: bắt đầu quan sát, chạy logic và kết thúc.
-- Quyết định hợp đồng quan sát: tên Observation, tên key, giá trị tag và phân loại cardinality.
+- Orchestrating the operation lifecycle: starting observation, running business logic, and stopping.
+- Defining the observation contract: Observation name, key names, tag values, and cardinality classification.
 
-Khi đội vận hành muốn đổi tên từ orders.confirm sang order.confirmation, đổi key channel thành order.channel hoặc bổ sung tag source, mọi nơi tạo Observation có thể phải sửa. Nếu nhiều service tự xây dựng các tag theo cách khác nhau, dashboard và trace sẽ thiếu nhất quán.
+When operations teams want to rename `orders.confirm` to `order.confirmation`, change key `channel` to `order.channel`, or add a `source` tag, every Observation creation site may need editing. If multiple services build tags in their own way, dashboards and traces become inconsistent.
 
-ObservationConvention đưa hợp đồng metadata vào một thành phần riêng. Mã thực thi chỉ tạo context có dữ liệu cần thiết rồi dùng convention để tạo Observation.
+`ObservationConvention` moves the metadata contract into a dedicated component. Execution code simply constructs a context containing the needed data and uses a convention to create the Observation.
 
-## 2. ObservationConvention chịu trách nhiệm gì?
+## 2. What Is ObservationConvention Responsible For?
 
-ObservationConvention là interface có kiểu context:
+`ObservationConvention` is an interface parameterized by a context type:
 
 ~~~java
 public interface ObservationConvention<T extends Observation.Context>
@@ -39,40 +39,40 @@ public interface ObservationConvention<T extends Observation.Context>
 }
 ~~~
 
-Ngoài các phương thức chính, interface còn cung cấp các phương thức mặc định để lấy contextual name và key-value:
+In addition to its primary methods, the interface provides default methods to retrieve the contextual name and key-values:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 | --- | --- |
-| getName() | Trả về tên kỹ thuật ổn định của Observation. |
-| getContextualName(context) | Trả về tên thân thiện theo ngữ cảnh, thường hữu ích cho span hoặc hiển thị. |
-| getLowCardinalityKeyValues(context) | Trả về các key-value có tập giá trị hữu hạn để dùng làm tag metric và metadata trace. |
-| getHighCardinalityKeyValues(context) | Trả về metadata có thể có rất nhiều giá trị khác nhau, thường dành cho trace hoặc hệ thống hỗ trợ cardinality cao. |
-| supportsContext(context) | Xác định convention có áp dụng cho loại context được truyền vào hay không. |
+| `getName()` | Returns the stable technical name of the Observation. |
+| `getContextualName(context)` | Returns a context-friendly name, often useful for spans or display. |
+| `getLowCardinalityKeyValues(context)` | Returns key-values with a bounded set of values for metric tags and trace metadata. |
+| `getHighCardinalityKeyValues(context)` | Returns metadata that may have many distinct values, typically for traces or systems supporting high cardinality. |
+| `supportsContext(context)` | Determines whether the convention applies to the passed context type. |
 
-Convention không thực thi thao tác nghiệp vụ và không điều khiển thời điểm bắt đầu/kết thúc Observation. Nó chỉ mô tả cách đặt tên và trích xuất metadata từ context.
+A convention does not execute business logic and does not control when the Observation starts or stops. It only describes how to name the Observation and extract metadata from the context.
 
-## 3. Phân biệt tên kỹ thuật và contextual name
+## 3. Distinguishing the Technical Name and the Contextual Name
 
-Một Observation có thể có hai tên với mục đích khác nhau:
+An Observation can have two names for different purposes:
 
-- **Tên kỹ thuật** xác định loại thao tác và thường trở thành tên meter. Tên này cần ổn định qua các lần triển khai.
-- **Contextual name** mô tả thao tác cụ thể bằng ngôn ngữ dễ đọc hơn, thường được tracing handler dùng làm tên span.
+- **Technical name** identifies the operation type and typically becomes the meter name. It should remain stable across deployments.
+- **Contextual name** describes the specific operation in more readable language, typically used by tracing handlers as the span name.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Observation name | orders.confirm |
-| Contextual name | confirm order |
-| Low-cardinality tag | order.channel=web |
-| Low-cardinality tag | order.type=standard |
-| High-cardinality key | order.id=ORD-84921 |
+| Observation name | `orders.confirm` |
+| Contextual name | `confirm order` |
+| Low-cardinality tag | `order.channel=web` |
+| Low-cardinality tag | `order.type=standard` |
+| High-cardinality key | `order.id=ORD-84921` |
 
-Không đưa order ID vào tên Observation hoặc contextual name. Nếu mỗi đơn hàng tạo một tên khác nhau, hệ thống sẽ mất khả năng tổng hợp theo operation và có thể tạo quá nhiều series hoặc span name không nhất quán.
+Do not include the order ID in the Observation name or contextual name. If every order produces a different name, the system loses the ability to aggregate by operation and can generate excessive series or inconsistent span names.
 
-## 4. Thiết kế context riêng cho thao tác
+## 4. Designing a Dedicated Context for the Operation
 
-Context là nơi chứa dữ liệu mà convention và handler cần đọc. Với thao tác xác nhận đơn hàng, có thể tạo context chuyên biệt:
+The context holds the data that conventions and handlers need to read. For an order confirmation operation, you can create a dedicated context:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -106,13 +106,13 @@ public final class OrderConfirmationContext extends Observation.Context {
 }
 ~~~
 
-Context nên chứa dữ liệu cần thiết để diễn giải Observation. Hãy giữ nó nhỏ, rõ ràng và có kiểu. Không dùng context làm nơi lưu toàn bộ entity, request body hoặc đối tượng lớn nếu handler chỉ cần vài thuộc tính.
+The context should contain the data necessary to interpret the Observation. Keep it small, clear, and typed. Do not use the context to store entire entities, request bodies, or large objects when handlers only need a few properties.
 
-Các trường trong ví dụ được truyền khi tạo context và mô tả dữ liệu đã biết trước khi thao tác bắt đầu. Nếu một kết quả như confirmed hoặc rejected chỉ biết sau khi thao tác kết thúc, không gắn nó như thể đã biết từ đầu. Có thể cập nhật context hoặc thêm low-cardinality key-value trước khi Observation dừng nếu cần kết quả đó trong Timer; riêng LongTaskTimer chỉ nhận tag có sẵn tại thời điểm start.
+The fields in this example are passed at context creation time and describe data known before the operation starts. If an outcome such as `confirmed` or `rejected` is only known after the operation finishes, do not attach it as if it were known upfront. You can update the context or add a low-cardinality key-value before stopping the Observation if that outcome is needed on the Timer; `LongTaskTimer`, however, only receives tags available at start time.
 
-## 5. Tạo default convention
+## 5. Creating a Default Convention
 
-Default convention xác định quy ước mặc định khi không có convention tùy chỉnh hoặc global convention phù hợp:
+The default convention defines the fallback rules when no custom convention or matching global convention applies:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -155,18 +155,18 @@ public class DefaultOrderConfirmationConvention
 }
 ~~~
 
-Default convention ở đây thiết lập:
+Here the default convention configures:
 
-- Tên kỹ thuật orders.confirm.
-- Contextual name confirm order.
-- Channel và loại đơn hàng là low-cardinality key-value.
-- Order ID là high-cardinality key-value.
+- Technical name `orders.confirm`.
+- Contextual name `confirm order`.
+- Channel and order type as low-cardinality key-values.
+- Order ID as a high-cardinality key-value.
 
-Phương thức supportsContext phải kiểm tra đúng kiểu context. Nếu trả về true cho mọi context, convention có thể áp dụng nhầm lên Observation của HTTP client, database hoặc một module khác.
+`supportsContext` must check the exact context type. If it returns `true` for every context, the convention could mistakenly apply to HTTP client, database, or other module Observations.
 
-## 6. Tách mã thực thi khỏi quy ước
+## 6. Separating Execution Code from Conventions
 
-Mã thực thi tạo context và gọi Observation. Nó không cần biết tên metric hoặc tên tag:
+Execution code creates the context and invokes the Observation. It does not need to know metric names or tag names:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -203,32 +203,32 @@ public final class OrderConfirmationInstrumentation {
 }
 ~~~
 
-Overload createNotStarted nhận bốn tham số ở ví dụ trên:
+The `createNotStarted` overload above accepts four parameters:
 
-1. Custom convention tùy chọn. null có nghĩa là không truyền convention riêng cho lần tạo này.
-2. Default convention bắt buộc để dùng khi registry không tìm thấy global convention phù hợp.
-3. Supplier tạo context.
-4. ObservationRegistry quản lý handler, predicate, filter và convention toàn cục.
+1. Optional custom convention. `null` means no custom convention is supplied for this call.
+2. Required default convention to use when the registry finds no matching global convention.
+3. Context supplier.
+4. `ObservationRegistry` managing handlers, predicates, filters, and global conventions.
 
-Supplier giúp Micrometer tránh tạo context khi ObservationRegistry là no-op hoặc Observation bị predicate loại bỏ. Đây là một tối ưu hữu ích khi instrumentation được gọi rất thường xuyên.
+Using a supplier lets Micrometer avoid creating the context when `ObservationRegistry` is a no-op or the Observation is rejected by a predicate. This is a useful optimization when instrumentation is invoked frequently.
 
-Phương thức observe điều phối vòng đời: bắt đầu Observation, mở scope, chạy operation, ghi nhận lỗi nếu có, đóng scope và kết thúc Observation. Nếu tự điều khiển vòng đời bằng start/openScope/stop, phải bảo đảm stop luôn được gọi trong finally.
+The `observe` method orchestrates the lifecycle: starts the Observation, opens the scope, executes the operation, records any error, closes the scope, and stops the Observation. If you manage the lifecycle manually via `start`/`openScope`/`stop`, make sure `stop` is always called in a `finally` block.
 
-## 7. Thứ tự ưu tiên khi chọn convention
+## 7. Precedence Order When Selecting a Convention
 
-Micrometer chọn convention theo thứ tự:
+Micrometer chooses a convention in this order:
 
-1. **Custom convention truyền trực tiếp:** nếu lần tạo Observation truyền một custom convention khác null, convention này được sử dụng.
-2. **GlobalObservationConvention phù hợp:** nếu không truyền custom convention, registry tìm global convention có supportsContext(context) trả về true.
-3. **Default convention:** nếu không có custom convention và không có global convention phù hợp, default convention được sử dụng.
+1. **Directly passed custom convention:** if a non-`null` custom convention is passed when creating the Observation, that convention is used.
+2. **Matching `GlobalObservationConvention`:** if no custom convention is passed, the registry looks for a global convention whose `supportsContext(context)` returns `true`.
+3. **Default convention:** if there is neither a custom convention nor a matching global convention, the default convention is used.
 
-Thứ tự này giúp thư viện cung cấp default convention hợp lý, ứng dụng có thể áp dụng quy tắc chung qua registry, và một điểm gọi cụ thể vẫn có thể chủ động ghi đè bằng custom convention.
+This ordering allows libraries to provide sensible defaults, applications to apply shared rules through the registry, and specific call sites to intentionally override behavior with a custom convention.
 
-Không nhầm GlobalObservationConvention với bất kỳ ObservationConvention thông thường nào. Registry đăng ký convention toàn cục thông qua API dành cho GlobalObservationConvention.
+Do not confuse `GlobalObservationConvention` with a regular `ObservationConvention`. The registry registers global conventions through the API specific to `GlobalObservationConvention`.
 
-## 8. Dùng GlobalObservationConvention cho quy ước cấp ứng dụng
+## 8. Using GlobalObservationConvention for Application-Wide Rules
 
-Nếu muốn mọi thao tác xác nhận đơn hàng trong ứng dụng dùng một quy tắc thống nhất, có thể tạo global convention:
+If you want all order confirmation operations across an application to follow one unified rule, you can create a global convention:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -271,14 +271,14 @@ public class GlobalOrderConvention
 }
 ~~~
 
-Global convention có thể được đăng ký trực tiếp với registry:
+A global convention can be registered directly with the registry:
 
 ~~~java
 observationRegistry.observationConfig()
         .observationConvention(new GlobalOrderConvention());
 ~~~
 
-Khi dùng Spring Boot, bean có kiểu GlobalObservationConvention được tự động đăng ký vào ObservationRegistry do Boot cấu hình. Có thể khai báo bằng @Bean:
+In Spring Boot, beans implementing `GlobalObservationConvention` are automatically registered on the Boot-configured `ObservationRegistry`. You can declare one with `@Bean`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -294,13 +294,13 @@ public class OrderObservationConfiguration {
 }
 ~~~
 
-Chỉ những context mà supportsContext chấp nhận mới dùng convention này. Những Observation khác tiếp tục dùng convention tương ứng của chúng.
+Only contexts accepted by `supportsContext` use this convention. Other Observations continue using their own respective conventions.
 
-Nếu instrumentation truyền custom convention trực tiếp, custom convention đó thắng global convention. Đây là cách một thư viện hoặc một điểm tích hợp cho phép ứng dụng ghi đè có chủ đích.
+If instrumentation passes a custom convention directly, that custom convention wins over the global convention. This is how a library or integration point lets an application perform an intentional override.
 
-## 9. Custom convention cho một trường hợp đặc biệt
+## 9. Custom Convention for a Special Case
 
-Đôi khi một ứng dụng muốn thay đổi cách đặt tên hoặc metadata chỉ cho một luồng cụ thể. Khi đó, truyền custom convention trực tiếp:
+Sometimes an application wants to change naming or metadata only for a specific flow. In that case, pass a custom convention directly:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -328,7 +328,7 @@ public final class PartnerOrderConvention
 }
 ~~~
 
-Tạo Observation bằng convention này:
+Create the Observation with this convention:
 
 ~~~java
 Observation.createNotStarted(
@@ -339,57 +339,57 @@ Observation.createNotStarted(
         .observe(operation);
 ~~~
 
-Custom convention được chọn trực tiếp và có ưu tiên cao hơn GlobalOrderConvention đã đăng ký trong registry. Hãy dùng cách này khi khác biệt là có chủ đích và chỉ thuộc một integration hoặc operation cụ thể.
+The custom convention is chosen directly and takes precedence over `GlobalOrderConvention` registered on the registry. Use this when the difference is intentional and specific to a single integration or operation.
 
-Không tạo custom convention cho từng request. Convention là cấu hình có vòng đời dài, còn context chứa dữ liệu thay đổi theo từng lần thực thi.
+Do not instantiate a new custom convention per request. A convention is a long-lived configuration object, whereas the context holds per-execution data.
 
-## 10. Phân loại low và high cardinality trong convention
+## 10. Classifying Low and High Cardinality in a Convention
 
-Convention là nơi quan trọng để kiểm soát dữ liệu đi vào metrics và tracing.
+Conventions are an important place to control what data enters metrics and tracing.
 
-| Loại key-value | Đặc điểm | Ví dụ |
+| Key-Value Type | Characteristics | Examples |
 | --- | --- | --- |
-| Low cardinality | Số lượng giá trị có giới hạn và có thể dự đoán. | order.channel=web, mobile, partner. |
-| High cardinality | Có thể có rất nhiều giá trị khác nhau. | order.id, user.id, trace.id. |
+| Low cardinality | Bounded and predictable number of values. | `order.channel=web, mobile, partner`. |
+| High cardinality | Potentially very many distinct values. | `order.id`, `user.id`, `trace.id`. |
 
-DefaultMeterObservationHandler chỉ đưa low-cardinality key-value vào meter tags. High-cardinality key-value không được đưa vào metrics vì có thể làm cardinality tăng mạnh. Tracing handler có thể dùng high-cardinality values trong span attributes.
+`DefaultMeterObservationHandler` adds only low-cardinality key-values to meter tags. High-cardinality key-values are excluded from metrics because they can cause severe cardinality growth. Tracing handlers can use high-cardinality values in span attributes.
 
-Ví dụ phù hợp:
+Appropriate examples:
 
-- Low: order.channel = web hoặc mobile.
-- Low: order.type = standard, subscription hoặc digital.
-- Low: payment.provider = primary hoặc backup.
-- High: order.id = ORD-84921.
-- High: customer.id = CUST-29173.
+- Low: `order.channel = web` or `mobile`.
+- Low: `order.type = standard`, `subscription`, or `digital`.
+- Low: `payment.provider = primary` or `backup`.
+- High: `order.id = ORD-84921`.
+- High: `customer.id = CUST-29173`.
 
-High cardinality không có nghĩa là dữ liệu luôn an toàn để xuất. ID khách hàng, email, token, số điện thoại và dữ liệu cá nhân vẫn có thể nhạy cảm. Chỉ đưa vào trace nếu chính sách bảo mật, quyền truy cập và thời hạn lưu trữ cho phép.
+High cardinality does not mean data is always safe to export. Customer IDs, email addresses, tokens, phone numbers, and personal data can still be sensitive. Only include them in traces if security policies, access controls, and retention limits permit.
 
-Không chuyển một giá trị không giới hạn thành low-cardinality chỉ bằng cách đổi tên key. Nếu URL có ID động, hãy chuẩn hóa thành route template. Nếu tenant có thể tăng không giới hạn, hãy nhóm theo tier hoặc loại tenant thay vì tag từng tenant.
+Do not turn an unbounded value into low cardinality merely by renaming the key. If a URL contains dynamic IDs, normalize it into a route template. If tenants can grow without bound, group by tier or tenant class instead of tagging individual tenants.
 
-## 11. Vì sao convention cần trả về KeyValues ổn định?
+## 11. Why Should Conventions Return Stable KeyValues?
 
-KeyValues từ convention trở thành metadata đầu vào cho các handler. Khi metric handler tạo meter, low-cardinality values thường trở thành tag của meter. Nếu cùng một Observation name nhưng các convention trả về schema tag khác nhau tùy nhánh, backend có thể khó truy vấn hoặc từ chối dữ liệu.
+`KeyValues` from a convention serve as input metadata for handlers. When a metrics handler creates a meter, low-cardinality values typically become meter tags. If the same Observation name returns different tag schemas depending on code branches, backends may struggle to query or even reject the data.
 
-Hãy giữ ổn định:
+Keep the following stable:
 
-- Tên key.
-- Kiểu ngữ nghĩa của giá trị.
-- Miền giá trị của low-cardinality key.
-- Tên Observation cho cùng một loại thao tác.
-- Chính sách high-cardinality cho từng backend.
+- Key names.
+- Semantic types of values.
+- Value domains for low-cardinality keys.
+- Observation name for the same operation type.
+- High-cardinality policy for each backend.
 
-Nếu cần thêm key mới, hãy đánh giá ảnh hưởng đến dashboard, alert, recording rule và số lượng series. Không thêm tag tùy tiện trong convention chỉ vì context có sẵn dữ liệu.
+If a new key is needed, evaluate its impact on dashboards, alerts, recording rules, and series counts. Do not add arbitrary tags in a convention simply because the context happens to hold the data.
 
-## 12. Phân biệt ObservationConvention với ObservationFilter
+## 12. Distinguishing ObservationConvention from ObservationFilter
 
-Hai thành phần này đều có thể thay đổi metadata trong context, nhưng mục đích khác nhau:
+Both components can modify metadata in the context, but their purposes differ:
 
-| Thành phần | Phạm vi | Trách nhiệm phù hợp |
+| Component | Scope | Appropriate Responsibility |
 | --- | --- | --- |
-| ObservationConvention | Một loại context hoặc một nhóm Observation được hỗ trợ. | Đặt tên, contextual name và key-value theo ngữ nghĩa operation. |
-| ObservationFilter | Áp dụng khi Observation chuẩn bị dừng. | Bổ sung hoặc chuẩn hóa metadata dùng chung, độc lập với convention đã chọn. |
+| `ObservationConvention` | A supported context type or Observation group. | Sets the name, contextual name, and key-values based on operation semantics. |
+| `ObservationFilter` | Applied right before the Observation stops. | Adds or normalizes shared metadata regardless of which convention was chosen. |
 
-Ví dụ, convention của đơn hàng quyết định order.channel và order.type. Filter chung có thể bổ sung cloud.zone hoặc deployment.environment cho mọi Observation.
+For example, the order convention determines `order.channel` and `order.type`. A shared filter can add `cloud.zone` or `deployment.environment` to all Observations.
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -412,45 +412,45 @@ public class EnvironmentObservationFilter implements ObservationFilter {
 }
 ~~~
 
-Đăng ký filter:
+Registering the filter:
 
 ~~~java
 observationRegistry.observationConfig()
         .observationFilter(new EnvironmentObservationFilter("production"));
 ~~~
 
-Filter chạy trước các handler onStop. Vì vậy, metadata được thêm ở filter có thể xuất hiện trong Timer được ghi khi Observation dừng. Tuy nhiên, LongTaskTimer được tạo ngay khi Observation bắt đầu nên chỉ có những low-cardinality values đã có ở thời điểm start. Không dựa vào filter ở cuối vòng đời để bổ sung tag cần thiết cho meter theo dõi tác vụ đang chạy.
+Filters run before `onStop` handlers. Therefore, metadata added by a filter can appear on a Timer recorded when the Observation stops. However, a `LongTaskTimer` is created immediately when the Observation starts and only receives low-cardinality values present at start time. Do not rely on an end-of-lifecycle filter to supply tags needed by meters tracking active tasks.
 
-Nếu cần thêm metadata chung cho mọi Observation, filter thường phù hợp hơn việc sao chép cùng logic vào từng convention. Nếu metadata mô tả riêng một operation, đặt nó trong convention của operation đó.
+If you need to attach common metadata to all Observations, a filter is usually cleaner than duplicating the same logic across every convention. If metadata describes a specific operation, put it in that operation's convention.
 
-## 13. Phân biệt convention với ObservationPredicate và ObservationHandler
+## 13. Distinguishing Conventions from ObservationPredicate and ObservationHandler
 
-Các thành phần trong Observation có trách nhiệm riêng:
+Components in Observation have distinct responsibilities:
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question It Answers |
 | --- | --- |
-| ObservationConvention | Observation này tên gì và có metadata nào? |
-| ObservationPredicate | Có nên tạo Observation này hay trả về no-op? |
-| ObservationHandler | Khi Observation bắt đầu, lỗi, phát event hoặc kết thúc thì cần làm gì? |
-| ObservationFilter | Cần biến đổi context thế nào trước khi kết thúc? |
-| Observation.Context | Những dữ liệu nào cần được chia sẻ giữa instrumentation và handler? |
+| `ObservationConvention` | What is this Observation named and what metadata does it have? |
+| `ObservationPredicate` | Should this Observation be created or become a no-op? |
+| `ObservationHandler` | What should happen when the Observation starts, errors, emits an event, or stops? |
+| `ObservationFilter` | How should the context be transformed before stopping? |
+| `Observation.Context` | What data needs to be shared between instrumentation and handlers? |
 
-Convention không quyết định Observation có được bật hay không. Predicate quyết định việc đó. Convention cũng không tự xuất metrics hoặc trace; handler mới thực hiện các hành động tương ứng.
+A convention does not decide whether an Observation is enabled. A predicate makes that decision. A convention also does not emit metrics or traces itself; handlers perform those actions.
 
-Ví dụ, DefaultMeterObservationHandler chuyển Observation thành Timer và Counter. Một tracing handler có thể tạo span. Cả hai đọc cùng context nhưng sử dụng metadata theo khả năng của từng backend.
+For instance, `DefaultMeterObservationHandler` converts an Observation into Timers and Counters. A tracing handler can create spans. Both read the same context but use metadata according to their respective backend capabilities.
 
-## 14. Tích hợp với Spring Boot
+## 14. Integration with Spring Boot
 
-Spring Boot cấu hình ObservationRegistry và tự đăng ký các bean thuộc một số loại mở rộng:
+Spring Boot configures `ObservationRegistry` and automatically registers beans of certain extension types:
 
-- GlobalObservationConvention.
-- ObservationFilter.
-- ObservationPredicate.
-- ObservationHandler.
+- `GlobalObservationConvention`.
+- `ObservationFilter`.
+- `ObservationPredicate`.
+- `ObservationHandler`.
 
-Ứng dụng có thể tạo bean global convention mà không cần tự lấy registry rồi gọi observationConfig thủ công.
+An application can declare a global convention bean without manually retrieving the registry and calling `observationConfig`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -476,26 +476,26 @@ public class ObservationConfiguration {
 }
 ~~~
 
-Ví dụ dùng Spring Environment để minh họa việc lấy profile. Trong production, nếu một ứng dụng có nhiều active profile, nên chọn một property triển khai rõ ràng như deployment.environment thay vì tùy tiện lấy phần tử đầu tiên.
+This example uses Spring `Environment` to illustrate retrieving a profile. In production, if an application has multiple active profiles, choose an explicit deployment property such as `deployment.environment` rather than arbitrarily picking the first element.
 
-Khi dùng Spring Boot, inject ObservationRegistry từ container. Không tạo ObservationRegistry.create() riêng trong từng service vì registry mới có thể không có meter handler, tracing handler, global conventions hoặc filters mà Boot đã cấu hình.
+When using Spring Boot, inject `ObservationRegistry` from the container. Do not call `ObservationRegistry.create()` individually in each service, because a standalone registry will lack the meter handlers, tracing handlers, global conventions, or filters configured by Boot.
 
-## 15. ObservationConvention và ObservationDocumentation
+## 15. ObservationConvention and ObservationDocumentation
 
-ObservationDocumentation là một cách khai báo schema Observation có cấu trúc. Nó có thể mô tả prefix, contextual name, default convention và danh sách key names có cardinality thấp/cao.
+`ObservationDocumentation` is a structured way to declare an Observation schema. It can describe prefixes, contextual names, default conventions, and lists of low- and high-cardinality key names.
 
-Khi module có nhiều Observation, schema tập trung giúp:
+When a module has many Observations, a centralized schema helps:
 
-- Liệt kê các operation được instrument.
-- Chuẩn hóa key names.
-- Sinh tài liệu Observation bằng công cụ hỗ trợ.
-- Giúp reviewer nhận ra tag mới hoặc thay đổi ngữ nghĩa.
+- Enumerate instrumented operations.
+- Standardize key names.
+- Generate Observation documentation with supporting tools.
+- Help reviewers spot new tags or semantic changes.
 
-ObservationConvention vẫn là thành phần cung cấp tên và KeyValues từ context. ObservationDocumentation bổ sung hợp đồng tài liệu hóa cho một loại Observation. Không bắt buộc phải dùng ObservationDocumentation cho một convention đơn giản, nhưng nó hữu ích khi module cần quản lý nhiều convention như một API quan sát ổn định.
+`ObservationConvention` remains the component that supplies names and `KeyValues` from a context. `ObservationDocumentation` adds a documentation contract for an Observation type. Using `ObservationDocumentation` is not mandatory for a simple convention, though it is valuable when a module manages many conventions as a stable observability API.
 
-## 16. Kiểm thử convention với SimpleMeterRegistry
+## 16. Testing a Convention with SimpleMeterRegistry
 
-Có thể kiểm tra convention đã tạo đúng tên và low-cardinality tags bằng DefaultMeterObservationHandler:
+You can verify that a convention produces the expected name and low-cardinality tags using `DefaultMeterObservationHandler`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -545,63 +545,63 @@ class OrderConventionTest {
 }
 ~~~
 
-Kiểm thử xác minh:
+This test verifies:
 
-- Convention đặt tên orders.confirm.
-- Low-cardinality tags được đưa vào Timer.
-- Order ID không trở thành meter tag.
-- Observation được dừng sau khi operation hoàn tất.
+- The convention sets the name `orders.confirm`.
+- Low-cardinality tags are added to the Timer.
+- The order ID does not become a meter tag.
+- The Observation stops after the operation finishes.
 
-Trong test thực tế, có thể kiểm tra contextual name bằng TestObservationRegistry hoặc custom handler. SimpleMeterRegistry phù hợp để xác minh phần metrics, nhưng không phải công cụ kiểm tra span name.
+In real tests, you can check the contextual name using `TestObservationRegistry` or a custom handler. `SimpleMeterRegistry` is well suited for verifying metrics, though not for verifying span names.
 
-## 17. Kiểm thử thứ tự ưu tiên convention
+## 17. Testing Convention Precedence
 
-Nên có test riêng cho ba cấp convention:
+You should write separate tests for all three convention levels:
 
-1. Truyền custom convention trực tiếp và xác minh tên custom được sử dụng.
-2. Không truyền custom convention, đăng ký GlobalObservationConvention phù hợp và xác minh tên global được sử dụng.
-3. Không có global convention phù hợp và xác minh default convention được sử dụng.
+1. Pass a custom convention directly and verify the custom name is used.
+2. Omit the custom convention, register a matching `GlobalObservationConvention`, and verify the global name is used.
+3. Have no matching global convention and verify the default convention is used.
 
-Một global convention phải có supportsContext kiểm tra đúng context. Nếu trả false, registry bỏ qua nó và dùng convention tiếp theo.
+A global convention must implement `supportsContext` to check the exact context. If it returns `false`, the registry skips it and falls through to the next convention.
 
-Đối với ứng dụng Spring Boot, có thể dùng ApplicationContext test để xác minh bean GlobalObservationConvention được tự động đăng ký. Với unit test thuần Micrometer, gọi observationConfig().observationConvention(...) trực tiếp.
+For Spring Boot applications, you can use an `ApplicationContext` test to verify that `GlobalObservationConvention` beans are auto-registered. In pure Micrometer unit tests, call `observationConfig().observationConvention(...)` directly.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Đặt tên và tag trong từng đoạn code nghiệp vụ | Quy ước bị lặp và khó thay đổi đồng bộ. | Đưa metadata vào ObservationConvention. |
-| supportsContext luôn trả true | Convention có thể áp dụng nhầm cho context khác. | Kiểm tra kiểu context cụ thể. |
-| Truyền custom convention nhưng mong global convention ghi đè | Custom convention có độ ưu tiên cao hơn. | Không truyền custom nếu muốn registry chọn global convention. |
-| Dùng ObservationConvention thường như global bean | Registry chỉ đăng ký global convention qua GlobalObservationConvention. | Implement GlobalObservationConvention hoặc đăng ký đúng API. |
-| Đưa ID vào low-cardinality tags | Tạo cardinality explosion ở metrics backend. | Chuyển dữ liệu không giới hạn sang high cardinality nếu cần trace và được phép. |
-| Cho rằng high-cardinality luôn an toàn | Trace có thể chứa dữ liệu nhạy cảm và chi phí lưu trữ cao. | Áp dụng chính sách dữ liệu, quyền truy cập và retention. |
-| Dùng filter để đặt tên từng operation | Filter không phải nơi chọn tên convention. | Dùng convention cho tên và metadata theo operation. |
-| Thêm tag sau start nhưng mong LongTaskTimer có tag | LongTaskTimer đã được tạo khi Observation bắt đầu. | Đưa low-cardinality values cần thiết vào context/convention trước start. |
-| Tạo ObservationRegistry mới trong từng service | Có thể bỏ qua handler, filter và convention do framework cấu hình. | Inject registry do Spring Boot quản lý. |
-| Trả về tag schema thay đổi tùy nhánh | Dashboard và backend khó tổng hợp các series cùng meter. | Chuẩn hóa key names và miền giá trị. |
+| Putting names and tags inline in business code | Conventions are duplicated and hard to change uniformly. | Move metadata logic into `ObservationConvention`. |
+| `supportsContext` always returns `true` | Convention may accidentally apply to unrelated contexts. | Check the specific context type. |
+| Passing a custom convention while expecting a global convention to override it | Custom conventions have higher precedence. | Pass `null` as custom if you want the registry to pick a global convention. |
+| Declaring a plain `ObservationConvention` as a global bean | The registry only auto-registers `GlobalObservationConvention`. | Implement `GlobalObservationConvention` or register via the proper API. |
+| Putting IDs into low-cardinality tags | Causes cardinality explosion in the metrics backend. | Move unbounded data to high cardinality if needed for traces and permitted. |
+| Assuming high-cardinality is always safe | Traces may expose sensitive data and incur high storage costs. | Enforce data policies, access controls, and retention. |
+| Using a filter to name individual operations | Filters are not the place for convention name selection. | Use a convention for per-operation names and metadata. |
+| Adding a tag after start while expecting `LongTaskTimer` to have it | `LongTaskTimer` is already created when the Observation starts. | Put required low-cardinality values in the context/convention before start. |
+| Creating a new `ObservationRegistry` in each service | Skips handlers, filters, and conventions configured by the framework. | Inject the Spring Boot–managed registry. |
+| Returning varying tag schemas across branches | Dashboards and backends struggle to aggregate series of the same meter. | Standardize key names and value domains. |
 
-## 19. Checklist thiết kế ObservationConvention
+## 19. ObservationConvention Design Checklist
 
-- [ ] Đã xác định loại thao tác và context chuyên biệt.
-- [ ] Context chỉ chứa dữ liệu cần cho convention và handler.
-- [ ] getName trả về tên kỹ thuật ổn định.
-- [ ] getContextualName có ý nghĩa và không chứa ID động.
-- [ ] supportsContext chỉ chấp nhận đúng loại context.
-- [ ] Low-cardinality key-value có miền giá trị hữu hạn.
-- [ ] High-cardinality key-value không chứa dữ liệu nhạy cảm nếu chưa được phép.
-- [ ] Convention mặc định được cung cấp cho instrumentation.
-- [ ] Đã xác định có cần GlobalObservationConvention ở cấp ứng dụng hay không.
-- [ ] Hiểu custom convention truyền trực tiếp có ưu tiên cao nhất.
-- [ ] Dùng ObservationFilter cho metadata chung cần bổ sung xuyên suốt nhiều convention.
-- [ ] Dùng ObservationPredicate để loại Observation khi cần.
-- [ ] Handler tương ứng đã được cấu hình để tạo metrics hoặc tracing.
-- [ ] Đã kiểm thử tên, tag, cardinality và thứ tự ưu tiên.
-- [ ] Đã kiểm tra dashboard và tracing sau khi thay đổi convention.
+- [ ] Identify the operation type and dedicated context.
+- [ ] Keep the context limited to data needed by conventions and handlers.
+- [ ] Have `getName` return a stable technical name.
+- [ ] Make `getContextualName` meaningful without dynamic IDs.
+- [ ] Have `supportsContext` accept only the intended context type.
+- [ ] Ensure low-cardinality key-values have a bounded value domain.
+- [ ] Ensure high-cardinality key-values do not contain unapproved sensitive data.
+- [ ] Provide a default convention for instrumentation.
+- [ ] Decide whether an application-wide `GlobalObservationConvention` is needed.
+- [ ] Understand that directly passed custom conventions have the highest precedence.
+- [ ] Use `ObservationFilter` for shared metadata needed across multiple conventions.
+- [ ] Use `ObservationPredicate` to exclude Observations when needed.
+- [ ] Confirm appropriate handlers are configured to generate metrics or traces.
+- [ ] Test names, tags, cardinality, and precedence order.
+- [ ] Verify dashboards and tracing after changing conventions.
 
-ObservationConvention giúp tách hợp đồng metadata khỏi vòng đời và logic thực thi. Context mang dữ liệu của thao tác; convention chuyển dữ liệu đó thành tên và key-value có quy tắc; handler chuyển Observation thành metrics, trace hoặc hành động khác. Khi giữ rõ các vai trò này, ứng dụng có thể thay đổi cách đặt tên và tag mà không phải sửa mã thực thi, đồng thời kiểm soát được cardinality và tính nhất quán của dữ liệu quan sát.
+`ObservationConvention` separates the metadata contract from execution lifecycle and business logic. The context carries operation data; the convention converts that data into consistent names and key-values; handlers turn the Observation into metrics, traces, or other actions. Keeping these roles distinct allows applications to adjust naming and tagging without editing execution code, while maintaining control over cardinality and telemetry consistency.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Observation - Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html)
 - [Micrometer Observation - Components and ObservationConvention](https://docs.micrometer.io/micrometer/reference/observation/components.html)

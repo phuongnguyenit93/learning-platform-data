@@ -1,265 +1,266 @@
-# Evaluation delay, new group delay và require full window
+# Evaluation Delay, New Group Delay, and Require Full Window
 
-Một monitor có thể dùng đúng metric và đúng ngưỡng nhưng vẫn báo khó hiểu: dữ liệu cloud vừa xuất hiện trên biểu đồ mà trước đó monitor đã báo thiếu dữ liệu; container khởi động luôn gây cảnh báo; hoặc một metric chỉ phát sinh khi có lỗi lại hiếm khi được đánh giá. Những tình huống này cần xem cách monitor lựa chọn thời gian và điều kiện đánh giá.
+A monitor can use the right metric and threshold yet still produce puzzling behavior: cloud data just appeared on a chart whereas earlier the monitor reported missing data; starting containers always trigger alerts; or a metric emitted only on errors is rarely evaluated. These situations require checking how the monitor chooses evaluation timing and conditions.
 
-Ba tùy chọn thường gặp là `evaluation_delay`, `new_group_delay` và `require_full_window`. Chúng trả lời ba câu hỏi khác nhau:
+Three common options are `evaluation_delay`, `new_group_delay`, and `require_full_window`. They answer three different questions:
 
-| Tùy chọn | Câu hỏi chính | Mục đích điển hình |
+| Option | Primary question | Typical purpose |
 |---|---|---|
-| Evaluation delay | Tại thời điểm hiện tại, đánh giá khoảng dữ liệu kết thúc ở đâu trong quá khứ? | Cho dữ liệu đến trễ thêm thời gian xuất hiện |
-| New group delay | Nhóm vừa xuất hiện đã được bắt đầu đánh giá chưa? | Cho đối tượng mới có thời gian khởi động |
-| Require full window | Cửa sổ có đủ dữ liệu theo quy tắc để được đánh giá không? | Hạn chế đánh giá khi độ phủ dữ liệu chưa đạt yêu cầu |
+| Evaluation delay | At the current time, where in the past does the evaluated data range end? | Give late-arriving data extra time to appear |
+| New group delay | Has a newly appeared group started being evaluated yet? | Give new targets time to start up |
+| Require full window | Does the window have enough data per rules to be evaluated? | Limit evaluation when data coverage falls short |
 
-Bài này tập trung vào cách suy luận và kiểm tra các tùy chọn trong Datadog, đặc biệt với metric monitor. Không phải mọi loại monitor đều hỗ trợ cùng các trường. Các con số, dịch vụ và tên metric minh họa đều là giả định; cần kiểm tra dữ liệu thực tế trước khi chọn giá trị vận hành.
+This lesson focuses on reasoning through and testing these options in Datadog, particularly for metric monitors. Not every monitor type supports the same fields. All illustrative numbers, services, and metric names are hypothetical; check real data before selecting operational values.
 
-## 1. Bốn khái niệm thời gian cần giữ riêng
+## 1. Four Time Concepts to Keep Separate
 
-Trước khi cấu hình delay, phân biệt:
+Before configuring delays, distinguish:
 
-1. **Timestamp của điểm dữ liệu:** mốc mà giá trị metric đại diện.
-2. **Thời điểm dữ liệu khả dụng:** khi điểm đó đã tới Datadog và có thể được truy vấn.
-3. **Thời điểm monitor đánh giá:** lúc hệ thống thực hiện một lần đánh giá.
-4. **Cửa sổ đánh giá:** khoảng timestamp của dữ liệu được đưa vào phép tính tại lần đánh giá đó.
+1. **Data point timestamp:** the time the metric value represents.
+2. **Data availability time:** when that point has reached Datadog and can be queried.
+3. **Monitor evaluation time:** when the system executes an evaluation run.
+4. **Evaluation window:** the timestamp range of data included in that run's calculation.
 
-Ví dụ một điểm có timestamp 11:58 nhưng đến 12:01 mới khả dụng. Khi mở lại biểu đồ lúc 12:05, bạn có thể thấy điểm nằm ở 11:58. Điều đó không chứng minh monitor lúc 11:59 đã có thể nhìn thấy điểm ấy.
+For example, a point has timestamp 11:58 yet does not become available until 12:01. When opening the chart at 12:05, you see the point at 11:58. That does not prove the monitor at 11:59 could already see that point.
 
-Sự khác biệt này rất quan trọng với dữ liệu backfill: nguồn gửi dữ liệu muộn nhưng giữ timestamp cũ. Cần đánh giá tình trạng dữ liệu tại lúc monitor chạy, không chỉ xem một biểu đồ lịch sử đã được bổ sung về sau.
+This distinction is critical for backfilled data: sources send data late while keeping old timestamps. Assess data status at the time the monitor ran, rather than only looking at a historical chart filled in afterward.
 
-Cũng phân biệt **evaluation window** với **evaluation delay**. Window dài 5 phút nghĩa là lấy một khoảng dữ liệu dài 5 phút; delay 2 phút nghĩa là dịch khoảng đó về trước 2 phút. Tăng window và thêm delay không phải cùng một thao tác.
+Also distinguish **evaluation window** from **evaluation delay**. A 5-minute window means pulling a 5-minute data span; a 2-minute delay means shifting that span backward by 2 minutes. Widening the window and adding delay are not the same operation.
 
-## 2. Evaluation delay: dịch cửa sổ dữ liệu về quá khứ
+## 2. Evaluation Delay: Shifting the Data Window into the Past
 
-`evaluation_delay` là số giây trì hoãn cửa sổ được đánh giá. Ví dụ chính thức của Datadog cho thấy một cửa sổ `last_5m` với delay 300 giây, được đánh giá lúc 07:00, dùng dữ liệu từ 06:50 đến 06:55. [Evaluation delay trong Monitor API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+`evaluation_delay` is the number of seconds to delay the evaluated window. Datadog's official example shows a `last_5m` window with a 300-second delay, evaluated at 07:00, using data from 06:50 to 06:55. [Evaluation delay in Monitor API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
 
-Với một cửa sổ trượt thông thường, có thể dùng công thức sau để hiểu khoảng thời gian:
+For a standard rolling window, use this formula to understand the time range:
 
 ```text
-T = thời điểm đánh giá
-W = độ dài cửa sổ
+T = evaluation time
+W = window length
 D = evaluation delay
 
-Đầu cửa sổ  = T - D - W
-Cuối cửa sổ = T - D
+Window start = T - D - W
+Window end   = T - D
 ```
 
-Công thức giúp xác định khoảng cần đối chiếu. Nó không quy định chính xác lịch chạy từng lần đánh giá, cách lấy biên timestamp hoặc mọi kiểu lịch tùy chỉnh.
+The formula helps identify the range to reconcile. It does not dictate the exact schedule of each evaluation run, timestamp boundary inclusion rules, or every custom schedule type.
 
-### 2.1. Ví dụ cửa sổ 5 phút với delay 2 phút
+### 2.1. Example of a 5-minute window with a 2-minute delay
 
-Giả sử monitor đánh giá lúc 12:00, mọi mốc cùng múi giờ:
+Suppose the monitor evaluates at 12:00, all times in the same timezone:
 
-| Cấu hình | Khoảng timestamp được xét |
+| Configuration | Considered timestamp range |
 |---|---|
-| Window 5 phút, delay 0 | Khoảng 11:55–12:00 |
-| Window 5 phút, delay 2 phút | Khoảng 11:53–11:58 |
-| Window 10 phút, delay 0 | Khoảng 11:50–12:00 |
+| 5-minute window, delay 0 | Approx. 11:55–12:00 |
+| 5-minute window, 2-minute delay | Approx. 11:53–11:58 |
+| 10-minute window, delay 0 | Approx. 11:50–12:00 |
 
-Hai hàng cuối có cùng thời điểm bắt đầu trong một số ví dụ khác cũng không làm chúng tương đương. Thêm delay loại phần dữ liệu gần hiện tại ra khỏi cửa sổ tại lần đánh giá này; kéo dài window vẫn có thể bao gồm phần gần hiện tại đó.
+Two rows sharing the same start time in other examples still do not make them equivalent. Adding delay excludes near-present data from this evaluation's window; lengthening the window still includes that near-present portion.
 
 ```text
-Thời gian:     11:53        11:55        11:58        12:00
-Delay 2 phút: [=========================]             T
+Time:          11:53        11:55        11:58        12:00
+2-min delay:  [=========================]             T
 Delay 0:                    [========================]
 ```
 
-Hình minh họa chỉ mô tả cửa sổ trượt, không phải một ảnh chụp kết quả thật từ Datadog.
+The illustration depicts only sliding windows, not an actual screenshot from Datadog.
 
-### 2.2. Khi delay giải quyết đúng vấn đề
+### 2.2. When delay solves the right problem
 
-Giả sử metric từ một nguồn ngoài thường khả dụng muộn khoảng 60–90 giây. Không delay, phần cuối cửa sổ có thể thiếu những điểm chưa đến. Delay 120 giây là một giá trị thử nghiệm có lý do trong tình huống giả định này: cửa sổ kết thúc trước hiện tại 2 phút để dữ liệu có thêm thời gian tới.
+Suppose a metric from an external source typically becomes available 60–90 seconds late. Without delay, the tail of the window can miss points that have not arrived yet. A 120-second delay is a justified test value in this hypothetical scenario: the window ends 2 minutes before present so data has extra time to arrive.
 
-Cần kiểm tra độ trễ của chính nguồn đang dùng thay vì suy từ một lần quan sát. Độ trễ có thể thay đổi theo nhà cung cấp, cách tích hợp, loại metric, giới hạn API hoặc thời điểm hệ thống bận.
+Measure the latency of the exact source in use instead of guessing from a single observation. Latency varies by provider, integration method, metric type, API rate limits, or periods of high load.
 
-Datadog nêu dữ liệu lấy qua cloud crawler có độ trễ và khuyến nghị cân nhắc cửa sổ cùng evaluation delay; tài liệu cũng mô tả CloudWatch Metric Streams như một đường thu thập khác với crawler. Vì vậy, không áp một số delay cố định cho mọi nguồn chỉ vì đều mang tên cloud metric. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/)
+Datadog notes that data fetched via cloud crawlers has latency and recommends considering both window and evaluation delay; documentation also describes CloudWatch Metric Streams as a different collection path from crawlers. Thus, do not apply one fixed delay across every source simply because they share the label cloud metrics. [Cloud Metric Delay](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/)
 
-Một bản ghi quyết định có thể là:
+A decision record could look like:
 
 ```text
-Nguồn: metric được crawler lấy từ provider trong môi trường thử nghiệm.
-Window: 5 phút.
-Quan sát: điểm có timestamp t thường khả dụng muộn hơn t.
-Delay thử nghiệm: chọn sau khi đo nhiều cửa sổ bình thường và cao tải.
-Đánh đổi: đánh giá dữ liệu cũ hơn để giảm tình trạng thiếu phần cuối.
-Cần kiểm tra: sự cố ngắn có còn được phát hiện trong thời gian yêu cầu?
+Source: metric fetched by crawler from provider in a test environment.
+Window: 5 minutes.
+Observation: points with timestamp t usually become available later than t.
+Test delay: chosen after measuring multiple normal and peak-load windows.
+Trade-off: evaluate older data to reduce missing-tail windows.
+Must check: are short incidents still detected within required time?
 ```
 
-### 2.3. Delay không sửa được nguồn dữ liệu bị mất
+### 2.3. Delay cannot fix a lost data source
 
-Evaluation delay không làm một metric chưa được gửi tự xuất hiện. Nó cũng không sửa được tag sai, truy vấn sai phạm vi, đường thu thập hỏng hoặc dữ liệu bị loại vĩnh viễn.
+Evaluation delay will not make an unsent metric appear. Nor will it fix wrong tags, wrong query scopes, broken collection pipelines, or permanently dropped data.
 
-Nếu metric không báo trong một giờ vì collector ngừng chạy, lùi cửa sổ thêm vài phút chỉ có thể làm bạn nhìn dữ liệu cũ lâu hơn. Cần giám sát khả năng thu thập hoặc thiết kế missing data phù hợp, thay vì tăng delay liên tục để monitor ngừng phản ánh vấn đề.
+If a metric stops reporting for an hour because the collector crashed, pushing the window back by a few minutes only makes you look at stale data longer. Monitor collection health or design suitable missing-data handling instead of continually raising delay so the monitor stops reflecting the problem.
 
-Tương tự, nếu timestamp bị gán sai do đồng hồ hoặc đơn vị thời gian, delay có thể làm triệu chứng khó nhận biết hơn. Kiểm tra timestamp và đường đi dữ liệu trước khi điều chỉnh thời gian đánh giá.
+Likewise, if timestamps are wrong due to clock skew or wrong units, delay can make the symptom harder to spot. Inspect timestamps and the data path before adjusting evaluation timing.
 
-### 2.4. Delay tạo thêm độ trễ phát hiện và khôi phục
+### 2.4. Delay adds both detection and recovery latency
 
-Một sự cố vừa xảy ra có thể chưa nằm trong cửa sổ đã lùi. Sau khi hệ thống phục hồi, cửa sổ đó cũng có thể tiếp tục chứa dữ liệu lúc còn lỗi. Đây là đánh đổi cần chấp nhận có chủ đích.
+An incident that just started may not fall inside the shifted window yet. After the system recovers, that window can also keep containing data from when the error occurred. This is an intentional trade-off to accept.
 
-Không mô tả độ trễ gửi thông báo bằng một công thức cộng đơn giản trong mọi trường hợp. Ngoài evaluation delay còn có cửa sổ, phép tổng hợp, nhịp dữ liệu, lịch đánh giá, điều kiện khôi phục và đường gửi thông báo.
+Do not describe notification delay with a simple additive formula for every case. Beyond evaluation delay, there are window length, aggregator, data cadence, evaluation schedule, recovery conditions, and notification delivery paths.
 
-Ví dụ, một điều kiện theo `max` có thể phản ứng khác điều kiện theo `avg` trên cùng cửa sổ. Nếu phần lớn điểm vẫn bình thường, giá trị trung bình có thể chưa vượt ngưỡng dù cửa sổ đã chứa một điểm rất cao.
+For example, a `max` condition can react differently from `avg` on the same window. If most points stay normal, the average may not exceed the threshold even though the window already holds one very high point.
 
-## 3. New group delay: chờ cho nhóm mới
+## 3. New Group Delay: Waiting for New Groups
 
-`new_group_delay` là số giây bỏ qua đánh giá cho nhóm mới. Nó hữu ích với đối tượng cần thời gian khởi động; tùy chọn này dùng trong multi alert. Theo tài liệu cấu hình hiện tại, cơ chế nhóm mới xét các nhóm chưa được thấy trong 24 giờ gần nhất. [New group delay](https://docs.datadoghq.com/monitors/configuration/#new-group-delay)
+`new_group_delay` is the number of seconds to skip evaluation for a new group. It helps with targets that need startup time; this option applies to multi alert. Under current configuration docs, the new-group mechanism considers groups not seen in the last 24 hours. [New group delay](https://docs.datadoghq.com/monitors/configuration/#new-group-delay)
 
-Nhóm được nhận diện qua những chiều phân nhóm của monitor. Ví dụ:
+Groups are identified by the monitor's grouping dimensions. Example:
 
 ```text
-Truy vấn nhóm theo host:
+Query grouped by host:
   host:worker-a
   host:worker-b
 
-Truy vấn nhóm theo service,region:
+Query grouped by service,region:
   service:checkout-worker,region:ap-southeast-1
 ```
 
-Hai cách phân nhóm có cách nhận biết đối tượng mới khác nhau. Khi thêm một host vào dịch vụ, nhóm `host:worker-new` có thể mới. Nhưng nhóm `service:checkout-worker,region:ap-southeast-1` có thể đã tồn tại trước khi host đó xuất hiện.
+The two grouping schemes recognize new targets differently. Adding a host to a service makes `host:worker-new` potentially new. Yet `service:checkout-worker,region:ap-southeast-1` likely already existed before that host appeared.
 
-### 3.1. Ví dụ worker khởi động
+### 3.1. Worker startup example
 
-Giả sử một metric gauge minh họa là `learning.worker.busy_pct`, từ 0 đến 100, gửi theo host. Trong môi trường học, worker mới có giai đoạn khởi động khoảng một phút với mức bận cao rồi trở lại mức nền.
-
-```text
-Mục tiêu: phát hiện worker bận cao kéo dài trong vận hành.
-Nhóm: host.
-New group delay thử nghiệm: 120 giây.
-Lý do: tránh đánh giá nhóm ngay trong giai đoạn khởi động dự kiến.
-```
-
-Đây không phải ngưỡng khuyến nghị chung. Giá trị phải dựa vào đặc điểm khởi động thật và yêu cầu phát hiện sự cố. Nếu khởi động thất bại cũng là một sự cố cần phát hiện sớm, cần tín hiệu phù hợp cho tình huống đó.
-
-Khi thời gian chờ kết thúc, monitor vẫn phải đánh giá theo truy vấn, cửa sổ và các điều kiện còn lại. `new_group_delay` không tự xóa các điểm bất thường đã nằm trong cửa sổ. Vì vậy, không bảo đảm rằng hết thời gian chờ thì mọi ảnh hưởng của startup cũng đã ra khỏi phép tính.
-### 3.2. New group delay không trì hoãn toàn bộ monitor
-
-Nếu worker-a đã tồn tại và đang lỗi, sự xuất hiện của worker-b không nên được hiểu là làm mọi nhóm có thêm 120 giây chờ. Ý nghĩa của tùy chọn là xử lý nhóm mới, không tạm dừng toàn bộ monitor mỗi khi có thay đổi hạ tầng.
-
-Cũng không đồng nhất “ứng dụng restart” với “nhóm mới”. Nếu nhóm theo host và hostname không thay đổi, lần restart ứng dụng có thể vẫn nằm trong cùng một nhóm đã được thấy. Ngược lại, nếu nhóm theo pod có tên luôn thay đổi, mỗi lần triển khai có thể tạo nhiều nhóm mới.
-
-Vì vậy, chọn chiều nhóm trước khi chọn thời gian chờ. Nếu mỗi request có một ID mới và được dùng làm nhóm, delay không còn đang giải quyết một giai đoạn khởi động có ý nghĩa. Đó là dấu hiệu cần xem lại thiết kế nhóm.
-
-### 3.3. Không dùng thời gian chờ để bỏ qua lỗi khởi động cần xử lý
-
-Có hai câu hỏi khác nhau:
+Suppose an illustrative gauge metric is `learning.worker.busy_pct`, from 0 to 100, emitted per host. In the learning environment, new workers have roughly a one-minute startup phase with high busyness before settling to baseline.
 
 ```text
-A. Worker đã sẵn sàng hoạt động nhưng đang sử dụng tài nguyên quá cao?
-B. Worker không bao giờ hoàn tất khởi động hoặc không trở nên sẵn sàng?
+Goal: detect sustained high worker busyness in operations.
+Group: host.
+Test new group delay: 120 seconds.
+Rationale: avoid evaluating the group during expected startup phase.
 ```
 
-New group delay có thể hỗ trợ giảm nhiễu cho A, nhưng trì hoãn A không tự tạo khả năng phát hiện B. Một dịch vụ có thể cần dữ liệu readiness, trạng thái triển khai hoặc một check khác để quan sát khởi động thất bại.
+This is not a universal recommended threshold. Values must fit real startup behavior and incident detection needs. If failed startups are also incidents needing early detection, you need an appropriate signal for that scenario.
 
-Ghi rõ điều kiện chấp nhận: “nhóm mới được chờ tối đa bao lâu trong thiết kế cảnh báo này?” và “tín hiệu nào phát hiện việc không khởi động được?”. Như vậy, giảm nhiễu không trở thành một khoảng mù không ai chịu trách nhiệm.
+When the wait ends, the monitor still evaluates according to the query, window, and remaining conditions. `new_group_delay` does not erase anomalous points already inside the window. Thus, there is no guarantee that once the wait expires all startup effects have already left the calculation.
 
-## 4. Require full window: điều kiện để được đánh giá
+### 3.2. New group delay does not delay the entire monitor
 
-`require_full_window` áp dụng cho metric monitor và quyết định có cần một cửa sổ dữ liệu được coi là đầy đủ trước khi đánh giá hay không. Tài liệu API hiện tại nêu mặc định là `false` và khuyến nghị không yêu cầu full window với sparse metrics để tránh bỏ qua một số lần đánh giá. [Tùy chọn require_full_window](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#metric-alert-options)
+If `worker-a` already exists and is failing, `worker-b` appearing must not be misunderstood as giving every group an extra 120-second wait. The option handles new groups; it does not pause the whole monitor whenever infrastructure changes.
 
-Điều cần phân biệt:
+Also do not equate "application restart" with "new group." If grouped by `host` and the hostname stays the same, an application restart can remain in the exact same previously seen group. Conversely, if grouped by `pod` with ever-changing names, each rollout can create many new groups.
 
-- **Đủ điều kiện đánh giá:** dữ liệu có vượt qua yêu cầu về cửa sổ không?
-- **Vi phạm ngưỡng:** phép tính trên dữ liệu có thỏa điều kiện cảnh báo không?
+Therefore, choose grouping dimensions before choosing wait times. If every request gets a new ID and is used as a group, delay is no longer solving a meaningful startup phase. That is a sign to revisit the grouping design.
 
-Full window thuộc câu hỏi thứ nhất. Nó không thay `avg` thành `min`, không đếm số lần lỗi liên tiếp và không bảo đảm dữ liệu nói lên đúng mục tiêu nghiệp vụ.
+### 3.3. Do not use wait times to ignore actionable startup failures
 
-### 4.1. Khi không yêu cầu full window
+There are two distinct questions:
 
-Monitor có thể đánh giá trên dữ liệu chưa phủ kín toàn cửa sổ, miễn các điều kiện cần thiết khác được đáp ứng. Tài liệu metric monitor mô tả chế độ này có thể đánh giá ngay cả khi chỉ có một điểm trong cửa sổ. [Data window của Metric Monitor](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+```text
+A. Is a ready worker consuming excessive resources?
+B. Does a worker never finish starting or never become ready?
+```
 
-Điều đó hữu ích khi metric vốn thưa, chẳng hạn một nguồn chỉ tạo điểm khi một sự kiện xảy ra. Tuy nhiên, số điểm ít có thể khiến kết quả nhạy với một quan sát đơn lẻ. Cần kiểm tra ý nghĩa metric và phép tổng hợp thay vì cho rằng đánh giá được thì kết quả luôn ổn định.
+New group delay can help cut noise for A, yet delaying A does not create visibility into B. A service may need readiness data, rollout status, or another check to observe startup failures.
 
-Ví dụ đơn giản hóa sau xử lý truy vấn chỉ còn một điểm hợp lệ có giá trị 95 trong cửa sổ. Một phép trung bình trên tập một điểm có kết quả 95. Không yêu cầu full window có thể cho phép đánh giá giá trị đó; nó không có nghĩa đã quan sát thấy 95 trong mọi phút của cửa sổ.
+Document the acceptance criteria explicitly: "how long is a new group waited for at most in this alert design?" and "which signal detects failure to start?". That way, noise reduction does not become an unowned blind spot.
 
-Ngoài ra, `false` không tạo điểm 0 cho phần thiếu dữ liệu. Hành vi nội suy, fill, chuyển đổi count/rate và thiếu dữ liệu thuộc những quyết định khác của truy vấn hoặc monitor. Muốn coi khoảng không phát sinh sự kiện là 0 phải có cơ sở dữ liệu và cấu hình tương ứng.
+## 4. Require Full Window: Eligibility Condition to Evaluate
 
-### 4.2. Quy tắc full window không có nghĩa mọi khoảng đều phải có điểm
+`require_full_window` applies to metric monitors and governs whether a window deemed full is required before evaluation. Current API docs note the default is `false` and recommend not requiring a full window for sparse metrics to avoid skipping evaluations. [require_full_window option](https://docs.datadoghq.com/monitors/guide/monitor_api_options/#metric-alert-options)
 
-Theo tài liệu hiện tại, Datadog chia cửa sổ thành bucket nhỏ hơn. Cửa sổ theo phút dùng bucket 1 phút; cửa sổ theo giờ dùng bucket 10 phút. Cửa sổ được coi là full khi bucket sớm nhất có ít nhất một điểm và tổng số bucket rỗng không quá ba. Nếu không đạt, lần đánh giá bị hủy và trạng thái monitor giữ nguyên. [Quy tắc full window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+Distinguish clearly:
 
-Ví dụ suy ra từ quy tắc cho cửa sổ 2 giờ, gồm 12 bucket 10 phút:
+- **Eligible for evaluation:** does the data satisfy the window requirement?
+- **Threshold violation:** does the calculation on the data meet the alert condition?
 
-| Tình huống | Bucket sớm nhất | Tổng bucket rỗng | Đạt điều kiện full window? |
+Full window belongs to the first question. It does not turn `avg` into `min`, does not count consecutive failures, and does not guarantee the data reflects the right business intent.
+
+### 4.1. When full window is not required
+
+The monitor can evaluate on data that does not span the entire window, provided other necessary conditions are met. Metric monitor docs state this mode can evaluate even with just a single point in the window. [Metric Monitor Data Window](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+
+This helps when a metric is naturally sparse, such as an emitter that outputs points only when events happen. However, having few points can make results sensitive to a single observation. Verify metric semantics and aggregation rather than assuming evaluability implies stable results.
+
+Simplified example: after query processing only one valid point with value 95 remains in the window. An average over a one-point set equals 95. Not requiring a full window permits evaluating that value; it does not mean 95 was observed in every minute of the window.
+
+Moreover, `false` does not synthesize 0 points for missing parts. Interpolation, fill, count/rate conversion, and missing-data handling are separate decisions of the query or monitor. Treating silent intervals as 0 requires a data basis and corresponding configuration.
+
+### 4.2. The full window rule does not mean every interval must have points
+
+Per current documentation, Datadog splits the window into smaller buckets. Minute-based windows use 1-minute buckets; hour-based windows use 10-minute buckets. A window counts as full when the earliest bucket has at least one point and total empty buckets do not exceed three. If unmet, the evaluation is canceled and monitor state stays unchanged. [Full window rules](https://docs.datadoghq.com/monitors/types/metric/#data-window)
+
+Examples derived from the rule for a 2-hour window consisting of twelve 10-minute buckets:
+
+| Scenario | Earliest bucket | Total empty buckets | Passes full window rule? |
 |---|---|---:|---|
-| A | Có dữ liệu | 0 | Có |
-| B | Không có dữ liệu | 1 | Không |
-| C | Có dữ liệu | 3 | Có |
-| D | Có dữ liệu | 4 | Không |
+| A | Has data | 0 | Yes |
+| B | No data | 1 | No |
+| C | Has data | 3 | Yes |
+| D | Has data | 4 | No |
 
-Bảng chỉ đánh giá điều kiện dữ liệu, chưa nói kết quả sẽ Alert hay OK. Nếu tình huống C đạt điều kiện, phép tính và ngưỡng vẫn quyết định trạng thái phù hợp.
+This table only evaluates the data condition, not whether the outcome is Alert or OK. If Scenario C passes the rule, the calculation and threshold still determine the appropriate state.
 
-Quy tắc trên cũng cho thấy “full” không tương đương “không thiếu một mẫu nào”. Không dùng tên tùy chọn để khẳng định rằng mọi phút, mọi host hoặc mọi request đều đã được quan sát. Điều kiện được áp dụng lên dữ liệu của truy vấn và nhóm tương ứng, theo cơ chế đánh giá của monitor.
+The rule also shows "full" is not equivalent to "missing zero samples." Do not use the option name to claim every minute, every host, or every request was observed. The condition applies to the query and group's data under the monitor's evaluation mechanics.
 
-### 4.3. Bị bỏ qua không có nghĩa là OK
+### 4.3. Skipped does not mean OK
 
-Nếu một lần đánh giá bị hủy do thiếu điều kiện full window, không có kết luận mới rằng hệ thống bình thường. Monitor có thể giữ trạng thái trước đó. Với dữ liệu thưa, điều này có thể làm một trạng thái cũ tồn tại lâu hơn dự kiến.
+If an evaluation is canceled due to failing the full window condition, there is no new conclusion that the system is normal. The monitor can retain its prior state. With sparse data, this can make an old state persist longer than expected.
 
-Ví dụ:
+Example:
 
 ```text
-Lần trước: nhóm đang Alert.
-Lần hiện tại: cửa sổ không đạt điều kiện full window.
-Không được kết luận: lần hiện tại đã xác nhận nhóm phục hồi.
-Cần kiểm tra: evaluation bị bỏ qua, dữ liệu thiếu hay logic missing data khác?
+Previous run: group was Alert.
+Current run: window fails full window condition.
+Invalid conclusion: current run confirmed the group recovered.
+Must check: skipped evaluation, missing data, or another missing-data rule?
 ```
 
-Tương tự, một monitor đang OK nhưng không được đánh giá trong các cửa sổ tiếp theo chưa chứng minh dịch vụ tiếp tục khỏe. Kiểm tra dữ liệu nguồn và các lần đánh giá thực tế khi điều tra. [Sparse metrics và trạng thái monitor](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+Similarly, a monitor sitting at OK that is not evaluated in subsequent windows does not prove the service remains healthy. Inspect source data and real evaluation runs when investigating. [Sparse metrics and monitor state](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-### 4.4. Khi nên cân nhắc yêu cầu full window
+### 4.4. When to consider requiring a full window
 
-Một metric báo đều, có tần suất rõ và phép tính cần đủ độ phủ là ứng viên để cân nhắc. Nhưng vẫn phải kiểm tra khi collector restart, một nhóm mới xuất hiện hoặc nguồn tạm ngắt.
+A regularly reporting metric with a clear cadence and a calculation needing stable coverage is a candidate to consider. Still, check behavior during collector restarts, new group creation, or brief source interruptions.
 
-Với metric thưa hoặc backfill không đều, yêu cầu full window có thể làm giảm số lần đánh giá hữu ích. Datadog hướng dẫn cân nhắc `Do not require` cho sparse hoặc delayed metrics, đồng thời điều chỉnh cửa sổ và evaluation delay theo nguyên nhân. [Điều chỉnh đánh giá metric đến trễ hoặc thưa](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
+For sparse or irregularly backfilled metrics, requiring a full window can cut down useful evaluations. Datadog advises considering `Do not require` for sparse or delayed metrics while tuning window and evaluation delay to the root cause. [Adjusting evaluation for delayed or sparse metrics](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
 
-Không bật full window như một cách chống mọi cảnh báo sai. Nếu lỗi nằm ở metric bị gửi sai đơn vị, ngưỡng quá thấp hoặc nhóm sai phạm vi, điều kiện về độ phủ dữ liệu không sửa được các vấn đề đó.
+Do not enable full window as a blanket defense against all false alerts. If the issue is a metric sent in wrong units, too low a threshold, or wrong group scope, a data-coverage rule will not fix those flaws.
 
-## 5. Ba tùy chọn phối hợp nhưng không thay thế cho nhau
+## 5. Three Options Work Together Without Replacing One Another
 
-Có thể hình dung một lần đánh giá qua các câu hỏi logic sau. Đây là mô hình giải thích, không phải khẳng định thứ tự triển khai nội bộ của Datadog:
+You can picture a single evaluation run through the following logical questions. This is an explanatory model, not a claim of Datadog's internal implementation order:
 
 ```mermaid
 flowchart TD
-    A[Thời điểm đánh giá T] --> B[Xác định cửa sổ theo W và evaluation delay]
-    B --> C[Xác định nhóm thuộc phạm vi]
-    C --> D{Nhóm mới còn trong new group delay?}
-    D -->|Có| E[Chưa đánh giá nhóm theo tùy chọn này]
-    D -->|Không| F{Có yêu cầu full window?}
-    F -->|Không| H[Đánh giá dữ liệu hợp lệ theo truy vấn]
-    F -->|Có| G{Cửa sổ đạt quy tắc đầy đủ?}
-    G -->|Không| I[Bỏ qua lần đánh giá vì điều kiện cửa sổ]
-    G -->|Có| H
-    H --> J[Đối chiếu ngưỡng và cập nhật trạng thái theo cấu hình]
+    A[Evaluation time T] --> B[Determine window via W and evaluation delay]
+    B --> C[Identify groups in scope]
+    C --> D{New group still within new group delay?}
+    D -->|Yes| E[Do not evaluate group yet per option]
+    D -->|No| F{Require full window enabled?}
+    F -->|No| H[Evaluate valid data per query]
+    F -->|Yes| G{Window passes fullness rule?}
+    G -->|No| I[Skip evaluation due to window condition]
+    G -->|Yes| H
+    H --> J[Compare threshold and update state per config]
 ```
 
-Một metric cloud đến trễ nhưng thuộc nhóm đã hoạt động lâu cần xem evaluation delay; thêm new group delay có thể không tác động vào vấn đề đó.
+A cloud metric arriving late for a long-running group calls for looking at evaluation delay; adding new group delay may have no effect on that issue.
 
-Một container có dữ liệu gửi rất nhanh nhưng hành vi khởi động khác thường cần xem nhóm mới và startup; lùi cửa sổ của mọi nhóm có thể trì hoãn cả việc phát hiện lỗi trên container đã chạy ổn định.
+A container emitting fast yet exhibiting unusual startup behavior calls for looking at new groups and startup; shifting every group's window backward can delay detecting failures on already stable containers.
 
-Một metric chỉ có vài điểm sự kiện trong nhiều giờ cần xem sparse data và full window; delay dữ liệu không tự làm các khoảng không có sự kiện trở thành bucket có dữ liệu.
+A metric with only a few event points across hours calls for looking at sparse data and full window; delaying data does not turn eventless intervals into populated buckets.
 
-### 5.1. Không cộng ba giá trị thành một thời gian chờ cố định
+### 5.1. Do not add the three values into a fixed wait time
 
-Giả sử một cấu hình có window 5 phút, evaluation delay 2 phút và new group delay 2 phút. Không thể kết luận chắc chắn rằng mọi cảnh báo xuất hiện sau đúng 9 phút.
+Suppose a configuration has a 5-minute window, 2-minute evaluation delay, and 2-minute new group delay. You cannot conclude with certainty that every alert appears after exactly 9 minutes.
 
-Các câu hỏi cần kiểm tra riêng:
+Questions to verify individually:
 
-- Nhóm này thực sự mới hay đã tồn tại?
-- Sự cố bắt đầu ở đâu trong cửa sổ trượt?
-- Điểm bất thường có làm phép tính vượt ngưỡng chưa?
-- Dữ liệu đã khả dụng khi monitor đánh giá chưa?
-- Cửa sổ có đạt điều kiện full window nếu tùy chọn được bật không?
-- Lịch đánh giá và điều kiện khôi phục đang áp dụng thế nào?
+- Is this group genuinely new or already existing?
+- Where inside the sliding window did the incident begin?
+- Have anomalous points pushed the calculation past the threshold yet?
+- Was data available when the monitor evaluated?
+- Did the window pass the full window condition if enabled?
+- How are evaluation frequency and recovery conditions applied?
 
-Thời gian phát hiện là kết quả của toàn bộ chuỗi này. Cần đo trong tình huống đại diện thay vì dùng một tổng số duy nhất để cam kết thời gian phản ứng.
+Detection time is the outcome of this entire chain. Measure it on representative scenarios rather than using a single summed number to promise response time.
 
-### 5.2. Ví dụ cấu hình có cả ba trường
+### 5.2. Example configuration containing all three fields
 
-Với metric và nhóm đã tồn tại trong môi trường học, một truy vấn minh họa là:
+With an existing metric and groups in a learning environment, an illustrative query is:
 
 ```text
 avg(last_5m):avg:learning.worker.busy_pct{env:lab} by {host} > 80
 ```
 
-Phần options tương ứng có thể được mô tả như sau:
+The corresponding options section can be written as:
 
 ```json
 {
@@ -271,198 +272,199 @@ Phần options tương ứng có thể được mô tả như sau:
 }
 ```
 
-Đây chỉ là một đoạn cấu hình giải thích, không phải payload tạo monitor hoàn chỉnh. Metric là tên tự đặt, không tự có trong tài khoản. Các giá trị 120 và 80 đều là minh họa; phải chọn theo nguồn dữ liệu, startup và mục tiêu của môi trường thật.
+This is purely an explanatory configuration snippet, not a full monitor creation payload. The metric name is invented and does not exist automatically in an account. Values 120 and 80 are illustrative; choose them according to real environment data sources, startup, and goals.
 
-Đọc cấu hình này theo ba ý độc lập: cửa sổ dữ liệu lùi 120 giây; nhóm mới có thời gian chờ riêng; không đặt điều kiện full window trước khi đánh giá metric. Những hành vi khác như thiếu dữ liệu, khôi phục hoặc thông báo vẫn cần được thiết kế.
-## 6. Chọn cấu hình theo đặc điểm dữ liệu
+Read this configuration as three independent intentions: shift the data window back 120 seconds; give new groups a separate wait time; do not impose a full-window condition before evaluating the metric. Other behaviors such as missing data, recovery, or notifications still must be designed.
 
-Bảng sau là hướng suy luận, không phải bộ giá trị mặc định bắt buộc:
+## 6. Choosing Settings Based on Data Characteristics
 
-| Đặc điểm quan sát được | Tùy chọn cần xem trước | Điều cần kiểm chứng |
+The following table is a reasoning guide, not a mandatory set of defaults:
+
+| Observed characteristic | Option to examine first | What must be verified |
 |---|---|---|
-| Nhóm cũ, dữ liệu thường tới muộn | Evaluation delay | Điểm timestamp cũ khả dụng sau bao lâu; độ trễ phát hiện có chấp nhận được? |
-| Nhóm mới có startup khác trạng thái vận hành | New group delay | Nhóm nào thực sự mới; startup kéo dài bao lâu; ai phát hiện khởi động thất bại? |
-| Metric gửi đều và phép tính cần độ phủ ổn định | Require full window | Cửa sổ có đạt quy tắc trong bình thường, restart và mất dữ liệu không? |
-| Metric chỉ phát sinh khi có sự kiện | Do not require full window, rồi kiểm tra nghĩa dữ liệu | Không có điểm có nghĩa là không có sự kiện hay nguồn ngừng gửi? |
-| Có rollup lớn so với cửa sổ | Rollup, window và delay | Bucket có hoàn tất và có ít nhất một bucket phù hợp để đánh giá không? |
-| Dữ liệu có trên dashboard nhưng monitor không đánh giá | Phạm vi, nhóm, thời gian và độ đầy đủ | Dashboard có đang hiển thị tập dữ liệu hoặc phép tính khác không? |
-| Cảnh báo biến mất sau khi tăng delay rất lớn | Độ mới dữ liệu và ảnh hưởng bị che | Monitor đang nhìn quá khứ xa đến mức bỏ lỡ yêu cầu phản ứng hiện tại không? |
+| Existing group, data often arrives late | Evaluation delay | How late do old-timestamp points become available; is detection delay acceptable? |
+| New group has startup differing from steady state | New group delay | Which groups are truly new; how long does startup last; what catches startup failure? |
+| Metric emits regularly and calculation needs steady coverage | Require full window | Does window pass the rule during normal ops, restarts, and data loss? |
+| Metric emits only when events occur | Do not require full window, then check data meaning | Does no points mean no events or a stopped emitter? |
+| Large rollup relative to window | Rollup, window, and delay | Do buckets complete and is at least one valid bucket available to evaluate? |
+| Data appears on dashboard yet monitor does not evaluate | Scope, group, timing, and fullness | Is the dashboard showing a different dataset or calculation? |
+| Alerts vanish after setting a very large delay | Data freshness and masked impact | Is the monitor looking so far back that it misses current response needs? |
 
-Có thể có đồng thời nhiều nguyên nhân. Chẳng hạn, một metric cloud vừa tới trễ vừa chỉ phát sinh khi có lỗi. Khi đó, evaluation delay xử lý thời điểm dữ liệu khả dụng; `require_full_window=false` có thể giúp tránh bỏ qua các cửa sổ thưa; chính sách không có điểm vẫn cần được làm rõ riêng.
+Multiple causes can coexist. For example, a cloud metric might both arrive late and emit only on errors. There, evaluation delay addresses availability timing; `require_full_window=false` helps avoid skipping sparse windows; missing-point policy still must be clarified separately.
 
-Không suy ra rằng một nguồn luôn thưa chỉ từ một cửa sổ trống. Có thể nguồn phải gửi đều nhưng đang hỏng. Hợp đồng dữ liệu cần nói rõ có gửi 0 khi không có sự kiện hay không, tần suất dự kiến và nơi nào tạo timestamp.
+Do not infer that a source is naturally sparse just from one empty window. The source might be meant to emit regularly and currently be broken. The data contract must specify whether 0 is sent when idle, expected cadence, and where timestamps are assigned.
 
-## 7. Điều tra vì sao monitor đánh giá khác dự kiến
+## 7. Investigating Why a Monitor Evaluates Differently Than Expected
 
-Khi thấy “trên biểu đồ có điểm nhưng monitor không báo” hoặc “đã hết lỗi mà monitor chưa phục hồi”, đi từ nguồn dữ liệu tới điều kiện đánh giá. Không thay cả ba tùy chọn cùng lúc vì sẽ khó biết thay đổi nào có tác dụng.
+When seeing "the chart has points yet the monitor didn't alert" or "errors stopped yet the monitor hasn't recovered," walk from source data to evaluation conditions. Do not change all three options at once, as it makes it hard to tell which change worked.
 
-### Bước 1: Giữ nguyên mốc thời gian và nhóm đang điều tra
+### Step 1: Pin down the exact timestamp and group under investigation
 
-Ghi lại một lần đánh giá cụ thể:
+Record one specific evaluation run:
 
 ```text
 Monitor:
-Nhóm:
-Thời điểm đánh giá và múi giờ:
+Group:
+Evaluation time and timezone:
 Window:
-Evaluation delay đã lưu:
-New group delay đã lưu:
-Require full window đã lưu:
-Trạng thái trước và sau:
+Saved evaluation delay:
+Saved new group delay:
+Saved require full window:
+Prior and post state:
 ```
 
-Lấy giá trị đã lưu trong monitor, không chỉ giá trị đang được đề xuất ở giao diện chỉnh sửa. Tài liệu cloud metric delay lưu ý giá trị delay gợi ý trong Edit chưa được lưu cho đến khi Save; có thể kiểm tra JSON đã xuất để xác nhận `evaluation_delay`. [Kiểm tra delay được lưu cho cloud metrics](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/)
+Read the saved values on the monitor, not just suggested values shown in the edit UI. Cloud metric delay docs note that suggested delay values in Edit are not saved until Save is clicked; you can inspect exported JSON to confirm `evaluation_delay`. [Verify saved delay for cloud metrics](https://docs.datadoghq.com/integrations/guide/cloud-metric-delay/)
 
-### Bước 2: Tính đúng cửa sổ dữ liệu
+### Step 2: Compute the exact data window
 
-Nếu đánh giá lúc 12:00, window 5 phút và delay 2 phút, đối chiếu khoảng 11:53–11:58. Không chỉ nhìn năm phút kết thúc lúc 12:00 rồi kết luận monitor bỏ qua điểm.
+If evaluated at 12:00 with a 5-minute window and 2-minute delay, reconcile 11:53–11:58. Do not look only at the five minutes ending at 12:00 and conclude the monitor skipped points.
 
-Khi có evaluation delay, thời gian trên đồ thị đánh giá và dữ liệu lịch sử không đối chiếu một-một nếu nhìn cùng vị trí thời gian mà không tính phần dịch. Datadog hướng dẫn chú ý sự khác biệt này khi so sánh history và evaluation graphs. [History và Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
+With evaluation delay, times on the evaluation graph and historical data do not align one-to-one if you compare identical x-axis positions without accounting for the shift. Datadog advises watching for this difference when comparing history and evaluation graphs. [History and Evaluation Graphs](https://docs.datadoghq.com/monitors/guide/history_and_evaluation_graphs/)
 
-Nếu một điểm lỗi vừa xuất hiện sau 11:58, nó chưa nằm trong cửa sổ của lần đánh giá minh họa. Điều đó khác với việc điểm đã nằm trong cửa sổ nhưng chưa khả dụng do ingest trễ.
+If an error point appeared just after 11:58, it does not yet sit inside this illustrative evaluation's window. That differs from a point already inside the window timewise yet unavailable due to late ingest.
 
-### Bước 3: Kiểm tra tập nhóm và tuổi nhóm
+### Step 3: Check group membership and group age
 
-Đối chiếu những tag đang được dùng trong `group by`. Đối tượng vừa thay hostname hoặc pod name có thể nằm trong nhóm khác. Một tiến trình restart trên cùng nhóm có thể không kích hoạt cơ chế chờ nhóm mới như bạn tưởng.
+Inspect tags used in `group by`. A target that just changed hostname or pod name sits in a different group. A process restart within the same group may not trigger new-group waiting the way you expect.
 
-Ghi “nhóm mới được monitor nhận biết lúc nào” theo thông tin có thể quan sát, thay vì chỉ lấy giờ khởi động máy trong một hệ thống khác làm bằng chứng chắc chắn. Nếu không đủ dữ liệu để biết, đánh dấu đó là phần chưa xác minh.
+Record "when the monitor recognized the new group" from observable evidence rather than treating boot time in another system as conclusive proof. If data is insufficient to tell, mark that as unverified.
 
-### Bước 4: Kiểm tra dữ liệu sau truy vấn, không chỉ các điểm nguồn
+### Step 4: Check post-query data, not only source points
 
-Filter, nhóm, rollup, phép toán và xử lý khoảng trống đều có thể ảnh hưởng tập điểm được đánh giá. Một dashboard có đường nối liên tục chưa chứng minh nguồn đã gửi đủ mọi điểm thật trong cùng cửa sổ.
+Filters, grouping, rollup, arithmetic, and gap handling can all affect the evaluated point set. A dashboard showing a continuous line does not prove the source emitted every real point in that same window.
 
-Rollup chia dữ liệu thành các bucket thời gian; bucket có thể chưa hoàn tất tại lúc đánh giá. Tài liệu Datadog lưu ý rollup căn theo UNIX time, không nhất thiết theo biên bắt đầu/kết thúc truy vấn, nên rollup và cửa sổ không phù hợp có thể gây No Data. [Rollup và No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
+Rollup divides data into time buckets; a bucket may still be incomplete at evaluation time. Datadog docs note rollups align to UNIX time rather than necessarily query start/end boundaries, so mismatched rollup and window can cause No Data. [Rollup and No Data](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
 
-Nếu truy vấn dùng công thức chia, kiểm tra cả tử số và mẫu số. Một thành phần chưa tới hoặc không có dữ liệu có thể làm kết quả không hợp lệ dù thành phần còn lại có điểm. Thêm delay có thể giúp khi nguyên nhân là lệch thời điểm đến, nhưng không bảo đảm mẫu số luôn khác 0.
+If the query uses a division formula, inspect both numerator and denominator. One missing or late component can make the result invalid even while the other component has points. Adding delay can help when arrival skew is the cause, yet does not guarantee a non-zero denominator.
 
-### Bước 5: Xác định có thực sự được đánh giá không
+### Step 5: Determine whether evaluation actually ran
 
-Phân biệt ít nhất ba tình huống:
+Distinguish at least three cases:
 
-| Tình huống | Diễn giải |
+| Case | Interpretation |
 |---|---|
-| Có kết quả đánh giá hợp lệ và không vượt ngưỡng | Lần đó không thỏa điều kiện cảnh báo |
-| Lần đánh giá bị bỏ qua do một điều kiện dữ liệu hoặc nhóm | Chưa có kết luận mới từ lần đánh giá ấy |
-| Đánh giá xử lý thiếu dữ liệu theo cấu hình | Cần đọc chính sách missing data và trạng thái tương ứng |
+| Valid evaluation result below/above threshold | That run did not satisfy the alert condition |
+| Evaluation skipped due to data or group condition | No new conclusion from that run |
+| Evaluation handled missing data per config | Read the missing-data policy and corresponding state |
 
-Sau đó mới kiểm tra chuyển trạng thái và thông báo. Không nhận được tin nhắn có thể do monitor chưa chuyển trạng thái, bị mute, không có người nhận hoặc đường gửi có vấn đề. Ba tùy chọn thời gian trong bài không phải công cụ sửa mọi sự cố thông báo.
+Only afterward check state transitions and notifications. Receiving no message may stem from no state transition, muting, missing recipients, or delivery failure. The three timing options in this lesson do not fix notification delivery issues.
 
-## 8. Hai tình huống đối chiếu
+## 8. Two Comparison Scenarios
 
-### Tình huống A: cloud metric đến trễ ở nhóm đã tồn tại
+### Scenario A: late cloud metric on an existing group
 
-Nhóm database-prod đã có từ lâu. Metric có timestamp 10:00 nhưng thường chỉ khả dụng sau đó nhiều phút; monitor dùng cửa sổ gần hiện tại và thường thiếu phần cuối.
+Group `database-prod` has existed for a long time. Metric timestamps say 10:00 yet points typically become queryable several minutes later; the monitor uses a near-present window and often lacks the trailing portion.
 
-Hướng điều tra:
+Investigation path:
 
-1. Xác minh độ trễ giữa timestamp và thời điểm có thể truy vấn trên nhiều điểm.
-2. Xác định nguồn là crawler hay đường thu thập khác.
-3. Thử evaluation delay có cơ sở, kiểm tra lại cửa sổ được lùi.
-4. Kiểm tra liệu yêu cầu full window có làm bỏ qua cửa sổ vì nguồn vẫn thưa.
-5. Đo thời gian phát hiện và khôi phục sau điều chỉnh.
+1. Verify latency between timestamp and queryability across multiple points.
+2. Identify whether the source uses a crawler or another collection path.
+3. Test a justified evaluation delay and re-check the shifted window.
+4. Check whether requiring a full window skips windows because the source remains sparse.
+5. Measure detection and recovery times after adjustment.
 
-New group delay không phải lựa chọn đầu tiên vì nhóm đã tồn tại. Tăng thời gian chờ cho nhóm mới không giải thích được dữ liệu đến trễ của nhóm cũ.
+New group delay is not the first choice because the group already exists. Extending new-group wait time does not explain late data on an existing group.
 
-Kết quả cần ghi không chỉ là “hết No Data”, mà là “monitor đánh giá được dữ liệu đúng cửa sổ và vẫn phát hiện sự cố trong thời gian yêu cầu”.
+Outcomes to record should not just be "No Data stopped," but "the monitor evaluates the right data window and still catches incidents within required time."
 
-### Tình huống B: worker mới bận cao trong startup, metric gửi nhanh
+### Scenario B: new worker has high startup busyness, fast metrics
 
-Metric từ ứng dụng tới nhanh; mỗi host mới báo mức bận cao ngắn hạn rồi ổn định. Nhóm theo host tạo cảnh báo trong những lần mở rộng quy mô bình thường.
+Application metrics emit promptly; each new host reports brief high busyness and then settles. Grouping by `host` alerts during normal scale-out events.
 
-Hướng điều tra:
+Investigation path:
 
-1. Xác minh giai đoạn startup là bình thường và không làm mất khả năng phục vụ vượt mức chấp nhận.
-2. Xem chiều nhóm có tương ứng với đối tượng mới không.
-3. Chọn new group delay thử nghiệm phù hợp với startup thực tế.
-4. Kiểm tra cửa sổ đánh giá sau delay còn bao nhiêu điểm startup.
-5. Kiểm tra worker không bao giờ sẵn sàng được phát hiện bằng cách nào.
+1. Verify startup load is normal and causes no unacceptable service loss.
+2. Check whether the grouping dimension matches the new target.
+3. Choose a test new group delay fitting actual startup duration.
+4. Check how many startup points still sit inside the window once delay expires.
+5. Verify how a worker that never becomes ready would be detected.
 
-Không cần lùi cửa sổ của mọi host chỉ vì host mới khởi động. Nếu thêm evaluation delay lớn cho toàn monitor, lỗi thật của host cũ cũng có thể được phát hiện muộn hơn.
+There is no need to shift windows backward for every host just because new hosts start up. Adding a large global evaluation delay could also delay catching real failures on already running hosts.
 
-Hai tình huống cho thấy cùng biểu hiện “cảnh báo gây phiền” có thể cần những điều chỉnh hoàn toàn khác. Cần tìm nguyên nhân trước khi tăng thời gian chờ.
+These two scenarios show the same symptom ("noisy alerts") can require completely different adjustments. Find the cause before increasing wait times.
 
-## 9. Bài thực hành: đối chiếu dự đoán với đánh giá thực tế
+## 9. Practice: Comparing Predictions Against Actual Evaluations
 
-Dùng môi trường học, dữ liệu lịch sử đã có hoặc nguồn mô phỏng được kiểm soát. Bài tập không yêu cầu gây sự cố production, sửa monitor đang bảo vệ hệ thống thật hoặc gửi thử vào kênh trực.
+Use a learning environment, existing history, or a controlled synthetic source. The exercise does not require causing production outages, modifying monitors protecting real systems, or sending tests to on-call channels.
 
-### 9.1. Chuẩn bị một hồ sơ nguồn dữ liệu
+### 9.1. Prepare a data source profile
 
-Chọn một metric và ghi:
+Pick a metric and record:
 
 ```text
-Tên metric và đơn vị:
-Loại dữ liệu và cách báo khi không có sự kiện:
-Nguồn tạo timestamp:
-Tần suất gửi dự kiến:
-Độ trễ quan sát được:
-Tag dùng để lọc và nhóm:
-Startup dự kiến của nhóm mới:
+Metric name and unit:
+Data type and behavior when no events occur:
+Timestamp assignment source:
+Expected emission frequency:
+Observed latency:
+Tags used for filtering and grouping:
+Expected startup of a new group:
 ```
 
-Nếu chưa có metric thật, có thể dùng bảng timestamp/giá trị/thời điểm khả dụng để tính trên giấy. Ghi rõ đó là mô phỏng; không coi kết quả tính tay là xác nhận hành vi trong tài khoản Datadog.
+If no real metric is available, use a table of timestamps, values, and availability times to compute on paper. Label it clearly as a simulation; do not treat hand calculations as verified behavior in a Datadog account.
 
-### 9.2. Thử riêng evaluation delay
+### 9.2. Test evaluation delay in isolation
 
-Giữ metric, ngưỡng, cửa sổ, nhóm và các tùy chọn khác không đổi. So sánh delay 0 với một giá trị thử nghiệm đã có lý do.
+Hold metric, threshold, window, grouping, and other options constant. Compare delay 0 against a justified test value.
 
-Với ít nhất ba thời điểm đánh giá, điền:
+For at least three evaluation times, fill in:
 
-| Thời điểm đánh giá | Delay | Đầu cửa sổ | Cuối cửa sổ | Điểm đã khả dụng lúc đánh giá | Dự đoán |
+| Evaluation time | Delay | Window start | Window end | Points available at evaluation | Prediction |
 |---|---:|---|---|---|---|
-| T1 | 0 | T1 − W | T1 | Ghi từ nguồn | Chưa điền |
-| T1 | D | T1 − D − W | T1 − D | Ghi từ nguồn | Chưa điền |
-| T2 | D | T2 − D − W | T2 − D | Ghi từ nguồn | Chưa điền |
+| T1 | 0 | T1 − W | T1 | Record from source | Unfilled |
+| T1 | D | T1 − D − W | T1 − D | Record from source | Unfilled |
+| T2 | D | T2 − D − W | T2 − D | Record from source | Unfilled |
 
-Kiểm tra cả lúc lỗi bắt đầu và sau khi phục hồi. Dùng cùng múi giờ trong toàn bộ bảng.
+Test both when errors begin and after recovery. Use the same timezone throughout the table.
 
-### 9.3. Thử riêng new group delay
+### 9.3. Test new group delay in isolation
 
-Chọn một nhóm mới và một nhóm đã tồn tại. Dự đoán nhóm nào chịu tác động của tùy chọn; sau đó đối chiếu với dữ liệu và các lần đánh giá có thể quan sát.
+Pick one new group and one existing group. Predict which group is affected by the option; then reconcile against observable data and evaluation runs.
 
-Nếu chỉ có dữ liệu lịch sử của nhóm cũ, đừng tự kết luận rằng thay new group delay đã được kiểm chứng. Ghi giới hạn: chưa có nhóm mới đại diện để thử nghiệm.
+If you only have historical data from existing groups, do not conclude that changing new group delay is verified. Record the limitation: no representative new group was available to test.
 
-### 9.4. Thử riêng require full window
+### 9.4. Test require full window in isolation
 
-Chọn một cửa sổ dữ liệu đều và một cửa sổ có khoảng trống. Với cửa sổ 2 giờ trong mô phỏng, chia thành 12 bucket 10 phút và xác định bucket đầu cùng tổng số bucket rỗng.
+Pick one steady window and one gapped window. For a 2-hour window in simulation, split into twelve 10-minute buckets and check the earliest bucket along with total empty buckets.
 
-So sánh:
+Compare:
 
-- Cửa sổ có đủ điều kiện full window không?
-- Nếu đủ điều kiện, phép tính có vượt ngưỡng không?
-- Nếu không đủ điều kiện, trạng thái trước đó cần được diễn giải thế nào?
-- Khi tắt yêu cầu full window, số điểm còn lại có đủ ý nghĩa cho mục tiêu cảnh báo không?
+- Does the window qualify as full?
+- If qualified, does the calculation cross the threshold?
+- If unqualified, how should the prior state be interpreted?
+- When turning off full-window requirement, are the remaining points meaningful enough for the alert goal?
 
-Trong giao diện, chú ý cách diễn đạt `Require` và `Do not require`. Nếu quản lý cấu hình qua API, đọc lại Boolean đã lưu; đừng suy từ vị trí một checkbox hoặc giá trị bạn nhớ đã chọn trước đó.
+In the UI, pay attention to `Require` and `Do not require` phrasing. If managing config via API, read back the saved Boolean rather than inferring from checkbox position or memory of a previous selection.
 
-### 9.5. Ghi lại quyết định cuối
+### 9.5. Record the final decision
 
 ```text
-Vấn đề cần xử lý:
-Bằng chứng về dữ liệu trễ / startup / dữ liệu thưa:
-Window và phép tổng hợp:
-Evaluation delay đã chọn và lý do:
-New group delay đã chọn và lý do:
-Require full window và lý do:
-Cách xử lý thiếu dữ liệu:
-Kết quả kiểm tra phát hiện:
-Kết quả kiểm tra khôi phục:
-Giới hạn hoặc tình huống chưa thử:
+Problem to address:
+Evidence of late data / startup / sparse data:
+Window and aggregator:
+Chosen evaluation delay and rationale:
+Chosen new group delay and rationale:
+Require full window and rationale:
+Missing-data handling:
+Detection test results:
+Recovery test results:
+Limitations or untested scenarios:
 ```
 
-Đánh giá bài thực hành bằng khả năng giải thích monitor đang nhìn khoảng dữ liệu nào, nhóm nào được đánh giá và vì sao một lần đánh giá có thể bị bỏ qua. Việc chỉ có một thông báo thử nghiệm gửi thành công không kiểm chứng đủ ba điều đó.
+Evaluate the lab by your ability to explain which data range the monitor inspects, which groups are evaluated, and why an evaluation might be skipped. A single successful test notification does not verify all three.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| Delay 5 phút nghĩa là kéo dài window thêm 5 phút | Evaluation delay dịch window về quá khứ; độ dài window vẫn là cấu hình riêng |
-| New group delay áp dụng sau mọi lần restart | Nó phụ thuộc nhận diện nhóm và việc nhóm có thực sự mới theo cơ chế monitor |
-| Hết new group delay thì mọi điểm startup bị bỏ khỏi cửa sổ | Dữ liệu startup vẫn có thể còn trong khoảng được đánh giá |
-| Full window nghĩa là mọi điểm phải vượt ngưỡng | Nó là điều kiện dữ liệu để được đánh giá; ngưỡng và phép tổng hợp là phần riêng |
-| Full window nghĩa là không thiếu một mẫu nào | Datadog dùng quy tắc bucket cụ thể, không chỉ dựa vào tên tùy chọn |
-| Tắt full window nghĩa là tự điền 0 vào chỗ trống | Không; cần xem xử lý dữ liệu thiếu và phép biến đổi riêng |
-| Đánh giá bị bỏ qua nghĩa là hệ thống OK | Không có kết luận mới từ lần bị bỏ qua; phải xem trạng thái và dữ liệu |
-| Biểu đồ lịch sử có điểm thì monitor trước đó đã thấy điểm | Điểm có thể tới muộn với timestamp cũ |
-| Tăng mọi delay luôn làm monitor tốt hơn | Nó có thể làm phát hiện và khôi phục chậm hơn hoặc che khuất khoảng mù |
+| A 5-minute delay extends the window by 5 minutes | Evaluation delay shifts the window backward; window length is a separate setting |
+| New group delay applies after every restart | It depends on group identity and whether the group is truly new per monitor rules |
+| Once new group delay ends, all startup points leave the window | Startup data can still remain within the evaluated range |
+| Full window means every point must breach the threshold | It is a data eligibility condition; thresholds and aggregators are separate |
+| Full window means not a single sample is missing | Datadog uses specific bucket rules, not just the option's name |
+| Turning off full window auto-fills gaps with 0 | No; check missing-data handling and transformations separately |
+| Skipped evaluation means the system is OK | No new conclusion comes from a skipped run; check state and data |
+| Historical chart has points so the monitor saw them earlier | Points may have arrived late with old timestamps |
+| Raising all delays always makes monitors better | It can slow detection and recovery or create blind spots |
 
-Chọn evaluation delay theo thời điểm dữ liệu khả dụng, new group delay theo vòng đời nhóm và require full window theo đặc điểm độ phủ metric. Khi ba quyết định có bằng chứng riêng và được kiểm thử cả lúc lỗi lẫn lúc phục hồi, monitor sẽ có hành vi dễ giải thích hơn trong vận hành.
+Pick `evaluation_delay` based on when data becomes available, `new_group_delay` based on group lifecycle, and `require_full_window` based on metric coverage characteristics. When all three decisions have their own evidence and are tested for both failures and recovery, monitor behavior becomes far easier to explain in operations.

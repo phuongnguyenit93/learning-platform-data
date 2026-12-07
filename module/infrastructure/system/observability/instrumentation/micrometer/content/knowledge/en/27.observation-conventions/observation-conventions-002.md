@@ -1,14 +1,14 @@
-# Low-cardinality key values và high-cardinality key values
+# Low-Cardinality Key Values and High-Cardinality Key Values
 
-Micrometer Observation cho phép gắn key-value vào context của một operation. Các key-value được chia thành hai nhóm: low-cardinality và high-cardinality. Sự phân biệt này quyết định dữ liệu nào phù hợp để tạo metrics và dữ liệu nào chỉ nên dùng trong tracing.
+Micrometer Observation lets you attach key-values to an operation's context. Key-values are divided into two groups: low-cardinality and high-cardinality. This distinction determines which data is suitable for generating metrics and which should only be used in tracing.
 
-Low-cardinality key-values có số lượng giá trị khác nhau được kiểm soát và có thể trở thành tag của metrics. High-cardinality key-values có thể chứa nhiều giá trị riêng biệt, hữu ích khi điều tra một request hoặc một giao dịch cụ thể; chúng thường chỉ được đưa vào span của tracing. Chọn sai nhóm có thể làm số time series tăng đột biến, tăng chi phí lưu trữ và truy vấn, hoặc làm lộ dữ liệu nhạy cảm.
+Low-cardinality key-values have a controlled number of distinct values and can become metric tags. High-cardinality key-values may contain many distinct values, which is useful when investigating a specific request or transaction; they are typically included only in tracing spans. Choosing the wrong group can cause time series counts to spike, increase storage and query costs, or expose sensitive data.
 
-## 1. Key-value trong Observation
+## 1. Key-Values in Observation
 
-Một Observation đại diện cho một lần thực thi, ví dụ xử lý HTTP request, tìm sản phẩm, xác thực thanh toán hoặc gửi message. Context của Observation có thể mang thêm thuộc tính mô tả lần thực thi đó.
+An Observation represents a single execution—for example, handling an HTTP request, searching for products, authorizing a payment, or sending a message. The Observation's context can carry additional attributes describing that execution.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation.createNotStarted("payment.authorize", registry)
@@ -18,33 +18,33 @@ Observation.createNotStarted("payment.authorize", registry)
     .observe(() -> paymentService.authorize(command));
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- provider mô tả nhóm nhà cung cấp có tập giá trị nhỏ.
-- outcome mô tả kết quả trong một tập hữu hạn như success, failure hoặc rejected.
-- payment.reference định danh một giao dịch cụ thể và có thể khác nhau ở mỗi lần gọi.
+- `provider` describes the provider group, which has a small set of values.
+- `outcome` describes the result from a bounded set such as `success`, `failure`, or `rejected`.
+- `payment.reference` identifies a specific transaction and can differ on every call.
 
-Cả hai nhóm đều là metadata gắn với Observation. Khác biệt nằm ở mục đích và cách các handler sử dụng chúng.
+Both groups are metadata attached to the Observation. The difference lies in their purpose and how handlers consume them.
 
-## 2. Low-cardinality key-values
+## 2. Low-Cardinality Key-Values
 
-Low-cardinality key-value là thuộc tính có tập giá trị khác nhau nhỏ, ổn định và có thể dự đoán. Đây là nhóm phù hợp để chuyển thành tag của metrics.
+A low-cardinality key-value is an attribute with a small, stable, and predictable set of distinct values. This group is suitable for conversion into metric tags.
 
-Ví dụ thường phù hợp:
+Typically suitable examples:
 
-| Key | Giá trị ví dụ | Lý do |
+| Key | Example Values | Reason |
 |---|---|---|
-| method | GET, POST, PUT, DELETE | Tập HTTP method hữu hạn |
-| route | /orders/{id}, /products/search | Route template ổn định |
-| outcome | success, failure, rejected | Tập kết quả đã chuẩn hóa |
-| status | 2xx, 4xx, 5xx | Nhóm trạng thái hữu hạn |
-| payment.method | card, bank_transfer, wallet | Các phương thức được hỗ trợ |
-| provider | primary, secondary | Danh sách provider cấu hình trước |
-| region | ap-southeast-1, eu-west-1 | Tập region triển khai hữu hạn |
+| method | GET, POST, PUT, DELETE | Bounded set of HTTP methods |
+| route | /orders/{id}, /products/search | Stable route templates |
+| outcome | success, failure, rejected | Standardized result set |
+| status | 2xx, 4xx, 5xx | Bounded status groups |
+| payment.method | card, bank_transfer, wallet | Supported payment methods |
+| provider | primary, secondary | Preconfigured list of providers |
+| region | ap-southeast-1, eu-west-1 | Bounded set of deployment regions |
 
-Low-cardinality không có nghĩa là chỉ có hai hoặc ba giá trị. Điều quan trọng là tập giá trị có giới hạn, được kiểm soát và không tăng theo từng request hoặc từng thực thể nghiệp vụ.
+Low-cardinality does not mean only two or three values. What matters is that the value set is bounded, controlled, and does not grow per request or per business entity.
 
-Có thể thêm low-cardinality values vào Observation:
+You can add low-cardinality values to an Observation:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -56,22 +56,22 @@ Observation observation = Observation.createNotStarted(
     .lowCardinalityKeyValue("status", statusGroup);
 ~~~
 
-Ở đây routeTemplate phải là route pattern do framework cung cấp, ví dụ /orders/{id}, thay vì URL thực tế /orders/983742. Giá trị route template gom nhiều request vào cùng một nhóm.
+Here `routeTemplate` must be a framework-provided route pattern, such as `/orders/{id}`, rather than the actual URL `/orders/983742`. The route template value groups many requests into the same bucket.
 
-## 3. High-cardinality key-values
+## 3. High-Cardinality Key-Values
 
-High-cardinality key-value là thuộc tính có thể có rất nhiều giá trị khác nhau. Nó hữu ích khi cần tìm một lần thực thi cụ thể trong trace hoặc điều tra sự cố.
+A high-cardinality key-value is an attribute that can take on a very large number of distinct values. It is helpful when locating a specific execution in a trace or investigating an incident.
 
-Ví dụ:
+Examples:
 
-- request.id: ID của request.
-- order.id: ID của đơn hàng.
-- payment.reference: mã tham chiếu giao dịch.
-- customer.id: mã khách hàng nội bộ.
-- message.id: ID của message trong broker.
-- full.url: URL đầy đủ nếu chính sách dữ liệu cho phép và có nhu cầu chẩn đoán.
+- `request.id`: the request ID.
+- `order.id`: the order ID.
+- `payment.reference`: the transaction reference code.
+- `customer.id`: the internal customer ID.
+- `message.id`: the message ID in a broker.
+- `full.url`: the full URL if permitted by data policy and needed for diagnostics.
 
-Các giá trị này thường không phù hợp làm metric tag vì mỗi giá trị mới có thể tạo một time series mới.
+These values are generally unsuitable as metric tags because each new value can create a new time series.
 
 ~~~java
 Observation.createNotStarted("order.process", registry)
@@ -82,51 +82,51 @@ Observation.createNotStarted("order.process", registry)
     .observe(() -> orderService.process(orderId));
 ~~~
 
-Handler metrics thường chỉ sử dụng low-cardinality values. Handler tracing có thể đưa cả low-cardinality và high-cardinality values vào span attributes để người vận hành tìm trace theo request hoặc order cụ thể.
+Metrics handlers typically use only low-cardinality values. Tracing handlers can add both low-cardinality and high-cardinality values as span attributes so operators can locate traces by a specific request or order.
 
-High-cardinality không đồng nghĩa với dữ liệu được phép thu thập vô điều kiện. ID khách hàng, email, số điện thoại, token hoặc thông tin thanh toán vẫn có thể là dữ liệu nhạy cảm. Chỉ thêm dữ liệu thực sự cần cho điều tra, đã được phê duyệt và có retention/access policy phù hợp.
+High-cardinality does not mean data may be collected unconditionally. Customer IDs, email addresses, phone numbers, tokens, or payment details can still be sensitive data. Only add data that is genuinely needed for investigation, approved, and governed by appropriate retention and access policies.
 
-## 4. Handler sử dụng hai nhóm khác nhau
+## 4. Handlers Use the Two Groups Differently
 
-Observation không tự quyết định một key-value sẽ được lưu ở backend nào. ObservationHandler và các integration handler quyết định cách chuyển context thành tín hiệu.
+An Observation does not decide on its own which backend stores a key-value. `ObservationHandler` and integration handlers determine how context is converted into signals.
 
-| Thành phần | Low-cardinality values | High-cardinality values |
+| Component | Low-Cardinality Values | High-Cardinality Values |
 |---|---|---|
-| Metrics handler | Dùng làm meter tag | Thông thường không đưa vào meter tag |
-| Tracing handler | Có thể thêm vào span | Có thể thêm vào span |
-| Logging handler | Có thể ghi nếu hữu ích | Chỉ ghi khi cần và được phép |
-| Custom handler | Theo chính sách handler | Theo chính sách handler |
+| Metrics handler | Used as meter tags | Normally excluded from meter tags |
+| Tracing handler | Can be added to spans | Can be added to spans |
+| Logging handler | Can be logged if useful | Logged only when needed and permitted |
+| Custom handler | Per handler policy | Per handler policy |
 
-Ví dụ, một Observation có thể tạo Timer với các tag method, route và outcome. Cùng Observation đó tạo span có thêm request.id và order.id. Dashboard metrics có thể nhóm theo route và outcome; tracing có thể tìm chính xác request bị chậm.
+For example, an Observation can produce a Timer tagged with `method`, `route`, and `outcome`. The same Observation can produce a span that also includes `request.id` and `order.id`. Metrics dashboards can group by route and outcome; tracing can find the exact slow request.
 
-Không giả định mọi handler đều xử lý hai nhóm giống nhau. Hãy kiểm tra handler và bridge đang dùng, bởi một custom handler có thể đưa high-cardinality values vào metrics nếu được viết không cẩn thận.
+Do not assume every handler treats both groups identically. Check the specific handler and bridge in use, as a poorly written custom handler could accidentally export high-cardinality values into metrics.
 
-## 5. Tại sao high-cardinality làm metrics tốn kém?
+## 5. Why High-Cardinality Makes Metrics Expensive
 
-Trong hệ thống time series, một tổ hợp metric name và tag values tạo thành một series riêng. Khi một tag có nhiều giá trị, số series tăng theo số tổ hợp.
+In a time-series system, each combination of metric name and tag values forms a separate series. When a tag has many values, the number of series grows with the number of combinations.
 
-Giả sử một HTTP metric có:
+Suppose an HTTP metric has:
 
-- 5 giá trị method.
-- 40 route template.
-- 3 giá trị outcome.
-- 4 giá trị region.
+- 5 `method` values.
+- 40 route templates.
+- 3 `outcome` values.
+- 4 `region` values.
 
-Số tổ hợp tối đa là:
+The maximum number of combinations is:
 
 ~~~text
-5 × 40 × 3 × 4 = 2.400 series
+5 × 40 × 3 × 4 = 2,400 series
 ~~~
 
-Nếu thêm request.id với 100.000 giá trị trong cùng khoảng thời gian, số series có thể tăng theo số request và vượt xa ngân sách ban đầu.
+If you add `request.id` with 100,000 values over the same time window, the series count can scale with the number of requests and far exceed your initial budget.
 
-Với histogram, mỗi tổ hợp tag còn có thể tạo nhiều bucket series, cùng count và sum. Nếu có 20 bucket, 2.400 tổ hợp có thể tạo khoảng 48.000 bucket series cho một metric histogram, chưa tính các series bổ sung và số instance.
+With histograms, each tag combination can also create multiple bucket series, along with count and sum. With 20 buckets, 2,400 combinations can generate around 48,000 bucket series for a single histogram metric, not counting additional series or instance counts.
 
-Đó là lý do không đưa request ID, user ID hoặc order ID vào low-cardinality key-values. Chúng làm tăng chi phí ingest, RAM, storage, index và truy vấn của backend metrics.
+That is why request IDs, user IDs, or order IDs must not be placed into low-cardinality key-values. They inflate ingestion, RAM, storage, indexing, and query costs in the metrics backend.
 
-## 6. Chọn key-value cho HTTP request
+## 6. Choosing Key-Values for HTTP Requests
 
-HTTP instrumentation là ví dụ rõ ràng nhất để phân biệt hai nhóm.
+HTTP instrumentation provides the clearest illustration of distinguishing the two groups.
 
 ~~~java
 Observation.createNotStarted("http.server.request", registry)
@@ -137,33 +137,33 @@ Observation.createNotStarted("http.server.request", registry)
     .observe(() -> dispatcher.dispatch(request));
 ~~~
 
-Nên dùng:
+Recommended usage:
 
-- method: GET, POST, PUT, DELETE.
-- route: route template như /customers/{id}.
-- status: 2xx, 4xx, 5xx hoặc một tập trạng thái đã chọn.
-- request.id: high-cardinality để tìm trace cụ thể nếu được phép.
+- `method`: GET, POST, PUT, DELETE.
+- `route`: route template such as `/customers/{id}`.
+- `status`: `2xx`, `4xx`, `5xx`, or a chosen status set.
+- `request.id`: high-cardinality to locate a specific trace if permitted.
 
-Không dùng raw path làm route tag. Ví dụ /customers/1001 và /customers/1002 phải được chuẩn hóa về /customers/{id}. Nếu dùng path thực, số series sẽ tăng theo số khách hàng.
+Do not use raw paths as the `route` tag. For example, `/customers/1001` and `/customers/1002` must be normalized to `/customers/{id}`. Using actual paths causes the series count to grow with the number of customers.
 
-Query string thường chứa filter, token hoặc dữ liệu người dùng. Không đưa toàn bộ URL vào metrics tag; nếu tracing cần một phần URL, hãy loại bỏ query nhạy cảm và áp dụng quy tắc redaction.
+Query strings often contain filters, tokens, or user data. Do not put the entire URL into a metric tag; if tracing needs part of the URL, strip sensitive query parameters and apply redaction rules.
 
-## 7. Chọn key-value cho business operation
+## 7. Choosing Key-Values for Business Operations
 
-Với nghiệp vụ thanh toán, một bộ low-cardinality hữu ích có thể gồm:
+For payment business logic, a useful low-cardinality set might include:
 
-- operation: authorize, capture, refund.
-- provider: primary, secondary.
-- payment_method: card, wallet, bank_transfer.
-- outcome: success, rejected, failure.
+- `operation`: authorize, capture, refund.
+- `provider`: primary, secondary.
+- `payment_method`: card, wallet, bank_transfer.
+- `outcome`: success, rejected, failure.
 
-Các ID cụ thể nên thuộc nhóm high-cardinality nếu được phép thu thập:
+Specific IDs belong in the high-cardinality group if collection is permitted:
 
-- payment.reference.
-- order.id.
-- request.id.
+- `payment.reference`.
+- `order.id`.
+- `request.id`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Observation.createNotStarted("payment.operation", registry)
@@ -175,13 +175,13 @@ Observation.createNotStarted("payment.operation", registry)
     .observe(() -> paymentGateway.authorize(payment));
 ~~~
 
-Các giá trị provider, method và outcome phải được chuẩn hóa về enum hoặc danh sách cho phép. Không dùng chuỗi tự do do client gửi trực tiếp làm low-cardinality value.
+Values for `provider`, `method`, and `outcome` must be normalized to an enum or allowlist. Never use arbitrary client-supplied strings as low-cardinality values.
 
-Nếu cần phân tích theo tenant, hãy đánh giá số tenant và nhu cầu dashboard. Một hệ thống có hàng trăm nghìn tenant không nên mặc định đưa tenant ID vào metrics. Có thể nhóm theo tier, region hoặc tenant class nếu các nhóm này hữu hạn.
+If tenant-level analysis is needed, evaluate the number of tenants and dashboard requirements. A system with hundreds of thousands of tenants should not put tenant IDs into metrics by default. You can group by tier, region, or tenant class if those groups are bounded.
 
-## 8. Chuẩn hóa giá trị trước khi gắn vào Observation
+## 8. Normalizing Values Before Attaching Them to an Observation
 
-Chuẩn hóa giúp đảm bảo low-cardinality key-values luôn nằm trong tập giá trị dự kiến.
+Normalization ensures low-cardinality key-values always stay within the expected set of values.
 
 ~~~java
 enum Outcome {
@@ -201,7 +201,7 @@ enum Outcome {
 }
 ~~~
 
-Nếu đầu vào là chuỗi bên ngoài:
+If the input is an external string:
 
 ~~~java
 String normalizeProvider(String rawProvider) {
@@ -212,49 +212,49 @@ String normalizeProvider(String rawProvider) {
 }
 ~~~
 
-Khi đó, giá trị lạ được gom về other thay vì tạo tag mới. Tập giá trị của key provider vẫn hữu hạn.
+With this, unfamiliar values are collapsed into `other` instead of creating new tags. The value set for the `provider` key remains bounded.
 
-Không nên dùng hash của ID để biến high-cardinality thành low-cardinality. Hash chỉ thay đổi hình thức của giá trị, không giảm số lượng giá trị phân biệt. Nếu cần nhóm dữ liệu, phải ánh xạ sang một phân loại nghiệp vụ hữu hạn.
+Do not hash an ID to turn high-cardinality data into low-cardinality data. Hashing only changes the representation of a value; it does not reduce the number of distinct values. If grouping is needed, you must map values to a bounded business classification.
 
-## 9. Tên key và schema nhất quán
+## 9. Consistent Key Names and Schemas
 
-Tên key nên mô tả rõ ý nghĩa và được dùng nhất quán trên các service. Ví dụ:
+Key names should clearly describe their meaning and be used consistently across services. Examples:
 
-| Khuyến nghị | Tránh |
+| Recommended | Avoid |
 |---|---|
-| http.method | methodName ở service khác |
-| http.route | url, path, uri dùng lẫn lộn |
-| outcome | result, statusText không thống nhất |
-| payment.provider | providerName, gateway tùy ý |
-| request.id | requestId, req_id không thống nhất |
+| `http.method` | `methodName` in another service |
+| `http.route` | Mixing `url`, `path`, and `uri` |
+| `outcome` | Inconsistent `result`, `statusText` |
+| `payment.provider` | Arbitrary `providerName`, `gateway` |
+| `request.id` | Inconsistent `requestId`, `req_id` |
 
-Một schema thống nhất giúp dashboard và query có thể dùng lại. Khi đổi tên key, hãy xem đó là thay đổi hợp đồng telemetry và kiểm tra ảnh hưởng tới metrics, traces, alert và dashboard.
+A uniform schema allows dashboards and queries to be reused. When renaming a key, treat it as a telemetry contract change and assess the impact on metrics, traces, alerts, and dashboards.
 
-Không dùng cùng một key cho hai ý nghĩa khác nhau. Ví dụ status có thể là HTTP status code hoặc trạng thái nghiệp vụ; nếu cần cả hai, dùng http.status_group và payment.outcome.
+Do not use the same key for two different meanings. For example, `status` could mean an HTTP status code or a business status; if both are needed, use `http.status_group` and `payment.outcome`.
 
-## 10. Bảo vệ privacy và dữ liệu nhạy cảm
+## 10. Protecting Privacy and Sensitive Data
 
-High-cardinality values thường chứa định danh cụ thể nên cần kiểm soát chặt. Trước khi thêm vào Observation, hãy tự hỏi:
+High-cardinality values often contain specific identifiers and require strict control. Before adding them to an Observation, ask yourself:
 
-- Có cần giá trị này để điều tra sự cố không?
-- Có thể dùng correlation ID đã được thiết kế cho telemetry không?
-- Giá trị có chứa PII, secret hoặc dữ liệu thanh toán không?
-- Backend tracing có access control và retention phù hợp không?
-- Có thể redaction hoặc pseudonymize trước khi xuất không?
+- Is this value necessary for incident investigation?
+- Can we use a correlation ID specifically designed for telemetry?
+- Does the value contain PII, secrets, or payment data?
+- Does the tracing backend enforce appropriate access controls and retention?
+- Can it be redacted or pseudonymized before export?
 
-Không đưa các dữ liệu sau vào telemetry nếu không có cơ sở và kiểm soát rõ ràng:
+Do not put the following data into telemetry without explicit justification and controls:
 
-- Access token, API key, session cookie.
-- Password hoặc dữ liệu xác thực.
-- Email, số điện thoại, địa chỉ.
-- Số thẻ hoặc thông tin tài khoản ngân hàng.
-- Nội dung request/response có dữ liệu cá nhân.
+- Access tokens, API keys, session cookies.
+- Passwords or authentication credentials.
+- Email addresses, phone numbers, physical addresses.
+- Card numbers or bank account details.
+- Request/response bodies containing personal data.
 
-Hash hoặc mã hóa không tự động làm dữ liệu trở nên vô hại. Giá trị có thể vẫn liên kết được với một cá nhân hoặc được dò ngược nếu không gian đầu vào nhỏ. Ưu tiên correlation ID ngẫu nhiên, có vòng đời và quyền truy cập phù hợp.
+Hashing or encryption does not automatically make data harmless. Values may still be linkable to an individual or reversible via brute force if the input space is small. Prefer random correlation IDs with well-defined lifecycles and access controls.
 
-## 11. Kiểm tra key-values trong Observation
+## 11. Verifying Key-Values in an Observation
 
-Có thể kiểm tra rằng code gắn đúng loại key-value bằng một helper nhỏ để tập trung schema:
+You can verify that code attaches the right key-value types by using a small helper to centralize the schema:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -283,46 +283,45 @@ public final class OrderObservationValues {
 }
 ~~~
 
-Helper không tự đảm bảo cardinality thấp; trách nhiệm đó vẫn nằm ở cách tạo giá trị. Ví dụ channel phải là enum hoặc tập giá trị đã chuẩn hóa.
+A helper does not guarantee low cardinality on its own; that responsibility still lies in how values are produced. For example, `channel` must come from an enum or a normalized value set.
 
-Trong test, nên xác minh:
+In tests, verify that:
 
-- Các key phân loại như channel và outcome chỉ nhận giá trị cho phép.
-- Request ID không được đưa vào low-cardinality collection.
-- Observation name không chứa ID.
-- Custom metrics handler không xuất high-cardinality values thành tag.
-- Tracing handler chỉ nhận các thuộc tính high-cardinality được cho phép.
+- Classification keys such as `channel` and `outcome` only accept permitted values.
+- Request IDs are not placed into the low-cardinality collection.
+- The Observation name does not contain IDs.
+- Custom metrics handlers do not export high-cardinality values as tags.
+- Tracing handlers receive only permitted high-cardinality attributes.
 
-Có thể viết test cho hàm chuẩn hóa để mọi input không hợp lệ đều trở thành other. Với integration test, kiểm tra meter đã đăng ký chỉ chứa các tag được định nghĩa trong schema.
+You can write tests for normalization functions to ensure any invalid input maps to `other`. In integration tests, verify that registered meters contain only the tags defined in the schema.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-- **Đưa request ID vào low-cardinality:** mỗi request có thể tạo một time series.
-- **Dùng URL thực thay cho route template:** path chứa ID làm số series tăng theo tài nguyên.
-- **Cho rằng high-cardinality không có chi phí:** span attributes vẫn làm tăng kích thước trace và chi phí lưu trữ.
-- **Đưa PII vào high-cardinality:** tracing vẫn là telemetry và cần chính sách bảo vệ dữ liệu.
-- **Hash ID để giảm cardinality:** số lượng giá trị khác nhau không giảm.
-- **Dùng raw input làm tag:** dữ liệu ngoài có thể tạo giá trị không giới hạn.
-- **Không thống nhất tên key:** query và dashboard khó dùng chung.
-- **Dùng một key cho nhiều ý nghĩa:** dữ liệu khó diễn giải.
-- **Cho rằng mọi handler tự phân loại đúng:** custom handler có thể xuất nhầm high-cardinality vào metrics.
-- **Không tính tích số tag và histogram bucket:** ngân sách series bị đánh giá thấp.
-- **Đưa exception message vào tag:** message có thể chứa ID và dữ liệu đầu vào.
+- **Putting a request ID in low-cardinality:** every request can create a new time series.
+- **Using actual URLs instead of route templates:** paths with IDs make the series count grow with the number of resources.
+- **Assuming high-cardinality has no cost:** span attributes still increase trace size and storage costs.
+- **Putting PII into high-cardinality:** tracing is still telemetry and requires data protection policies.
+- **Hashing IDs to reduce cardinality:** the number of distinct values does not decrease.
+- **Using raw input as tags:** external inputs can generate unbounded values.
+- **Inconsistent key naming:** makes queries and dashboards hard to share.
+- **Using one key for multiple meanings:** makes data difficult to interpret.
+- **Assuming every handler classifies correctly on its own:** custom handlers might accidentally export high-cardinality values into metrics.
+- **Ignoring the product of tags and histogram buckets:** leads to underestimating the series budget.
+- **Putting exception messages into tags:** messages may contain IDs and user inputs.
 
-## 13. Checklist lựa chọn low và high cardinality
+## 13. Checklist for Choosing Low and High Cardinality
 
-- [ ] Xác định câu hỏi vận hành mà mỗi key-value cần trả lời.
-- [ ] Chỉ đưa tập giá trị nhỏ, ổn định vào low-cardinality.
-- [ ] Dùng route template thay cho URL hoặc path thực.
-- [ ] Dùng enum hoặc allowlist cho outcome, provider, channel và method.
-- [ ] Đưa ID riêng của request/giao dịch vào high-cardinality chỉ khi thật sự cần.
-- [ ] Không đưa secret hoặc PII vào metrics hay tracing.
-- [ ] Tính cardinality theo tích số của các tag.
-- [ ] Tính thêm histogram bucket và số instance.
-- [ ] Kiểm tra custom handler không xuất high-cardinality thành meter tag.
-- [ ] Dùng schema key thống nhất giữa các service.
-- [ ] Test hàm chuẩn hóa và tập giá trị được phép.
-- [ ] Theo dõi số series và kích thước trace sau triển khai.
+- [ ] Identify the operational question each key-value needs to answer.
+- [ ] Put only small, stable value sets into low-cardinality.
+- [ ] Use route templates instead of actual URLs or paths.
+- [ ] Use enums or allowlists for `outcome`, `provider`, `channel`, and `method`.
+- [ ] Put per-request/transaction IDs into high-cardinality only when genuinely needed.
+- [ ] Never put secrets or PII into metrics or tracing.
+- [ ] Calculate cardinality as the product of all tag cardinalities.
+- [ ] Account for histogram buckets and instance counts.
+- [ ] Verify custom handlers do not export high-cardinality values as meter tags.
+- [ ] Use a consistent key schema across services.
+- [ ] Test normalization functions and permitted value sets.
+- [ ] Monitor series counts and trace sizes after deployment.
 
-Low-cardinality key-values giúp metrics giữ số series trong giới hạn và hỗ trợ phân nhóm vận hành. High-cardinality key-values bổ sung chi tiết để tìm một lần thực thi cụ thể trong tracing khi có nhu cầu và được phép. Hãy phân loại ngay tại nơi tạo Observation, chuẩn hóa giá trị, kiểm soát privacy và xác minh từng handler để một thuộc tính chi tiết không vô tình trở thành hàng loạt time series.
-
+Low-cardinality key-values keep metric series counts bounded and support operational grouping. High-cardinality key-values add detail to locate a specific execution in tracing when needed and permitted. Classify at the Observation creation site, normalize values, enforce privacy controls, and verify each handler so a detailed attribute does not accidentally turn into a flood of time series.

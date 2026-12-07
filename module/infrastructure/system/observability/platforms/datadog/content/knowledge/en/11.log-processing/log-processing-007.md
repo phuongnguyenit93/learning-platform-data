@@ -1,71 +1,71 @@
-# Trích xuất thuộc tính, đổi tên trường và chuyển kiểu
+# Attribute Extraction, Field Renaming, and Type Casting
 
-Hai ứng dụng cùng ghi thời lượng nhưng một ứng dụng dùng `duration` dạng chuỗi theo giây, ứng dụng khác dùng `elapsed_ms` dạng số. Một log có `level=ERROR` nhưng trường `http_status` lại chứa 504. Nếu chỉ đổi tên mọi thứ thành `status` hoặc thêm hậu tố `_ms`, dữ liệu có thể trông đồng nhất mà vẫn sai ý nghĩa.
+Two applications may both record duration, yet one uses a string `duration` in seconds while the other uses a numeric `elapsed_ms`. A log may have `level=ERROR` while its `http_status` field holds `504`. If you simply rename everything to `status` or append an `_ms` suffix, the data can look uniform while still carrying wrong semantics.
 
-Chuẩn hóa logs cần tách ba thao tác: **trích xuất** để có thuộc tính, **đổi tên hoặc ánh xạ** để dùng schema thống nhất, và **chuyển kiểu** để giá trị được xử lý đúng. Đổi đơn vị là một bước khác cần phép biến đổi rõ ràng.
+Log normalization requires separating three operations: **extraction** to obtain attributes, **renaming or mapping** to follow a unified schema, and **type casting** so values are processed properly. Unit conversion is a distinct step requiring an explicit transformation.
 
-Bài học sử dụng pipeline và processor Datadog để xây một hợp đồng thuộc tính có thể kiểm chứng. Các ví dụ mô tả kết quả cùng logic, không phải một schema API áp dụng nguyên vẹn cho mọi processor.
+This lesson uses Datadog pipelines and processors to build a verifiable attribute contract. Examples describe outcomes and logic, rather than an API schema that applies verbatim to every processor.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt extract, remap, cast và đổi đơn vị.
-- Chọn thuộc tính chuẩn mà không trộn severity với HTTP status hoặc ID với số đo.
-- Đặt thứ tự parsing, chuyển kiểu, tính toán và remapping phù hợp.
-- Xử lý trường thiếu, null, rỗng và giá trị không hợp lệ có chủ đích.
-- Quyết định cách xử lý khi nguồn và đích cùng tồn tại.
-- Kiểm tra preview và record mới trong đường thực tế.
-- Đánh giá downstream khi schema thay đổi.
+- Distinguish extract, remap, cast, and unit conversion.
+- Choose canonical attributes without mixing severity with HTTP status or IDs with measurements.
+- Order parsing, type casting, computation, and remapping appropriately.
+- Handle missing, null, empty, and invalid values intentionally.
+- Decide how to handle cases where both source and target exist.
+- Verify previews and new records on the live path.
+- Evaluate downstream consumers when a schema changes.
 
-Bạn nên hiểu log có payload, metadata và các thuộc tính được xử lý trước indexing. Không cần sửa pipeline production để làm bài tập.
+You should understand that logs have payloads, metadata, and attributes processed before indexing. You do not need to edit production pipelines for the exercises.
 
-## 2. Bốn thao tác có kết quả khác nhau
+## 2. Four Operations with Different Outcomes
 
-| Thao tác | Câu hỏi | Ví dụ |
+| Operation | Question | Example |
 | --- | --- | --- |
-| Trích xuất | Thông tin nằm ở đâu trong nội dung? | Đọc mã 504 từ một dòng text |
-| Đổi tên hoặc ánh xạ | Giá trị nên nằm ở thuộc tính nào? | `http_status` thành `http.status_code` |
-| Chuyển kiểu | Máy cần hiểu giá trị là số, chuỗi hay kiểu nào? | Chuỗi `"504"` thành số nguyên 504 |
-| Đổi đơn vị | Đại lượng cần được biểu diễn theo thang nào? | 1,25 giây thành 1.250 ms |
+| Extraction | Where is the information inside the content? | Reading code `504` from a text line |
+| Renaming or mapping | Which attribute should hold the value? | `http_status` to `http.status_code` |
+| Type casting | Should machines treat the value as number, string, or another type? | String `"504"` to integer `504` |
+| Unit conversion | On which scale should the quantity be expressed? | `1.25` seconds to `1,250` ms |
 
-Một processor có thể hỗ trợ nhiều phần trong số này theo lựa chọn, nhưng bạn vẫn cần tách ngữ nghĩa khi thiết kế.
+One processor may support several of these via options, yet you must still keep their semantics separate during design.
 
-### Ví dụ đổi tên chưa đủ
+### Example Where Renaming Is Not Enough
 
 ```text
-Nguồn: duration = "1.25", đơn vị giây.
-Đổi tên: duration_ms = "1.25".
+Source: duration = "1.25", unit seconds.
+Rename: duration_ms = "1.25".
 ```
 
-Giá trị vẫn là chuỗi và vẫn xuất phát từ giây. Tên mới không tự làm nó thành 1.250 mili giây.
+The value is still a string and still comes from seconds. The new name does not automatically turn it into 1,250 milliseconds.
 
-Nếu downstream đọc 1,25 ms, kết luận hiệu năng sẽ sai rất lớn dù field name có vẻ đúng.
+If downstream reads `1.25` ms, performance conclusions will be drastically wrong even though the field name looks right.
 
-## 3. Xác định schema đích theo ý nghĩa
+## 3. Define Target Schema by Meaning
 
-Trước khi sửa pipeline, viết bảng hợp đồng:
+Before editing pipelines, write a contract table:
 
-| Thuộc tính đích | Ý nghĩa | Kiểu mong muốn | Đơn vị hoặc tập giá trị |
+| Target attribute | Meaning | Desired type | Unit or value set |
 | --- | --- | --- | --- |
-| Service chuẩn | Dịch vụ phát sự kiện | Chuỗi | Tên dịch vụ được quản lý |
-| Status chuẩn | Mức độ log | Giá trị theo ngữ nghĩa status | Ví dụ error, info theo cấu hình |
-| `http.status_code` | Mã phản hồi HTTP | Số nguyên | Mã HTTP phù hợp |
-| `duration_ms` | Thời lượng thao tác đã định nghĩa | Số | Mili giây |
-| `request_id` | Mã tham chiếu lần xử lý | Chuỗi | Giữ nguyên theo hợp đồng ID |
-| `order.type` | Loại đơn hàng | Chuỗi | Tập giá trị nghiệp vụ ổn định |
+| Standard service | Service emitting the event | String | Managed service name |
+| Standard status | Log level | Value per status semantics | e.g., error, info per configuration |
+| `http.status_code` | HTTP response code | Integer | Appropriate HTTP code |
+| `duration_ms` | Defined operation duration | Number | Milliseconds |
+| `request_id` | Processing reference ID | String | Preserved per ID contract |
+| `order.type` | Order type | String | Stable business value set |
 
-Schema cần xác định mốc của duration, tập sự kiện và phạm vi service. Một tên chung không có ích nếu các nguồn đo những thao tác khác nhau.
+The schema should specify duration boundaries, event set, and service scope. A shared name is unhelpful if different sources measure different operations.
 
-### ID không phải số đo
+### IDs Are Not Measurements
 
-Giá trị `"000123"` có thể là ID hợp lệ. Chuyển nó thành integer 123 làm mất biểu diễn gốc và có thể làm sai liên kết.
+The value `"000123"` can be a valid ID. Converting it to integer `123` loses the original representation and can break correlation.
 
-Mã có chữ số, địa chỉ IP, phiên bản hoặc mã vùng không tự là những đại lượng cần cộng hay tính trung bình. Chọn kiểu theo ngữ nghĩa, không theo vẻ ngoài.
+Digit-only codes, IP addresses, versions, or region codes are not automatically quantities to sum or average. Choose types by semantics, not by appearance.
 
-## 4. Ví dụ payload cần chuẩn hóa
+## 4. Example Payload Needing Normalization
 
-Giả sử metadata thu thập đã xác định nguồn `checkout-json` cùng môi trường lab. Payload:
+Suppose collection metadata already identifies source `checkout-json` and the lab environment. Payload:
 
 ```json
 {
@@ -82,15 +82,15 @@ Giả sử metadata thu thập đã xác định nguồn `checkout-json` cùng m
 }
 ```
 
-Có nhiều lớp cần xử lý:
+Multiple layers need processing:
 
-- Record ngoài là JSON.
-- `http_status` và `duration` là chuỗi chứa số.
-- `payload` là một chuỗi chứa JSON khác.
-- Request ID nằm trong object `context`.
-- `app` và `level` chưa tự là thuộc tính chuẩn trong mọi luồng.
+- The outer record is JSON.
+- `http_status` and `duration` are strings containing numbers.
+- `payload` is a string containing another JSON object.
+- Request ID sits inside the `context` object.
+- `app` and `level` are not automatically standard attributes in every stream.
 
-Một phần kết quả logic mong muốn:
+A portion of the desired logical result:
 
 ```json
 {
@@ -110,159 +110,159 @@ Một phần kết quả logic mong muốn:
 }
 ```
 
-Đây là phần kết quả rút gọn để mô tả ngữ nghĩa. Các trường gốc có được giữ hay không phụ thuộc cấu hình và chính sách đã chọn.
+This is an abbreviated result describing semantics. Whether original fields are kept depends on chosen configuration and policy.
 
-## 5. Trích xuất ở đúng thuộc tính nguồn
+## 5. Extract from the Right Source Attribute
 
-### JSON ngoài đã được đọc thành thuộc tính
+### Outer JSON Already Parsed into Attributes
 
-Nếu nền tảng đã parse JSON ngoài, không cần dùng Grok để bóc lại toàn bộ raw JSON. Trước hết kiểm tra record đầu vào của processor có những trường nào và kiểu ra sao.
+If the platform already parsed outer JSON, you do not need Grok to re-parse the entire raw JSON. First inspect which fields and types the processor's input record already has.
 
-### JSON nằm bên trong một chuỗi
+### JSON Inside a String
 
-Trường `payload` ở ví dụ chưa phải object chỉ vì nội dung nhìn giống JSON. Cần parser hoặc filter hỗ trợ JSON tại đúng thuộc tính đó.
+The `payload` field in the example is not yet an object just because its content looks like JSON. A parser or filter supporting JSON must target that exact attribute.
 
-Không dùng regex tách dấu phẩy để thay bộ đọc JSON khi nội dung có chuỗi escape, object lồng hoặc mảng.
+Do not use comma-splitting regex to replace a JSON parser when content has escaped strings, nested objects, or arrays.
 
-### Text có cấu trúc
+### Structured Text
 
-Với nguồn text, Grok hoặc một cơ chế parser phù hợp có thể trích trường. Ví dụ một đoạn matcher:
+For text sources, Grok or an appropriate parser mechanism can extract fields. Example matcher snippet:
 
 ```text
 status=%{integer:http.status_code} duration_ms=%{number:duration_ms}
 ```
 
-Đoạn trên chỉ minh họa phần trích trong một rule có phạm vi; toàn rule cần khớp format record theo cơ chế parser.
+This snippet illustrates only the extraction portion in a scoped rule; the full rule must match the record format per parser mechanism.
 
-Trích số ngay bằng matcher phù hợp có thể giúp output đúng kiểu. Vẫn cần kiểm tra đơn vị cùng kết quả thực tế.
+Extracting numbers directly with an appropriate matcher helps output the right type. You still need to verify units and actual results.
 
-## 6. Đường dẫn lồng nhau và tên trường
+## 6. Nested Paths and Field Names
 
-Tên như `context.request_id` hoặc `http.status_code` thường được dùng để chỉ thuộc tính có cấu trúc trong hệ xử lý và truy vấn.
+Names like `context.request_id` or `http.status_code` are commonly used to denote structured attributes in processing and querying.
 
-Cần xem dữ liệu thật:
+Examine actual data:
 
 ```json
 {"http":{"status_code":504}}
 ```
 
-Khác về cấu trúc nguồn với một object có key literal chứa dấu chấm:
+This differs in source structure from an object whose literal key contains a dot:
 
 ```json
 {"http.status_code":504}
 ```
 
-Không mặc định mọi parser hoặc processor xử lý hai biểu diễn như nhau. Kiểm tra đường dẫn được công cụ nhận diện, nhất là khi có xung đột giữa object và scalar.
+Do not assume every parser or processor handles both representations identically. Check the path recognized by the tool, especially when conflicts arise between an object and a scalar.
 
-Ví dụ nếu `http` đang là một chuỗi, việc tạo `http.status_code` cần được đánh giá theo hành vi xử lý. Đừng để schema lúc là object, lúc là text mà không có kế hoạch.
+For example, if `http` is currently a string, creating `http.status_code` must be evaluated against processor behavior. Do not let a schema fluctuate between an object and text without a plan.
 
-### Ký hiệu truy vấn khác tên cấu hình
+### Query Notation Differs from Config Names
 
-Trong logs query, bạn có thể gặp:
+In log queries, you may see:
 
 ```text
 @http.status_code:[500 TO 599]
 ```
 
-Dấu `@` là một phần cú pháp truy vấn thuộc tính trong ngữ cảnh đó, không phải lý do tự thêm `@` vào tên field đích của mọi processor.
+The `@` sign is part of attribute query syntax in that context, not a reason to prepend `@` to target field names in every processor.
 
-## 7. Đổi tên bằng ánh xạ thuộc tính
+## 7. Rename via Attribute Mapping
 
-Attribute remapping giúp đưa trường nguồn sang một tên đích theo khả năng cấu hình. Một số lựa chọn quan trọng cần xác định:
+Attribute remapping moves a source field to a target name per configuration capabilities. Key options to determine:
 
-- Giữ hay loại thuộc tính nguồn sau ánh xạ.
-- Có chuyển kiểu đích không.
-- Làm gì khi đích đã có giá trị.
-- Cách xử lý nếu nguồn thiếu hoặc không hợp lệ.
+- Whether to keep or remove the source attribute after mapping.
+- Whether to cast the target type.
+- What to do when the target already has a value.
+- How to handle a missing or invalid source.
 
-Tên tùy chọn cụ thể phụ thuộc giao diện hoặc API được sử dụng. Đọc ý nghĩa, không chỉ chọn một thiết lập mặc định mà chưa kiểm chứng.
+Exact option names depend on the UI or API in use. Read what they mean rather than leaving defaults unverified.
 
-### Ví dụ ánh xạ thuần tên
+### Example of Pure Name Mapping
 
 ```text
 context.request_id → request_id
 payload.order_type → order.type
 ```
 
-Request ID tiếp tục là chuỗi. Loại đơn là một thuộc tính sự kiện. Hai thao tác này không yêu cầu đổi đơn vị hoặc biến ID thành số.
+Request ID remains a string. Order type is an event attribute. Neither operation requires unit conversion or converting an ID to a number.
 
-### Nhiều tên nguồn không đồng nghĩa cùng dữ liệu
+### Multiple Source Names Do Not Equal the Same Data
 
-Các field `duration`, `elapsed` và `duration_ms` có thể có đơn vị hoặc ranh giới đo khác nhau. Không gom chúng vào một đích chỉ vì chúng đều trông giống thời gian.
+Fields `duration`, `elapsed`, and `duration_ms` may have different units or measurement boundaries. Do not merge them into one target solely because they look time-related.
 
-Chỉ dùng một quy tắc nguồn thay thế khi đã xác nhận ngữ nghĩa tương đương, thứ tự ưu tiên và các trường hợp cùng tồn tại.
+Use a fallback source rule only after confirming equivalent semantics, precedence order, and coexistence cases.
 
-## 8. Chuyển kiểu cần được kiểm chứng
+## 8. Type Casting Must Be Verified
 
-Với processor hỗ trợ kiểu đích, có thể chọn chuyển một giá trị phù hợp sang string, integer hoặc double theo khả năng đó.
+With a processor supporting target types, you can cast an eligible value to string, integer, or double per its capabilities.
 
-Trong ví dụ:
+In the example:
 
 ```text
-http_status = "504" → http.status_code = 504 kiểu số nguyên.
-duration = "1.25" → duration_seconds = 1.25 kiểu số.
+http_status = "504" → http.status_code = 504 as integer.
+duration = "1.25" → duration_seconds = 1.25 as numeric.
 ```
 
-Không giả định một bước hỗ trợ mọi kiểu hoặc mọi phép ép kiểu. Nếu cần boolean, mảng hoặc object, xác định cơ chế hỗ trợ; đừng coi chuỗi `"false"` tự là giá trị boolean false.
+Do not assume one step supports every type or every cast. If boolean, array, or object is needed, verify supported mechanisms; do not assume string `"false"` automatically becomes boolean `false`.
 
-### Những giá trị cần thử
+### Values to Test
 
-| Giá trị nguồn | Điều cần xác định |
+| Source value | What to verify |
 | --- | --- |
-| `"125"` | Có chuyển đúng thành số theo hợp đồng không? |
-| `"125.5"` | Có cần giữ phần thập phân không? |
-| `"00125"` | Đây là số đo hay ID cần giữ số 0 đầu? |
-| `"1,234"` | Dấu phẩy là hàng nghìn hay thập phân theo nguồn? |
-| `"250ms"` | Có cần parser tách số cùng đơn vị trước không? |
-| `"N/A"` | Đường xử lý không hợp lệ là gì? |
-| Chuỗi rỗng hoặc null | Có giữ trạng thái thiếu dữ liệu không? |
+| `"125"` | Converts cleanly to number per contract? |
+| `"125.5"` | Preserves fractional part? |
+| `"00125"` | Measurement or ID needing leading zeros preserved? |
+| `"1,234"` | Is comma a thousands separator or decimal separator per source? |
+| `"250ms"` | Does a parser need to split number and unit first? |
+| `"N/A"` | What is the invalid-value handling path? |
+| Empty string or null | Is missing-data state preserved? |
 
-Không tùy tiện xóa mọi ký tự không phải số. Cách đó có thể làm `1.25` thành 125, hoặc biến một chuỗi lỗi thành số có vẻ hợp lệ.
+Do not arbitrarily strip all non-numeric characters. That can turn `1.25` into `125`, or turn an error string into a seemingly valid number.
 
-Hành vi khi chuyển số thập phân sang integer cần được thử theo processor. Không dựa vào suy đoán rằng nó luôn làm tròn, cắt hoặc báo lỗi theo cùng một cách.
+Behavior when casting a decimal string to integer must be tested per processor. Do not guess that it always rounds, truncates, or errors identically.
 
-## 9. Đổi đơn vị sau khi có kiểu số
+## 9. Convert Units After Numeric Types Exist
 
-Với nguồn đã xác nhận dùng giây:
+With a source confirmed to use seconds:
 
 ```text
 duration_seconds = 1.25
 duration_ms = duration_seconds × 1000 = 1250
 ```
 
-Một processor tính toán được hỗ trợ có thể thực hiện phép biến đổi sau khi trường đầu vào là số. Công thức khái niệm phải ghi rõ trường đích và hệ số; cấu hình thực tế theo processor đang dùng.
+A supported calculation processor can perform the transformation once the input field is numeric. The conceptual formula must specify target field and multiplier; actual configuration follows the processor in use.
 
-### Không nhân mọi nguồn như nhau
+### Do Not Multiply Every Source Identically
 
-Nếu format mới đã gửi ms, nhân 1.000 sẽ làm sai. Cần phân nhánh theo source, phiên bản schema hoặc một trường unit đáng tin cậy theo khả năng xử lý.
+If a new format already sends ms, multiplying by 1,000 breaks it. Branch by source, schema version, or a reliable `unit` field per processing capabilities.
 
-Khi unit thiếu, chọn hành vi rõ ràng: giữ chưa chuẩn hóa, đánh dấu cần kiểm tra hoặc dùng một hợp đồng mặc định đã được xác nhận cho nguồn. Không đoán từ độ lớn của một vài giá trị nếu điều đó chưa được thiết kế.
+When `unit` is missing, choose explicit behavior: keep unnormalized, flag for inspection, or apply a confirmed source default. Do not guess from the magnitude of a few values unless explicitly designed.
 
-### Chọn tên có ý nghĩa
+### Choose Meaningful Names
 
-Một tên như `duration_ms` giúp người đọc nhưng không thay kiểm tra. Định nghĩa thêm thao tác đang đo: HTTP server time, dependency time hay thời gian hoàn tất công việc.
+A name like `duration_ms` helps readers but does not replace verification. Also define the operation measured: HTTP server time, dependency time, or total job completion time.
 
-Cùng đơn vị chưa đủ để cộng hoặc so sánh những ranh giới thời gian khác nhau.
+Having the same unit is not enough to add or compare different time boundaries.
 
-## 10. Missing, null, rỗng và zero là các trạng thái khác
+## 10. Missing, Null, Empty, and Zero Are Distinct States
 
-| Trạng thái | Ví dụ | Cách hiểu ban đầu |
+| State | Example | Initial interpretation |
 | --- | --- | --- |
-| Missing | Không có key | Producer không gửi trường đó trong record |
-| Null | `"duration": null` | Có biểu diễn giá trị chưa có hoặc không áp dụng theo schema |
-| Rỗng | `"duration": ""` | Có chuỗi rỗng, chưa phải số |
-| Chuỗi null | `"duration": "null"` | Một chuỗi literal theo dữ liệu nguồn |
-| Zero | `"duration": 0` | Một giá trị số đã có, cần kiểm tra ngữ nghĩa |
+| Missing | Key absent | Producer did not emit that field in the record |
+| Null | `"duration": null` | Represents unavailable or not-applicable value per schema |
+| Empty | `"duration": ""` | Empty string present, not yet numeric |
+| String null | `"duration": "null"` | A literal string per source data |
+| Zero | `"duration": 0` | A numeric value present; check semantics |
 
-Những trạng thái này không tự tương đương. Đổi tất cả thành 0 có thể làm một tập dữ liệu lỗi parse trông như những thao tác rất nhanh.
+These states are not equivalent. Turning them all into 0 can make a dataset full of parse errors look like very fast operations.
 
-Xác định đường xử lý cho dữ liệu không hợp lệ và cách quan sát nó. Một parser không tạo được trường cần thiết nên có dấu hiệu để phát hiện, thay vì im lặng làm các truy vấn số bỏ qua record.
+Define a handling path for invalid data and a way to observe it. A parser failing to produce a needed field should leave an observable signal rather than silently causing numeric queries to skip records.
 
-Khi tính tỷ lệ hoặc tổng hợp, còn cần biết những record thiếu field có bị loại khỏi tập đang phân tích không. Con số cuối có thể phản ánh một tập con mà bạn chưa nhận ra.
+When computing rates or aggregations, also check whether records missing the field are excluded from the analyzed set. Final numbers may reflect a subset you did not realize.
 
-## 11. Xung đột khi nguồn và đích cùng tồn tại
+## 11. Conflicts When Source and Target Coexist
 
-Giả sử record có:
+Suppose a record contains:
 
 ```json
 {
@@ -271,206 +271,206 @@ Giả sử record có:
 }
 ```
 
-Không thể kết luận chỉ từ tên rằng giá trị nào đúng. Có thể chúng đo hai giai đoạn khác nhau, một field cũ hoặc một producer đang lỗi.
+You cannot conclude from field names alone which value is right. They might measure two different phases, one might be legacy, or a producer might be buggy.
 
-Trước khi cấu hình ghi đè:
+Before configuring overwrite:
 
-1. Xác định ngữ nghĩa của cả hai field.
-2. Chọn nguồn chuẩn theo hợp đồng.
-3. Quy định khi đích đã tồn tại thì giữ, ghi đè hay đưa vào đường kiểm tra.
-4. Thử record có một field, cả hai field và giá trị mâu thuẫn.
-5. Ghi dấu mốc chuyển đổi.
+1. Determine the semantics of both fields.
+2. Select the canonical source per contract.
+3. Specify whether to keep, overwrite, or route for inspection when target already exists.
+4. Test records with one field, both fields, and conflicting values.
+5. Record the cutover milestone.
 
-Một quy tắc giữ đích có thể bảo vệ dữ liệu chuẩn đã có. Một quy tắc ghi đè có thể cần cho nguồn khác. Không có một lựa chọn đúng cho mọi trường hợp.
+A preserve-target rule can protect existing standard data. An overwrite rule may be necessary for another source. There is no single right setting for every case.
 
-Tránh nhiều processor hoặc pipeline cùng ghi một field mà chưa kiểm tra thứ tự và ngữ nghĩa ưu tiên của chúng.
+Avoid having multiple processors or pipelines write the same field without verifying their order and precedence semantics.
 
-## 12. Thuộc tính chuẩn cần đúng loại remapper
+## 12. Standard Attributes Need the Right Remapper Type
 
-Service, status, timestamp và message có ngữ nghĩa trong nền tảng. Không phải mọi việc đổi tên sang cùng chữ đều tương đương việc cấu hình remapper chuyên biệt.
+Service, status, timestamp, and message have platform semantics. Not every rename to the same word is equivalent to configuring a dedicated remapper.
 
-| Nguồn | Đích có ý nghĩa | Điều cần chú ý |
+| Source | Meaningful target | What to watch |
 | --- | --- | --- |
-| `app` | Service chuẩn | Dịch vụ phát log, không phải tên host tùy ý |
-| `level` | Status chuẩn | Severity log, khác HTTP status code |
-| Timestamp ứng dụng | Timestamp chuẩn | Format, múi giờ và đơn vị epoch nếu có |
-| Message trong payload | Message chuẩn | Phạm vi dữ liệu muốn giữ và nguồn gốc |
+| `app` | Standard service | Service emitting the log, not an arbitrary hostname |
+| `level` | Standard status | Log severity, distinct from HTTP status code |
+| Application timestamp | Standard timestamp | Format, timezone, and epoch unit if applicable |
+| Message in payload | Standard message | Desired data scope and origin |
 
-### HTTP 504 khác severity ERROR
+### HTTP 504 Differs from Severity ERROR
 
-HTTP status là thuộc tính giao tiếp. Severity là mức log. Chúng có thể liên quan nhưng không cùng domain giá trị.
+HTTP status is a transport/protocol attribute. Severity is a log level. They can relate, yet do not share a value domain.
 
-Đừng đưa 504 vào severity rồi coi đó là chuẩn hóa status. Giữ `http.status_code` riêng và ánh xạ `level` theo ngữ nghĩa log.
+Do not feed 504 into severity and call it status normalization. Keep `http.status_code` separate and map `level` according to log semantics.
 
-### Epoch giây khác epoch mili giây
+### Epoch Seconds Differ from Epoch Milliseconds
 
-Một số nguyên timestamp cần được hiểu theo đơn vị. Chuyển chuỗi thành integer không tự chọn đúng epoch hoặc múi giờ. Kiểm tra kết quả thời gian cuối bằng các mốc dễ nhận diện.
+An integer timestamp must be interpreted with its unit. Converting a string to an integer does not select the right epoch or timezone. Verify final timestamps against easily recognizable instants.
 
-## 13. Thứ tự xử lý cho ví dụ lab
+## 13. Processing Order for the Lab Example
 
-Có thể thiết kế theo chuỗi nhiệm vụ:
+You can design along this task chain:
 
 ```mermaid
 flowchart LR
-    A[Record và metadata đầu vào] --> B[Parse JSON ngoài nếu cần]
-    B --> C[Parse chuỗi payload theo cơ chế JSON]
-    C --> D[Ánh xạ và chuyển kiểu thuộc tính]
-    D --> E[Đổi đơn vị theo nguồn đã xác nhận]
-    E --> F[Remap service / status / thời gian nếu cần]
-    F --> G[Routing, index và downstream]
+    A[Input record and metadata] --> B[Parse outer JSON if needed]
+    B --> C[Parse payload string via JSON mechanism]
+    C --> D[Map and cast attributes]
+    D --> E[Convert units per confirmed source]
+    E --> F[Remap service / status / time if needed]
+    F --> G[Routing, index, and downstream]
 ```
 
-Đây là mô hình phụ thuộc cho ví dụ. Một số nguồn đã có các field hoặc đã được xử lý ở bước trước, nên không cần lặp lại mọi bước.
+This is a dependency model for the example. Some sources already provide fields or were processed earlier, so not every step needs repeating.
 
-Điều cốt lõi:
+Core principles:
 
-- Processor cần field thì field phải tồn tại đúng lúc.
-- Phép tính cần số thì kiểu phải phù hợp trước khi tính.
-- Routing theo service chuẩn cần service được xử lý theo thiết kế.
-- Pipeline filter cần dựa trên dữ liệu có sẵn ở điểm đánh giá.
+- If a processor needs a field, that field must exist at the right time.
+- If a calculation needs numbers, types must match beforehand.
+- Routing by canonical service requires service to be processed per design.
+- Pipeline filters must rely on data available at evaluation time.
 
-Kiểm tra những pipeline khác cùng tác động. Một preview đơn lẻ không mô tả đầy đủ mọi tương tác nếu đường thực tế còn có các bước khác.
+Check other pipelines that also match. A single preview does not describe all interactions if the live path includes other steps.
 
-## 14. Kiểm thử với tập mẫu có kết quả rõ
+## 14. Test with a Sample Set Having Clear Outcomes
 
-Một bộ thử nên có:
+A test suite should include:
 
-| Mẫu | Điều cần chứng minh |
+| Sample | What it must prove |
 | --- | --- |
-| Record đủ trường như ví dụ | Đúng tên, kiểu, unit và reserved attributes |
-| Thiếu `duration` | Không tự tạo thời lượng 0 giả |
-| `duration` null hoặc rỗng | Hành vi được xác định và có thể quan sát |
-| Giá trị số lỗi | Không làm mất thông tin lỗi một cách âm thầm |
-| Source dùng ms thay vì s | Không nhân sai hệ số |
-| ID có số 0 đầu | Không bị ép thành số |
-| Đích đã có giá trị | Quy tắc xung đột đúng thiết kế |
-| Payload JSON lỗi hoặc đổi cấu trúc | Parser không tạo trường sai có vẻ hợp lệ |
-| Nguồn khác | Không bị tác động ngoài phạm vi |
+| Complete record like the example | Right names, types, units, and reserved attributes |
+| Missing `duration` | Does not fabricate a fake 0 duration |
+| Null or empty `duration` | Defined and observable behavior |
+| Invalid numeric value | Error information is not silently lost |
+| Source using ms instead of s | Does not multiply by wrong factor |
+| ID with leading zeros | Not cast to a number |
+| Target already has a value | Conflict rule matches design |
+| Malformed or changed payload JSON | Parser does not produce bogus valid-looking fields |
+| Other source | Untouched outside scope |
 
-So từng field, không chỉ xem processor báo thực thi. Chú ý kiểu dữ liệu và nội dung, vì một giá trị số nhìn giống chuỗi trên màn hình.
+Compare field by field, not just whether the processor reports execution. Pay attention to data types and contents, because numeric values can look like strings on screen.
 
-Nếu tạo facet hoặc measure để phân tích, xác nhận nó phù hợp với dữ liệu đã xử lý. Thêm một cấu hình hiển thị không tự chuyển mọi chuỗi trong lịch sử thành số đúng ngữ nghĩa.
+If creating facets or measures for analysis, confirm they fit the processed data. Adding a display config does not convert historical strings into semantically correct numbers.
 
-## 15. Preview và kiểm tra đầu cuối
+## 15. Preview and End-to-End Verification
 
 ### Preview
 
-Dùng fixture được phép, xác nhận:
+Using allowed fixtures, confirm:
 
-- Source attribute đúng.
-- Những object được parse đúng lớp.
-- Đích cùng kiểu số đúng.
-- Đơn vị đã chuyển theo điều kiện.
-- Trường gốc được giữ hoặc loại đúng ý định.
-- Reserved attributes có kết quả mong muốn sau remapping.
+- Source attribute is right.
+- Objects are parsed at the right layer.
+- Targets have proper numeric types.
+- Units converted conditionally.
+- Original fields kept or dropped as intended.
+- Reserved attributes show expected values after remapping.
 
-### Dữ liệu mới
+### New Data
 
-Gửi một ít record lab có thời điểm và dấu mốc rõ. Trong Datadog, kiểm tra đúng organization, khoảng thời gian, pipeline và index.
+Send a few lab records with clear timestamps and markers. In Datadog, check the right organization, time range, pipelines, and indexes.
 
-Một query range minh họa sau khi xác nhận field số:
+An illustrative range query after verifying the numeric field:
 
 ```text
 @http.status_code:[500 TO 599]
 ```
 
-Sau service remapping đúng, có thể phối hợp với service đích theo cú pháp truy vấn phù hợp. Không dùng query không trả kết quả làm bằng chứng duy nhất parser không chạy; kiểm tra raw record và field thực tế.
+After proper service remapping, you can combine with target service using matching query syntax. Do not use an empty query result as sole proof the parser did not run; inspect raw records and actual fields.
 
-Preview không chứng minh collector gửi cùng nội dung hoặc downstream đã nhận đúng record. Hai lớp kiểm tra bổ sung cho nhau.
+Preview does not prove the collector sends the same content or downstream received the right records. Both testing layers complement each other.
 
-## 16. Theo dõi lỗi schema và downstream
+## 16. Monitor Schema Errors and Downstream Assets
 
-Sau triển khai, quan sát:
+After rollout, watch:
 
-- Tỷ lệ field quan trọng bị thiếu hoặc sai kiểu.
-- Nhóm unit hoặc schema chưa được hỗ trợ.
-- Giá trị ngoài miền hợp lệ.
-- Mâu thuẫn khi cả field cũ và mới cùng tồn tại.
-- Query, monitor và metric từ logs có còn dữ liệu đúng không.
+- Rate of missing or mistyped key fields.
+- Unsupported unit or schema groups.
+- Out-of-range values.
+- Conflicts when both old and new fields coexist.
+- Whether queries, monitors, and log-based metrics still carry accurate data.
 
-Một monitor im lặng có thể do đổi tên field, không phải lỗi nghiệp vụ đã hết. Một trung bình duration thấp đi có thể do những record lỗi parse bị loại khỏi tập số.
+A quiet monitor can result from a renamed field, not from business errors disappearing. A lower average duration can result from parse-failed records dropping out of numeric sets.
 
-Giữ mẫu lỗi đã được che thông tin nhạy cảm để bổ sung fixture và sửa producer hoặc pipeline đúng nơi.
+Keep sanitized error samples to expand fixtures and fix producers or pipelines at the right spot.
 
-## 17. Bảo trì qua nhiều phiên bản schema
+## 17. Maintain Across Multiple Schema Versions
 
-Khi producer đổi field hoặc đơn vị:
+When a producer changes fields or units:
 
-1. Ghi rõ hợp đồng cũ và mới.
-2. Chọn cách phân biệt nguồn hoặc phiên bản đáng tin cậy.
-3. Hỗ trợ giai đoạn chuyển tiếp có phạm vi rõ.
-4. Kiểm thử cả record cũ, mới và xung đột.
-5. Cập nhật query cùng downstream cần thiết.
-6. Theo dõi dữ liệu mới và tỷ lệ chưa chuẩn hóa.
-7. Ghi mốc, chỉ bỏ hỗ trợ cũ theo kế hoạch đã xác nhận.
+1. Document old and new contracts clearly.
+2. Pick a reliable way to distinguish sources or versions.
+3. Support a clearly scoped transition period.
+4. Test old, new, and conflicting records.
+5. Update queries and necessary downstream consumers.
+6. Monitor new data and unnormalized rates.
+7. Mark the milestone and remove old support only per confirmed plan.
 
-Dữ liệu đã xử lý không tự được viết lại bởi cấu hình mới. Trong một cửa sổ lịch sử dài, có thể cùng tồn tại nhiều hợp đồng. Hãy giải thích hoặc tách phạm vi trước khi so sánh.
+Already processed data is not rewritten by the new configuration. Over a long historical window, multiple contracts may coexist. Explain or separate scopes before comparing.
 
-Không dùng nhiều alias field không kiểm soát để che việc nguồn đổi schema liên tục. Một tên chuẩn cần gắn với ý nghĩa ổn định.
+Do not use many uncontrolled field aliases to hide continuous source schema drift. A canonical name should stay tied to a stable meaning.
 
-## 18. Dữ liệu nhạy cảm, cardinality và chi phí
+## 18. Sensitive Data, Cardinality, and Cost
 
-Extract làm dữ liệu dễ truy vấn hơn, nên cần biết trường nào được phép đưa ra thành thuộc tính. Giữ raw và bản chuẩn hóa cũng cần được đánh giá theo khối lượng cùng chính sách dữ liệu.
+Extraction makes data easier to query, so know which fields are permitted as attributes. Retaining raw alongside normalized fields must also be weighed against volume and data policy.
 
-Request ID hoặc mã tham chiếu có thể hữu ích trong logs khi có mục đích và quyền phù hợp. Không tự dùng các field đó làm tag cho custom metrics hoặc log-based metrics.
+Request IDs or reference codes can be useful in logs with proper purpose and permissions. Do not automatically turn those fields into tags for custom metrics or log-based metrics.
 
-Chuyển ID thành số không làm giảm số giá trị khác nhau theo cách có ý nghĩa. Hash hoặc đổi tên cũng không tự giải quyết cardinality hoặc quyền riêng tư.
+Converting an ID to a number does not meaningfully reduce distinct values. Hashing or renaming does not automatically solve cardinality or privacy either.
 
-Mức sử dụng phụ thuộc các chặng sản phẩm và dữ liệu thực tế. Không suy ra chi phí chỉ từ số processor; đánh giá khối lượng, thuộc tính, lưu giữ cùng các metric được sinh.
+Usage depends on product stages and actual data. Do not infer cost solely from processor count; evaluate volume, attributes, retention, and generated metrics.
 
-## 19. Mẫu hợp đồng ánh xạ
+## 19. Mapping Contract Template
 
 ```text
-Nguồn / phiên bản schema:
+Source / schema version:
 Pipeline filter:
-Source attribute hoặc cấu trúc đầu vào:
+Source attribute or input structure:
 
-Field nguồn → field đích:
-Ý nghĩa đại lượng:
-Kiểu nguồn và kiểu đích:
-Đơn vị nguồn và đích:
-Điều kiện đổi đơn vị:
+Source field → target field:
+Quantity meaning:
+Source type and target type:
+Source unit and target unit:
+Unit conversion condition:
 
-Missing / null / rỗng / lỗi:
-Quy tắc khi đích đã có:
-Giữ hoặc loại field gốc:
-Reserved remapper cần dùng:
+Missing / null / empty / error:
+Rule when target already exists:
+Keep or drop original field:
+Reserved remappers needed:
 
-Fixture và kết quả mong đợi:
-Query / index / monitor phụ thuộc:
-Bằng chứng record mới:
-Mốc triển khai và người phụ trách:
+Fixtures and expected results:
+Dependent queries / indexes / monitors:
+New record evidence:
+Rollout milestone and owner:
 ```
 
-Mẫu là ghi chú thiết kế, không phải schema API. Không đưa secret hoặc payload nhạy cảm vào fixture.
+The template is a design note, not an API schema. Do not place secrets or sensitive payloads into fixtures.
 
-## 20. Bài tập thực hành tư duy
+## 20. Thought Exercise
 
-Một nguồn cũ gửi `duration="0.8"` theo giây, nguồn mới gửi `duration_ms=800`. Cùng record còn có `status="ERROR"`, `http_status="504"` và `request_id="000123"`. Người vận hành đổi mọi field chứa chữ status thành một đích, đổi tên duration thành duration_ms và ép mọi chuỗi có chữ số sang integer.
+An old source sends `duration="0.8"` in seconds, while a new source sends `duration_ms=800`. The same record also has `status="ERROR"`, `http_status="504"`, and `request_id="000123"`. An operator maps every field containing the word `status` into one target, renames `duration` to `duration_ms`, and casts every digit-only string to integer.
 
-Hãy chỉ ra:
+Identify:
 
-1. Những ngữ nghĩa nào đang bị trộn?
-2. Field nào nên là severity, field nào là HTTP code?
-3. Duration cần chuyển kiểu và đơn vị theo điều kiện nào?
-4. Vì sao request ID cần giữ chuỗi?
-5. Nếu đích duration_ms đã tồn tại, cần quyết định gì trước khi ghi đè?
-6. Cần những mẫu lỗi, thiếu hoặc null nào để thử?
-7. Downstream nào có thể sai dù parser vẫn báo thành công?
-8. Làm sao xác nhận dữ liệu mới đúng sau thay đổi?
+1. Which semantics are being mixed?
+2. Which field should be severity and which should be HTTP code?
+3. Under what conditions should `duration` be cast and unit-converted?
+4. Why must `request_id` stay a string?
+5. If target `duration_ms` already exists, what must be decided before overwriting?
+6. Which error, missing, or null samples must be tested?
+7. Which downstream consumers might fail even while the parser reports success?
+8. How would you confirm new data is right after fixing?
 
-Bài làm đạt yêu cầu khi tách đổi tên, chuyển kiểu và đổi đơn vị; giữ rõ trạng thái không hợp lệ và kiểm chứng cả trường chuẩn lẫn query sử dụng.
+An answer meets requirements when it separates renaming, type casting, and unit conversion, keeps invalid states explicit, and verifies both canonical fields and consuming queries.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Extract, remap, cast và đổi unit khác nhau ra sao?
-2. Vì sao một field chứa số chưa chắc nên chuyển sang numeric?
-3. Trường lồng nhau cần được kiểm tra cấu trúc như thế nào?
-4. Thiếu, null, rỗng và zero có thể gây sai lệch phân tích gì?
-5. Quy tắc xung đột cần được quyết định trước khi ghi đè như thế nào?
-6. Vì sao service, severity và timestamp cần được xem theo ngữ nghĩa chuẩn?
-7. Thứ tự processor phụ thuộc những field và kiểu nào?
-8. Preview khác kiểm chứng đầu cuối ở đâu?
-9. Khi schema đổi, dữ liệu lịch sử và các downstream cần được xử lý ra sao?
+1. How do extract, remap, cast, and unit conversion differ?
+2. Why should a field containing digits not necessarily be cast to numeric?
+3. How should nested fields be checked structurally?
+4. What analytical distortions can missing, null, empty, and zero cause?
+5. How should conflict rules be decided before overwriting?
+6. Why must service, severity, and timestamp be viewed in terms of canonical semantics?
+7. Which fields and types does processor order depend on?
+8. Where does preview differ from end-to-end verification?
+9. When a schema changes, how must historical data and downstream assets be handled?
 
-Hãy trả lời bằng giá trị nguồn, giá trị đích, kiểu, đơn vị và điều kiện áp dụng. Một thuộc tính chuẩn có giá trị vận hành khi tên gọi cùng cách xử lý thực sự phản ánh đúng sự kiện mà nó mô tả.
+Answer using source values, target values, types, units, and applicability conditions. A canonical attribute has operational value when its name and processing truly reflect the event it describes.

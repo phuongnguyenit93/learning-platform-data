@@ -1,56 +1,56 @@
-# Đo tác vụ đang chạy bằng LongTaskTimer và kết quả hoàn tất bằng Timer
+# Measure In-Progress Tasks with LongTaskTimer and Completed Results with Timer
 
-Trong bài thực hành này, bạn sẽ instrument một tác vụ xuất báo cáo có thể chạy trong nhiều giây. Trong lúc tác vụ đang chạy, hệ thống cần biết có bao nhiêu tác vụ còn active và chúng đã chạy bao lâu. Khi tác vụ kết thúc, hệ thống cần ghi nhận thời lượng hoàn tất để phân tích latency và phân loại kết quả thành công hoặc lỗi.
+In this hands-on exercise, you will instrument a report export task that can run for several seconds. While the task is running, the system needs to know how many tasks are still active and how long they have been running. When the task finishes, the system needs to record the completion duration to analyze latency and classify outcomes as success or error.
 
-Hai meter đảm nhiệm hai câu hỏi khác nhau:
+Two meters address two different questions:
 
-- LongTaskTimer cho biết công việc nào vẫn đang chạy, số tác vụ active và thời lượng của chúng tại thời điểm đọc metrics.
-- Timer ghi nhận duration của một lần thực thi sau khi lần đó kết thúc, kèm count và total time.
+- LongTaskTimer tells you which work is still running, the number of active tasks, and their durations at the time metrics are read.
+- Timer records the duration of an execution after it finishes, along with count and total time.
 
-Bạn sẽ xây dựng service đo một tác vụ xuất báo cáo, viết test giữ tác vụ ở trạng thái active bằng CountDownLatch, kiểm tra metrics trước và sau khi hoàn tất, rồi mở rộng test cho nhánh lỗi và nhiều tác vụ đồng thời.
+You will build a service that measures a report export task, write a test that holds the task in an active state using CountDownLatch, inspect metrics before and after completion, and then extend tests for the error path and multiple concurrent tasks.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Đăng ký LongTaskTimer để theo dõi tác vụ còn đang chạy.
-2. Dùng Timer.Sample để đo duration của một lần thực thi từ lúc bắt đầu đến lúc kết thúc.
-3. Ghi Timer cho cả nhánh thành công và lỗi.
-4. Hiểu vì sao Timer chưa tăng count khi tác vụ vẫn đang chạy.
-5. Quan sát active task count và duration trước khi tác vụ hoàn tất.
-6. Kiểm thử lifecycle mà không dùng Thread.sleep để điều khiển thứ tự.
-7. Phân biệt thời gian của tác vụ đang active với tổng duration của các tác vụ đã hoàn tất.
+1. Register a LongTaskTimer to track tasks that are still running.
+2. Use Timer.Sample to measure the duration of an execution from start to finish.
+3. Record Timer measurements for both success and error paths.
+4. Understand why a Timer has not incremented its count while a task is still running.
+5. Observe active task count and duration before the task completes.
+6. Test lifecycle behavior without using Thread.sleep to control ordering.
+7. Distinguish the duration of active tasks from the total duration of completed tasks.
 
-## 2. Bối cảnh bài toán
+## 2. Problem Context
 
-Một dịch vụ billing xuất báo cáo doanh thu theo tháng. Một lần xuất báo cáo có thể:
+A billing service exports monthly revenue reports. A single report export may:
 
-- Đọc dữ liệu từ nhiều bảng.
-- Tổng hợp số liệu.
-- Tạo file CSV.
-- Lưu file vào object storage.
+- Read data from multiple tables.
+- Aggregate numbers.
+- Generate a CSV file.
+- Save the file to object storage.
 
-Người vận hành cần biết có bao nhiêu lần export đang chạy và tác vụ active lâu nhất đã chạy bao lâu. Sau khi một lần export kết thúc, dashboard cần có duration và outcome để phân tích latency, tỷ lệ lỗi.
+Operators need to know how many exports are currently running and how long the longest active task has been running. After an export finishes, dashboards need duration and outcome to analyze latency and error rates.
 
-Ta chọn hợp đồng metrics sau:
+We choose the following metrics contract:
 
-| Meter | Loại | Tags | Ý nghĩa |
+| Meter | Type | Tags | Meaning |
 |---|---|---|---|
-| report.export.active | LongTaskTimer | report_type | Số tác vụ export đang active và thời lượng hiện tại |
-| report.export.duration | Timer | report_type, outcome | Duration của mỗi lần export đã kết thúc |
+| report.export.active | LongTaskTimer | report_type | Number of active export tasks and their current duration |
+| report.export.duration | Timer | report_type, outcome | Duration of each finished export |
 
-Giá trị tag được giới hạn:
+Tag values are bounded:
 
 - report_type: monthly.
-- outcome: success hoặc error.
+- outcome: success or error.
 
-Không thêm report ID, user ID, file name hoặc request ID vào metric tags. Các định danh cụ thể nên được ghi trong log hoặc trace.
+Do not add report ID, user ID, file name, or request ID to metric tags. Specific identifiers should be recorded in logs or traces.
 
-## 3. Chuẩn bị project
+## 3. Project Setup
 
-Ví dụ dùng Java 17+, Micrometer Core, JUnit 5 và AssertJ. Nếu ứng dụng đã dùng Spring Boot Actuator, hãy dùng phiên bản Micrometer do Spring Boot dependency management quản lý.
+The example uses Java 17+, Micrometer Core, JUnit 5, and AssertJ. If the application already uses Spring Boot Actuator, use the Micrometer version managed by Spring Boot dependency management.
 
-Với Maven, dependency chính:
+With Maven, main dependency:
 
 ~~~xml
 <dependency>
@@ -59,7 +59,7 @@ Với Maven, dependency chính:
 </dependency>
 ~~~
 
-Dependency test:
+Test dependencies:
 
 ~~~xml
 <dependency>
@@ -74,7 +74,7 @@ Dependency test:
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 implementation("io.micrometer:micrometer-core")
@@ -82,15 +82,15 @@ testImplementation("org.junit.jupiter:junit-jupiter")
 testImplementation("org.assertj:assertj-core")
 ~~~
 
-Không cần cài Prometheus để làm các unit test. Ta sẽ dùng SimpleMeterRegistry để đọc meter trong bộ nhớ.
+Installing Prometheus is not required for the unit tests. We will use SimpleMeterRegistry to read meters in memory.
 
-## 4. Tạo service đo tác vụ export
+## 4. Create the Export Task Measurement Service
 
-Tạo class ReportExportService. Service nhận MeterRegistry qua constructor và đăng ký ba meter:
+Create the `ReportExportService` class. The service receives `MeterRegistry` via its constructor and registers three meters:
 
-- Một LongTaskTimer dùng chung cho các lần export monthly.
-- Một Timer cho outcome success.
-- Một Timer cho outcome error.
+- One shared LongTaskTimer for monthly exports.
+- One Timer for the success outcome.
+- One Timer for the error outcome.
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -152,36 +152,36 @@ public final class ReportExportService {
 }
 ~~~
 
-Điểm quan trọng nằm ở hai sample:
+The key point lies in the two samples:
 
-- activeSample bắt đầu khi công việc bắt đầu và dừng trong finally.
-- completedSample cũng bắt đầu lúc đó, nhưng chỉ ghi vào Timer đích khi stop.
+- `activeSample` starts when the work begins and stops in `finally`.
+- `completedSample` also starts at that moment, but only records into the target Timer when stopped.
 
-Biến success mặc định là false. Chỉ khi operation trả về bình thường, biến mới thành true. Vì vậy cả checked exception, RuntimeException và Error đều đi qua finally và được ghi vào Timer outcome error; exception gốc vẫn được ném tiếp cho caller.
+The `success` variable defaults to `false`. Only when the operation returns normally does it become `true`. Therefore, checked exceptions, `RuntimeException`, and `Error` all pass through `finally` and are recorded into the `error` outcome Timer; the original exception is still rethrown to the caller.
 
-Khối finally lồng nhau bảo đảm completedSample vẫn được dừng nếu thao tác dừng LongTaskTimer phát sinh RuntimeException. Trong một registry thông thường, hai thao tác stop đều nhanh và không thực hiện I/O mạng.
+The nested `finally` block ensures `completedSample` is still stopped if stopping the LongTaskTimer throws a `RuntimeException`. In a typical registry, both stop operations are fast and do not perform network I/O.
 
-## 5. Vì sao phải dùng cả hai meter?
+## 5. Why Use Both Meters?
 
-Timer và LongTaskTimer không thay thế nhau:
+Timer and LongTaskTimer do not replace each other:
 
-| Câu hỏi | LongTaskTimer | Timer |
+| Question | LongTaskTimer | Timer |
 |---|---|---|
-| Có bao nhiêu tác vụ đang chạy? | Có, qua activeTasks() | Không |
-| Tác vụ active đã chạy bao lâu? | Có, qua duration() và max() | Chưa có số đo cho đến khi stop |
-| Đếm số lần đã hoàn tất? | Không phải mục đích chính | Có, qua count() |
-| Tổng duration của các lần đã hoàn tất? | Không | Có, qua totalTime() |
-| Phân tích latency theo outcome? | Không phù hợp làm meter chính | Có, qua tags và distribution |
-| Thấy tác vụ bị treo khi chưa kết thúc? | Có | Không, vì Timer chưa được ghi |
+| How many tasks are currently running? | Yes, via activeTasks() | No |
+| How long have active tasks been running? | Yes, via duration() and max() | No measurement until stopped |
+| Count completed executions? | Not its primary purpose | Yes, via count() |
+| Total duration of completed executions? | No | Yes, via totalTime() |
+| Analyze latency by outcome? | Not suitable as the primary meter | Yes, via tags and distribution |
+| See a hung task before it finishes? | Yes | No, because the Timer is not recorded yet |
 
-LongTaskTimer cho biết trạng thái đang diễn ra. Timer cung cấp lịch sử các lần hoàn tất. Nếu chỉ dùng Timer, một tác vụ treo có thể chưa xuất hiện trong count hoặc percentile. Nếu chỉ dùng LongTaskTimer, bạn thiếu thống kê duration của các lần đã hoàn tất.
+LongTaskTimer shows ongoing state. Timer provides the history of completed executions. If you only use a Timer, a hung task will not show up in counts or percentiles yet. If you only use a LongTaskTimer, you lack duration statistics for completed executions.
 
-## 6. Viết test kiểm tra tác vụ trong lúc đang chạy
+## 6. Write a Test Inspecting an In-Progress Task
 
-Test cần giữ tác vụ ở giữa quá trình thực thi để đọc LongTaskTimer trước khi hoàn tất. Dùng hai CountDownLatch:
+The test needs to hold the task mid-execution to read the LongTaskTimer before completion. Use two CountDownLatches:
 
-- started báo rằng worker đã đi vào operation.
-- release cho phép worker tiếp tục và kết thúc.
+- `started` signals that the worker has entered the operation.
+- `release` allows the worker to proceed and finish.
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -235,12 +235,12 @@ class ReportExportServiceTest {
 
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
 
-            // Tác vụ đã chạy nhưng chưa được cho phép kết thúc.
+            // Task is running but has not been allowed to finish yet.
             assertThat(active.activeTasks()).isEqualTo(1);
             assertThat(active.duration(TimeUnit.MILLISECONDS))
                     .isGreaterThanOrEqualTo(0.0);
 
-            // Timer chỉ ghi duration sau khi operation hoàn tất.
+            // Timer only records duration after the operation completes.
             assertThat(success.count()).isZero();
             assertThat(error.count()).isZero();
 
@@ -264,21 +264,21 @@ class ReportExportServiceTest {
 }
 ~~~
 
-Test này không phụ thuộc vào một duration chính xác. Nó kiểm tra trạng thái trước và sau khi giải phóng worker:
+This test does not depend on an exact duration. It checks the state before and after releasing the worker:
 
-| Thời điểm | activeTasks | Timer success count | Timer error count |
+| Point in time | activeTasks | Timer success count | Timer error count |
 |---|---:|---:|---:|
-| Trước khi submit | 0 | 0 | 0 |
-| Worker đang chờ release | 1 | 0 | 0 |
-| Worker đã hoàn tất thành công | 0 | 1 | 0 |
+| Before submit | 0 | 0 | 0 |
+| Worker waiting for release | 1 | 0 | 0 |
+| Worker completed successfully | 0 | 1 | 0 |
 
-Latch làm thứ tự kiểm thử xác định. Không dùng Thread.sleep để hy vọng worker đã bắt đầu hoặc chưa kết thúc.
+Latches make test ordering deterministic. Do not use `Thread.sleep` hoping the worker has started or has not finished yet.
 
-## 7. Kiểm tra nhánh lỗi
+## 7. Test the Error Path
 
-Khi operation ném exception, LongTaskTimer vẫn phải dừng và Timer error phải tăng count:
+When the operation throws an exception, the LongTaskTimer must still stop and the error Timer must increment its count:
 
-Thêm method dưới đây vào cùng class ReportExportServiceTest ở phần trước và đặt static import assertThatThrownBy ở đầu file test.
+Add the method below to the same `ReportExportServiceTest` class from the previous section and place the static import `assertThatThrownBy` at the top of the test file.
 
 ~~~java
 @Test
@@ -310,31 +310,31 @@ void stopsActiveSampleAndRecordsErrorWhenOperationFails() {
 }
 ~~~
 
-Thêm static import:
+Add the static import:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ~~~
 
-Exception vẫn đến caller. Instrumentation chỉ ghi duration và outcome; nó không biến lỗi thành kết quả thành công.
+The exception still reaches the caller. Instrumentation only records duration and outcome; it does not turn failures into successful results.
 
-## 8. Quan sát nhiều tác vụ đồng thời
+## 8. Observe Multiple Concurrent Tasks
 
-LongTaskTimer tổng hợp các tác vụ đang active cùng meter identity. Nếu hai lần export cùng report_type chạy đồng thời:
+LongTaskTimer aggregates active tasks sharing the same meter identity. If two exports with the same `report_type` run concurrently:
 
-- activeTasks() bằng 2.
-- duration() phản ánh tổng thời lượng đang chạy của các sample active.
-- max() phản ánh tác vụ active lâu nhất.
-- Khi một tác vụ kết thúc, activeTasks() giảm còn 1.
-- Timer completed tăng count khi từng tác vụ kết thúc.
+- `activeTasks()` equals 2.
+- `duration()` reflects the total running duration of active samples.
+- `max()` reflects the longest-running active task.
+- When one task finishes, `activeTasks()` decreases to 1.
+- The completed Timer increments count as each task finishes.
 
-Mở rộng test ở phần 6 bằng fixed thread pool có hai worker và hai cặp latch riêng. Chỉ giải phóng worker thứ nhất, xác minh activeTasks() còn 1 và Timer count là 1; sau đó giải phóng worker thứ hai và xác minh activeTasks() về 0, Timer count là 2.
+Extend the test in Section 6 using a fixed thread pool with two workers and two separate latch pairs. Release only the first worker, verify `activeTasks()` is 1 and Timer count is 1; then release the second worker and verify `activeTasks()` returns to 0 and Timer count is 2.
 
-Không cộng active duration với completed Timer total time để suy ra thời gian wall-clock của hệ thống. Với hai tác vụ chạy đồng thời mỗi tác vụ 10 giây, tổng duration của Timer có thể gần 20 giây dù thời gian thực đã trôi qua chỉ khoảng 10 giây.
+Do not add active duration to completed Timer total time to infer the system's wall-clock time. With two tasks running concurrently for 10 seconds each, the Timer's total duration can be near 20 seconds even though actual elapsed wall-clock time is only about 10 seconds.
 
-## 9. Hiển thị metrics khi tác vụ chưa hoàn tất
+## 9. Expose Metrics While Tasks Are Incomplete
 
-Nếu dùng Spring Boot Actuator và Prometheus registry, expose endpoint Prometheus trong cấu hình ứng dụng:
+If using Spring Boot Actuator and a Prometheus registry, expose the Prometheus endpoint in the application configuration:
 
 ~~~yaml
 management:
@@ -344,34 +344,34 @@ management:
         include: health,prometheus
 ~~~
 
-Khi một tác vụ export đang chờ, gọi endpoint scrape và tìm meter report.export.active. Các series cụ thể phụ thuộc naming convention và phiên bản exporter; thường LongTaskTimer xuất số tác vụ active và duration của các tác vụ đang chạy.
+While an export task is waiting, call the scrape endpoint and look for the `report.export.active` meter. The exact series depend on the naming convention and exporter version; typically LongTaskTimer exports the active task count and the duration of running tasks.
 
-Sau khi worker hoàn tất:
+After the worker finishes:
 
-- Số tác vụ active trở về 0.
-- Thời lượng active không còn được báo cáo như một tác vụ đang chạy.
-- Timer report.export.duration có count và total time của lần hoàn tất.
+- The active task count returns to 0.
+- Active duration is no longer reported as a running task.
+- The `report.export.duration` Timer has the count and total time of the completed execution.
 
-Đừng giả định tên series backend nếu chưa kiểm tra scrape output. Hãy dùng endpoint thực tế để xác nhận tên metric và tag.
+Do not assume backend series names without checking the scrape output. Use the actual endpoint to confirm metric names and tags.
 
-## 10. Diễn giải hai meter trên dashboard
+## 10. Interpret Both Meters on a Dashboard
 
-Tạo hai khu vực riêng:
+Create two separate sections:
 
-**Tác vụ đang chạy**
+**Running Tasks**
 
-- Số tác vụ export active.
-- Tổng duration của các tác vụ active.
-- Duration lớn nhất trong số tác vụ active.
+- Number of active export tasks.
+- Total duration of active tasks.
+- Maximum duration among active tasks.
 
-**Tác vụ đã hoàn tất**
+**Completed Tasks**
 
-- Số lần export hoàn tất theo outcome.
-- Average duration theo outcome.
-- p95/p99 nếu đã bật histogram hoặc percentile phù hợp.
-- Tỷ lệ lỗi trong một cửa sổ thời gian.
+- Completed exports count by outcome.
+- Average duration by outcome.
+- p95/p99 if histograms or appropriate percentiles are enabled.
+- Error rate over a time window.
 
-Ví dụ truy vấn PromQL cho Timer nếu exporter đặt tên theo quy ước Prometheus:
+Example PromQL queries for the Timer if the exporter names metrics according to Prometheus conventions:
 
 ~~~promql
 sum by (outcome) (
@@ -391,31 +391,31 @@ sum by (outcome) (
 )
 ~~~
 
-Tên metric có thể khác tùy exporter và naming convention. Hãy thay bằng tên quan sát được trong scrape output.
+Metric names may vary depending on the exporter and naming convention. Replace them with the names observed in the scrape output.
 
-## 11. Phân biệt thời gian active và duration hoàn tất
+## 11. Distinguish Active Time from Completed Duration
 
-Hai giá trị có thể khác nhau vì ranh giới đo có thể khác nhau:
+The two values can differ because measurement boundaries can differ:
 
-- LongTaskTimer bắt đầu khi worker bắt đầu xử lý.
-- Timer.Sample trong ví dụ bắt đầu ngay trước khi gọi operation.
+- LongTaskTimer starts when the worker begins processing.
+- Timer.Sample in the example starts right before calling the operation.
 
-Trong ví dụ này hai sample bắt đầu gần như cùng thời điểm. Trong ứng dụng thực tế, hãy quyết định rõ muốn đo từ lúc nhận yêu cầu, lúc đưa vào queue hay lúc worker thực sự bắt đầu.
+In this example, the two samples start at nearly the same time. In a real application, decide clearly whether you want to measure from request receipt, queue enqueueing, or when the worker actually starts.
 
-Nếu mục tiêu là đo thời gian chờ queue cộng với thời gian xử lý, bắt đầu cả hai sample trước khi submit. Nếu mục tiêu là đo worker execution, bắt đầu LongTaskTimer bên trong worker. Không so sánh hai meter nếu chúng dùng hai ranh giới khác nhau mà không ghi rõ trong tên hoặc description.
+If the goal is to measure queue wait time plus processing time, start both samples before submitting. If the goal is to measure worker execution, start the LongTaskTimer inside the worker. Do not compare the two meters if they use different boundaries without stating that clearly in the name or description.
 
-## 12. Tránh dừng LongTaskTimer quá sớm trong code bất đồng bộ
+## 12. Avoid Stopping LongTaskTimer Too Early in Asynchronous Code
 
-Một lỗi phổ biến là bắt đầu LongTaskTimer trước khi submit future rồi dừng ngay khi phương thức trả về:
+A common mistake is starting a LongTaskTimer before submitting a future and stopping it immediately when the method returns:
 
 ~~~java
 LongTaskTimer.Sample sample = activeTimer.start();
 CompletableFuture<Result> future = client.callAsync();
-sample.stop(); // Sai nếu muốn đo thời gian công việc async thực sự chạy
+sample.stop(); // Wrong if you want to measure how long the async work actually runs
 return future;
 ~~~
 
-Đoạn code trên chỉ đo thời gian submit request. Nếu muốn theo dõi toàn bộ công việc async, dừng sample khi future hoàn tất:
+The code above only measures request submission time. If you want to track the entire async work, stop the sample when the future completes:
 
 ~~~java
 LongTaskTimer.Sample active = activeTimer.start();
@@ -439,23 +439,23 @@ return future.whenComplete((result, error) -> {
 });
 ~~~
 
-Trong ứng dụng thật, cần phân loại CancellationException riêng nếu cancellation có ý nghĩa vận hành. Cũng cần xác định future nào đại diện cho công việc cần đo, vì hủy một dependent future không tự động bảo đảm future upstream hoặc worker đã dừng.
+In a real application, classify `CancellationException` separately if cancellation has operational meaning. You also need to determine which future represents the work to be measured, because cancelling a dependent future does not automatically guarantee the upstream future or worker has stopped.
 
-Nếu callback hoàn tất chạy trên event-loop, chỉ thực hiện thao tác stop metrics nhanh; không chạy xử lý blocking trong callback.
+If the completion callback runs on an event-loop, only perform fast metric stop operations; do not execute blocking work in the callback.
 
-## 13. Kiểm soát cardinality
+## 13. Control Cardinality
 
-Tag outcome phải là tập giá trị hữu hạn. Không tạo Timer riêng cho từng report ID:
+The `outcome` tag must be a bounded set of values. Do not create a separate Timer per report ID:
 
 ~~~java
-// Không nên: mỗi reportId có thể tạo một meter mới.
+// Do not do this: each reportId can create a new meter.
 registry.timer(
         "report.export.duration",
         "report_id", reportId
 );
 ~~~
 
-Dùng tag phân loại ổn định:
+Use stable classification tags:
 
 ~~~java
 registry.timer(
@@ -465,65 +465,65 @@ registry.timer(
 );
 ~~~
 
-Nếu cần điều tra một lần export cụ thể, ghi report ID trong log có cấu trúc hoặc trace attribute. Metrics nên dùng để tổng hợp.
+If you need to investigate a specific export, log the report ID in structured logs or trace attributes. Metrics should be used for aggregation.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Chỉ dùng Timer cho tác vụ dài.** Timer chỉ ghi duration khi sample dừng; tác vụ đang treo chưa có count hoặc duration hoàn tất. Dùng thêm LongTaskTimer.
+**Using only Timer for long-running tasks.** Timer only records duration when the sample stops; hung tasks have no completed count or duration yet. Add a LongTaskTimer.
 
-**Chỉ dùng LongTaskTimer.** Khi tác vụ kết thúc, thông tin active biến mất. Dùng Timer để lưu thống kê các lần hoàn tất.
+**Using only LongTaskTimer.** When a task finishes, active information disappears. Use a Timer to store statistics of completed executions.
 
-**Dừng LongTaskTimer sau khi submit async.** Khi đó chỉ đo thời gian submit, không đo thời gian công việc. Dừng trong callback hoàn tất.
+**Stopping LongTaskTimer right after async submission.** That only measures submission time, not work duration. Stop in the completion callback.
 
-**Không dừng sample trong finally.** Exception có thể khiến active task tồn tại mãi và Timer không được ghi. Dừng cả hai sample trong finally.
+**Not stopping samples in finally.** Exceptions can leave active tasks lingering forever and prevent the Timer from recording. Stop both samples in `finally`.
 
-**Dùng một sample chung cho nhiều task.** Mỗi lần thực thi phải có LongTaskTimer.Sample và Timer.Sample riêng.
+**Sharing one sample across multiple tasks.** Each execution must have its own `LongTaskTimer.Sample` and `Timer.Sample`.
 
-**Gắn report ID vào tag.** Tag động tạo cardinality cao. Chỉ dùng report_type và outcome có tập giá trị hữu hạn.
+**Putting report ID into tags.** Dynamic tags create high cardinality. Only use `report_type` and `outcome` with bounded value sets.
 
-**Cộng active duration với completed duration.** Đây là hai tập thời gian khác nhau; khi có concurrency, tổng duration có thể lớn hơn wall-clock time.
+**Adding active duration to completed duration.** These are two different time sets; under concurrency, total duration can exceed wall-clock time.
 
-**Dùng Thread.sleep trong test.** Dùng CountDownLatch để điều khiển thời điểm bắt đầu và kết thúc.
+**Using Thread.sleep in tests.** Use CountDownLatch to control start and finish points.
 
-**Đóng registry khi worker còn chạy.** Giải phóng worker và chờ Future hoàn tất trước khi đóng registry.
+**Closing the registry while workers are still running.** Release workers and wait for Futures to complete before closing the registry.
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-Sau khi test cơ bản chạy thành công, thực hiện thêm:
+After the basic tests pass, try adding:
 
-1. Thêm tag task_type với hai giá trị monthly và daily.
-2. Thêm outcome cancelled nếu service hỗ trợ hủy.
-3. Chạy hai tác vụ song song và kiểm tra activeTasks() lần lượt là 2, 1, 0.
-4. Thêm timeout cho tác vụ và phân biệt timeout với lỗi thông thường.
-5. Bật histogram cho completed Timer và kiểm tra cấu hình bucket ở scrape output.
-6. Expose metrics qua Actuator và xác minh series của LongTaskTimer khi tác vụ còn active.
-7. Tạo dashboard có một panel active task và một panel completed duration.
-8. Thử mô phỏng một tác vụ không bao giờ kết thúc; xác định cơ chế timeout hoặc cancellation để tránh active task bị giữ vô hạn.
+1. A `task_type` tag with two values: `monthly` and `daily`.
+2. A `cancelled` outcome if the service supports cancellation.
+3. Run two tasks in parallel and verify `activeTasks()` is 2, 1, and 0 in sequence.
+4. Add a timeout for the task and distinguish timeout from ordinary errors.
+5. Enable a histogram for the completed Timer and inspect bucket configuration in the scrape output.
+6. Expose metrics via Actuator and verify the LongTaskTimer series while a task is active.
+7. Build a dashboard with one panel for active tasks and one panel for completed duration.
+8. Simulate a task that never finishes; determine a timeout or cancellation mechanism to prevent active tasks from being held indefinitely.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-Bài thực hành được xem là hoàn thành khi:
+The exercise is considered complete when:
 
-- [ ] LongTaskTimer được đăng ký với tên và tag ổn định.
-- [ ] Timer được đăng ký cho outcome success và error.
-- [ ] Mỗi lần chạy tạo một LongTaskTimer.Sample riêng.
-- [ ] Mỗi lần chạy tạo một Timer.Sample riêng.
-- [ ] Khi tác vụ bị giữ ở trạng thái active, activeTasks() bằng 1.
-- [ ] Khi tác vụ còn chạy, Timer count vẫn bằng 0.
-- [ ] Khi tác vụ thành công, activeTasks() trở về 0 và Timer success count tăng 1.
-- [ ] Khi tác vụ lỗi, activeTasks() trở về 0 và Timer error count tăng 1.
-- [ ] Exception nghiệp vụ vẫn được truyền đến caller.
-- [ ] Test dùng latch hoặc cơ chế đồng bộ xác định, không dựa vào sleep.
-- [ ] Tags không chứa ID hoặc giá trị không giới hạn.
-- [ ] Đã xác minh raw metrics hoặc endpoint scrape nếu có exporter.
+- [ ] LongTaskTimer is registered with a stable name and tags.
+- [ ] Timers are registered for `success` and `error` outcomes.
+- [ ] Each run creates a separate `LongTaskTimer.Sample`.
+- [ ] Each run creates a separate `Timer.Sample`.
+- [ ] While the task is held active, `activeTasks()` equals 1.
+- [ ] While the task is running, Timer count remains 0.
+- [ ] When the task succeeds, `activeTasks()` returns to 0 and Timer success count increments by 1.
+- [ ] When the task fails, `activeTasks()` returns to 0 and Timer error count increments by 1.
+- [ ] Business exceptions still propagate to the caller.
+- [ ] Tests use latches or deterministic synchronization mechanisms, not relying on sleep.
+- [ ] Tags do not contain IDs or unbounded values.
+- [ ] Raw metrics or scrape endpoint verified if an exporter is present.
 
-## 17. Kết luận
+## 17. Conclusion
 
-LongTaskTimer và Timer bổ sung cho nhau khi đo tác vụ dài. LongTaskTimer cung cấp góc nhìn tức thời về các công việc còn active; Timer ghi nhận duration sau khi từng lần thực thi hoàn tất. Bắt đầu cả hai sample tại đúng ranh giới cần đo và dừng trong finally giúp bao phủ cả thành công lẫn lỗi.
+LongTaskTimer and Timer complement each other when measuring long-running tasks. LongTaskTimer provides an instantaneous view of still-active work; Timer records duration after each execution finishes. Starting both samples at the proper measurement boundary and stopping them in `finally` covers both successes and failures.
 
-Trong bài lab, CountDownLatch giữ worker ở trạng thái active để test quan sát LongTaskTimer trước khi hoàn tất. Sau khi giải phóng worker, active task count trở về 0 và Timer count tăng đúng một lần. Khi chuyển sang bất đồng bộ, hãy dừng sample trong callback hoàn tất thay vì ngay sau khi submit. Giữ tag có cardinality thấp để metrics phản ánh được trạng thái vận hành mà không tạo quá nhiều time series.
+In the lab, CountDownLatch holds the worker active so tests can observe LongTaskTimer before completion. After releasing the worker, the active task count returns to 0 and the Timer count increments exactly once. When moving to asynchronous code, stop samples in the completion callback rather than right after submission. Keep tag cardinality low so metrics reflect operational state without creating too many time series.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html)
 - [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

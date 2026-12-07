@@ -1,12 +1,12 @@
-# maximumAllowableTags để chặn số giá trị tag vượt ngân sách
+# maximumAllowableTags for Capping Tag Value Counts Within Budget
 
-Micrometer dùng tag để chia metrics thành các chiều phân tích. Mỗi giá trị tag mới có thể tạo thêm meter identity và time series. Nếu một tag nhận dữ liệu tự do như URL đầy đủ, user ID hoặc tên file, số series có thể tăng theo lượng request và làm backend tốn bộ nhớ, dung lượng lưu trữ cùng chi phí truy vấn.
+Micrometer uses tags to split metrics into analytical dimensions. Each new tag value can create an additional meter identity and time series. If a tag accepts free-form data such as full URLs, user IDs, or file names, series counts can grow with request volume and consume backend memory, storage capacity, and query cost.
 
-MeterFilter.maximumAllowableTags giúp đặt giới hạn số giá trị khác nhau của một tag key trên các meter có tên khớp prefix. Khi vượt giới hạn, filter onMaxReached quyết định cách xử lý meter mới; lựa chọn thường dùng là MeterFilter.deny(). Đây là lớp bảo vệ cardinality ở thời điểm đăng ký meter, cần kết hợp với việc chuẩn hóa tag ngay tại nguồn.
+`MeterFilter.maximumAllowableTags` sets a limit on the number of distinct values for a tag key on meters whose names match a prefix. When the limit is exceeded, the `onMaxReached` filter decides how to handle the new meter; a common choice is `MeterFilter.deny()`. This is a cardinality protection layer at meter registration time and should be paired with tag normalization right at the source.
 
-## 1. Vì sao số giá trị tag cần có ngân sách?
+## 1. Why Do Tag Value Counts Need a Budget?
 
-Trong Micrometer, tên meter cùng tập tag key/value tạo nên định danh của meter. Ví dụ:
+In Micrometer, a meter name together with its set of tag key/value pairs forms the meter's identity. For example:
 
 ~~~text
 jobs.completed{worker_pool="mail"}
@@ -14,28 +14,28 @@ jobs.completed{worker_pool="report"}
 jobs.completed{worker_pool="export"}
 ~~~
 
-Ba giá trị worker_pool tạo ba meter identity khác nhau. Backend time series lưu mỗi tổ hợp label thành một chuỗi dữ liệu riêng.
+Three `worker_pool` values create three different meter identities. The time-series backend stores each label combination as a separate data series.
 
-Một tag có tập giá trị hữu hạn thường dễ kiểm soát:
+A tag with a finite value set is usually easy to control:
 
 - method: GET, POST, PUT, DELETE.
 - outcome: success, failure, rejected.
 - worker_pool: mail, report, export.
-- region: các mã khu vực được cấu hình trước.
+- region: preconfigured region codes.
 
-Một tag có giá trị gần như vô hạn dễ tạo cardinality cao:
+A tag with nearly unbounded values easily creates high cardinality:
 
-- user_id hoặc order_id.
-- request_id hoặc trace_id.
-- URL đầy đủ có query string.
-- tên file hoặc tên tenant tùy ý.
-- nội dung exception hoặc thông báo lỗi tự do.
+- `user_id` or `order_id`.
+- `request_id` or `trace_id`.
+- Full URL with query string.
+- Arbitrary file names or tenant names.
+- Exception contents or free-form error messages.
 
-Ví dụ, nếu mỗi request có một request_id riêng và request_id được đưa vào tag, mỗi request có thể tạo một time series mới. Với hệ thống nhận hàng nghìn request mỗi giây, số series sẽ tăng rất nhanh.
+For example, if every request has its own `request_id` and `request_id` is put into a tag, each request can create a new time series. In a system receiving thousands of requests per second, the series count will explode rapidly.
 
-## 2. maximumAllowableTags giới hạn điều gì?
+## 2. What Does maximumAllowableTags Limit?
 
-API có dạng:
+The API has the signature:
 
 ~~~java
 MeterFilter.maximumAllowableTags(
@@ -46,16 +46,16 @@ MeterFilter.maximumAllowableTags(
 )
 ~~~
 
-Ý nghĩa các tham số:
+Meaning of parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| meterNamePrefix | Prefix tên meter mà filter áp dụng |
-| tagKey | Tag key cần giới hạn số giá trị |
-| maximumTagValues | Số giá trị khác nhau tối đa được chấp nhận |
-| onMaxReached | Filter quyết định cách xử lý khi vượt giới hạn |
+| meterNamePrefix | Meter name prefix to which the filter applies |
+| tagKey | Tag key whose value count is limited |
+| maximumTagValues | Maximum number of distinct values accepted |
+| onMaxReached | Filter deciding how to handle when the limit is exceeded |
 
-Ví dụ:
+Example:
 
 ~~~java
 registry.config().meterFilter(
@@ -68,13 +68,13 @@ registry.config().meterFilter(
 );
 ~~~
 
-Với cấu hình trên, các meter có tên bắt đầu bằng jobs.completed và tag worker_pool được giới hạn tối đa ba giá trị khác nhau. Khi có giá trị thứ tư, MeterFilter.deny() từ chối đăng ký meter vượt giới hạn.
+With the configuration above, meters whose names start with `jobs.completed` and have the `worker_pool` tag are limited to at most three distinct values. When a fourth value arrives, `MeterFilter.deny()` rejects registering the over-limit meter.
 
-Lưu ý: maximumAllowableTags giới hạn số giá trị phân biệt của một tag key trong phạm vi meter name khớp prefix. Nó không giới hạn tổng số tag key của meter, không giới hạn mọi tag khác và cũng không đặt một ngân sách tổng cho toàn bộ registry.
+Note: `maximumAllowableTags` limits the number of distinct values of one tag key within the scope of meter names matching the prefix. It does not limit the total number of tag keys on a meter, does not limit every other tag, and does not set a global budget for the entire registry.
 
-## 3. Ví dụ giới hạn tag cho worker pool
+## 3. Example of Limiting Tags for a Worker Pool
 
-Giả sử hệ thống có ba nhóm worker được phép: mail, report và export. Cấu hình filter trước khi các meter được đăng ký:
+Suppose the system has three allowed worker groups: `mail`, `report`, and `export`. Configure the filter before meters are registered:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -95,7 +95,7 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Đăng ký meter theo nhóm:
+Register meters by group:
 
 ~~~java
 registry.counter(
@@ -114,7 +114,7 @@ registry.counter(
 ).increment();
 ~~~
 
-Ba giá trị này nằm trong ngân sách. Nếu mã nguồn tiếp tục đăng ký:
+These three values are within budget. If the code subsequently registers:
 
 ~~~java
 registry.counter(
@@ -123,17 +123,17 @@ registry.counter(
 ).increment();
 ~~~
 
-filter sẽ áp dụng onMaxReached và từ chối meter mới vì đã vượt giới hạn ba giá trị.
+the filter will apply `onMaxReached` and deny the new meter because the three-value limit has been exceeded.
 
-Kết quả là metrics của các giá trị đã được đăng ký tiếp tục hoạt động; meter có giá trị tag vượt ngưỡng không được thêm vào registry. Dữ liệu của giá trị bị từ chối không tự động được cộng vào một nhóm "other". Nếu muốn giữ số liệu cho các đầu vào không nhận diện được, hãy chuẩn hóa chúng về một giá trị hợp lệ trước khi đăng ký meter.
+As a result, metrics for already-registered values continue operating; the meter with the threshold-exceeding tag value is not added to the registry. Data for the denied value is not automatically added into an `"other"` group. If you want to retain metrics for unrecognized inputs, normalize them to a valid value before registering the meter.
 
-Filter chỉ giới hạn số lượng giá trị, không biết giá trị nào được nghiệp vụ cho phép. Các giá trị đầu tiên được đăng ký sẽ chiếm ngân sách; khi có đăng ký đồng thời, nhóm giá trị được chấp nhận có thể phụ thuộc thứ tự đến. Vì vậy, không dùng maximumAllowableTags thay cho allowlist. Hãy kiểm tra và chuẩn hóa đầu vào trước, rồi dùng filter để chặn trường hợp ngoài dự kiến.
+The filter only limits the count of values; it does not know which values are business-allowed. The first registered values consume the budget; under concurrent registration, which set of values gets accepted can depend on arrival order. Therefore, do not use `maximumAllowableTags` in place of an allowlist. Validate and normalize inputs first, then use the filter to block unexpected cases.
 
-## 4. Chặn meter vượt ngưỡng không đồng nghĩa gom nhóm giá trị
+## 4. Blocking Over-Threshold Meters Does Not Mean Grouping Values
 
-Một hiểu nhầm phổ biến là cho rằng khi vượt giới hạn, MeterFilter tự thay các giá trị mới thành "other". Điều này không đúng với cấu hình onMaxReached là deny.
+A common misconception is thinking that when the limit is exceeded, `MeterFilter` automatically replaces new values with `"other"`. This is not true when `onMaxReached` is configured as `deny`.
 
-Giả sử giới hạn là hai giá trị:
+Suppose the limit is two values:
 
 ~~~text
 worker_pool=mail
@@ -142,9 +142,9 @@ worker_pool=export
 worker_pool=other
 ~~~
 
-Nếu mail và report đã được đăng ký trước, export và other sẽ bị từ chối khi filter được cấu hình với MeterFilter.deny(). Chúng không tự động được đổi thành worker_pool=other.
+If `mail` and `report` were registered first, `export` and `other` will be denied when the filter is configured with `MeterFilter.deny()`. They are not automatically converted into `worker_pool=other`.
 
-Nếu mục tiêu là giữ một nhóm dự phòng, hãy chuẩn hóa đầu vào trước khi gọi registry:
+If the goal is to keep a fallback group, normalize input before calling the registry:
 
 ~~~java
 private String normalizeWorkerPool(String rawValue) {
@@ -163,15 +163,15 @@ public void recordCompleted(String rawWorkerPool) {
 }
 ~~~
 
-Trong trường hợp này, chỉ có bốn giá trị hợp lệ: mail, report, export và other. Filter có thể đặt giới hạn bốn giá trị như lớp bảo vệ bổ sung.
+In this case, there are only four valid values: `mail`, `report`, `export`, and `other`. The filter can set a limit of four values as an extra protective layer.
 
-Chuẩn hóa tại nguồn còn giúp kiểm soát dữ liệu trước khi meter được tạo. Nếu đầu vào là dữ liệu định danh hoặc nhạy cảm, không đưa nó vào tag rồi trông chờ filter chặn sau đó. Giá trị ban đầu có thể đã được xử lý trong mã nguồn, log hoặc các hệ thống khác; filter không phải cơ chế bảo vệ dữ liệu nhạy cảm.
+Normalizing at the source also helps govern data before a meter is created. If input is identifying or sensitive data, do not put it into a tag and expect the filter to block it afterward. The initial value may already have been processed in code, logs, or other systems; filters are not a sensitive-data protection mechanism.
 
-## 5. Chọn prefix và tag key chính xác
+## 5. Choosing the Exact Prefix and Tag Key
 
-meterNamePrefix xác định nhóm meter mà giới hạn được áp dụng. Chọn prefix quá rộng có thể ảnh hưởng các meter không liên quan; chọn prefix quá hẹp có thể bỏ sót meter cần bảo vệ.
+`meterNamePrefix` determines which group of meters the limit applies to. Choosing too broad a prefix can affect unrelated meters; choosing too narrow a prefix can miss meters needing protection.
 
-Ví dụ:
+Example:
 
 ~~~java
 MeterFilter.maximumAllowableTags(
@@ -182,19 +182,19 @@ MeterFilter.maximumAllowableTags(
 )
 ~~~
 
-Filter này nhắm đến nhóm meter HTTP server requests có tên bắt đầu bằng http.server.requests và tag uri.
+This filter targets the HTTP server requests meter group whose names start with `http.server.requests` and have the `uri` tag.
 
-Khi chọn prefix, hãy kiểm tra tên meter thực tế được registry đăng ký. Một số framework hoặc phiên bản có thể thay đổi tên meter hoặc cách chuẩn hóa tên khi xuất sang backend.
+When choosing a prefix, verify the actual meter name registered by the registry. Some frameworks or versions may alter meter names or how names are normalized when exported to a backend.
 
-Tag key phải khớp chính xác key trong Meter.Id. Nếu ứng dụng dùng uri nhưng filter giới hạn path, filter sẽ không áp dụng cho tag uri. Hãy kiểm tra meter ID và tag thực tế thay vì suy đoán từ tên hiển thị trên dashboard.
+The tag key must match the exact key in `Meter.Id`. If the application uses `uri` but the filter limits `path`, the filter will not apply to the `uri` tag. Inspect actual meter IDs and tags rather than guessing from display names on dashboards.
 
-Nếu cần bảo vệ nhiều meter name hoặc nhiều tag key, đăng ký các filter riêng với prefix và key tương ứng. Đừng dùng một filter rộng cho toàn bộ registry nếu các nhóm metrics có ngân sách khác nhau.
+If you need to protect multiple meter names or multiple tag keys, register separate filters with corresponding prefixes and keys. Do not use one broad filter for the whole registry if different metric groups have different budgets.
 
-## 6. Giới hạn tag value khác với giới hạn tổng số meter
+## 6. Limiting Tag Values Differs from Limiting Total Meters
 
-maximumAllowableTags giới hạn số giá trị phân biệt của một tag key. Micrometer còn có filter khác là maximumAllowableMetrics để giới hạn số meter khớp prefix.
+`maximumAllowableTags` limits the number of distinct values of one tag key. Micrometer also has another filter, `maximumAllowableMetrics`, to limit the number of meters matching a prefix.
 
-Ví dụ:
+Example:
 
 ~~~java
 registry.config()
@@ -215,55 +215,55 @@ registry.config()
     );
 ~~~
 
-Hai giới hạn này giải quyết hai vấn đề khác nhau:
+These two limits solve two different problems:
 
-| Filter | Giới hạn |
+| Filter | Limit |
 |---|---|
-| maximumAllowableMetrics | Số meter được đăng ký cho tên khớp prefix |
-| maximumAllowableTags | Số giá trị khác nhau của một tag key trên meter khớp prefix |
+| maximumAllowableMetrics | Number of registered meters whose names match the prefix |
+| maximumAllowableTags | Number of distinct values of one tag key on meters matching the prefix |
 
-Một meter có thể có nhiều tag key và nhiều tổ hợp giá trị. Giới hạn từng tag key không tự động bảo đảm tổng số tổ hợp meter thấp.
+One meter can have multiple tag keys and many value combinations. Limiting each tag key individually does not automatically guarantee a low total number of meter combinations.
 
-Ví dụ, nếu có bốn giá trị worker_pool, năm giá trị outcome và ba giá trị region, tổ hợp tối đa có thể lên đến:
+For instance, if there are four `worker_pool` values, five `outcome` values, and three `region` values, the maximum combinations can reach:
 
 ~~~text
 4 × 5 × 3 = 60 meter identities
 ~~~
 
-Đây là lý do cần tính ngân sách cardinality theo toàn bộ tổ hợp tag, chứ không chỉ nhìn số giá trị của một tag riêng lẻ.
+This is why you must calculate the cardinality budget across the entire combination of tags, not just look at the value count of one tag in isolation.
 
-## 7. Tính ngân sách cardinality
+## 7. Calculating a Cardinality Budget
 
-Giả sử metric jobs.completed có các chiều:
+Suppose the `jobs.completed` metric has these dimensions:
 
-| Tag | Số giá trị dự kiến |
+| Tag | Expected values |
 |---|---:|
 | worker_pool | 4 |
 | outcome | 3 |
 | region | 5 |
 
-Số tổ hợp tối đa là:
+Maximum combinations:
 
 ~~~text
 4 × 3 × 5 = 60 series
 ~~~
 
-Nếu metric có histogram, mỗi series bucket có thể nhân số lượng series lên thêm nhiều lần. Với 20 bucket, số series bucket ước tính có thể là 60 × 20 = 1.200, chưa tính count, sum và các series thống kê khác.
+If the metric has a histogram, each bucket series can multiply the series count many times over. With 20 buckets, estimated bucket series can be `60 × 20 = 1,200`, not counting `count`, `sum`, and other statistical series.
 
-Vì vậy, ngân sách cần xét:
+Therefore, the budget must account for:
 
-1. Số giá trị của từng tag key.
-2. Số tổ hợp giữa các tag.
-3. Số meter name.
-4. Số bucket nếu bật histogram.
-5. Số registry/backend nhận metrics.
-6. Số instance ứng dụng đang xuất dữ liệu.
+1. Value counts of each tag key.
+2. Combinations across tags.
+3. Number of meter names.
+4. Number of buckets if histograms are enabled.
+5. Number of registries/backends receiving metrics.
+6. Number of application instances exporting data.
 
-maximumAllowableTags giúp bảo vệ một chiều cụ thể. Nó không thay thế thiết kế schema metrics và không bảo đảm một ngân sách series tổng thể.
+`maximumAllowableTags` helps protect one specific dimension. It does not replace metric schema design and does not guarantee an overall series budget.
 
-## 8. Cấu hình với Spring Boot
+## 8. Configuring with Spring Boot
 
-Trong Spring Boot Actuator, có thể khai báo MeterFilter dưới dạng bean. Spring Boot sẽ áp dụng MeterFilter bean vào các registry được auto-configure:
+In Spring Boot Actuator, you can declare `MeterFilter` as a bean. Spring Boot will apply `MeterFilter` beans to auto-configured registries:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -285,29 +285,29 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Nếu ứng dụng có nhiều MeterRegistry, hãy xác minh filter được áp dụng vào từng registry cần bảo vệ. Các registry có thể có vòng đời hoặc cấu hình khác nhau; đừng giả định mọi registry tự tạo đều nhận cùng một filter bean.
+If the application has multiple `MeterRegistry` instances, verify that the filter is applied to each registry needing protection. Registries can have different lifecycles or configurations; do not assume every manually created registry receives the same filter bean.
 
-Với registry được tạo thủ công, có thể gắn filter trực tiếp qua registry.config().meterFilter(...). Cần bảo đảm filter được cấu hình trước khi binder, auto-configuration hoặc mã nghiệp vụ đăng ký meter.
+For a manually created registry, attach the filter directly via `registry.config().meterFilter(...)`. Ensure filters are configured before binders, auto-configuration, or business code register meters.
 
-## 9. Thời điểm áp dụng và thứ tự filter
+## 9. Application Timing and Filter Order
 
-MeterFilter tác động trong quá trình đăng ký meter. Khi meter đã tồn tại, thêm một filter mới không tự quét lại và xóa các meter đã đăng ký trước đó.
+`MeterFilter` takes effect during meter registration. Once meters already exist, adding a new filter does not automatically rescan and remove previously registered meters.
 
-Vì vậy:
+Therefore:
 
-1. Tạo registry.
-2. Cấu hình các filter và common tags.
-3. Đăng ký binder và meter tùy chỉnh.
-4. Bắt đầu nhận traffic hoặc xử lý công việc.
-5. Theo dõi meter được chấp nhận và meter bị từ chối.
+1. Create the registry.
+2. Configure filters and common tags.
+3. Register binders and custom meters.
+4. Begin receiving traffic or processing work.
+5. Monitor accepted and denied meters.
 
-Nếu filter được thêm sau khi một nhóm meter đã được đăng ký, các meter cũ có thể vẫn tồn tại dù vượt ngân sách mới. Muốn thay đổi chính sách, cần có kế hoạch khởi tạo lại registry hoặc migration phù hợp với vòng đời ứng dụng.
+If a filter is added after a group of meters was already registered, old meters may remain even if they exceed the new budget. To change policies, plan registry re-initialization or migration suited to the application lifecycle.
 
-Khi có nhiều filter, thứ tự và hành vi của từng filter cần được kiểm tra. Một filter có thể đổi tên hoặc tag trước khi filter giới hạn kiểm tra identity. Hãy giữ cấu hình đơn giản, đặt filter có chủ đích và xác minh kết quả từ registry thực tế.
+When there are multiple filters, the order and behavior of each filter must be verified. One filter may rename the meter or tag before the limiting filter inspects the identity. Keep configuration simple, order filters deliberately, and verify outcomes against the actual registry.
 
-## 10. Kiểm thử maximumAllowableTags
+## 10. Testing maximumAllowableTags
 
-Có thể dùng SimpleMeterRegistry để kiểm tra filter từ chối giá trị vượt ngưỡng:
+You can use `SimpleMeterRegistry` to test that the filter rejects values exceeding the threshold:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -368,59 +368,58 @@ class MaximumAllowableTagsTest {
 }
 ~~~
 
-Kiểm thử xác minh hai giá trị đầu được đăng ký và giá trị thứ ba không có meter trong registry. Với phiên bản Micrometer cụ thể của dự án, cần chạy test để xác nhận API và hành vi thực tế.
+The test verifies that the first two values are registered and the third value has no meter in the registry. For the project's specific Micrometer version, run tests to confirm exact API and runtime behavior.
 
-Có thể bổ sung các trường hợp:
+You can add cases for:
 
-- Meter name không khớp prefix thì không bị filter này giới hạn.
-- Tag key khác tag key cấu hình thì không bị giới hạn bởi filter này.
-- Đăng ký lại một meter cùng identity không tiêu thụ thêm một tag value mới.
-- Nhiều thread đồng thời đăng ký các giá trị mới không vượt quá ngân sách đã đặt.
-- Filter được cấu hình trước và sau thời điểm đăng ký meter cho thấy khác biệt về vòng đời.
+- Meter names not matching the prefix are not limited by this filter.
+- Tag keys other than the configured tag key are not limited by this filter.
+- Re-registering a meter with the same identity does not consume another tag value slot.
+- Multiple threads concurrently registering new values do not exceed the set budget.
+- Filters configured before versus after meter registration demonstrate the lifecycle difference.
 
-## 11. Xử lý khi vượt ngân sách
+## 11. Handling Budget Exceedance
 
-Khi filter từ chối meter mới, cần có cách phát hiện và điều tra. Nếu chỉ âm thầm deny, dashboard có thể thiếu số liệu mà đội vận hành không biết lý do.
+When a filter denies a new meter, you need a way to detect and investigate it. If it only silently denies, dashboards may miss data without operations knowing why.
 
-Nên:
+You should:
 
-- Ghi log có kiểm soát tại nơi chuẩn hóa hoặc nơi phát hiện đầu vào không hợp lệ.
-- Theo dõi các giá trị tag đã biết và số lượng đầu vào rơi vào nhóm other.
-- Kiểm tra số series thực tế trong backend.
-- Đặt cảnh báo nếu một nhóm metrics đột ngột biến mất hoặc giảm bất thường.
-- Điều chỉnh ngân sách chỉ sau khi xác định nguồn cardinality tăng.
+- Log in a controlled manner where normalization happens or where invalid inputs are detected.
+- Track known tag values and how often inputs fall into the `other` group.
+- Check actual series counts in the backend.
+- Set alerts if a group of metrics suddenly disappears or drops abnormally.
+- Adjust the budget only after identifying the source of cardinality growth.
 
-Không ghi tag value độc hại hoặc nhạy cảm vào log chỉ để chẩn đoán. Có thể log tên metric, tag key và thông tin nhóm đã chuẩn hóa mà không lưu giá trị định danh.
+Do not log malicious or sensitive tag values just for diagnostics. You can log the metric name, tag key, and normalized category information without storing raw identifier values.
 
-Nếu cần đếm số lần đầu vào bị đưa về other, tạo một Counter riêng có tag hữu hạn như reason=unknown_worker_pool. Không tạo counter với tag chứa raw input.
+If you need to count how many times inputs were routed to `other`, create a separate Counter with a finite tag such as `reason=unknown_worker_pool`. Do not create a counter with a tag containing raw input.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-- **Hiểu maximumAllowableTags là giới hạn số tag key:** API giới hạn số giá trị khác nhau của một tag key.
-- **Nghĩ giá trị vượt ngưỡng tự động thành other:** với MeterFilter.deny(), meter mới bị từ chối, không được gom nhóm.
-- **Dùng filter thay cho chuẩn hóa dữ liệu:** giá trị tự do vẫn có thể là dữ liệu nhạy cảm và không nên đưa vào tag.
-- **Chọn prefix quá rộng:** có thể chặn meter thuộc nhóm không liên quan.
-- **Chọn prefix quá hẹp:** bỏ sót các meter cần giới hạn.
-- **Cấu hình filter sau khi meter đã đăng ký:** meter cũ không tự bị xóa hoặc đánh giá lại.
-- **Chỉ giới hạn một tag rồi bỏ qua các tag khác:** tổ hợp nhiều chiều vẫn có thể tạo cardinality lớn.
-- **Không tính bucket histogram:** histogram làm tăng số series trên mỗi tổ hợp tag.
-- **Dùng maximumAllowableMetrics thay cho maximumAllowableTags:** hai filter có mục đích khác nhau.
-- **Không quan sát meter bị từ chối:** dashboard thiếu dữ liệu nhưng không có dấu hiệu giải thích.
+- **Interpreting maximumAllowableTags as a limit on tag key count:** The API limits the number of distinct values of a single tag key.
+- **Thinking over-threshold values automatically become other:** With `MeterFilter.deny()`, the new meter is denied, not grouped.
+- **Using filters instead of data normalization:** Free-form values can still be sensitive data and must not be put into tags.
+- **Choosing too broad a prefix:** Can block meters belonging to unrelated groups.
+- **Choosing too narrow a prefix:** Misses meters needing limitation.
+- **Configuring filters after meters are registered:** Old meters are not automatically deleted or re-evaluated.
+- **Limiting only one tag while ignoring other tags:** Multi-dimensional combinations can still produce high cardinality.
+- **Forgetting histogram buckets:** Histograms multiply series counts per tag combination.
+- **Using maximumAllowableMetrics instead of maximumAllowableTags:** The two filters serve different purposes.
+- **Not monitoring denied meters:** Dashboards miss data with no explanatory signal.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Xác định metric name prefix cần bảo vệ.
-- [ ] Chọn đúng tag key có nguy cơ cardinality cao.
-- [ ] Đặt maximumTagValues dựa trên ngân sách thực tế.
-- [ ] Chọn onMaxReached rõ ràng, thường là MeterFilter.deny().
-- [ ] Chuẩn hóa dữ liệu tự do về tập giá trị hữu hạn trước khi đăng ký meter.
-- [ ] Dùng other cho nhóm đầu vào không nhận diện nếu nghiệp vụ cần giữ số liệu.
-- [ ] Cấu hình filter trước khi binder và meter được đăng ký.
-- [ ] Tính cardinality từ tích số các tag và số bucket histogram.
-- [ ] Dùng maximumAllowableMetrics khi cần giới hạn số meter tổng thể theo prefix.
-- [ ] Kiểm thử giá trị được chấp nhận và bị từ chối.
-- [ ] Theo dõi sự thiếu hụt metrics và điều tra khi ngân sách bị chạm.
-- [ ] Không đưa ID hoặc dữ liệu nhạy cảm vào tag hay log.
+- [ ] Identify the metric name prefix needing protection.
+- [ ] Pick the exact tag key at high cardinality risk.
+- [ ] Set `maximumTagValues` based on a realistic budget.
+- [ ] Choose `onMaxReached` explicitly, typically `MeterFilter.deny()`.
+- [ ] Normalize free-form data to a finite value set before registering meters.
+- [ ] Use `other` for unrecognized inputs if business needs to retain counts.
+- [ ] Configure filters before binders and meters are registered.
+- [ ] Calculate cardinality from the product of tags and histogram bucket counts.
+- [ ] Use `maximumAllowableMetrics` when needing to limit overall meter count by prefix.
+- [ ] Test both accepted and denied values.
+- [ ] Monitor missing metrics and investigate when the budget is hit.
+- [ ] Never put IDs or sensitive data into tags or logs.
 
-maximumAllowableTags là hàng rào bảo vệ hữu ích ở thời điểm đăng ký meter: nó giới hạn số giá trị khác nhau của một tag key trong nhóm metric được chỉ định. Hãy dùng nó sau khi đã thiết kế tập tag hữu hạn và chuẩn hóa dữ liệu ở nguồn. Khi kết hợp giới hạn từng tag, ngân sách tổng series và kiểm thử registry, ứng dụng có thể kiểm soát cardinality mà vẫn giữ được các chiều phân tích cần thiết.
-
+`maximumAllowableTags` is a useful guardrail at meter registration time: it caps the number of distinct values of one tag key in a specified metric group. Use it after designing a finite tag set and normalizing data at the source. By combining per-tag limits, an overall series budget, and registry testing, an application can control cardinality while preserving necessary analytical dimensions.

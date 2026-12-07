@@ -1,44 +1,44 @@
-# Kiểm thử aspect qua đối tượng được proxy và các trường hợp gọi bị bỏ qua
+# Testing Aspects Through Proxied Objects and Skipped Call Cases
 
-Các annotation như `@Timed` và `@Observed` giúp thêm instrumentation mà không phải viết mã đo thời gian hoặc tạo Observation trong từng phương thức. Nhưng annotation chỉ có tác dụng khi lời gọi đi qua aspect đã được cấu hình. Trong Spring AOP, điều này thường có nghĩa caller phải gọi bean proxy do Spring tạo, thay vì gọi trực tiếp target object.
+Annotations such as `@Timed` and `@Observed` add instrumentation without writing timing code or creating Observations inside every method. However, annotations only take effect when calls pass through the configured aspect. In Spring AOP, this usually means callers must invoke the Spring-created proxy bean rather than invoking the target object directly.
 
-Vì vậy, một bài kiểm thử aspect cần xác minh cả hai phía: khi gọi qua proxy, Timer hoặc Observation được tạo đúng; khi một lời gọi bị bỏ qua, cần xác định rõ đó là do chính sách skip, do ObservationPredicate, hay do đường gọi không đi qua proxy. Ba trường hợp này có biểu hiện giống nhau ở dashboard — không thấy metric — nhưng nguyên nhân và cách sửa khác nhau.
+Therefore, an aspect test must verify both sides: when invoked through the proxy, the Timer or Observation is created properly; when a call is bypassed, you must distinguish whether it was due to a skip policy, an `ObservationPredicate`, or a call path that bypassed the proxy. These three cases look identical on a dashboard—no metric appears—but their causes and fixes differ.
 
-## 1. Aspect và proxy tham gia vào lời gọi như thế nào?
+## 1. How Do Aspects and Proxies Participate in Calls?
 
-Với Spring AOP proxy, luồng gọi thông thường là:
+With Spring AOP proxies, the typical call flow is:
 
 ~~~mermaid
 sequenceDiagram
-    participant Test as Test hoặc caller
+    participant Test as Test or caller
     participant Proxy as Spring AOP proxy
     participant Aspect as Micrometer aspect
     participant Target as Service target
     participant Registry as Meter/Observation registry
-    Test->>Proxy: gọi phương thức được đánh dấu
-    Proxy->>Aspect: áp dụng advice phù hợp
-    Aspect->>Target: thực thi phương thức
-    Target-->>Aspect: trả kết quả hoặc ném lỗi
-    Aspect->>Registry: ghi Timer/Observation
-    Aspect-->>Proxy: trả kết quả hoặc ném lỗi
-    Proxy-->>Test: kết quả
+    Test->>Proxy: call annotated method
+    Proxy->>Aspect: apply matching advice
+    Aspect->>Target: execute method
+    Target-->>Aspect: return result or throw error
+    Aspect->>Registry: record Timer/Observation
+    Aspect-->>Proxy: return result or throw error
+    Proxy-->>Test: result
 ~~~
 
-Với Spring AOP proxy, aspect chỉ có cơ hội chạy khi lời gọi đi qua proxy. Nếu test gọi `new CheckoutService().confirm()`, không có proxy nào đứng giữa caller và target. Nếu một phương thức trong target gọi `this.confirm()` thì lời gọi nội bộ cũng đi thẳng vào target và bỏ qua proxy. Nếu ứng dụng dùng AspectJ compile-time hoặc load-time weaving, advice được áp dụng theo bytecode và các quy tắc self-invocation của proxy không còn giống như vậy.
+With Spring AOP proxies, the aspect only gets a chance to run when the call passes through the proxy. If a test calls `new CheckoutService().confirm()`, no proxy sits between caller and target. If a method inside the target calls `this.confirm()`, the internal call also goes straight to the target and bypasses the proxy. If the application uses AspectJ compile-time or load-time weaving, advice is applied at the bytecode level and proxy self-invocation rules no longer apply in the same way.
 
-Micrometer có các aspect phổ biến:
+Micrometer provides common aspects:
 
-| Annotation | Aspect | Kết quả quan sát |
+| Annotation | Aspect | Observed result |
 | --- | --- | --- |
-| `@Timed` | `TimedAspect` | Ghi Timer cho thời gian thực thi phương thức. |
-| `@Observed` | `ObservedAspect` | Tạo Observation; handler có thể chuyển nó thành metrics, trace hoặc hành vi khác. |
-| `@Counted` | `CountedAspect` | Ghi Counter cho số lần phương thức được gọi. |
+| `@Timed` | `TimedAspect` | Records a Timer for method execution duration. |
+| `@Observed` | `ObservedAspect` | Creates an Observation; handlers can turn it into metrics, traces, or other behavior. |
+| `@Counted` | `CountedAspect` | Records a Counter for how many times the method is invoked. |
 
-Bài này dùng `@Timed` và `@Observed` để minh họa. Nguyên tắc proxy và cách kiểm tra đường gọi cũng áp dụng cho các aspect annotation khác.
+This article uses `@Timed` and `@Observed` as examples. The proxy principles and call-path checks also apply to other aspect annotations.
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Setting Up Testing Dependencies
 
-Với Maven, các dependency cần thiết thường gồm Micrometer core, Observation, Spring AOP, AspectJ Weaver và thư viện test Observation:
+With Maven, required dependencies typically include Micrometer core, Observation, Spring AOP, AspectJ Weaver, and the Observation test library:
 
 ~~~xml
 <dependencies>
@@ -76,9 +76,9 @@ Với Maven, các dependency cần thiết thường gồm Micrometer core, Obse
 </dependencies>
 ~~~
 
-Hãy để Spring Boot hoặc Micrometer BOM quản lý version tương thích thay vì khai báo từng version rời rạc. Nếu dự án đã dùng `spring-boot-starter-aop` hoặc starter AspectJ tương ứng của phiên bản Spring Boot, dependency AOP có thể đã được kéo vào.
+Let Spring Boot or the Micrometer BOM manage compatible versions instead of declaring separate scattered versions. If the project already uses `spring-boot-starter-aop` or the corresponding Spring Boot AspectJ starter, AOP dependencies may already be pulled in.
 
-Với Gradle, sau khi đã cấu hình BOM:
+With Gradle, after configuring the BOM:
 
 ~~~kotlin
 dependencies {
@@ -93,15 +93,15 @@ dependencies {
 }
 ~~~
 
-Không phải mọi test đều cần Spring Boot context. `AspectJProxyFactory` có thể dựng proxy trực tiếp để kiểm thử aspect trong một test nhỏ; Spring context test sẽ được dùng khi cần xác minh auto-configuration hoặc bean wiring của ứng dụng.
+Not every test needs a Spring Boot context. `AspectJProxyFactory` can construct a proxy directly to test an aspect in a small test; Spring context tests are used when verifying auto-configuration or application bean wiring.
 
-Nếu dùng phần integration test `@SpringBootTest` ở dưới, thêm `spring-boot-starter-test` trong test scope để có Spring Test, JUnit và AssertJ theo bộ version của Spring Boot.
+If using the `@SpringBootTest` integration test section below, add `spring-boot-starter-test` in test scope to get Spring Test, JUnit, and AssertJ aligned with the Spring Boot version.
 
-## 3. Kiểm thử `@Timed` bằng `AspectJProxyFactory`
+## 3. Testing `@Timed` with `AspectJProxyFactory`
 
-`TimedAspect` nằm trong `micrometer-core`. Khi dùng Spring AOP, đăng ký aspect với `MeterRegistry` và gọi phương thức thông qua proxy.
+`TimedAspect` is in `micrometer-core`. When using Spring AOP, register the aspect with `MeterRegistry` and invoke the method via the proxy.
 
-Service mẫu:
+Sample service:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -147,13 +147,13 @@ class TimedAspectTest {
 }
 ~~~
 
-Điểm quan trọng của test là biến `service` nhận từ `proxyFactory.getProxy()`. Nếu test gọi target object đã truyền vào `AspectJProxyFactory`, aspect sẽ không được kích hoạt.
+The crucial point in the test is using the `service` variable returned by `proxyFactory.getProxy()`. If the test calls the target object passed into `AspectJProxyFactory`, the aspect will not be triggered.
 
-`SimpleMeterRegistry` phù hợp cho test đơn vị vì không cần kết nối Prometheus hoặc backend bên ngoài. Test chỉ xác minh meter đã được đăng ký và count tăng đúng.
+`SimpleMeterRegistry` is well suited for unit tests because it needs no Prometheus or external backend connection. The test only verifies the meter was registered and count increased properly.
 
-## 4. Kiểm tra phương thức thực thi dù aspect không tạo Timer
+## 4. Verifying Method Execution Even When the Aspect Does Not Create a Timer
 
-Không nên chỉ kiểm tra meter. Một aspect có thể được cấu hình bỏ qua Timer nhưng vẫn phải gọi phương thức gốc. Dùng `AtomicInteger` hoặc mock để xác minh logic nghiệp vụ vẫn chạy.
+Do not check only the meter. An aspect may be configured to skip creating a Timer while still needing to invoke the underlying method. Use `AtomicInteger` or a mock to verify business logic still executes.
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -174,13 +174,13 @@ public class HealthService {
 }
 ~~~
 
-Khi kiểm thử, gọi qua proxy rồi xác minh cả số lần chạy và Timer. Điều này giúp phân biệt “aspect bỏ qua việc ghi metric” với “phương thức không được thực thi”.
+When testing, call through the proxy and verify both invocation count and the Timer. This distinguishes "the aspect skipped recording the metric" from "the method never executed."
 
-## 5. Kiểm thử skip predicate của `TimedAspect`
+## 5. Testing the `TimedAspect` Skip Predicate
 
-`TimedAspect` có constructor nhận `Predicate<ProceedingJoinPoint>`. Khi predicate trả về `true`, aspect bỏ qua việc tạo Timer và gọi tiếp phương thức gốc bằng `proceed()`.
+`TimedAspect` has a constructor accepting `Predicate<ProceedingJoinPoint>`. When the predicate returns `true`, the aspect skips creating a Timer and proceeds to call the target method via `proceed()`.
 
-Ví dụ bỏ qua phương thức health check vì hệ thống khác đã đo nó:
+Example skipping a health check method because another system already measures it:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -229,15 +229,15 @@ class TimedAspectSkipTest {
 }
 ~~~
 
-Predicate trong ví dụ dựa vào tên phương thức để dễ đọc. Trong ứng dụng thực tế, có thể kiểm tra target class, annotation hoặc signature để quyết định bỏ qua. Không đưa giá trị động từ request vào điều kiện skip nếu điều đó làm hành vi instrumentation khó dự đoán.
+The predicate in the example checks method name for readability. In real applications, it can inspect target class, annotations, or signature to decide whether to skip. Do not put dynamic per-request values into skip conditions if doing so makes instrumentation behavior unpredictable.
 
-Skip predicate chỉ điều khiển `TimedAspect`. Nó không chặn lời gọi, không bỏ qua transaction và không thay đổi kết quả nghiệp vụ.
+The skip predicate only controls `TimedAspect`. It does not block calls, skip transactions, or alter business results.
 
-## 6. Kiểm thử `@Observed` qua proxy
+## 6. Testing `@Observed` Through a Proxy
 
-Với `@Observed`, dùng `ObservedAspect` và `TestObservationRegistry`. Registry kiểm thử cho phép xác minh tên, contextual name, key-value, error và trạng thái start/stop.
+For `@Observed`, use `ObservedAspect` and `TestObservationRegistry`. The test registry lets you assert name, contextual name, key-values, errors, and start/stop states.
 
-`@Observed` có thể đặt trên method hoặc class. Khi đặt trên class, các method phù hợp trong class sẽ được quan sát; hãy kiểm tra số lượng Observation nếu class cũng có instrumentation ở cấp method hoặc được instrument tự động bởi framework.
+`@Observed` can be placed on a method or class. When placed on a class, matching methods in the class are observed; check Observation counts if the class also has method-level instrumentation or is auto-instrumented by the framework.
 
 Service:
 
@@ -291,15 +291,15 @@ class ObservedAspectTest {
 }
 ~~~
 
-`TestObservationRegistry` thuộc artifact `micrometer-observation-test`. Nó tự đăng ký `ObservationValidator`, giúp phát hiện lifecycle không hợp lệ như stop trước start hoặc gọi stop nhiều lần.
+`TestObservationRegistry` belongs to artifact `micrometer-observation-test`. It automatically registers `ObservationValidator`, helping catch invalid lifecycles such as stopping before starting or calling stop multiple times.
 
-Khác với `SimpleMeterRegistry`, `TestObservationRegistry` kiểm tra Observation ở mức lifecycle và context. Nếu muốn xác minh Timer thực tế được tạo, có thể đăng ký `DefaultMeterObservationHandler` với một `SimpleMeterRegistry` trong test riêng.
+Unlike `SimpleMeterRegistry`, `TestObservationRegistry` checks Observations at the lifecycle and context level. If you want to verify that an actual Timer was created, you can register `DefaultMeterObservationHandler` with a `SimpleMeterRegistry` in a separate test.
 
-## 7. Kiểm thử trường hợp `ObservationPredicate` loại Observation
+## 7. Testing Cases Where `ObservationPredicate` Rejects an Observation
 
-`ObservedAspect` tạo Observation qua `ObservationRegistry`. Registry có thể đăng ký `ObservationPredicate` để biến một Observation thành no-op theo tên hoặc context.
+`ObservedAspect` creates Observations via `ObservationRegistry`. The registry can register an `ObservationPredicate` to turn an Observation into a no-op based on name or context.
 
-Khi predicate từ chối Observation, phương thức vẫn chạy; các handler không nhận lifecycle của Observation bị loại bỏ.
+When the predicate rejects an Observation, the method still executes; handlers do not receive the lifecycle of the dropped Observation.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -357,26 +357,26 @@ class ObservedAspectPredicateTest {
 }
 ~~~
 
-Đây là một kiểu bỏ qua có chủ đích ở tầng Observation. Khác với `TimedAspect` skip predicate, `ObservationPredicate` quyết định Observation có được tạo thành no-op hay không; nó không phải bộ lọc trực tiếp của `ObservedAspect`.
+This is an intentional bypass at the Observation layer. Unlike `TimedAspect`'s skip predicate, `ObservationPredicate` decides whether the Observation becomes a no-op; it is not a direct filter inside `ObservedAspect`.
 
-## 8. Phân biệt ba trường hợp không thấy metric
+## 8. Distinguishing Three Cases Where No Metric Appears
 
-Khi test không thấy Timer hoặc Observation, trước tiên hãy xác định lời gọi có đi qua aspect không:
+When a test sees no Timer or Observation, first determine whether the call passed through the aspect:
 
-| Trường hợp | Aspect có được gọi? | Phương thức nghiệp vụ chạy? | Kết quả quan sát |
+| Case | Is aspect called? | Does business method run? | Observed result |
 | --- | --- | --- | --- |
-| Gọi qua proxy, không bị skip | Có | Có | Timer/Observation được tạo. |
-| `TimedAspect` skip predicate trả true | Có | Có | Không tạo Timer từ aspect đó. |
-| `ObservationPredicate` trả false | Aspect tạo yêu cầu Observation | Có | Observation trở thành no-op, handler không nhận lifecycle. |
-| Gọi trực tiếp target bằng `new` | Không | Có | Không có Timer/Observation từ aspect. |
-| Self-invocation qua `this` | Không cho lời gọi nội bộ | Có | Lời gọi nội bộ không được aspect đo. |
-| Method không thể proxy/advice | Không | Có nếu được gọi hợp lệ | Không có instrumentation từ proxy đó. |
+| Call via proxy, not skipped | Yes | Yes | Timer/Observation is created. |
+| `TimedAspect` skip predicate returns true | Yes | Yes | No Timer created from that aspect. |
+| `ObservationPredicate` returns false | Aspect requests Observation | Yes | Observation becomes no-op; handlers receive no lifecycle. |
+| Direct call on target via `new` | No | Yes | No Timer/Observation from aspect. |
+| Self-invocation via `this` | No for internal call | Yes | Internal call is not measured by aspect. |
+| Method cannot be proxied/advised | No | Yes if validly invoked | No instrumentation from that proxy. |
 
-Đừng dùng skip predicate để che lỗi proxy. Nếu một phương thức không đi qua proxy, predicate thậm chí không được gọi.
+Do not use a skip predicate to mask a proxy bug. If a method never goes through the proxy, the predicate is not even invoked.
 
-## 9. Kiểm thử self-invocation
+## 9. Testing Self-Invocation
 
-Ví dụ một phương thức công khai gọi phương thức được đánh dấu trên cùng object:
+Example of a public method calling an annotated method on the same object:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -425,13 +425,13 @@ class SelfInvocationTest {
 }
 ~~~
 
-Lời gọi `service.process()` đi qua proxy, nhưng `process()` không được đánh dấu `@Timed`. Khi target gọi `calculateFee()` bằng `this`, lời gọi đó không quay lại proxy. Lời gọi trực tiếp `service.calculateFee()` từ test mới đi qua proxy và tạo Timer.
+The call `service.process()` goes through the proxy, but `process()` is not annotated with `@Timed`. When the target calls `calculateFee()` via `this`, that call does not re-enter the proxy. Only the direct call `service.calculateFee()` from the test passes through the proxy and creates the Timer.
 
-Cách xử lý thường tốt nhất là chuyển thao tác được instrument sang một bean riêng rồi inject bean đó. Self-injection cũng có thể gọi lại proxy, nhưng làm class phụ thuộc vào cơ chế proxy. `AopContext.currentProxy()` là lựa chọn cuối cùng vì nó gắn mã nghiệp vụ trực tiếp với Spring AOP.
+Usually the cleanest fix is moving the instrumented operation to a separate bean and injecting that bean. Self-injection can also invoke the proxy, though it couples the class to proxy mechanics. `AopContext.currentProxy()` is a last resort because it ties business code directly to Spring AOP.
 
-## 10. Kiểm thử target không được proxy
+## 10. Testing an Unproxied Target
 
-Một test nhỏ giúp nhận diện lỗi thường gặp:
+A small test helps identify a common mistake:
 
 ~~~java
 @Test
@@ -452,22 +452,22 @@ void directTargetCallDoesNotCreateTimer() {
 }
 ~~~
 
-Trong test này, `registry` đã được gắn với aspect qua proxy factory, nhưng lời gọi `target.confirm()` đi thẳng vào target nên không đi qua proxy. Lời gọi `proxy.confirm()` mới kích hoạt aspect. So sánh hai lời gọi giúp xác minh annotation không tự tạo meter nếu không có cơ chế proxy hoặc weaving.
+In this test, `registry` has been wired to the aspect via the proxy factory, yet calling `target.confirm()` hits the target directly and bypasses the proxy. Only `proxy.confirm()` triggers the aspect. Comparing the two calls verifies that annotations do not magically create meters without a proxy or weaving mechanism.
 
-Không khởi tạo Spring bean có annotation bằng `new` trong test tích hợp nếu mục tiêu là kiểm tra auto-proxy. Hãy lấy bean từ `ApplicationContext`.
+Do not instantiate annotated Spring beans with `new` in integration tests when the goal is to test auto-proxying. Retrieve the bean from `ApplicationContext`.
 
-## 11. Các method và class không được proxy theo cách mong đợi
+## 11. Methods and Classes Not Proxied as Expected
 
-Spring AOP dùng JDK dynamic proxy hoặc CGLIB:
+Spring AOP uses JDK dynamic proxies or CGLIB:
 
-| Kiểu proxy | Đặc điểm | Hạn chế cần test |
+| Proxy type | Characteristic | Limitations to test |
 | --- | --- | --- |
-| JDK dynamic proxy | Proxy các interface mà target triển khai. | Caller phải dùng interface; method không có trên interface không được gọi qua proxy JDK. |
-| CGLIB class proxy | Tạo subclass của target class. | Không proxy được final class; không advice được final hoặc private method vì không thể override. |
+| JDK dynamic proxy | Proxies interfaces implemented by the target. | Callers must use the interface; methods not on the interface cannot be invoked through a JDK proxy. |
+| CGLIB class proxy | Creates a subclass of the target class. | Cannot proxy `final` classes; cannot advise `final` or `private` methods because they cannot be overridden. |
 
-Để giảm khác biệt giữa test và production, ưu tiên public method trên Spring bean, và xác minh proxy type trong context test nếu cấu hình proxy là một phần của yêu cầu.
+To minimize differences between tests and production, prefer public methods on Spring beans, and verify proxy type in context tests if proxy configuration is part of requirements.
 
-Ví dụ không nên kỳ vọng `private` hoặc `final` method được CGLIB proxy advice:
+For example, do not expect `private` or `final` methods to be advised by a CGLIB proxy:
 
 ~~~java
 public class OrderService {
@@ -489,11 +489,11 @@ public class OrderService {
 }
 ~~~
 
-Nếu dùng JDK proxy, test thông qua interface và method khai báo trên interface. Nếu dùng CGLIB, class và method cần có khả năng được subclass override. AspectJ compile-time hoặc load-time weaving có semantics khác Spring proxy và không có cùng hạn chế self-invocation; đừng trộn hai cơ chế khi phân tích kết quả test.
+If using JDK proxies, test through the interface and methods declared on the interface. If using CGLIB, classes and methods must be subclass-overridable. AspectJ compile-time or load-time weaving has different semantics from Spring proxies and does not share the same self-invocation limitations; do not mix the two mechanisms when analyzing test results.
 
-## 12. Kiểm thử ngoại lệ vẫn được đo
+## 12. Testing That Exceptions Are Still Timed
 
-`TimedAspect` ghi thời gian khi phương thức kết thúc bình thường hoặc ném exception. Test nên xác minh exception vẫn được truyền về caller và Timer vẫn tăng count:
+`TimedAspect` records time whether the method returns normally or throws an exception. Tests should verify the exception still propagates to the caller and the Timer count still increments:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -537,11 +537,11 @@ class TimedAspectExceptionTest {
 }
 ~~~
 
-Với `@Observed`, `TestObservationRegistry` có thể xác minh Observation kết thúc với error. Hãy test lỗi kỹ thuật riêng với outcome nghiệp vụ bình thường; một kết quả declined hoặc rejected không nhất thiết phải được biểu diễn như exception.
+For `@Observed`, `TestObservationRegistry` can verify the Observation ended with an error. Test technical errors separately from normal business outcomes; a declined or rejected business outcome does not necessarily have to be represented as an exception.
 
-## 13. Kiểm thử phương thức bất đồng bộ
+## 13. Testing Asynchronous Methods
 
-Micrometer `TimedAspect` hỗ trợ `CompletableFuture`: Timer được dừng khi future hoàn tất, không chỉ khi phương thức trả về future. Vì thế, test cần đợi future hoàn tất trước khi kiểm tra count.
+Micrometer `TimedAspect` supports `CompletableFuture`: the Timer stops when the future completes, not merely when the method returns the future. Thus, tests must wait for the future to complete before asserting count.
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -574,13 +574,13 @@ void recordsAsyncTimerWhenFutureCompletes() {
 }
 ~~~
 
-Trong ứng dụng dùng `@Async`, thứ tự advisor và executor của Spring có thể ảnh hưởng đến thời điểm quan sát. Hãy viết integration test với cấu hình async thực tế nếu thời lượng cần đo bao gồm cả thời gian chờ xử lý nền. Không dùng `Thread.sleep()` để chờ; chờ `CompletableFuture`, latch hoặc điều kiện hoàn tất rõ ràng.
+In applications using `@Async`, Spring's advisor ordering and executor can affect when observation happens. Write integration tests with the real async configuration if the measured duration needs to include background processing wait time. Do not use `Thread.sleep()` to wait; wait on `CompletableFuture`, latches, or explicit completion conditions.
 
-## 14. Kiểm thử aspect được Spring Boot cấu hình
+## 14. Testing Aspects Configured by Spring Boot
 
-Test bằng `AspectJProxyFactory` xác minh aspect hoạt động độc lập. Nếu cần xác minh ứng dụng thật đã bật annotation scanning, hãy lấy bean từ Spring context.
+Tests using `AspectJProxyFactory` verify the aspect in isolation. When you need to verify the real application has annotation scanning enabled, retrieve beans from the Spring context.
 
-Với Spring Boot có hỗ trợ annotation observability, cần bật:
+In Spring Boot versions supporting observability annotations, enable:
 
 ~~~yaml
 management:
@@ -589,9 +589,9 @@ management:
       enabled: true
 ~~~
 
-Và bảo đảm `aspectjweaver` có mặt trên classpath. Tên starter AOP có thể thay đổi theo dòng Spring Boot; hãy dùng dependency management của phiên bản dự án.
+And ensure `aspectjweaver` is present on the classpath. AOP starter names may vary across Spring Boot lines; use your project version's dependency management.
 
-Một integration test có thể dùng `@SpringBootTest` để lấy bean:
+An integration test can use `@SpringBootTest` to obtain the bean:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -641,27 +641,27 @@ class CheckoutObservationIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định `CheckoutFacade` là Spring bean có method `@Observed`. Bean `TestObservationRegistry` được khai báo `@Primary` để các thành phần annotation dùng registry kiểm thử. Nếu cấu hình ứng dụng tự tạo `ObservationRegistry` hoặc `ObservedAspect`, hãy bảo đảm chúng cùng nhận registry này. Spring Boot không tự tạo `TestObservationRegistry` trong ứng dụng thông thường.
+The example assumes `CheckoutFacade` is a Spring bean with an `@Observed` method. The `TestObservationRegistry` bean is marked `@Primary` so annotation components use the test registry. If application configuration manually builds an `ObservationRegistry` or `ObservedAspect`, ensure they receive this same registry. Spring Boot does not create `TestObservationRegistry` in normal applications.
 
-Nếu chỉ cần kiểm tra auto-proxy, có thể inject `ApplicationContext` và lấy bean từ context, rồi xác minh bean là AOP proxy bằng `AopUtils.isAopProxy(bean)`. Sau đó gọi bean và kiểm tra registry.
+If you only need to check auto-proxying, inject `ApplicationContext`, retrieve the bean from context, and verify it is an AOP proxy via `AopUtils.isAopProxy(bean)`. Then call the bean and inspect the registry.
 
-## 15. Tránh đo trùng với instrumentation tự động
+## 15. Avoiding Double Measurement with Auto-Instrumentation
 
-Spring Boot và các starter có thể đã instrument HTTP server, Spring MVC controller, Spring Data repository hoặc các client. Nếu thêm `@Timed` hoặc `@Observed` vào một method đã được instrument tự động, có thể tạo hai observation cho cùng một thao tác.
+Spring Boot and its starters may already instrument HTTP servers, Spring MVC controllers, Spring Data repositories, or clients. Adding `@Timed` or `@Observed` to a method already auto-instrumented can create two observations for a single operation.
 
-Có ba cách xử lý:
+There are three ways to handle this:
 
-- Bỏ annotation thủ công nếu instrumentation tự động đã trả lời đủ câu hỏi.
-- Tắt instrumentation tự động ở phạm vi phù hợp và giữ annotation.
-- Dùng skip predicate của `TimedAspect` để aspect không tạo Timer cho các join point đã được component khác đo.
+- Remove the manual annotation if auto-instrumentation already answers the required questions.
+- Disable auto-instrumentation at the appropriate scope and keep the annotation.
+- Use `TimedAspect`'s skip predicate so the aspect does not create a Timer for join points already measured by another component.
 
-Spring Boot cũng hỗ trợ `ObservationPredicate` để loại các Observation theo tên/context. Khi kiểm thử, hãy xác minh đúng số lượng observation hoặc Timer; chỉ xác minh “có ít nhất một” có thể bỏ sót việc đo trùng.
+Spring Boot also supports `ObservationPredicate` to exclude Observations by name/context. When testing, verify the exact number of observations or Timers; checking only "at least one" can miss double counting.
 
-Không dùng skip predicate để loại một controller rồi kỳ vọng Spring MVC instrumentation cũng bị tắt. Predicate của `TimedAspect` chỉ điều khiển aspect đó; component tự động khác có chính sách riêng.
+Do not use a skip predicate to exclude a controller expecting Spring MVC instrumentation to also be turned off. `TimedAspect`'s predicate only controls that aspect; other automatic components have their own policies.
 
-## 16. Kiểm thử `TimedAspect` với skip controller
+## 16. Testing `TimedAspect` with Controller Skipping
 
-Một use case thực tế là bỏ qua controller nếu Spring MVC đã ghi nhận request duration:
+A practical use case is skipping controllers if Spring MVC already records request durations:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -680,17 +680,17 @@ TimedAspect timedAspect(MeterRegistry registry) {
 }
 ~~~
 
-Trong test, tạo một target có `@RestController` và method `@Timed`, gọi qua proxy rồi xác minh:
+In a test, create a target annotated with `@RestController` and a `@Timed` method, invoke it via the proxy, and verify:
 
-1. Method vẫn thực thi.
-2. Timer từ `TimedAspect` không được tạo.
-3. Nếu test có cấu hình Spring MVC instrumentation, metric HTTP tương ứng vẫn được tạo bởi thành phần đó.
+1. The method still executes.
+2. No Timer is created by `TimedAspect`.
+3. If the test configures Spring MVC instrumentation, the corresponding HTTP metric is still produced by that component.
 
-Đây là test cho chính sách phối hợp instrumentation, không chỉ là test aspect đơn lẻ. Không dùng `SimpleMeterRegistry` để kết luận MVC auto-instrumentation đã chạy nếu test không khởi tạo các thành phần web cần thiết.
+This tests instrumentation coordination policy, not just an isolated aspect. Do not use `SimpleMeterRegistry` to conclude MVC auto-instrumentation ran if the test did not initialize the necessary web components.
 
-## 17. `@Timed` không tự nhận mọi meta-annotation
+## 17. `@Timed` Does Not Automatically Support All Meta-Annotations
 
-`TimedAspect` không hỗ trợ meta-annotation trên `@Timed`. Nếu tạo annotation riêng rồi gắn `@Timed` lên annotation đó, không giả định aspect sẽ tìm thấy annotation gốc.
+`TimedAspect` does not support meta-annotations on `@Timed`. If you define a custom annotation and annotate it with `@Timed`, do not assume the aspect will detect the underlying annotation.
 
 ~~~java
 @Timed("checkout.operation")
@@ -705,22 +705,22 @@ public void confirm() {
 }
 ~~~
 
-Nếu muốn dùng annotation composed, cần một aspect riêng hoặc cơ chế instrumentation được thiết kế để nhận diện annotation đó. Hãy viết test xác minh pointcut thực sự khớp trước khi áp dụng rộng.
+If you want to use composed annotations, you need a separate aspect or an instrumentation mechanism designed to recognize that annotation. Write tests verifying that the pointcut actually matches before adopting it broadly.
 
-## 18. Kiểm tra proxy và registry trong test
+## 18. Checking Proxies and Registries in Tests
 
-Khi một test không thấy meter, kiểm tra lần lượt:
+When a test sees no meter, check in order:
 
-1. **Đúng object:** biến đang gọi có phải proxy không?
-2. **Đúng registry:** aspect có nhận cùng `MeterRegistry` mà test đang kiểm tra không?
-3. **Đúng annotation:** annotation nằm trên method/class mà pointcut hỗ trợ không?
-4. **Đúng method:** method có thể được proxy/advice theo loại proxy đang dùng không?
-5. **Đúng đường gọi:** lời gọi có đi qua proxy hay là self-invocation?
-6. **Có skip không:** skip predicate hoặc ObservationPredicate có loại nó không?
-7. **Có đo trùng không:** instrumentation tự động có tạo một meter khác tên không?
-8. **Đã hoàn tất chưa:** với future, đã chờ future hoàn tất trước khi assert chưa?
+1. **Right object:** is the called variable actually a proxy?
+2. **Right registry:** does the aspect receive the same `MeterRegistry` the test is inspecting?
+3. **Right annotation:** is the annotation on a method/class supported by the pointcut?
+4. **Right method:** can the method be proxied/advised by the proxy type in use?
+5. **Right call path:** does the call pass through the proxy or is it self-invocation?
+6. **Is it skipped:** did a skip predicate or `ObservationPredicate` filter it out?
+7. **Is it double-measured:** did auto-instrumentation create a differently named meter?
+8. **Has it completed:** for futures, did the test await completion before asserting?
 
-Một kiểm tra nhanh trong test:
+A quick check in tests:
 
 ~~~java
 import org.springframework.aop.support.AopUtils;
@@ -728,58 +728,58 @@ import org.springframework.aop.support.AopUtils;
 assertThat(AopUtils.isAopProxy(service)).isTrue();
 ~~~
 
-Nếu dùng `AspectJProxyFactory`, biến trả về từ `getProxy()` phải được dùng làm subject của test. Nếu dùng Spring context, lấy bean bằng `getBean()` hoặc inject bean, không tự khởi tạo target bằng `new`.
+If using `AspectJProxyFactory`, the variable returned from `getProxy()` must be the test subject. If using a Spring context, fetch the bean with `getBean()` or inject it rather than instantiating the target with `new`.
 
-## 19. Ma trận test tối thiểu
+## 19. Minimum Test Matrix
 
-| Trường hợp | Kỳ vọng về lời gọi | Kỳ vọng về instrumentation |
+| Case | Call expectation | Instrumentation expectation |
 | --- | --- | --- |
-| Public method gọi qua proxy | Method chạy một lần. | Một Timer/Observation được tạo. |
-| Method ném exception qua proxy | Exception được truyền về caller. | Timer vẫn được ghi; Observation có error. |
-| `TimedAspect` skip predicate trả true | Method vẫn chạy. | Không có Timer từ TimedAspect. |
-| ObservationPredicate trả false | Method vẫn chạy. | Observation no-op, handler không nhận lifecycle. |
-| Gọi target trực tiếp | Method chạy. | Aspect không chạy. |
-| Self-invocation | Method nội bộ chạy. | Lời gọi nội bộ bỏ qua proxy. |
-| Private/final method với proxy class | Tùy khả năng gọi của Java. | Không được CGLIB advice. |
-| Async future | Future hoàn tất. | Timer dừng sau khi future hoàn tất. |
-| Có instrumentation tự động khác | Request/repository vẫn chạy. | Xác minh không tạo observation trùng ngoài ý muốn. |
-| Meta-annotation chứa `@Timed` | Method chạy. | TimedAspect không hỗ trợ meta-annotation. |
+| Public method called through proxy | Method runs once. | One Timer/Observation is created. |
+| Method throws exception through proxy | Exception propagates to caller. | Timer still recorded; Observation has error. |
+| `TimedAspect` skip predicate returns true | Method still runs. | No Timer from TimedAspect. |
+| `ObservationPredicate` returns false | Method still runs. | Observation is no-op; handlers receive no lifecycle. |
+| Direct target call | Method runs. | Aspect does not run. |
+| Self-invocation | Internal method runs. | Internal call bypasses proxy. |
+| Private/final method with class proxy | Depends on Java call visibility. | Not advised by CGLIB. |
+| Async future | Future completes. | Timer stops after future completes. |
+| Other auto-instrumentation present | Request/repository still runs. | Verify no unintended duplicate observations are created. |
+| Meta-annotation containing `@Timed` | Method runs. | TimedAspect does not support meta-annotations. |
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Triệu chứng | Cách xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Gọi target thay vì proxy | Method chạy nhưng không có Timer. | Gọi bean do Spring quản lý hoặc proxy từ `AspectJProxyFactory`. |
-| Tự gọi bằng `this` | Lời gọi bên ngoài qua proxy có thể được advice, lời gọi nội bộ thì không. | Tách method sang bean khác hoặc gọi qua self proxy có chủ đích. |
-| Không đăng ký aspect | Annotation có mặt nhưng không có meter. | Đăng ký `TimedAspect`/`ObservedAspect` hoặc bật annotation support của framework. |
-| Thiếu AspectJ Weaver | Aspect không được proxy/weave theo cấu hình. | Thêm dependency AOP phù hợp. |
-| Skip predicate trả true | Không có Timer dù method chạy. | Kiểm tra điều kiện skip và test riêng predicate. |
-| ObservationPredicate trả false | Không có Observation handler callback. | Kiểm tra predicate và tên/context Observation. |
-| Private/final method | Proxy không advice được method. | Đưa instrumentation lên public method có thể proxy. |
-| Đo trùng controller hoặc repository | Count hoặc thời lượng tăng bất thường. | Chọn một cơ chế instrumentation hoặc cấu hình skip. |
-| Assert ngay sau khi trả future | Timer chưa được ghi. | Chờ future hoàn tất rồi assert. |
-| Test chỉ kiểm tra meter tồn tại | Bỏ sót count sai hoặc gọi target không đúng. | Kiểm tra proxy, count, method invocation và lifecycle. |
-| Test dùng registry khác aspect | Registry kiểm tra luôn rỗng. | Inject cùng một registry vào aspect và test. |
+| Calling target instead of proxy | Method runs yet no Timer appears. | Call Spring-managed bean or proxy from `AspectJProxyFactory`. |
+| Self-calling via `this` | External calls through proxy are advised, internal calls are not. | Extract method to another bean or intentionally call self proxy. |
+| Aspect not registered | Annotation present yet no meter appears. | Register `TimedAspect`/`ObservedAspect` or enable framework annotation support. |
+| Missing AspectJ Weaver | Aspect is not proxied/woven per config. | Add appropriate AOP dependency. |
+| Skip predicate returns true | No Timer despite method running. | Check skip condition and unit-test predicate separately. |
+| `ObservationPredicate` returns false | No Observation handler callbacks. | Check predicate and Observation name/context. |
+| Private/final method | Proxy cannot advise method. | Place instrumentation on proxiable public methods. |
+| Double-measuring controller or repository | Abnormally inflated counts or durations. | Choose one instrumentation mechanism or configure skip. |
+| Asserting right after future returns | Timer not yet recorded. | Await future completion then assert. |
+| Test checks only meter existence | Misses wrong counts or unproxied target calls. | Check proxy, count, method invocation count, and lifecycle. |
+| Test uses a different registry from aspect | Inspected registry is always empty. | Inject the same registry into both aspect and test. |
 
-## 21. Checklist trước khi hoàn tất test aspect
+## 21. Pre-Completion Aspect Test Checklist
 
-- [ ] Đã xác minh đối tượng được gọi là proxy.
-- [ ] Đã kiểm thử ít nhất một method thành công qua proxy.
-- [ ] Đã kiểm tra Timer count hoặc Observation lifecycle.
-- [ ] Đã kiểm tra phương thức nghiệp vụ thực thi đúng số lần.
-- [ ] Đã kiểm thử exception và kết quả quan sát tương ứng.
-- [ ] Đã kiểm thử skip predicate của `TimedAspect` nếu có dùng.
-- [ ] Đã kiểm thử `ObservationPredicate` nếu có loại Observation.
-- [ ] Đã phân biệt skip có chủ đích với self-invocation hoặc direct target call.
-- [ ] Đã xem xét giới hạn JDK/CGLIB proxy đối với method và class.
-- [ ] Đã kiểm thử async bằng cách chờ future hoàn tất.
-- [ ] Đã kiểm tra instrumentation tự động để tránh đo trùng.
-- [ ] Đã dùng `TestObservationRegistry` cho test Observation và `SimpleMeterRegistry` cho test meter.
-- [ ] Đã dùng registry đúng với registry được inject vào aspect.
+- [ ] Verified the invoked object is a proxy.
+- [ ] Tested at least one successful method call through the proxy.
+- [ ] Checked Timer count or Observation lifecycle.
+- [ ] Verified the business method executed the expected number of times.
+- [ ] Tested exceptions and corresponding observation results.
+- [ ] Tested `TimedAspect` skip predicate if used.
+- [ ] Tested `ObservationPredicate` if Observations are filtered.
+- [ ] Distinguished intentional skipping from self-invocation or direct target calls.
+- [ ] Considered JDK/CGLIB proxy limitations on methods and classes.
+- [ ] Tested async methods by awaiting future completion.
+- [ ] Checked auto-instrumentation to avoid double measurement.
+- [ ] Used `TestObservationRegistry` for Observation tests and `SimpleMeterRegistry` for meter tests.
+- [ ] Used the exact registry injected into the aspect.
 
-Kiểm thử aspect không chỉ là xác minh annotation có mặt. Test phải gọi đúng đối tượng proxy, xác minh phương thức thực thi, kiểm tra Timer hoặc Observation được ghi nhận, và chủ động bao phủ các trường hợp skip. Khi không có dữ liệu, hãy xác định aspect bị skip theo chính sách hay lời gọi đã đi vòng qua proxy; đó là hai lỗi khác nhau và cần hai kiểu kiểm thử khác nhau.
+Testing aspects is not merely checking that annotations are present. Tests must invoke the right proxy object, confirm the method executes, verify the Timer or Observation is recorded, and deliberately cover skip cases. When data is missing, determine whether the aspect was skipped by policy or the call bypassed the proxy; those are two different bugs requiring two different kinds of tests.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Timers - `@Timed` and `TimedAspect`](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer Observation Components - `@Observed` aspect testing](https://docs.micrometer.io/micrometer/reference/observation/components.html)

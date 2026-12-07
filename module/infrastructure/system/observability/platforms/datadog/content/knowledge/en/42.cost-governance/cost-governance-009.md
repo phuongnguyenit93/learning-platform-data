@@ -1,79 +1,79 @@
-# Phân bổ usage theo team, service và environment
+# Attributing Usage by Team, Service, and Environment
 
-Khi usage Datadog tăng, một biểu đồ tổng chỉ cho biết tổ chức đang sử dụng nhiều hơn. Để tìm nguyên nhân và giao đúng người xử lý, đội vận hành cần biết phần tăng thuộc team nào, dịch vụ nào và môi trường nào. Đây cũng là cơ sở để các đội hiểu tác động của chính sách metrics, logs và APM mà họ sở hữu.
+When Datadog usage rises, a total chart only shows the organization is consuming more. To locate the cause and assign the right responder, operations teams need to know which team, which service, and which environment generated the increase. This is also the foundation for teams to understand the impact of the metrics, logs, and APM policies they own.
 
-Phân bổ usage là một bài toán dữ liệu: chọn đúng đơn vị, gắn đúng chủ sở hữu, xử lý phần dùng chung và đối chiếu được tổng. Có đủ tags chưa đồng nghĩa đã có báo cáo phân bổ đúng. Một host có thể phục vụ nhiều dịch vụ; một tag có thể thiếu giá trị; cùng một số liệu có thể bị cộng nhiều lần khi tổng hợp theo các chiều khác nhau.
+Usage attribution is a data problem: choosing the right unit, assigning the right owner, handling shared portions, and reconciling totals. Having enough tags does not automatically mean having an accurate attribution report. A single host can serve multiple services; a tag can lack values; the same figure can be counted multiple times when aggregating across different dimensions.
 
-Bài học thuộc chương **Chi phí và quản trị**, hướng dẫn thiết kế và kiểm chứng phân bổ usage trong Datadog theo `team`, `service` và `env`. Các bảng, con số và quy tắc chia nội bộ trong bài đều là giả định học tập, không phải dữ liệu tài khoản, cấu hình mặc định hoặc công thức hóa đơn.
+This lesson belongs to the **Cost and Governance** chapter and guides designing and verifying usage attribution in Datadog by `team`, `service`, and `env`. Tables, numbers, and internal splitting rules in this lesson are hypothetical for learning, not account data, default configurations, or invoice formulas.
 
-## 1. Chốt câu hỏi quản trị trước khi dựng báo cáo
+## 1. Lock down governance questions before building reports
 
-Ba câu hỏi sau cần những kết quả khác nhau:
+The following questions require different outputs:
 
-| Câu hỏi | Kết quả cần có |
+| Question | Required output |
 |---|---|
-| Đội nào tạo ra phần tăng usage? | Phân tích theo chủ sở hữu và thời gian |
-| Dịch vụ nào nên điều chỉnh thu thập? | Phân tích theo service, loại telemetry và nguồn phát |
-| Môi trường thử nghiệm đang dùng bao nhiêu? | Phân tích theo env với cùng đơn vị và phạm vi |
-| Chi phí nền tảng dùng chung chia cho ai? | Quy tắc phân bổ nội bộ đã được thống nhất |
-| Có thể đối chiếu số liệu với kỳ tính không? | Nguồn dữ liệu, cách tổng hợp và bằng chứng đối chiếu |
+| Which team generated the usage increase? | Breakdown by owner and time |
+| Which service should tune collection? | Breakdown by service, telemetry type, and emitting source |
+| How much are test environments consuming? | Breakdown by env with matching unit and scope |
+| Who pays for shared platform costs? | Agreed internal allocation rule |
+| Can figures reconcile against the billing period? | Data source, aggregation method, and reconciliation evidence |
 
-Một báo cáo phục vụ xử lý usage tăng cần cập nhật đủ nhanh để hành động. Báo cáo phân bổ chi phí cuối kỳ cần ổn định và có căn cứ cho các phần điều chỉnh. Không nên dùng cùng một ảnh chụp chưa hoàn tất để đáp ứng mọi mục tiêu.
+A report meant for addressing rising usage must update quickly enough for action. An end-of-period cost allocation report must be stable and grounded for adjustments. Never use the same incomplete snapshot to serve every goal.
 
-Có thể viết yêu cầu theo mẫu:
+Write requirements using a template:
 
 ```text
-Phạm vi tổ chức:
-Sản phẩm hoặc billing dimension:
-Kỳ hoặc khoảng thời gian:
-Đơn vị:
-Mức chi tiết cần xem:
-Quyết định mà báo cáo hỗ trợ:
-Nguồn tổng để đối chiếu:
-Người chịu trách nhiệm:
+Organization scope:
+Product or billing dimension:
+Period or time range:
+Unit:
+Granularity needed:
+Decision the report supports:
+Total source for reconciliation:
+Responsible owner:
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
-> Đội nền tảng cần biết lượng log nhận của checkout theo môi trường trong tuần phát hành, để xác định debug ở staging có phải nguồn tăng hay không.
+> The platform team needs checkout's ingested log volume by environment during release week to determine whether staging debug logs caused the increase.
 
-Câu này chưa yêu cầu quy đổi tiền. Nó cần phân biệt môi trường, giữ đúng đơn vị log nhận và có thời điểm liên quan rollout. Nếu chuyển ngay sang chia hóa đơn tổng, đội có thể mất khả năng trả lời nguyên nhân vận hành.
+This question does not yet ask for monetary conversion. It needs environment separation, keeps exact ingested log units, and includes rollout timing. Jumping straight to splitting the total invoice can forfeit the ability to explain operational causes.
 
-## 2. Phân biệt usage, cost attribution và quy tắc chia nội bộ
+## 2. Distinguish usage, cost attribution, and internal splitting rules
 
-Usage là lượng sử dụng theo một thước đo. Chi phí là giá trị tiền theo điều kiện tính phí. Quy tắc chia nội bộ là quyết định của tổ chức về việc ai nhận phần trách nhiệm hoặc chi phí nào.
+Usage is consumption measured in a metric unit. Cost is monetary value per billing terms. An internal splitting rule is an organizational decision about who absorbs which share of responsibility or expense.
 
-| Lớp | Ví dụ giả định | Điều cần xác nhận |
+| Layer | Hypothetical example | What must be confirmed |
 |---|---|---|
-| Usage đo được | Một nhóm log nhận 300 đơn vị dung lượng trong kỳ | Đơn vị, nguồn và cách tổng hợp |
-| Usage attribution | 180 đơn vị gắn với một team trong cùng phạm vi | Tags và phạm vi dữ liệu được hỗ trợ |
-| Cost attribution | Một phần chi phí của kỳ được gắn theo chiều báo cáo | Nguồn tiền, mức hoàn tất và phạm vi |
-| Quy tắc nội bộ | Phân bổ một quỹ dùng chung theo trọng số | Chính sách, mẫu số và người duyệt |
+| Measured usage | A log group ingests 300 volume units in period | Unit, source, and aggregation method |
+| Usage attribution | 180 units tagged to one team within same scope | Tags and supported data scope |
+| Cost attribution | A share of period cost tied to a reporting dimension | Cost source, completeness, and scope |
+| Internal rule | Splitting a shared pool by weights | Policy, denominator, and approver |
 
-Không cộng trực tiếp log bytes, spans, host usage và custom metrics thành một “tổng usage”. Chúng có đơn vị khác nhau. Có thể đặt cạnh nhau trong báo cáo, nhưng mỗi dòng phải giữ loại và đơn vị riêng.
+Do not directly add log bytes, spans, host usage, and custom metrics into a single "total usage." They use different units. They can sit side by side in a report, yet each row must keep its own type and unit.
 
-Ngay với custom metrics cũng cần đọc đúng mô hình của tổ chức. Metric Name Pricing sử dụng số tên metric cùng point volume, khác mô hình theo cardinality. Không nên lấy số chuỗi trong một mô hình làm đại diện cho mọi khoản usage của mô hình khác. [Tài liệu Metric Name Pricing for Custom Metrics](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
+Even within custom metrics, read the organization's exact model. Metric Name Pricing uses metric name counts and point volumes, differing from the cardinality model. Never take series counts from one model as a proxy for all usage items in the other. [Metric Name Pricing for Custom Metrics](https://docs.datadoghq.com/account_management/billing/metric_name_pricing/).
 
-Để quy đổi usage thành tiền còn cần các điều kiện hợp đồng và cách tính tương ứng. Vì vậy, một báo cáo ghi “team A chiếm 40% log bytes” không tự chứng minh team A chiếm 40% toàn bộ hóa đơn Datadog.
+Converting usage into money also requires contract terms and corresponding calculation rules. Hence, a report reading "Team A accounts for 40% of log bytes" does not prove Team A accounts for 40% of the entire Datadog invoice.
 
-Hãy gắn nhãn rõ ràng: **usage**, **chi phí từ nguồn chính thức**, **ước tính nội bộ** hoặc **phần chia theo chính sách**. Nhãn này giúp người đọc hiểu con số có thể dùng cho quyết định nào.
+Label clearly: **usage**, **cost from official source**, **internal estimate**, or **policy-allocated share**. Labels tell readers which decisions a figure supports.
 
-## 3. Xây hợp đồng tags cho team, service và environment
+## 3. Build a tag contract for team, service, and environment
 
-Unified Service Tagging của Datadog sử dụng ba tags chuẩn `env`, `service` và `version` để liên kết telemetry. `team` là một chiều sở hữu cần được tổ chức định nghĩa và đưa vào đúng đường dữ liệu; không nên mặc định việc có một đội trong danh mục dịch vụ làm mọi usage tự mang tag đội đó. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog's Unified Service Tagging uses three standard tags—`env`, `service`, and `version`—to correlate telemetry. `team` is an ownership dimension that the organization must define and inject into the right data paths; do not assume having a team listed in a service catalog automatically stamps that team tag onto all usage. [Unified Service Tagging Documentation](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Một hợp đồng giả định:
+A hypothetical contract:
 
-| Tag | Ý nghĩa | Quy tắc ví dụ |
+| Tag | Meaning | Example rule |
 |---|---|---|
-| `team` | Đội chịu trách nhiệm vận hành hoặc ngân sách | Mã đội ổn định, có đầu mối |
-| `service` | Định danh dịch vụ | Không dùng tên pod hoặc request làm tên dịch vụ |
-| `env` | Môi trường triển khai | Một danh sách giá trị được thống nhất |
-| `version` | Phiên bản triển khai | Dùng cho điều tra rollout, không thay định danh đội |
+| `team` | Team owning operations or budget | Stable team code with point of contact |
+| `service` | Service identifier | Never use pod names or request IDs as service names |
+| `env` | Deployment environment | Standardized list of values |
+| `version` | Deployed version | Used for rollout investigations, not to replace team IDs |
 
-Trong bài này, **environment** của báo cáo được biểu diễn bằng key `env`. Không tạo đồng thời `environment`, `stage` và `env` rồi mặc định công cụ coi chúng là một chiều.
+In this lesson, **environment** for reporting is represented by the key `env`. Do not create `environment`, `stage`, and `env` simultaneously and assume tools treat them as one dimension.
 
-Ví dụ hợp đồng:
+Contract example:
 
 ```text
 team:payments
@@ -82,561 +82,561 @@ env:prod
 version:release-42
 ```
 
-Đây là dữ liệu minh họa, không phải lệnh cấu hình.
+This is illustrative data, not a configuration command.
 
-Nên xác định trước:
+Decide upfront:
 
-- `prod` và `production` có phải hai giá trị hợp lệ hay một lỗi chuẩn hóa?
-- Một service được phép có bao nhiêu team chịu trách nhiệm trong cùng kỳ?
-- Team đổi tên có đổi mã dùng phân bổ không?
-- Dữ liệu dùng chung được gắn đội nền tảng hay đi vào nhóm shared riêng?
-- Khi chưa xác định chủ sở hữu, ai xử lý và trong hạn nào?
+- Are `prod` and `production` two valid values or a normalization bug?
+- How many teams may own one service within the same period?
+- Does a team rename change the code used for attribution?
+- Is shared data tagged to the platform team or placed in a separate shared group?
+- When ownership is unknown, who resolves it and within what SLA?
 
-Tên nhóm phải đủ ổn định để so sánh qua thời gian. Đưa tên người trực hoặc tên nhánh triển khai vào tag đội sẽ làm báo cáo sở hữu biến động theo những yếu tố không phản ánh trách nhiệm dài hạn.
+Group names must stay stable enough for comparisons over time. Putting on-call engineers' names or deployment branch names into team tags makes ownership reports fluctuate with factors unrelated to long-term accountability.
 
-## 4. Kiểm tra tags ở đúng đối tượng của từng sản phẩm
+## 4. Check tags on the exact object of each product
 
-Một tag nhìn thấy trong log không chứng minh cùng tag có mặt trên host usage hoặc custom metrics. Mỗi đường thu thập có đối tượng, cấu hình và cách truyền metadata riêng.
+Seeing a tag in logs does not prove the same tag exists on host usage or custom metrics. Each collection path has its own objects, configurations, and metadata propagation.
 
-Lập bản đồ trước khi chọn nguồn phân bổ:
+Map paths before picking attribution sources:
 
-| Đường dữ liệu giả định | Nơi cần kiểm tra |
+| Hypothetical data path | Where to check |
 |---|---|
-| Logs của checkout | Tags và attributes trên log thực tế cùng báo cáo usage liên quan |
-| APM của checkout | Metadata được gắn ở đường tracing và chiều usage đang xét |
-| Host dùng riêng | Tags trên tài nguyên hoặc cấu hình thu thập phù hợp |
-| Host dùng chung | Đối tượng usage được tính và quan hệ với nhiều workload |
-| Custom metrics | Tags thực sự được gửi, cấu hình queryable và mô hình usage |
-| Dữ liệu do collector tổng hợp | Metadata trước, sau bước gộp và nơi tạo usage |
+| Checkout logs | Tags and attributes on actual logs plus related usage reports |
+| Checkout APM | Metadata attached in tracing path and target usage dimension |
+| Dedicated host | Tags on resource or appropriate collection config |
+| Shared host | Billed usage object and relationship to multiple workloads |
+| Custom metrics | Actually emitted tags, queryable config, and usage model |
+| Collector-aggregated data | Metadata before/after aggregation and where usage accrues |
 
-Bảng là khung kiểm tra, không khẳng định mọi chiều đều được Datadog hỗ trợ cho mọi sản phẩm.
+This table is a verification framework; it does not claim every dimension is supported by Datadog across every product.
 
-Ví dụ: team payments sở hữu checkout, nhưng checkout chạy trên cluster chung của đội nền tảng. Log của checkout có thể gắn `team:payments`, trong khi một thước đo hạ tầng chung cần chính sách khác. Gán toàn bộ cluster cho payments chỉ vì có workload checkout là một quyết định không đủ căn cứ.
+Example: the payments team owns checkout, yet checkout runs on a shared cluster operated by the platform team. Checkout logs can carry `team:payments`, while a shared infrastructure metric needs another policy. Charging the entire cluster to payments solely because checkout runs there lacks justification.
 
-Nên kiểm tra một đường dữ liệu từ đầu đến cuối:
+Check each data path end to end:
 
 ```text
-Nguồn phát hoặc tài nguyên
-  -> nơi gắn tags
-  -> bước thu thập và biến đổi
-  -> đối tượng hoặc chiều usage
-  -> bản ghi phân bổ
-  -> nhóm trong báo cáo
+Source or resource
+  -> where tags are attached
+  -> collection and transformation steps
+  -> usage object or dimension
+  -> attribution record
+  -> reporting group
 ```
 
-Với mỗi mũi tên, ghi nơi tags có thể bị thiếu, đổi tên hoặc bổ sung nhiều giá trị. Nếu không biết một đoạn, đánh dấu chưa xác minh.
+For each arrow, note where tags can go missing, be renamed, or receive multiple values. If a segment is unknown, mark it unverified.
 
-Đừng thêm mọi tag chi tiết vào mọi metric chỉ để tăng khả năng phân bổ. Chiều team, service và env nên phục vụ câu hỏi ổn định; định danh theo từng request hoặc thực thể tạm cần được đánh giá riêng về cardinality và giá trị sử dụng.
+Do not inject every granular tag into every metric solely to boost attribution. `team`, `service`, and `env` dimensions should serve stable questions; per-request or ephemeral entity IDs must be evaluated separately for cardinality and usage value.
 
-## 5. Dùng Usage Attribution trong đúng phạm vi hỗ trợ
+## 5. Use Usage Attribution within its supported scope
 
-Usage Attribution trong Plan & Usage cho phép chọn tối đa ba tag keys; người xem cần quyền phù hợp như Usage Read. Báo cáo có thể xuất CSV theo tháng đang chạy hoặc theo giờ. Dữ liệu đầu tiên cần thời gian tạo sau cấu hình; đổi tags không sửa lại tags của các báo cáo cũ. Các sản phẩm không thể gắn tag trong instrumentation không được tính năng này hỗ trợ. [Tài liệu Usage Attribution](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
+Usage Attribution in Plan & Usage lets you select up to three tag keys; viewers need appropriate permissions such as Usage Read. Reports can export CSVs month-to-date or hourly. Initial data takes time to generate after configuration; changing tags does not retroactively rewrite tags on older reports. Products that cannot be tagged in instrumentation are not supported by this feature. [Usage Attribution Documentation](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
 
-Ba chiều `team`, `service` và `env` vì thế là một thiết kế có thể xem xét, với điều kiện chúng tồn tại đúng nơi, có ý nghĩa ổn định và sản phẩm được chọn hỗ trợ phân bổ như mong muốn.
+The three dimensions `team`, `service`, and `env` are thus a viable design, provided they exist in the right places, hold stable meanings, and target products support attribution as intended.
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Xác nhận tổ chức, site, quyền và tính năng đang có.
-2. Chọn một sản phẩm hoặc chiều usage cần phân tích.
-3. Kiểm tra tags đã được chuẩn hóa.
-4. Xem hoặc đề xuất bộ ba key phù hợp.
-5. Ghi thời điểm cấu hình và kỳ bắt đầu dùng báo cáo.
-6. Đọc kết quả, phần thiếu tags và tổng của cùng phạm vi.
-7. Chỉ dùng báo cáo cho công việc đã xác minh được.
+1. Confirm organization, site, permissions, and available features.
+2. Pick one product or usage dimension to analyze.
+3. Verify tags are normalized.
+4. Inspect or propose an appropriate set of up to three keys.
+5. Record configuration timestamp and report effective start period.
+6. Read outputs, missing-tag portions, and same-scope totals.
+7. Use the report only for verified tasks.
 
-Đây là hướng dẫn học và thiết kế. Không cần sửa cấu hình tài khoản thật để hoàn thành bài.
+This is a learning and design guide. No real account edits are required to complete the lesson.
 
-Nếu tính năng hoặc chiều cần thiết chưa có trong tài khoản, đừng thay bằng một biểu đồ telemetry rồi gọi đó là usage attribution chính thức. Có thể lập báo cáo vận hành bổ sung, nhưng phải nêu nguồn và giới hạn của nó.
+If required features or dimensions are absent from the account, do not substitute a telemetry chart and label it official usage attribution. You may build supplementary operational reports, provided you state their source and limitations.
 
-Cũng không nên đổi bộ tags báo cáo liên tục để trả lời từng câu hỏi nhỏ. Việc đổi schema khiến so sánh kỳ khó hơn; cần có kế hoạch và người chịu trách nhiệm quản lý thay đổi.
+Nor continually swap reporting tag sets to answer minor ad-hoc questions. Changing schemas makes period-over-period comparisons harder; maintain a plan and owner governing changes.
 
-## 6. Đo chất lượng phân bổ bằng lượng usage được giải thích
+## 6. Measure attribution quality by explained usage volume
 
-Tỷ lệ có tags theo số dòng có thể gây hiểu nhầm. Một dòng không có chủ sở hữu có thể mang phần lớn usage, trong khi hàng nghìn dòng còn lại rất nhỏ.
+Tag coverage measured by row count can mislead. One unowned row can carry the bulk of usage while thousands of remaining rows are tiny.
 
-Ví dụ giả định cùng một loại usage:
+Hypothetical example for the same usage type:
 
-| Nhóm dòng | Số dòng | Lượng usage |
+| Row group | Row count | Usage amount |
 |---|---:|---:|
-| Đủ tags và chủ sở hữu hợp lệ | 990 | 600 |
-| Thiếu chủ sở hữu | 10 | 400 |
-| Tổng | 1.000 | 1.000 |
+| Complete tags and valid owner | 990 | 600 |
+| Missing owner | 10 | 400 |
+| Total | 1,000 | 1,000 |
 
-Tỷ lệ dòng đủ tags là 99%, nhưng chỉ 60% usage đã được giải thích theo chủ sở hữu. Với mục tiêu phân bổ, 40% chưa rõ vẫn là vấn đề lớn.
+Row-level tag coverage is 99%, yet only 60% of usage is explained by owner. For attribution purposes, 40% unknown remains a major gap.
 
-Có thể định nghĩa chỉ tiêu nội bộ:
+An internal indicator can be defined as:
 
 ```text
-Coverage theo usage =
-  usage có bộ phân loại hợp lệ trong phạm vi
-  / tổng usage của cùng phạm vi
+Usage coverage =
+  usage with valid classification in scope
+  / total usage of the same scope
 ```
 
-Công thức cần áp dụng cho một chỉ tiêu có thể cộng gộp theo cách đã xác nhận. Không dùng nó để trộn các đơn vị khác nhau hoặc cộng sai thước đo trung bình.
+Apply this formula to a metric that is summable per confirmed rules. Do not use it to mix different units or sum averages improperly.
 
-Nên báo riêng các phần:
+Report portions separately:
 
-- Đã xác định trực tiếp.
-- Dùng chung theo chính sách.
-- Chưa có tags cần thiết.
-- Có tags nhưng không hợp lệ hoặc mâu thuẫn.
-- Ngoài phạm vi công cụ hoặc dữ liệu đang có.
+- Directly identified.
+- Shared per policy.
+- Missing required tags.
+- Tagged with invalid or conflicting values.
+- Outside tool or available data scope.
 
-Phần chưa rõ không nên bị bỏ khỏi mẫu số để làm tỷ lệ đẹp hơn. Nó là một hạng mục cần xử lý và có chủ sở hữu theo dõi.
+Do not exclude unknowns from the denominator just to make percentages look better. They represent an actionable backlog item with an assigned owner.
 
-Một báo cáo đáng dùng không nhất thiết ngay lập tức đạt 100% phân bổ. Nó phải cho thấy phần nào đã có căn cứ, phần nào còn thiếu và kế hoạch cải thiện có thể kiểm chứng.
+A usable report does not immediately require 100% attribution. It must show what is grounded, what is missing, and a verifiable improvement plan.
 
-## 7. Giữ nguyên thông tin thiếu, rỗng và nhiều giá trị khi đọc dữ liệu gốc
+## 7. Preserve missing, empty, and multi-value states when reading raw data
 
-Trong báo cáo Usage Attribution, `<empty>` biểu thị key có mặt nhưng không có giá trị; ô không có giá trị có thể biểu thị không gắn key. Các giá trị phân cách bằng `|` cho biết key được gắn nhiều lần. Cần đọc đúng trạng thái trước khi chuẩn hóa. [Tài liệu diễn giải Usage Attribution](https://docs.datadoghq.com/account_management/billing/usage_attribution/#interpreting-the-data).
+In Usage Attribution reports, `<empty>` indicates the key is present with no value; blank cells can indicate the key is absent. Values separated by `|` indicate the key was assigned multiple times. Read the exact state before normalizing. [Interpreting Usage Attribution Documentation](https://docs.datadoghq.com/account_management/billing/usage_attribution/#interpreting-the-data).
 
-Một lớp báo cáo nội bộ có thể dùng các trạng thái:
+An internal reporting layer can use statuses:
 
-| Dữ liệu quan sát | Trạng thái nội bộ đề xuất | Hành động |
+| Observed data | Proposed internal status | Action |
 |---|---|---|
-| `team:payments` hợp lệ | direct | Gắn với chủ sở hữu đã xác nhận |
-| Không có team | unassigned | Tìm nguồn phát hoặc ánh xạ sở hữu |
-| Team có key nhưng rỗng | invalid | Sửa nơi tạo giá trị |
-| Hai team chưa rõ ý nghĩa | ambiguous | Xác minh dùng chung hay gắn sai |
-| Team nền tảng cho tài nguyên chung | shared | Áp dụng chính sách dùng chung đã duyệt |
-| Giá trị cũ đã đổi tên | needs_mapping | Dùng bảng ánh xạ có thời hạn |
+| Valid `team:payments` | direct | Assign to confirmed owner |
+| No team | unassigned | Locate emitter or map ownership |
+| Team key present but empty | invalid | Fix where value is generated |
+| Two teams with unclear meaning | ambiguous | Verify shared use vs. misconfiguration |
+| Platform team on shared resource | shared | Apply approved sharing policy |
+| Legacy renamed value | needs_mapping | Use time-bounded mapping table |
 
-Tên trạng thái là thiết kế của bài, không phải field mặc định trong API Datadog.
+Status names are lesson designs, not default Datadog API fields.
 
-Không tự biến một giá trị nhiều team thành hai dòng, mỗi dòng nhận 100% usage. Cách làm đó nhân đôi tổng. Cần giữ nguyên bản ghi gốc và xác định ý nghĩa: có thật là dùng chung, có phải hai nguồn tags bị chồng hay là lỗi cấu hình?
+Do not automatically expand one multi-team value into two rows each receiving 100% of usage. That doubles the total. Preserve the raw record and investigate intent: is it genuinely shared, did two tag sources collide, or is it a config bug?
 
-Ví dụ giả định: một dòng usage 100 đơn vị gắn cả payments và platform. Có thể xử lý trong báo cáo tạm là 100 đơn vị `ambiguous`. Sau khi có chính sách, nếu quyết định chia 60/40 thì hai phần là 60 và 40. Việc chia là quyết định nội bộ có căn cứ riêng, không được suy ra chỉ từ việc có hai giá trị.
+Hypothetical example: a 100-unit usage row carries both payments and platform. Temporarily classify it as 100 units `ambiguous`. Once policy approves a 60/40 split, the two parts become 60 and 40. The split is a separately justified internal decision, never inferred solely from seeing two tag values.
 
-Phần chưa rõ cần giữ trong báo cáo đối chiếu. Việc bỏ dòng làm báo cáo có vẻ sạch hơn nhưng phá khả năng giải thích toàn bộ usage.
+Keep unknowns in the reconciliation report. Dropping rows makes reports look cleaner while destroying full usage explainability.
 
-## 8. Xác định độ chi tiết của một bản ghi để tránh đếm trùng
+## 8. Define record granularity to avoid double-counting
 
-Trước khi group hoặc pivot, phải biết mỗi dòng đại diện cho điều gì. Một bộ khóa nội bộ có thể gồm:
+Before grouping or pivoting, know what each row represents. An internal key set might include:
 
 ```text
 organization_id
-Datadog site hoặc region
-product hoặc billing dimension
-period_start và period_end
+Datadog site or region
+product or billing dimension
+period_start and period_end
 granularity
-unit và aggregation_method
+unit and aggregation_method
 tag_configuration_version
 team, service, env
 source_snapshot
 ```
 
-Đây là schema thiết kế cho báo cáo học tập. API thực tế có tên field riêng và cần được đọc theo tài liệu.
+This is a design schema for learning reports. Actual APIs have their own field names and must be read from documentation.
 
-Nếu thiếu `organization_id`, hai tổ chức cùng có service checkout có thể bị gộp không chủ ý. Nếu thiếu `product`, số của Logs có thể trộn với APM. Nếu thiếu phiên bản tags, dữ liệu trước và sau thay đổi có thể bị so như cùng schema.
+Without `organization_id`, two organizations both running a `checkout` service can merge unintentionally. Without `product`, Logs figures can mix with APM. Without tag version, pre- and post-change data can be compared as if sharing one schema.
 
-Cần phân biệt ba lỗi thường gặp:
+Distinguish three common errors:
 
-| Lỗi | Ví dụ | Hậu quả |
+| Error | Example | Consequence |
 |---|---|---|
-| Nạp cùng bản xuất hai lần | Hai lần tải cùng kỳ được nối vào nhau | Tổng bị nhân đôi |
-| Nối bảng sở hữu một-nhiều | Một service khớp hai dòng owner | Usage lặp sau join |
-| Cộng cả tổng và chi tiết | Có dòng all teams và từng team | Cùng usage được cộng nhiều lần |
+| Loading the same export twice | Two downloads of the same period concatenated | Totals doubled |
+| One-to-many ownership table join | One service matches two owner rows | Usage duplicated after join |
+| Summing totals with breakdowns | Having an "all teams" row alongside per-team rows | Same usage summed multiple times |
 
-Một phép join cần có điều kiện thời gian nếu sở hữu thay đổi. Bảng service-owner có thể có nhiều dòng lịch sử, nhưng tại thời điểm cần áp dụng phải chọn đúng một dòng hoặc một quy tắc dùng chung đã xác nhận.
+A join needs time bounds when ownership changes. A service-owner table can hold multiple historical rows, yet at any applicable timestamp only one row or one confirmed shared rule must match.
 
-Nên giữ hai lớp: dữ liệu gốc không chỉnh sửa và dữ liệu đã phân loại. Ở lớp sau, thêm trạng thái, quy tắc cùng phiên bản ánh xạ để giải thích được mỗi con số xuất phát từ đâu.
+Keep two layers: unmodified raw data and classified data. In the latter layer, attach status, rule, and mapping version so every figure traces back to its origin.
 
-Khóa kiểm soát không nên dựa chỉ vào tên file tải về. Tên có thể đổi hoặc một file mới có thể chứa số liệu cập nhật của cùng kỳ. Cần phân biệt bản chụp, kỳ dữ liệu và cách thay thế dữ liệu trong báo cáo.
+Control keys should not rely solely on downloaded filenames. Filenames can change, or a new file can contain updated figures for the same period. Distinguish snapshot, data period, and replacement semantics in reporting.
 
-## 9. Không cộng mọi số theo giờ thành tổng tháng
+## 9. Do not sum every hourly figure into a monthly total
 
-Một số thước đo có thể cộng theo thời gian; một số cần trung bình, giá trị lớn nhất hoặc phép đếm phân biệt theo quy tắc riêng. Phải biết ngữ nghĩa trước khi tổng hợp.
+Some measurements can be summed over time; others require averages, maximums, or distinct counts per specific rules. Know the semantics before aggregating.
 
-Ví dụ toán học giả định:
+Hypothetical math examples:
 
-| Loại đại lượng | Hai giờ quan sát | Cách diễn giải có thể đúng |
+| Quantity type | Two observed hours | Potentially valid interpretation |
 |---|---|---|
-| Sự kiện của hai cửa sổ không giao nhau | 100 và 200 | Tổng 300 nếu cùng định nghĩa và đầy đủ |
-| Số đối tượng hiện diện mỗi giờ | 10 và 10 | Có thể cùng 10 đối tượng, chưa thể nói 20 đối tượng tháng |
-| Giá trị trung bình theo giờ | 10 và 30 | Cần trọng số nếu số mẫu hai giờ khác nhau |
-| Số tích lũy từ đầu kỳ | 100 và 150 | Điểm sau đã chứa phần trước, không cộng thành 250 |
+| Events in two disjoint windows | 100 and 200 | Sum 300 if same definition and complete |
+| Entities present each hour | 10 and 10 | Could be the same 10 entities, not 20 monthly entities |
+| Hourly average values | 10 and 30 | Needs weighting if sample counts differ between hours |
+| Period-to-date cumulative count | 100 and 150 | Later point already includes earlier portion; do not sum to 250 |
 
-Bảng chỉ minh họa ngữ nghĩa tổng hợp, không gán các công thức này cho một SKU cụ thể.
+This table illustrates aggregation semantics only, not assigning formulas to specific SKUs.
 
-Với dữ liệu Datadog theo tháng, API Monthly Usage Attribution cung cấp metadata về aggregates và định danh cấu hình tags trong `tag_config_source`. Đọc chúng cùng phần usage thay vì tự áp dụng một phép SUM chung cho mọi field. [Tài liệu Get monthly usage attribution](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-usage-attribution/).
+For monthly Datadog data, the Monthly Usage Attribution API supplies metadata on aggregates and identifies tag config in `tag_config_source`. Read them alongside usage instead of blindly applying a generic SUM to every field. [Get Monthly Usage Attribution Documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-usage-attribution/).
 
-Khi đối chiếu theo team, cần dùng cùng phương pháp với nguồn tổng. Nếu tổng cấp tổ chức là một đại lượng trung bình hoặc có quy tắc tính riêng, việc cộng các bản đếm thô theo giờ có thể không khớp dù tags đúng.
+When reconciling by team, use the same method as the total source. If the organization-level total is an average or uses custom calculation rules, summing raw hourly counts may mismatch even when tags are exact.
 
-Một ghi chú đủ rõ nên viết:
+A sufficiently clear note should state:
 
 ```text
-Chỉ tiêu:
-Đơn vị:
-Độ chi tiết nguồn:
-Cách tổng hợp thời gian:
-Cách tổng hợp theo các nhóm:
-Nguồn tổng đối chiếu:
-Sai lệch được quan sát:
-Phần chưa giải thích:
+Metric:
+Unit:
+Source granularity:
+Time aggregation method:
+Group aggregation method:
+Reconciliation total source:
+Observed variance:
+Unexplained portion:
 ```
 
-Không “sửa” chênh lệch bằng cách nhân mọi nhóm với một hệ số để ép khớp khi chưa biết nguyên nhân. Cách đó có thể che thiếu trang dữ liệu, trùng join hoặc khác định nghĩa kỳ.
+Never "fix" discrepancies by multiplying every group by a scaling factor to force alignment without knowing the cause. That hides missing pages, duplicate joins, or mismatched period definitions.
 
-## 10. Đối chiếu từng tổ chức trước khi tổng hợp nhiều tổ chức
+## 10. Reconcile each organization before aggregating across organizations
 
-Phần trăm usage trong CSV Usage Attribution được tính theo từng tổ chức. Vì vậy, khi gom nhiều tổ chức phải kiểm tra mẫu số, không cộng hoặc lấy trung bình phần trăm một cách máy móc. [Tài liệu Usage Attribution](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
+Usage percentages in Usage Attribution CSVs are computed per organization. Therefore, when combining multiple organizations, check denominators—never sum or mechanically average percentages. [Usage Attribution Documentation](https://docs.datadoghq.com/account_management/billing/usage_attribution/).
 
-Ví dụ cùng loại usage, cùng kỳ và có thể cộng:
+Example with the same summable usage type and period:
 
-| Tổ chức | Tổng usage | Payments | Tỷ lệ Payments |
+| Organization | Total usage | Payments | Payments share |
 |---|---:|---:|---:|
 | org-a | 100 | 80 | 80% |
 | org-b | 900 | 90 | 10% |
-| Toàn phạm vi | 1.000 | 170 | 17% |
+| Full scope | 1,000 | 170 | 17% |
 
-Trung bình đơn giản của 80% và 10% là 45%, nhưng tỷ lệ toàn phạm vi trong bài là 170/1.000 = 17%.
+A simple average of 80% and 10% is 45%, whereas the full-scope share in this exercise is 170/1,000 = 17%.
 
-Sự khác biệt đến từ trọng số mẫu số, không phải lỗi tags.
+The difference comes from denominator weights, not a tag bug.
 
-Để tổng hợp đúng, cần:
+To aggregate properly:
 
-1. Xác nhận mỗi tổ chức dùng cùng loại và đơn vị usage.
-2. Kiểm tra kỳ cùng phạm vi.
-3. Giữ phần unassigned và shared của từng tổ chức.
-4. Đối chiếu từng tổng trước.
-5. Tổng hợp lượng có thể cộng theo ngữ nghĩa đã xác nhận.
-6. Tính lại tỷ lệ trên mẫu số mới.
+1. Confirm each organization uses the same usage type and unit.
+2. Check periods and scopes align.
+3. Retain unassigned and shared portions for each organization.
+4. Reconcile each total first.
+5. Aggregate summable quantities per confirmed semantics.
+6. Recompute percentages on the new denominator.
 
-Nếu tài khoản cha đã cung cấp một tổng nhiều tổ chức, cần biết tổng đó có bao gồm các tổ chức con đã nạp riêng hay không. Nạp cả hai mà không loại trừ phần giao sẽ đếm trùng.
+If a parent account provides a multi-org total, know whether that total already includes child organizations loaded separately. Loading both without excluding overlaps double-counts.
 
-Trong API Hourly Usage Attribution, `include_descendants` điều khiển việc đưa usage tổ chức con vào phản hồi; `tag_breakdown_keys` xác định nhóm tags và `tag_config_source` giúp biết cấu hình sẵn có. Các tham số cần được ghi cùng nguồn dữ liệu. [Tài liệu Get hourly usage attribution](https://docs.datadoghq.com/api/latest/usage-metering/get-hourly-usage-attribution/).
+In the Hourly Usage Attribution API, `include_descendants` controls whether child organization usage appears in responses; `tag_breakdown_keys` sets tag groups, and `tag_config_source` reveals available config. Record these parameters alongside the data source. [Get Hourly Usage Attribution Documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-hourly-usage-attribution/).
 
-Báo cáo cuối nên cho phép người đọc đi từ tổng nhiều tổ chức về từng tổ chức, rồi về các nhóm phân bổ có căn cứ.
+Final reports should let readers drill from multi-org totals down to individual organizations and then to grounded attribution groups.
 
-## 11. Tách usage trực tiếp và usage dùng chung
+## 11. Separate direct usage from shared usage
 
-Tài nguyên dùng chung cần một quy tắc có thể giải thích. Cách gắn team quản lý nền tảng và cách chia lợi ích cho các đội sử dụng là hai việc khác nhau.
+Shared resources require an explainable rule. Tagging the team operating the platform and splitting benefits across consuming teams are two separate steps.
 
-Ví dụ: đội platform vận hành một collector chung. Họ có thể là chủ sở hữu kỹ thuật, trong khi usage liên quan phục vụ nhiều dịch vụ. Báo cáo nên giữ được cả thông tin nguồn đo và quy tắc chia nội bộ.
+Example: the platform team runs a shared collector. They may be the technical owner while associated usage serves multiple services. Reports should preserve both the measured source info and the internal splitting rule.
 
-Các phương án nội bộ có thể cân nhắc:
+Internal options to consider:
 
-| Cách xử lý | Khi có thể hợp lý | Giới hạn cần nêu |
+| Handling method | When it can make sense | Limitations to state |
 |---|---|---|
-| Giữ nguyên ở platform/shared | Muốn nhìn chi phí dịch vụ nền tảng tập trung | Không thể hiện đầy đủ phần hưởng lợi của từng đội |
-| Chia đều cho các đội đủ điều kiện | Chính sách đơn giản đã được thống nhất | Không phản ánh chênh lệch sử dụng |
-| Chia theo trọng số sử dụng | Có một chỉ tiêu phù hợp làm trọng số | Cần dữ liệu và mẫu số đáng tin |
-| Chia theo năng lực đặt trước | Trách nhiệm gắn với phần công suất đã dành | Có thể khác mức sử dụng tức thời |
+| Keep on platform/shared | Want centralized visibility of platform service costs | Does not reflect each team's benefit share |
+| Split evenly among eligible teams | Simple agreed policy | Does not reflect consumption differences |
+| Split by usage weights | A suitable metric exists as weight | Requires reliable data and denominator |
+| Split by reserved capacity | Responsibility ties to dedicated capacity | Can differ from instantaneous usage |
 
-Đây là các lựa chọn quản trị do bài học minh họa, không phải hành vi phân bổ mặc định của Datadog.
+These are governance options illustrated by the lesson, not default Datadog attribution behavior.
 
-Công thức nội bộ cho một quỹ dùng chung P:
-
-```text
-Phần của nhóm i = P × w_i / tổng các w của nhóm đủ điều kiện
-```
-
-Phải định nghĩa `w_i`, kỳ và tập nhóm đủ điều kiện. Nếu tổng trọng số bằng 0, cần một trạng thái chờ hoặc quy tắc dự phòng đã duyệt, không thực hiện phép chia không xác định.
-
-Ví dụ giả định: P = 100 đơn vị nội bộ, payments có trọng số 3 và catalog có trọng số 2. Hai phần là 60 và 40. Tổng vẫn là 100.
-
-Sau phân bổ, không cộng thêm dòng shared 100 vào tổng các đội đã nhận 60 và 40 rồi báo 200. Có thể giữ dòng gốc để truy vết, nhưng cần đánh dấu nó là nguồn quỹ, không phải một phần phân bổ bổ sung.
-
-## 12. Đối chiếu lượng trước khi dùng báo cáo để chia tiền
-
-Đối với một chỉ tiêu có thể cộng trong phạm vi đã định, có thể đặt quan hệ kiểm soát:
+Internal formula for a shared pool P:
 
 ```text
-Tổng đối chiếu =
-  phần xác định trực tiếp
-  + phần dùng chung giữ nguyên
-  + phần chưa xác định hoặc mâu thuẫn
-  + phần khác đã được giải thích
+Group i share = P × w_i / sum of w across eligible groups
 ```
 
-Nếu quỹ dùng chung được chia, tổng sau chia phải bảo toàn cùng lượng; các phần được chuyển trách nhiệm chứ không tự tạo thêm usage.
+You must define `w_i`, the period, and eligible groups. If total weights equal 0, use a holding status or approved fallback rule instead of performing an undefined division.
 
-Ví dụ giả định:
+Hypothetical example: P = 100 internal units, payments has weight 3, and catalog has weight 2. The two shares are 60 and 40. The total remains 100.
 
-| Thành phần | Lượng |
+After allocation, do not add the original 100 shared row back onto the teams receiving 60 and 40 and report 200. Keep the source row in an audit table marked as the funding pool, not an extra allocated item.
+
+## 12. Reconcile quantities before using reports to split money
+
+For a summable metric within a defined scope, establish a control identity:
+
+```text
+Reconciled total =
+  directly identified portion
+  + retained shared portion
+  + unresolved or conflicting portion
+  + other explained portion
+```
+
+If a shared pool is split, the post-split total must conserve the exact same amount; shares shift responsibility without creating extra usage.
+
+Hypothetical example:
+
+| Component | Amount |
 |---|---:|
-| Payments trực tiếp | 400 |
-| Catalog trực tiếp | 300 |
+| Payments direct | 400 |
+| Catalog direct | 300 |
 | Shared | 200 |
 | Unassigned | 100 |
-| Tổng | 1.000 |
+| Total | 1,000 |
 
-Chia shared 200 theo tỷ lệ 60/40 tạo thêm phần trách nhiệm 120 cho payments và 80 cho catalog:
+Splitting the 200 shared pool 60/40 adds 120 responsibility to payments and 80 to catalog:
 
-| Nhóm sau phân bổ nội bộ | Lượng |
+| Group after internal allocation | Amount |
 |---|---:|
 | Payments | 520 |
 | Catalog | 380 |
 | Unassigned | 100 |
-| Tổng | 1.000 |
+| Total | 1,000 |
 
-Coverage trực tiếp ban đầu là 700/1.000 = 70%. Sau khi chia quỹ có căn cứ, phần có trách nhiệm được giải thích là 900/1.000 = 90%. Hai chỉ tiêu cần được đặt tên riêng để không che việc chỉ 70% có attribution trực tiếp.
+Initial direct coverage is 700/1,000 = 70%. After grounded pool allocation, explained responsibility is 900/1,000 = 90%. Name the two indicators separately so 70% direct attribution is not obscured.
 
-Khi cần chi phí thực tế theo tags, Datadog có API Monthly Cost Attribution riêng với các field tiền và tỷ lệ tương ứng; khả năng truy cập còn phụ thuộc tổ chức, quyền và site. Không thay nguồn này bằng phép nhân một tỷ lệ usage với toàn bộ hóa đơn mà không có chính sách rõ ràng. [Tài liệu Get Monthly Cost Attribution](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-cost-attribution/).
+When actual costs by tag are needed, Datadog provides a separate Monthly Cost Attribution API with monetary fields and corresponding shares; availability depends on organization, permissions, and site. Never replace that source by multiplying a usage share against the whole invoice without an explicit policy. [Get Monthly Cost Attribution Documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-cost-attribution/).
 
-Một quỹ tiền nội bộ có thể vẫn được chia theo chính sách như ví dụ, nhưng phải ghi rằng đó là phép phân bổ của tổ chức. Phân biệt này giúp đội tài chính và kỹ thuật cùng hiểu căn cứ của báo cáo.
+An internal monetary pool can still be split by policy as in the example, provided it is clearly labeled as an organizational allocation. That distinction helps finance and engineering teams agree on the report's basis.
 
-## 13. Dựng góc nhìn theo team, service và env từ cùng một tập gốc
+## 13. Build team, service, and env views from the same raw dataset
 
-Ba chiều là ba cách đọc cùng một lượng usage, không phải ba phần có thể cộng lại.
+These three dimensions are three ways of reading the same usage, not three parts to sum.
 
-Ví dụ một bản ghi 100 đơn vị thuộc payments / checkout / prod:
+Example of a single 100-unit record belonging to payments / checkout / prod:
 
 ```text
-Trong bảng theo team: payments có 100
-Trong bảng theo service: checkout có 100
-Trong bảng theo env: prod có 100
+In team table: payments has 100
+In service table: checkout has 100
+In env table: prod has 100
 
-Tổng nguồn vẫn là 100, không phải 300.
+Source total stays 100, not 300.
 ```
 
-Một dashboard hoặc báo cáo có thể bố trí:
+A dashboard or report can organize:
 
-| Góc nhìn | Mục đích |
+| View | Purpose |
 |---|---|
-| Tổng theo sản phẩm và đơn vị | Theo dõi quy mô và nguồn đối chiếu |
-| Theo team | Giao trách nhiệm và đánh giá xu hướng |
-| Theo service trong team | Tìm nguồn tăng có thể hành động |
-| Theo env của service | Phân biệt production, staging và lab |
-| Shared, unassigned, ambiguous | Theo dõi chất lượng phân bổ |
-| Bảng thay đổi gần đây | Liên hệ rollout, debug và đổi chính sách |
+| Totals by product and unit | Track scale and reconciliation baseline |
+| By team | Assign accountability and assess trends |
+| By service within team | Locate actionable growth sources |
+| By env of service | Separate production, staging, and lab |
+| Shared, unassigned, ambiguous | Monitor attribution quality |
+| Recent changes table | Correlate rollouts, debug sessions, and policy edits |
 
-Mỗi biểu đồ phải ghi kỳ, nguồn và trạng thái hoàn tất. Một dashboard usage sớm và một bảng phân bổ đã khóa kỳ có thể cùng tồn tại, miễn là người đọc không nhầm chúng.
+Every chart must record period, source, and completeness status. An early usage dashboard and a period-locked attribution table can coexist as long as readers do not confuse them.
 
-Estimated usage hữu ích để phát hiện biến động gần thời gian thực; finalized usage phản ánh dữ liệu đã xử lý phục vụ tính phí. Chọn nguồn theo quyết định cần đưa ra và ghi mức độ cập nhật thay vì coi mọi đường số là đồng thời. [Tài liệu Usage Metrics](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
+Estimated usage helps spot near real-time shifts; finalized usage reflects processed data used for billing. Pick sources based on the decision needed and note freshness rather than treating all pipelines as synchronous. [Usage Metrics Documentation](https://docs.datadoghq.com/account_management/billing/usage_metrics/).
 
-Khi một team tăng usage, hãy đi xuống service và env trước khi kết luận cần giảm thu thập. Ví dụ, staging tăng mạnh sau rollout có thể dẫn tới kiểm tra debug; production tăng cùng lượng giao dịch có thể là tăng trưởng hợp lệ.
+When a team's usage jumps, drill down to service and env before deciding to cut collection. For instance, staging surging after a rollout points to checking debug settings; production growing alongside transaction counts may reflect legitimate business growth.
 
-Có thể thêm chỉ số nội bộ “usage trên 1.000 giao dịch” nếu hai nguồn có cùng phạm vi và kỳ. Chỉ số cần ghi mẫu số, cách tính cùng trường hợp mẫu số bằng 0. Nó hỗ trợ giải thích hiệu quả, không tự thay thế usage hoặc chi phí chính thức.
+You can add an internal "usage per 1,000 transactions" indicator if both sources share scope and period. Document the denominator, calculation, and zero-denominator handling. It aids efficiency explanations without replacing official usage or costs.
 
-## 14. Quản lý đổi tên team và chuyển quyền sở hữu theo thời gian
+## 14. Manage team renames and ownership transfers over time
 
-Sở hữu dịch vụ có thể thay đổi giữa kỳ. Đội cần quyết định đang muốn xem lịch sử theo chủ sở hữu lúc phát sinh hay quy trách nhiệm theo cấu trúc hiện tại.
+Service ownership can change mid-period. Teams must decide whether to view history under the owner at emission time or assign accountability under current structure.
 
-Hai góc nhìn có thể đều hữu ích:
+Both views can be valuable:
 
-| Góc nhìn nội bộ | Câu hỏi trả lời |
+| Internal view | Question answered |
 |---|---|
-| Owner tại thời điểm phát sinh | Đội nào chịu trách nhiệm trong kỳ đã ghi nhận? |
-| Owner hiện tại | Đội nào đang cần xử lý và lập kế hoạch cho dịch vụ? |
+| Owner at time of occurrence | Which team was accountable during the recorded period? |
+| Current owner | Which team needs to act and plan for the service now? |
 
-Không nên ghi đè dữ liệu gốc để chỉ giữ một cách nhìn. Có thể thêm bảng ánh xạ có hiệu lực theo thời gian:
+Do not overwrite raw data just to keep one view. Add a time-effective mapping table:
 
 ```text
 service: checkout
 owner_team: payments
-valid_from: mốc bắt đầu hiệu lực
-valid_to: mốc kết thúc hiệu lực, nếu có
-mapping_reason: căn cứ thay đổi
-mapping_version: phiên bản quy tắc
+valid_from: effective start timestamp
+valid_to: effective end timestamp, if any
+mapping_reason: basis for change
+mapping_version: rule version
 ```
 
-Đây là thiết kế nội bộ; không phải schema cấu hình Datadog.
+This is an internal design, not a Datadog configuration schema.
 
-Khi join, một bản ghi của ngày trước chuyển giao cần khớp quy tắc tương ứng nếu báo cáo đang dùng owner theo thời điểm. Một bản ghi không khớp hoặc khớp hai khoảng hiệu lực phải vào danh sách cần xử lý.
+When joining, a record dated before handover should match the corresponding rule if reporting point-in-time owners. A record matching zero rules or matching two validity intervals must go to an exception list.
 
-Cần phân biệt đổi tên và đổi trách nhiệm:
+Distinguish renames from ownership transfers:
 
-- Đổi nhãn hiển thị của team có thể giữ cùng mã chủ sở hữu.
-- Chuyển dịch vụ sang team khác cần mốc hiệu lực.
-- Tách một team thành nhiều team cần quy tắc cho từng service hoặc phần dùng chung.
-- Thay key tags là thay schema nguồn, cần kế hoạch tương thích.
+- Renaming a team's display label can keep the same owner code.
+- Moving a service to another team needs an effective timestamp.
+- Splitting one team into several needs rules per service or shared portion.
+- Changing tag keys is a source schema change requiring a compatibility plan.
 
-Nếu một kỳ bị chia thành nhiều giai đoạn cấu hình tags, hãy giữ thông tin giai đoạn khi tổng hợp. Không coi thiếu key ở đầu kỳ là usage bằng 0 của team mới.
+If a period spans multiple tag configuration phases, retain phase metadata when aggregating. Do not treat an absent key early in the period as zero usage for the new team.
 
-Trước khi khóa báo cáo, chủ sở hữu dữ liệu cần xác nhận các ánh xạ có ảnh hưởng lớn. Điều này giúp tránh việc một thao tác đổi tên tạo ra “tiết kiệm” ở team cũ và “tăng đột biến” ở team mới dù lượng tổng không đổi.
+Before locking reports, data owners should confirm high-impact mappings. This prevents a rename from manufacturing "savings" for an old team and a "spike" for a new team while totals stay flat.
 
-## 15. Thiết kế đường lấy dữ liệu có thể truy vết
+## 15. Design a traceable data extraction pipeline
 
-Có thể lấy báo cáo qua giao diện được cấp quyền hoặc API phù hợp. Với API Monthly Usage Attribution, mỗi yêu cầu hiện trả dữ liệu cho tháng `start_month`; muốn nhiều tháng cần xử lý từng tháng. API có phân trang bằng `next_record_id` và cần đọc hết trang để có tập đầy đủ. [Tài liệu Get monthly usage attribution](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-usage-attribution/).
+Reports can be retrieved via authorized UI or appropriate APIs. For the Monthly Usage Attribution API, each request currently returns data for `start_month`; spanning multiple months requires iterating month by month. The API paginates using `next_record_id`, and all pages must be read for a complete dataset. [Get Monthly Usage Attribution Documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-monthly-usage-attribution/).
 
-Một quy trình khái niệm, không phải mã thực thi:
+A conceptual workflow, not executable code:
 
 ```text
-Chọn phạm vi và kỳ
-  -> lấy đủ các trang hoặc bản xuất
-  -> ghi nguồn, thời điểm và schema
-  -> giữ lớp dữ liệu gốc
-  -> kiểm tra khóa và độ đầy đủ
-  -> chuẩn hóa tên theo quy tắc có phiên bản
-  -> phân loại direct / shared / unresolved
-  -> áp dụng chính sách nội bộ
-  -> đối chiếu tổng
-  -> phát hành báo cáo trong phạm vi được giao
+Select scope and period
+  -> fetch all pages or exports
+  -> record source, timestamp, and schema
+  -> preserve raw data layer
+  -> check keys and completeness
+  -> normalize names via versioned rules
+  -> classify direct / shared / unresolved
+  -> apply internal policy
+  -> reconcile totals
+  -> publish report within assigned scope
 ```
 
-Bài học chỉ mô tả đường dữ liệu; không yêu cầu gửi API request, xuất dữ liệu thật hoặc phát hành báo cáo ra ngoài.
+This lesson only describes the data pipeline; it does not require sending API requests, exporting live data, or publishing reports externally.
 
-Một bản manifest nội bộ có thể ghi:
+An internal manifest can record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Source | Giao diện hoặc endpoint được dùng |
-| Organization và site | Xác định phạm vi |
-| Product hoặc dimension | Xác định chỉ tiêu |
-| Period và timezone | Tránh lệch cửa sổ |
-| Tag keys và cấu hình nguồn | Giải thích schema |
-| Extracted at | Biết thời điểm chụp |
-| Completeness | Đủ trang, đang chờ hoặc lỗi |
-| Mapping version | Truy vết chuẩn hóa |
-| Allocation policy version | Truy vết cách chia |
-| Reconciliation result | Biết tổng đã được giải thích tới đâu |
+| Source | UI or endpoint used |
+| Organization and site | Define scope |
+| Product or dimension | Identify metric |
+| Period and timezone | Prevent window drift |
+| Tag keys and source config | Explain schema |
+| Extracted at | Capture timestamp |
+| Completeness | All pages retrieved, pending, or failed |
+| Mapping version | Trace normalization |
+| Allocation policy version | Trace splitting logic |
+| Reconciliation result | Show how completely totals are explained |
 
-Không nạp tiếp một file được cập nhật của cùng kỳ như thể đó là kỳ mới. Cần chính sách thay thế bản chụp hoặc giữ nhiều phiên bản có phân biệt, để tránh cộng trùng.
+Never append an updated export of the same period as if it were a new period. Establish snapshot replacement or versioned storage rules to prevent double-counting.
 
-Nếu có lỗi hoặc thiếu trang, trạng thái báo cáo phải phản ánh điều đó. Một phản hồi thành công của một trang chưa chứng minh toàn bộ kỳ đã đầy đủ.
+If errors or missing pages occur, report status must reflect it. A successful HTTP response on one page does not prove the entire period is complete.
 
-Đối với tác vụ được tự động hóa sau này, cần quản lý quyền đọc và credentials qua cơ chế phù hợp, đồng thời giữ đủ metadata để điều tra nguồn gốc một con số. Không cần đưa secrets vào dữ liệu phân bổ hoặc nội dung báo cáo.
+For tasks automated later, manage read permissions and credentials through appropriate mechanisms while preserving metadata to trace every figure's origin. Secrets never belong inside attribution data or report contents.
 
-## 16. Thực hành: phân bổ một tập usage giả định và bảo toàn tổng
+## 16. Practice: attribute a hypothetical usage set while conserving totals
 
-Bài tập có thể thực hiện trên giấy. Không cần đọc tài khoản thật hoặc tạo bảng tính. Mọi dòng dưới đây thuộc cùng một tổ chức, cùng kỳ, cùng chỉ tiêu cộng được, với đơn vị giả định là GB log nhận.
+This exercise can be done on paper. No real account lookups or spreadsheets are required. All rows below belong to the same organization, same period, and same summable metric, with hypothetical units in GB of ingested logs.
 
-### Dữ liệu gốc
+### Raw data
 
-| Dòng | Team quan sát | Service | Env | Usage |
+| Row | Observed team | Service | Env | Usage |
 |---|---|---|---|---:|
 | 1 | payments | checkout | prod | 300 |
 | 2 | payments | checkout | staging | 100 |
 | 3 | catalog | catalog-api | prod | 200 |
 | 4 | catalog | catalog-api | staging | 50 |
 | 5 | platform | shared-collector | prod | 150 |
-| 6 | Không gắn team | billing-worker | prod | 120 |
-| 7 | payments và catalog | reconciliation | prod | 80 |
-| Tổng | | | | 1.000 |
+| 6 | No team tag | billing-worker | prod | 120 |
+| 7 | payments and catalog | reconciliation | prod | 80 |
+| Total | | | | 1,000 |
 
-Giả định đã xác nhận dòng 5 là quỹ dùng chung trong chính sách nội bộ; dòng 7 chưa biết vì sao có hai team. Không tự chia dòng 7 ngay từ dữ liệu tags.
+Assume row 5 is confirmed as a shared pool under internal policy; row 7 has an unknown reason for carrying two teams. Do not split row 7 immediately from tag data alone.
 
-### Bước 1: phân loại trước khi ánh xạ
+### Step 1: classify before mapping
 
-| Trạng thái | Usage |
+| Status | Usage |
 |---|---:|
-| Payments trực tiếp | 400 |
-| Catalog trực tiếp | 250 |
+| Payments direct | 400 |
+| Catalog direct | 250 |
 | Shared | 150 |
 | Unassigned | 120 |
 | Ambiguous | 80 |
-| Tổng | 1.000 |
+| Total | 1,000 |
 
-Coverage trực tiếp bằng 650/1.000 = 65%. Hai phần chưa giải quyết cộng lại bằng 200, tương ứng 20%.
+Direct coverage equals 650/1,000 = 65%. The two unresolved items sum to 200, or 20%.
 
-Nếu bỏ hai dòng thiếu hoặc mâu thuẫn, báo cáo chỉ còn 800 và sẽ không đối chiếu được với tổng 1.000. Không được báo phần mất đó là tiết kiệm.
+Dropping the two missing/conflicting rows leaves the report at 800, failing to reconcile with the 1,000 total. Never report dropped items as savings.
 
-### Bước 2: xác minh chủ sở hữu bằng bằng chứng
+### Step 2: verify owners using evidence
 
-Bài tập bổ sung hai bằng chứng giả định:
+The exercise adds two hypothetical pieces of evidence:
 
-- Chủ sở hữu xác nhận billing-worker thuộc payments trong toàn kỳ.
-- Cấu hình của reconciliation đã gắn dư một team; chủ sở hữu xác nhận catalog là đội chịu trách nhiệm trong toàn kỳ.
+- The owner confirms `billing-worker` belonged to payments for the entire period.
+- `reconciliation`'s configuration attached an extra team; the owner confirms catalog is the accountable team for the entire period.
 
-Sau khi áp dụng mapping có căn cứ:
+After applying justified mappings:
 
-| Nhóm | Usage trực tiếp |
+| Group | Direct usage |
 |---|---:|
 | Payments | 520 |
 | Catalog | 330 |
-| Tổng trực tiếp | 850 |
-| Shared chưa chia | 150 |
-| Tổng | 1.000 |
+| Direct total | 850 |
+| Unsplit shared | 150 |
+| Total | 1,000 |
 
-Việc sửa nguồn tags vẫn cần được thực hiện theo quy trình của hệ thống; mapping báo cáo không tự sửa instrumentation.
+Fixing tag emitters still needs to happen through system workflows; report mapping does not fix instrumentation by itself.
 
-### Bước 3: chia quỹ dùng chung theo chính sách
+### Step 3: split the shared pool per policy
 
-Giả định tổ chức đã chọn trọng số nội bộ 3 cho payments và 2 cho catalog trong kỳ. Quỹ shared là 150:
+Assume the organization chose internal weights of 3 for payments and 2 for catalog during this period. The shared pool is 150:
 
 ```text
-Payments nhận phần shared: 150 × 3 / 5 = 90
-Catalog nhận phần shared:  150 × 2 / 5 = 60
+Payments shared portion: 150 × 3 / 5 = 90
+Catalog shared portion:  150 × 2 / 5 = 60
 ```
 
-Kết quả trách nhiệm usage nội bộ:
+Internal usage accountability results:
 
-| Team nhận phân bổ | Trực tiếp | Shared nhận | Tổng |
+| Receiving team | Direct | Shared received | Total |
 |---|---:|---:|---:|
 | Payments | 520 | 90 | 610 |
 | Catalog | 330 | 60 | 390 |
-| Tổng | 850 | 150 | 1.000 |
+| Total | 850 | 150 | 1,000 |
 
-Không thêm lại dòng shared 150 vào tổng cuối. Có thể giữ bản ghi nguồn đó ở bảng truy vết, với vai trò nguồn quỹ.
+Do not add the 150 shared row back into the final total. Keep that source record in an audit table as the pool origin.
 
-Cũng không đổi service của 150 đơn vị thành checkout hoặc catalog-api chỉ vì đã chia team. Có thể thêm `allocated_team` và giữ `source_service:shared-collector` để còn biết usage bắt nguồn ở đâu.
+Nor rename the service of those 150 units to checkout or catalog-api just because teams were split. Add `allocated_team` while keeping `source_service:shared-collector` so origin stays traceable.
 
-### Bước 4: kiểm tra góc nhìn theo môi trường
+### Step 4: verify environment view
 
-Từ dữ liệu gốc:
+From raw data:
 
 ```text
 Prod = 300 + 200 + 150 + 120 + 80 = 850
 Staging = 100 + 50 = 150
-Tổng = 1.000
+Total = 1,000
 ```
 
-Hai góc nhìn team và env đều đối chiếu về 1.000. Không cộng chúng thành 2.000.
+Both team and env views reconcile to 1,000. Do not sum them into 2,000.
 
-Nếu muốn bảng team × env sau phân bổ, cần giữ env của nguồn quỹ hoặc đặt một quy tắc khác có căn cứ. Trong bài này, shared-collector thuộc prod nên phần shared vẫn gắn nguồn prod khi chia team.
+If wanting a post-allocation team × env matrix, keep the pool's source env or define another justified rule. In this exercise, `shared-collector` belongs to prod, so shared portions retain prod origin when split across teams.
 
-### Bước 5: viết kết luận có giới hạn
+### Step 5: write a bounded conclusion
 
-Một kết luận phù hợp:
+An appropriate conclusion:
 
-> Trong tập mẫu, 85% usage được gắn trực tiếp sau xác minh và 15% được chia theo chính sách dùng chung. Tổng phân bổ bằng 1.000 GB giả định; payments nhận 610 và catalog nhận 390. Kết quả là phân bổ usage nội bộ, chưa quy đổi thành chi phí Datadog thực tế.
+> In the sample set, 85% of usage is directly attributed after verification and 15% is split per shared-pool policy. Total attributed usage equals 1,000 hypothetical GB; payments accounts for 610 and catalog accounts for 390. Results reflect internal usage attribution and are not converted to actual Datadog costs.
 
-Cần nộp kèm trạng thái trước mapping, bằng chứng ánh xạ và quy tắc chia để người đọc có thể kiểm tra phép tính.
+Submit alongside pre-mapping status, mapping evidence, and splitting rules so readers can verify the arithmetic.
 
-## 17. Gắn báo cáo với hành động và trách nhiệm
+## 17. Tie reports to action and accountability
 
-Mục tiêu của phân bổ usage là giúp các đội ra quyết định dựa trên dữ liệu. Một bảng xếp hạng team lớn nhất chưa đủ để xác định nơi nên tối ưu.
+Usage attribution aims to help teams make data-driven decisions. A leaderboard of highest-spending teams alone is not enough to identify where to optimize.
 
-Ví dụ các hành động có thể phát sinh:
+Examples of actions that may arise:
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 |---|---|
-| Staging của một service tăng log bytes | Kiểm tra debug, rollout hoặc nguồn phát lặp |
-| Custom metrics tăng sau một phiên bản | Kiểm tra tags, số tổ hợp và mô hình usage |
-| APM usage tăng cùng lưu lượng | Đối chiếu tải và chính sách thu thập |
-| Shared tăng nhưng usage trực tiếp ổn định | Kiểm tra nguồn chung và quy tắc trọng số |
-| Unassigned tăng | Sửa đường gắn tags hoặc cập nhật mapping |
-| Team giảm usage đột ngột | Kiểm tra có phải nguồn ngừng gửi hay đổi tên không |
+| Staging of a service surges in log bytes | Check debug flags, rollouts, or looping emitters |
+| Custom metrics surge after a release | Check tags, combination counts, and usage model |
+| APM usage rises alongside traffic | Compare load and collection policies |
+| Shared rises while direct stays flat | Inspect shared sources and weighting rules |
+| Unassigned grows | Fix tag injection or update mappings |
+| Team usage drops abruptly | Check if emitters stopped or renamed |
 
-Bảng là gợi ý điều tra, không khẳng định một nguyên nhân từ một dấu hiệu.
+This table suggests investigation paths rather than asserting a single cause from one sign.
 
-Mỗi hành động nên có người sở hữu, phạm vi, bằng chứng và ngày xem lại. Khi điều chỉnh thu thập, phải giữ các câu hỏi vận hành quan trọng cùng đường điều tra đã được giao.
+Every action should have an owner, scope, evidence, and review date. When tuning collection, preserve critical operational questions and assigned investigation paths.
 
-Không nên tạo động lực khiến đội xóa tags để usage rơi vào nhóm chưa phân bổ. Báo cáo cần công khai phần chất lượng dữ liệu theo phạm vi quản trị thích hợp, đồng thời giao trách nhiệm sửa phần thiếu.
+Never create incentives for teams to strip tags so usage falls into unattributed buckets. Reports must surface data-quality gaps within appropriate governance scopes while assigning accountability to fix missing tags.
 
-Cũng không nên coi team dùng nhiều nhất là team kém hiệu quả nhất. Một đội phục vụ tải lớn hoặc vận hành thành phần dùng chung có thể tạo usage cao hợp lý. Cần xem giá trị nghiệp vụ, khả năng quan sát và các cơ hội giảm dữ liệu ít sử dụng.
+Nor treat the highest-usage team as the least efficient team. A team serving heavy traffic or running shared components can legitimately generate high usage. Weigh business value, observability needs, and opportunities to trim low-value data.
 
-Một buổi xem lại định kỳ có thể tập trung vào phần tăng chưa giải thích, phần shared cần cập nhật và phần unassigned có chủ sở hữu xử lý. Kết quả cần là các quyết định cụ thể, không chỉ thêm một biểu đồ.
+Periodic reviews can focus on unexplained growth, shared rules needing updates, and unassigned portions with action owners. Outcomes must be concrete decisions, not just another chart.
 
-## 18. Các câu hỏi kiểm tra trước khi sử dụng báo cáo
+## 18. Verification questions before using a report
 
-**Tại sao đủ tags trên một log chưa đủ để phân bổ mọi usage của service?**
+**Why are complete tags on a log insufficient to attribute all of a service's usage?**
 
-Vì tags phải có trên đối tượng và đường usage đang xét. Cần kiểm tra từng sản phẩm, nguồn thu thập và phạm vi hỗ trợ; metadata ở một telemetry không tự chứng minh các đường khác đã tương ứng.
+Because tags must exist on the target usage object and path under review. Check each product, collection source, and supported scope; metadata on one telemetry type does not prove other paths match.
 
-**Tại sao tỷ lệ 99% dòng có team vẫn có thể chưa tốt?**
+**Why can 99% of rows having a team tag still be unsatisfactory?**
 
-Vì các dòng không có team có thể mang lượng usage lớn. Chất lượng phân bổ cần đánh giá theo lượng usage trong cùng phạm vi, không chỉ theo số dòng.
+Because untagged rows can carry large usage volume. Attribution quality must be evaluated by usage volume within the same scope, not row counts alone.
 
-**Có nên chia đôi một dòng có hai team không?**
+**Should a row tagged with two teams be split 50/50?**
 
-Chưa có căn cứ chỉ từ tags. Cần xác minh đó là dùng chung hay cấu hình sai, rồi áp dụng quy tắc có chủ sở hữu và giữ tổng. Nếu chưa rõ, giữ trạng thái unresolved thay vì nhân bản hoặc tự chia.
+Not from tags alone. Verify whether it is shared usage or misconfiguration, then apply an owned rule while conserving totals. If unclear, keep it unresolved rather than duplicating or guessing a split.
 
-**Vì sao không cộng phần trăm của nhiều tổ chức?**
+**Why not sum percentages across multiple organizations?**
 
-Các tỷ lệ có thể dùng mẫu số khác nhau. Cần đối chiếu lượng theo cùng loại, tổng hợp phù hợp rồi tính lại tỷ lệ trên phạm vi mới.
+Shares can use different denominators. Reconcile matching quantities, aggregate appropriately, and recompute percentages on the new scope.
 
-**Tại sao team, service và env không tạo ba tổng usage riêng để cộng?**
+**Why don't team, service, and env create three separate usage totals to add?**
 
-Chúng là các chiều của cùng dữ liệu. Mỗi góc nhìn có thể cùng đối chiếu về một tổng; cộng các tổng ấy sẽ đếm lại cùng usage.
+They are dimensions of the same data. Each view reconciles back to one total; adding those totals counts the same usage repeatedly.
 
-**Có thể dùng báo cáo usage để chia toàn bộ hóa đơn theo một tỷ lệ duy nhất không?**
+**Can a usage report split the entire invoice by a single percentage?**
 
-Chỉ khi đó là chính sách nội bộ được xác định rõ, với các giới hạn được chấp nhận. Usage từng loại có đơn vị và điều kiện tính khác nhau; cost attribution hoặc nguồn tiền cần được phân biệt với một phép chia nội bộ.
+Only as an explicitly defined internal policy with accepted caveats. Different usage types have different units and billing terms; cost attribution or official billing data must be distinguished from internal splits.
 
-**Một báo cáo có thể kiểm chứng cần những gì?**
+**What does a verifiable report require?**
 
-Nó cần nguồn, kỳ, đơn vị, phạm vi tổ chức, cấu hình tags, độ đầy đủ, mapping, chính sách shared và kết quả đối chiếu. Người đọc phải biết phần nào đo trực tiếp, phần nào phân bổ theo quy tắc và phần nào chưa giải thích.
+It requires source, period, unit, organization scope, tag configuration, completeness, mappings, shared policies, and reconciliation results. Readers must know what was measured directly, what was allocated by rule, and what remains unexplained.
 
-Phân bổ usage có ích khi mọi phần đều có căn cứ: biết nguồn nào tạo usage, đội nào chịu trách nhiệm, quy tắc nào chia phần dùng chung và tổng cuối được đối chiếu như thế nào.
+Usage attribution is useful when every piece is grounded: knowing which source created usage, which team owns it, which rule splits shared portions, and how final totals reconcile.

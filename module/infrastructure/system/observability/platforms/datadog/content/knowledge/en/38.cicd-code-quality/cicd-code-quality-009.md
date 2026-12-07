@@ -1,705 +1,705 @@
-# Quan hệ với Code Security, SAST và SCA khi cần mở rộng
+# Relationship with Code Security, SAST, and SCA When Expanding
 
-Một pipeline chạy thành công cho biết các bước được cấu hình đã hoàn tất theo điều kiện của pipeline. Nó chưa chứng minh ứng dụng không có lỗ hổng trong mã hoặc dependency. Ngược lại, một phát hiện bảo mật chưa tự chứng minh người dùng đang bị ảnh hưởng hay hệ thống đã bị khai thác.
+A successful pipeline run indicates configured steps completed under pipeline conditions. It does not prove the application has no vulnerabilities in code or dependencies. Conversely, a security finding does not automatically prove users are impacted or the system was exploited.
 
-Khi cần mở rộng từ quan sát CI/CD sang chất lượng và bảo mật mã, cần hiểu mỗi nguồn dữ liệu đang trả lời câu hỏi nào. Datadog Code Security bao gồm các khả năng như SAST, SCA và phân tích runtime, kết nối ngữ cảnh repository với service đang chạy theo phần đã thiết lập. [Code Security](https://docs.datadoghq.com/security/code_security/).
+When expanding from CI/CD observability into code quality and security, understand which question each data source answers. Datadog Code Security encompasses capabilities such as SAST, SCA, and runtime analysis, connecting repository context with running services as configured. [Code Security](https://docs.datadoghq.com/security/code_security/).
 
-Bài học này trình bày quan hệ giữa CI pipeline data, tests, SAST, SCA và telemetry vận hành. Mục tiêu là chọn phạm vi mở rộng có ích, đọc đúng phát hiện và xác minh việc khắc phục bằng dữ liệu có danh tính rõ ràng. Bài không yêu cầu bật mọi tính năng cho mọi repository.
+This lesson explains the relationship among CI pipeline data, tests, SAST, SCA, and operational telemetry. The goal is choosing a useful expansion scope, reading findings accurately, and verifying remediation using data with clear identities. The lesson does not require turning on every feature for every repository.
 
-## 1. Bắt đầu từ câu hỏi đang thiếu bằng chứng
+## 1. Start from a Question Lacking Evidence
 
-Một số câu hỏi thường xuất hiện sau khi đã quan sát pipeline:
+Several questions frequently arise after observing pipelines:
 
-| Câu hỏi | Nguồn cần xem xét thêm |
+| Question | Additional Source to Consider |
 | --- | --- |
-| Mã mới có mẫu xử lý đầu vào đáng ngờ không? | SAST và review phù hợp |
-| Dependency có phiên bản nằm trong phạm vi advisory không? | SCA |
-| Artifact đã phát hành chứa dependency nào? | Inventory/build metadata phù hợp |
-| Service production đang nạp thư viện nào? | Runtime inventory hoặc runtime SCA được hỗ trợ |
-| Sửa dependency có làm hỏng hành vi không? | Tests và dữ liệu vận hành |
-| PR có nên bị chặn theo chính sách không? | Findings cùng cơ chế gate và quy tắc repository |
-| Có dấu hiệu khai thác đang diễn ra không? | Tín hiệu bảo mật runtime liên quan, không chỉ kết quả scan |
+| Does new code contain suspicious input-handling patterns? | SAST and appropriate review |
+| Does a dependency version fall within an advisory scope? | SCA |
+| Which dependencies are inside a released artifact? | Appropriate inventory/build metadata |
+| Which libraries is a production service loading? | Supported runtime inventory or runtime SCA |
+| Did fixing a dependency break behavior? | Tests and operational data |
+| Should a PR be blocked per policy? | Findings paired with gate mechanism and repo rules |
+| Are there signs of active exploitation? | Relevant runtime security signals, not scan results alone |
 
-Không dùng một biểu đồ để trả lời mọi câu hỏi. CI Visibility có thể cho biết job scan thất bại hoặc mất bao lâu; để hiểu finding cần mở dữ liệu của công cụ scan.
+Do not use a single chart to answer every question. CI Visibility can show whether a scan job failed or how long it took; to understand findings, open data from the scan tool.
 
-Một cách nêu nhu cầu cụ thể:
+A concrete way to state a need:
 
-> Đội đã theo dõi pipeline build và test. Cần bổ sung phát hiện dependency có advisory, gắn với repository/commit và xác định service nào còn chạy artifact bị ảnh hưởng.
+> The team already monitors build and test pipelines. We need to add detection for dependencies with advisories, tied to repository/commit, and identify which services still run affected artifacts.
 
-Nhu cầu này có thể dẫn tới static SCA, ngữ cảnh artifact và runtime SCA nếu môi trường hỗ trợ. Nó không mặc nhiên yêu cầu bật thêm mọi loại scanner hoặc automation.
+This need may lead to static SCA, artifact context, and runtime SCA if the environment supports them. It does not automatically require enabling every scanner type or automation.
 
-## 2. Tách các loại bằng chứng trong quy trình phát hành
+## 2. Separate Types of Evidence in the Release Process
 
-| Lớp | Điều có thể hỗ trợ | Điều chưa tự chứng minh |
+| Layer | What It Can Support | What It Does Not Automatically Prove |
 | --- | --- | --- |
-| Pipeline status | Các bước cấu hình đã hoàn tất hay lỗi | Mọi kiểm tra cần thiết đều tồn tại |
-| Functional tests | Hành vi được kiểm tra đạt kỳ vọng | Mã không có mọi loại lỗi bảo mật |
-| Coverage | Phần mã được thực thi theo cách đo | Assertion đủ mạnh hoặc không có lỗ hổng |
-| SAST | Mẫu vấn đề trong mã theo khả năng phân tích | Mọi finding đều khai thác được trong production |
-| SCA | Dependency và advisory theo inventory được nhận diện | Mọi thành phần đã được phát hiện đầy đủ |
-| Runtime telemetry | Hành vi quan sát được trong môi trường đang chạy | Mọi đường hiếm hoặc chưa có traffic đều an toàn |
-| Tín hiệu tấn công | Hoạt động đáng chú ý theo nguồn phát hiện | Mọi phát hiện scan đã bị khai thác |
+| Pipeline status | Whether configured steps completed or errored | All necessary checks exist |
+| Functional tests | Tested behaviors meet expectations | Code is free of all security bugs |
+| Coverage | Which code executed per measurement method | Assertions are strong enough or zero vulnerabilities exist |
+| SAST | Problem patterns in code per analysis capabilities | Every finding is exploitable in production |
+| SCA | Dependencies and advisories per recognized inventory | Every component was fully detected |
+| Runtime telemetry | Behavior observed in running environment | Rare or zero-traffic paths are safe |
+| Attack signals | Notable activity per detection source | All scan findings were exploited |
 
-Ví dụ, một test xác nhận “đơn hàng được tạo thành công” có thể không kiểm tra cách xử lý một loại đầu vào đặc biệt. SAST có thể tìm một mẫu luồng dữ liệu đáng quan tâm ở mã xử lý đó.
+For example, a test verifying "order created successfully" may not check how a special input format is handled. SAST might detect a noteworthy data-flow pattern in that handling code.
 
-Ngược lại, việc sửa một mẫu code theo finding vẫn cần tests để xác nhận nghiệp vụ không bị thay đổi sai. Các lớp bổ sung nhau vì chúng có phạm vi quan sát khác nhau.
+Conversely, fixing a code pattern for a finding still requires tests to confirm business logic was not unintentionally altered. The layers complement each other because their observation scopes differ.
 
-## 3. SAST phân tích điều gì?
+## 3. What Does SAST Analyze?
 
-SAST là Static Application Security Testing. Datadog Static Code Analysis phân tích mã trước production mà không cần thực thi chương trình, nhằm nhận diện vấn đề bảo mật và chất lượng mã theo khả năng hỗ trợ. Có thể chạy trong CI hoặc dùng Datadog-hosted scanning. [Static Code Analysis](https://docs.datadoghq.com/security/code_security/static_analysis/).
+SAST is Static Application Security Testing. Datadog Static Code Analysis analyzes code prior to production without executing the program, identifying security and code quality issues per supported capabilities. It can run in CI or via Datadog-hosted scanning. [Static Code Analysis](https://docs.datadoghq.com/security/code_security/static_analysis/).
 
-Một finding SAST thường cần được đọc theo các thành phần:
+An SAST finding should typically be read via these components:
 
 ```text
-Repository và commit được phân tích.
-Rule hoặc loại vấn đề.
-File và vị trí.
-Luồng dữ liệu hoặc đoạn mã liên quan nếu công cụ cung cấp.
-Mức độ và giải thích.
-Gợi ý khắc phục.
-Giới hạn của phân tích.
+Analyzed repository and commit.
+Rule or issue type.
+File and location.
+Data flow or relevant code snippet if provided by tool.
+Severity and explanation.
+Remediation guidance.
+Analysis limitations.
 ```
 
-Danh sách trên là cách đọc hồ sơ, không phải schema API bắt buộc.
+This list is a record-reading approach, not a mandatory API schema.
 
-Ví dụ giả định: scanner chỉ ra một thao tác tạo query từ chuỗi dữ liệu đầu vào. Người điều tra cần xác định dữ liệu có được ràng buộc đúng trước khi sử dụng không, thư viện hỗ trợ cơ chế nào và đường gọi đó có ý nghĩa gì trong ứng dụng.
+Hypothetical example: a scanner flags constructing a query from an input string. The investigator must verify whether input is properly constrained before use, which library mechanisms exist, and what that call path means in the application.
 
-Không nên chỉ đổi chuỗi code cho scanner ngừng cảnh báo. Bản sửa cần giải quyết điều kiện gây vấn đề và giữ hành vi đúng.
+Do not merely rewrite string syntax so the scanner stops warning. The fix must address the underlying condition while preserving correct behavior.
 
-## 4. SAST có giới hạn gì trong việc kết luận?
+## 4. What Are SAST's Limits in Drawing Conclusions?
 
-OWASP mô tả static analysis như một kỹ thuật có ích trong phát triển và CI, nhưng có thể có false positives và không dễ chứng minh một finding là lỗ hổng thực tế. Các nhóm vấn đề như kiểm soát truy cập hoặc cấu hình cũng có những giới hạn phân tích. [OWASP Source Code Analysis Tools](https://owasp.org/www-community/Source_Code_Analysis_Tools).
+OWASP describes static analysis as useful during development and CI, yet subject to false positives and unable to easily prove a finding is a real vulnerability. Categories like access control or configuration also carry analysis limitations. [OWASP Source Code Analysis Tools](https://owasp.org/www-community/Source_Code_Analysis_Tools).
 
-Do đó, đọc hai kết quả một cách thận trọng:
+Therefore, read both outcomes cautiously:
 
-| Kết quả | Cách diễn giải phù hợp |
+| Outcome | Appropriate Interpretation |
 | --- | --- |
-| Có finding | Cần đánh giá điều kiện, tác động và cách sửa |
-| Không có finding | Không phát hiện theo phạm vi, rule và dữ liệu của scan đó |
+| Findings present | Evaluate conditions, impact, and remediation |
+| Zero findings | Nothing detected within that scan's scope, rules, and data |
 
-“Không có finding” không đồng nghĩa scanner đã phân tích mọi ngôn ngữ, file, framework và luồng nghiệp vụ.
+"Zero findings" does not mean the scanner analyzed every language, file, framework, and business flow.
 
-Khi một finding được cho là false positive, ghi bằng chứng: điều kiện nào khiến nhận định không áp dụng, đoạn mã nào thực thi kiểm tra và phiên bản/cấu hình nào đã được xác nhận. Không chỉ ghi “không tái hiện được” nếu môi trường thử khác với nơi có rủi ro.
+When a finding is deemed a false positive, record evidence: which condition makes the assessment inapplicable, which code enforces the check, and which version/config was verified. Do not simply write "cannot reproduce" if the test environment differs from where the risk applies.
 
-Cũng không dùng thiếu traffic runtime để xóa một vấn đề mã đã được xác nhận. Một endpoint ít dùng vẫn có thể cần được sửa theo chính sách của sản phẩm.
+Nor should lack of runtime traffic dismiss a confirmed code issue. A rarely used endpoint may still require fixing per product policy.
 
-## 5. SCA phân tích điều gì?
+## 5. What Does SCA Analyze?
 
-SCA là Software Composition Analysis. Datadog hỗ trợ static detection từ dependency manifests/lockfiles và runtime detection từ thư viện được service nạp qua instrumentation được hỗ trợ. Hai cách có độ bao phủ khác nhau. [Software Composition Analysis](https://docs.datadoghq.com/security/code_security/software_composition_analysis/).
+SCA is Software Composition Analysis. Datadog supports static detection from dependency manifests/lockfiles and runtime detection from libraries loaded by services via supported instrumentation. The two methods have different coverage. [Software Composition Analysis](https://docs.datadoghq.com/security/code_security/software_composition_analysis/).
 
-Một finding dependency cần trả lời:
+A dependency finding must answer:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Package identity | Đúng thư viện và ecosystem nào? |
-| Version | Phiên bản cụ thể hay một dải chưa được resolve? |
-| Vị trí | Manifest, lockfile, module hay service nào? |
-| Dependency path | Trực tiếp hay được kéo vào qua thư viện khác? |
-| Advisory | Điều kiện ảnh hưởng và phạm vi phiên bản là gì? |
-| Sửa | Có phiên bản hoặc biện pháp xử lý phù hợp nào? |
-| Ngữ cảnh | Thành phần nằm trong build, test hay runtime của service nào? |
-| Độ mới | Inventory và advisory được biết ở thời điểm nào? |
+| Package identity | Exact library and which ecosystem? |
+| Version | Specific version or an unresolved range? |
+| Location | Which manifest, lockfile, module, or service? |
+| Dependency path | Direct or pulled transitively via another library? |
+| Advisory | Affected conditions and version range? |
+| Fix | Available patched version or suitable mitigation? |
+| Context | Is the component in build, test, or runtime of which service? |
+| Freshness | When were inventory and advisory last known? |
 
-Không dùng mỗi tên package để kết luận. Hai ecosystem có thể dùng tên giống nhau; cùng thư viện có thể tồn tại nhiều phiên bản ở các module khác nhau.
+Do not conclude from package name alone. Two ecosystems can share identical names; the same library can exist at multiple versions across modules.
 
-Với dependency gián tiếp, sửa có thể cần cập nhật thư viện cha hoặc dependency resolution. Chỉ đổi một dòng khai báo trực tiếp chưa chứng minh artifact đã loại phiên bản bị ảnh hưởng.
+For transitive dependencies, fixing may require updating a parent library or dependency resolution. Editing one direct declaration line does not prove the artifact removed the affected version.
 
-## 6. Manifest, lockfile, artifact và runtime không phải một danh sách duy nhất
+## 6. Manifests, Lockfiles, Artifacts, and Runtime Are Not One Single List
 
-Có thể hình dung bốn lớp:
+You can picture four layers:
 
 ```mermaid
 flowchart LR
-    M[Manifest: ý định dependency] --> L[Lockfile hoặc resolution]
-    L --> B[Build và artifact]
+    M[Manifest: dependency intent] --> L[Lockfile or resolution]
+    L --> B[Build and artifact]
     B --> D[Deployment]
-    D --> R[Runtime quan sát được]
+    D --> R[Observed runtime]
 ```
 
-Mỗi bước có thể làm thay đổi tập thành phần:
+Each step can change the component set:
 
-- Một dependency chỉ dùng để build hoặc test.
-- Một module không được đóng gói vào artifact đang triển khai.
-- Artifact còn chứa phiên bản gián tiếp khác.
-- Production vẫn chạy artifact cũ.
-- Một thư viện có trong artifact nhưng chưa được nạp ở phạm vi quan sát.
+- A dependency used only for building or testing.
+- A module not packaged into the deployed artifact.
+- An artifact retaining another transitive version.
+- Production still running an older artifact.
+- A library present in the artifact yet not loaded within the observed scope.
 
-Vì vậy, khi hỏi “chúng ta có bị ảnh hưởng không?”, cần nói rõ đang hỏi repository, artifact hay service.
+Therefore, when asking "are we affected?", specify whether you mean repository, artifact, or service.
 
-Datadog static SCA có danh sách ngôn ngữ và file hỗ trợ, chẳng hạn `gradle.lockfile`, `pom.xml` và các lockfile phổ biến khác. Tính năng scan phụ thuộc định dạng đầu vào được hỗ trợ. [Set up Static SCA](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_static/).
+Datadog static SCA maintains a list of supported languages and files, such as `gradle.lockfile`, `pom.xml`, and other common lockfiles. Scanning depends on supported input formats. [Set up Static SCA](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_static/).
 
-Không giả định có một file tên “dependencies” là công cụ sẽ hiểu đầy đủ. Kiểm tra support cho package manager, phiên bản file và cách dự án resolve dependency.
+Do not assume a file named "dependencies" will be fully understood by the tool. Check support for your package manager, file format version, and how the project resolves dependencies.
 
-## 7. Phân biệt thư viện đã có, đã nạp, có thể gọi và bị khai thác
+## 7. Distinguish Present, Loaded, Reachable, and Exploited Libraries
 
-Bốn phát biểu sau có mức bằng chứng khác nhau:
+These four statements carry different levels of evidence:
 
 ```text
-Thư viện X được khai báo trong repository.
-Phiên bản X đã được quan sát trong service.
-Hàm bị ảnh hưởng có đường tham chiếu phù hợp.
-Có bằng chứng hoạt động khai thác liên quan.
+Library X is declared in the repository.
+Version X was observed in the service.
+The affected function has a matching reference path.
+There is evidence of related exploitation activity.
 ```
 
-Không thay thế chúng cho nhau.
+Do not treat them as interchangeable.
 
-Một thư viện được nạp không tự chứng minh hàm bị ảnh hưởng đã được gọi với đầu vào nguy hiểm. Một kết quả “chưa thấy đường gọi” cũng không tự chứng minh không thể có đường gọi ở cấu hình hoặc traffic khác.
+A loaded library does not prove the affected function was called with dangerous input. A "no call path seen" result also does not prove no call path exists under another config or traffic pattern.
 
-Trong ưu tiên của Datadog SCA, severity có thể kết hợp CVSS với ngữ cảnh runtime và exploitability, gồm các tín hiệu như reachability hoặc exploit availability theo dữ liệu hỗ trợ. [SCA prioritization](https://docs.datadoghq.com/security/code_security/software_composition_analysis/#review-and-prioritize-vulnerabilities).
+In Datadog SCA prioritization, severity can combine CVSS with runtime context and exploitability, including signals like reachability or exploit availability per supported data. [SCA Prioritization](https://docs.datadoghq.com/security/code_security/software_composition_analysis/#review-and-prioritize-vulnerabilities).
 
-Khi ghi kết luận, giữ ngữ nghĩa của từng nguồn:
+When documenting conclusions, preserve each source's semantics:
 
-> Inventory repository cho thấy phiên bản bị ảnh hưởng. Runtime đã xác nhận service A nạp phiên bản đó ở production. Chưa có bằng chứng trong hồ sơ này về việc bị khai thác.
+> Repository inventory shows the affected version. Runtime confirmed service A loads that version in production. There is no evidence in this record of exploitation.
 
-Hoặc:
+Or:
 
-> Chưa thấy thư viện trong runtime inventory của phạm vi đã thu thập. Cần kiểm tra độ bao phủ và artifact trước khi loại service khỏi danh sách.
+> Library not yet seen in collected runtime inventory scope. Check coverage and artifacts before removing the service from the list.
 
-Không chuyển “chưa có bằng chứng khai thác” thành “không có rủi ro”.
+Do not convert "no evidence of exploitation" into "zero risk".
 
-## 8. Ngữ cảnh runtime giúp ưu tiên nhưng không xóa nhu cầu sửa
+## 8. Runtime Context Aids Prioritization Without Erasing the Need to Fix
 
-Observability cung cấp ngữ cảnh hữu ích:
+Observability supplies useful context:
 
-| Ngữ cảnh | Có thể giúp gì? |
+| Context | How Can It Help? |
 | --- | --- |
-| Service và environment | Xác định nơi đang vận hành |
-| Version/deployment | Tìm artifact và lần phát hành |
-| Dependency/runtime inventory | Xác định thành phần quan sát được |
-| Traffic | Hiểu đường xử lý đang hoạt động |
-| Errors và traces | Xem tác động hoặc hành vi sau thay đổi |
-| Chủ sở hữu | Giao việc đúng team |
-| Mức độ quan trọng của service | Chọn thứ tự xử lý cùng đội bảo mật |
+| Service and environment | Identify where it operates |
+| Version/deployment | Locate artifact and release |
+| Dependency/runtime inventory | Identify observed components |
+| Traffic | Understand active execution paths |
+| Errors and traces | Inspect post-change impact or behavior |
+| Ownership | Route work to the right team |
+| Service criticality | Order remediation alongside security team |
 
-Các dữ liệu này cần được liên kết đúng danh tính. Một finding ở repository monorepo không tự thuộc về mọi service trong repository đó.
+This data must be linked with consistent identities. A finding in a monorepo does not automatically apply to every service in that repository.
 
-Đội có thể ưu tiên một service internet-facing, chứa thư viện bị ảnh hưởng đã xác nhận ở runtime và có điều kiện phù hợp hơn một công cụ test không được phát hành. Nhưng việc giảm ưu tiên phải có lý do và được ghi theo chính sách, không trở thành bỏ qua vô thời hạn.
+Teams may prioritize an internet-facing service with a runtime-confirmed affected library and relevant exposure over an unreleased test utility. Yet deprioritization must have a documented reason per policy, never turning into indefinite ignoring.
 
-Ngữ cảnh còn giúp chọn cách triển khai bản sửa. Một thư viện dùng rộng có thể cần nâng cấp và thử theo từng nhóm service, kèm kiểm tra hành vi và độ trễ. Observability giúp xác nhận hiệu quả vận hành sau thay đổi; scan giúp xác nhận thành phần hoặc mẫu mã đã được xử lý.
+Context also guides how fixes are rolled out. A widely used library may need staged upgrades and testing per service group, accompanied by behavior and latency checks. Observability verifies operational health after changes; scans verify the component or code pattern was addressed.
 
-## 9. Nối phát hiện với commit, artifact và service
+## 9. Connect Findings to Commits, Artifacts, and Services
 
-Một chuỗi truy vết cần xây dựng:
+A traceability chain to build:
 
 ```text
 Finding
-→ repository + commit được scan
+→ scanned repository + commit
 → pipeline run
-→ artifact được build
+→ built artifact
 → deployment
 → service + version + environment
 ```
 
-Đây là mô hình ngữ cảnh, không phải cam kết mọi liên kết tự có sau một lần bật integration.
+This is a context model, not a guarantee that every link appears automatically after enabling one integration.
 
-Thông tin nên có trong hồ sơ:
+Information to include in records:
 
-| Đối tượng | Định danh phù hợp |
+| Object | Suitable Identifier |
 | --- | --- |
-| Scan | Scan/run ID và thời điểm |
+| Scan | Scan/run ID and timestamp |
 | Source | Repository, branch, commit |
-| Pipeline | URL run và attempt nếu có |
-| Artifact | ID, digest hoặc version bất biến phù hợp hệ thống |
-| Deployment | Đích và thời gian áp dụng |
-| Runtime | Service, env, version, phạm vi instance |
-| Finding | Rule/advisory, package/version hoặc vị trí mã |
+| Pipeline | Run URL and attempt if any |
+| Artifact | Immutable ID, digest, or version per system |
+| Deployment | Target and rollout timestamp |
+| Runtime | Service, env, version, instance scope |
+| Finding | Rule/advisory, package/version, or code location |
 
-Nếu chỉ dùng tên branch như “main”, khó biết scan đã đọc commit nào sau khi branch tiếp tục thay đổi.
+If using only a branch name like "main", it is hard to know which commit the scan read after the branch moves on.
 
-Nếu artifact được build từ commit A nhưng service đang chạy artifact của commit B, cần ghi cả hai. Kết quả scan sạch ở A không tự chứng minh runtime B đã được sửa.
+If the artifact was built from commit A while the service runs an artifact from commit B, record both. A clean scan on A does not prove runtime B is fixed.
 
-Sự khác biệt này thường giải thích vì sao finding còn tồn tại sau khi PR đã merge.
+This mismatch often explains why findings persist after a PR merges.
 
-## 10. Chọn nơi chạy scan theo nhu cầu
+## 10. Choose Where to Run Scans Based on Needs
 
-Datadog SAST có đường hosted scanning và CI scanning; setup có hướng dẫn credentials và source-code integration cho tính năng tương ứng. [Set up SAST](https://docs.datadoghq.com/security/code_security/static_analysis/setup/).
+Datadog SAST offers hosted scanning and CI scanning; setup guides cover credentials and source-code integration for each option. [Set up SAST](https://docs.datadoghq.com/security/code_security/static_analysis/setup/).
 
-Static SCA cũng cho chọn hosted hoặc CI qua Code Security settings và Manage Repositories theo provider. [Set up SCA in repositories](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_static/).
+Static SCA likewise supports choosing hosted or CI via Code Security settings and Manage Repositories per provider. [Set up SCA in Repositories](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_static/).
 
-So sánh về thiết kế triển khai:
+Deployment design comparison:
 
-| Lựa chọn | Điều đội cần quyết định |
+| Option | What the Team Needs to Decide |
 | --- | --- |
-| Hosted scanning | Phạm vi repository được kết nối, dữ liệu và nguồn trigger |
-| CI scanning | Công cụ, cấu hình, credentials, thời gian chạy và output |
-| Công cụ đã có | Mục tiêu giữ lại, nguồn finding chuẩn và khả năng tích hợp được hỗ trợ |
-| Kết hợp nhiều đường | Tránh trùng lặp và hiểu định danh kết quả |
+| Hosted scanning | Connected repository scope, data handling, and trigger sources |
+| CI scanning | Tooling, config, credentials, runtime overhead, and output |
+| Existing tools | What to retain, canonical finding source, and supported integration |
+| Combining paths | Avoid duplicates and understand result identifiers |
 
-Không nhất thiết thay scanner hiện có nếu nó đang đáp ứng nhu cầu. Trước tiên xác định phần muốn bổ sung: tập trung dữ liệu, runtime context, PR feedback hay loại phát hiện chưa được bao phủ.
+You do not necessarily need to replace an existing scanner if it meets needs. First identify what you want to add: centralized data, runtime context, PR feedback, or uncovered finding types.
 
-Nếu dùng dữ liệu bên thứ ba, đối chiếu định dạng và loại kết quả được Datadog hỗ trợ. Không đổi đuôi file báo cáo rồi mặc định hệ thống sẽ hiểu cùng ngữ nghĩa.
+If using third-party data, verify formats and result types supported by Datadog. Do not rename a report file extension and assume the system interprets identical semantics.
 
-## 11. Xác định quyền theo từng tính năng
+## 11. Scope Permissions Per Feature
 
-Quyền đọc pipeline, quyền đọc mã và quyền viết PR feedback là những mục đích khác nhau.
+Pipeline read permissions, code read permissions, and PR feedback write permissions serve different purposes.
 
-Với GitHub trong setup SAST, tài liệu nêu `Content: Read` cho code snippets và `Pull Request: Read & Write` cho các khả năng phản hồi hoặc tạo PR tương ứng. [SAST source code integration](https://docs.datadoghq.com/security/code_security/static_analysis/setup/#select-your-source-code-management-provider).
+For GitHub in SAST setup, docs specify `Content: Read` for code snippets and `Pull Request: Read & Write` for corresponding feedback or PR creation capabilities. [SAST Source Code Integration](https://docs.datadoghq.com/security/code_security/static_analysis/setup/#select-your-source-code-management-provider).
 
-Một bảng quyền thiết kế:
+A permission design table:
 
-| Tính năng cần dùng | Điều phải xác định |
+| Feature Needed | What Must Be Specified |
 | --- | --- |
-| Chạy scanner trong CI | Credentials của công cụ và quyền đọc source cần thiết |
-| Upload kết quả | API/site/scopes theo hướng dẫn chính thức |
-| Hosted scan | Repository installation và quyền SCM |
-| Hiển thị code snippet | Quyền đọc mã và đối tượng được xem |
-| PR comments | Quyền ghi nội dung vào PR và phạm vi repository |
-| Gate merge | Quy tắc check và policy của SCM |
-| Runtime SCA | Instrumentation, service được bật và quyền cấu hình |
+| Run scanner in CI | Tool credentials and required source read access |
+| Upload results | API/site/scopes per official documentation |
+| Hosted scan | Repository installation and SCM permissions |
+| Display code snippets | Code read permission and eligible viewers |
+| PR comments | PR write permission and repository scope |
+| Merge gates | Check rules and SCM policies |
+| Runtime SCA | Instrumentation, enabled services, and config permissions |
 
-Không dùng một token quyền rộng cho tất cả chỉ vì setup nhanh hơn. Cũng không tự thêm quyền ghi PR khi mục tiêu hiện tại chỉ là xem kết quả scan.
+Do not use one broad-privilege token for everything merely because setup is faster. Nor should you add PR write permissions when the current goal is solely viewing scan results.
 
-Nếu CI chạy mã từ đóng góp bên ngoài, cách cấp secrets và trigger cần phù hợp chính sách của SCM/CI. Không thay đổi trigger để cấp credentials mạnh hơn mà chưa hiểu ai có thể điều khiển nội dung chạy.
+If CI executes code from external contributors, secret injection and triggers must align with SCM/CI policies. Do not alter triggers to expose stronger credentials without knowing who controls the executed content.
 
-Ở đây, mục tiêu là làm rõ quyền cần thiết cho phần mở rộng, không tạo thêm một quy trình phê duyệt cho mọi thao tác đọc dữ liệu.
+Here, the goal is clarifying required permissions for expansion, not creating an approval workflow for every data read operation.
 
-## 12. Thiết kế pilot với phạm vi nhỏ và bằng chứng rõ
+## 12. Design a Small-Scope Pilot with Clear Evidence
 
-Một pilot có thể gồm:
+A pilot can comprise:
 
 ```text
-Repository: một service có owner rõ.
-Ngôn ngữ/package manager: thuộc phạm vi hỗ trợ.
-Scan: chọn SAST hoặc static SCA theo câu hỏi ưu tiên.
-Output: repository + commit + finding có thể mở lại.
-Chế độ ban đầu: quan sát và triage theo phạm vi đã thống nhất.
-Runtime: bổ sung khi cần xác định service đang chịu ảnh hưởng.
+Repository: one service with a clear owner.
+Language/package manager: within supported scope.
+Scan: choose SAST or static SCA based on priority question.
+Output: repository + commit + reopenable finding.
+Initial mode: observation and triage under agreed scope.
+Runtime: add when needed to identify affected services.
 ```
 
-Tiêu chí hoàn tất pilot:
+Pilot completion criteria:
 
-- Scan thật sự chạy trên commit đã biết.
-- File/module quan trọng nằm trong scope.
-- Kết quả được đưa về đúng organization/site.
-- Finding hoặc kết quả không phát hiện được đọc cùng scan status.
-- Có owner tiếp nhận.
-- Có cách xác nhận bản sửa.
-- Biết phần chưa được hỗ trợ hoặc chưa được quét.
+- Scan actually runs on a known commit.
+- Key files/modules sit inside scope.
+- Results arrive in the right organization/site.
+- Findings or zero-finding outcomes are read alongside scan status.
+- An owner receives outcomes.
+- A method exists to verify fixes.
+- Unsupported or unscanned gaps are known.
 
-Không dùng tổng số findings làm thước đo duy nhất. Một scan quét sai thư mục có thể trả rất ít findings và trông “sạch”, trong khi không bao phủ phần cần kiểm tra.
+Do not use total finding count as the sole metric. A scan targeting the wrong directory may return very few findings and look "clean" while missing what needed checking.
 
-## 13. Đọc scan status trước khi đọc số findings
+## 13. Read Scan Status Before Reading Finding Counts
 
-Một lần chạy scan cần được đánh giá ở hai cấp:
+A scan run must be evaluated at two levels:
 
 ```text
-Cấp thu thập:
-Scanner có chạy, đọc đúng scope và gửi kết quả thành công không?
+Collection level:
+Did the scanner run, read the right scope, and upload results successfully?
 
-Cấp phân tích:
-Trong phạm vi đó, scanner phát hiện điều gì?
+Analysis level:
+Within that scope, what did the scanner detect?
 ```
 
-Bảng ví dụ:
+Example table:
 
-| Kết quả | Cách diễn giải |
+| Result | Interpretation |
 | --- | --- |
-| Scan thành công, có findings | Đọc và triage findings |
-| Scan thành công, không có findings | Không phát hiện theo scope/rules/dữ liệu đó |
-| Scan lỗi trước khi phân tích | Chưa có kết luận cho commit này |
-| Scan xong nhưng upload lỗi | Kết quả cục bộ và dữ liệu trên nền tảng có thể khác |
-| Scan bị skip | Cần hiểu điều kiện skip; không gọi là pass |
-| Scan chỉ đọc một module | Kết luận giới hạn ở module đó |
+| Scan succeeded, findings present | Read and triage findings |
+| Scan succeeded, no findings | Nothing detected per that scope/rules/data |
+| Scan errored before analysis | No conclusion yet for this commit |
+| Scan finished yet upload failed | Local output and platform data may differ |
+| Scan skipped | Check skip condition; do not call it passed |
+| Scan read only one module | Conclusion bounded to that module |
 
-Một job CI xanh có thể do script không làm fail khi scanner lỗi. Cách xử lý lỗi vận hành của scanner cần được thiết kế rõ thay vì suy ra từ màu của toàn pipeline.
+A green CI job might result from a script not failing when the scanner errored. Operational error handling for scanners must be designed explicitly rather than inferred from pipeline color.
 
-Khi báo cáo, ghi:
+When reporting, state:
 
-> Scan SCA của commit được chọn hoàn tất và kết quả đã được nhận. Scope gồm các manifests hỗ trợ trong module A. Module B chưa có dữ liệu phù hợp để kết luận.
+> SCA scan for the selected commit completed and results were received. Scope covers supported manifests in module A. Module B lacks suitable data to conclude.
 
-Thông tin scope quan trọng hơn một con số tổng đứng riêng.
+Scope information matters more than a standalone aggregate count.
 
-## 14. Triage một finding SAST
+## 14. Triage an SAST Finding
 
-Với một finding mã, người tiếp nhận nên đi qua:
+For a code finding, the recipient should walk through:
 
-1. Xác nhận đúng repository, commit và vị trí.
-2. Đọc rule và loại vấn đề được nêu.
-3. Xác định dữ liệu đầu vào hoặc điều kiện liên quan.
-4. Đọc các bước kiểm tra/ràng buộc đã có.
-5. Xác định hành vi mong muốn của ứng dụng.
-6. Đánh giá cách sửa và tests cần giữ.
-7. Ghi kết luận cùng bằng chứng.
+1. Confirm exact repository, commit, and location.
+2. Read the stated rule and issue type.
+3. Identify relevant input data or conditions.
+4. Read existing checks/constraints.
+5. Determine expected application behavior.
+6. Evaluate the fix and tests to preserve.
+7. Record conclusion with evidence.
 
-Một mẫu ghi:
+A record template:
 
 ```text
 Finding:
-Nguồn và thời điểm:
+Source and timestamp:
 Commit/file:
-Loại vấn đề:
-Điều kiện được scanner nêu:
-Ngữ cảnh mã đã kiểm tra:
-Đánh giá: cần sửa / cần thêm bằng chứng / không áp dụng có lý do.
-Chủ sở hữu:
-Bước tiếp:
-Cách xác nhận:
+Issue type:
+Condition flagged by scanner:
+Inspected code context:
+Assessment: needs fix / needs more evidence / not applicable with reason.
+Owner:
+Next step:
+Verification method:
 ```
 
-Nếu finding là vấn đề maintainability thay vì vulnerability, ghi rõ loại mục tiêu. Không nâng mọi code-quality warning thành sự cố bảo mật production.
+If a finding is a maintainability issue rather than a vulnerability, record the target category clearly. Do not escalate every code-quality warning into a production security incident.
 
-Nếu bản sửa thay đổi cách xử lý đầu vào, thêm kiểm tra cho dữ liệu hợp lệ và dữ liệu bị từ chối theo hành vi mong muốn. Một scan không còn cảnh báo chưa đủ nếu bản sửa vô tình từ chối toàn bộ yêu cầu hợp lệ.
+If a fix alters input handling, add tests for both valid inputs and rejected inputs per expected behavior. Clearing a scanner warning is insufficient if the fix accidentally rejects all valid requests.
 
-## 15. Triage một finding SCA
+## 15. Triage an SCA Finding
 
-Với một dependency, bắt đầu từ package và version cụ thể. Ví dụ giả định:
+For a dependency, start from the exact package and version. Hypothetical example:
 
 ```text
 Package: example-parser
-Ecosystem: theo ví dụ
-Version được phát hiện: 1.4.2
-Advisory: ADV-EXAMPLE-001, chỉ dùng để minh họa
-Phiên bản xử lý trong ví dụ: 1.4.3
-Đường dependency: checkout → report-helper → example-parser
+Ecosystem: per example
+Detected version: 1.4.2
+Advisory: ADV-EXAMPLE-001, illustrative only
+Fixed version in example: 1.4.3
+Dependency path: checkout → report-helper → example-parser
 ```
 
-Đây là dữ liệu hư cấu để diễn giải phương pháp, không phải một advisory hoặc khuyến nghị nâng cấp có thật.
+This is fictional data to explain the method, not a real advisory or upgrade recommendation.
 
-Các câu hỏi:
+Questions:
 
-| Câu hỏi | Vì sao cần |
+| Question | Why Needed |
 | --- | --- |
-| Version có được resolve chính xác không? | Dải khai báo và phiên bản thực có thể khác |
-| Có nhiều bản cùng package không? | Sửa một đường chưa loại mọi bản |
-| Dependency trực tiếp hay gián tiếp? | Chọn vị trí nâng cấp phù hợp |
-| Module nào dùng? | Không áp dụng kết luận cho mọi service |
-| Có trong artifact/runtime không? | Xác định phạm vi triển khai |
-| Điều kiện advisory có liên quan không? | Hiểu tác động và độ ưu tiên |
-| Có bản sửa hoặc mitigation phù hợp không? | Lập kế hoạch khắc phục |
-| Có yêu cầu compatibility không? | Chuẩn bị kiểm thử thay đổi |
+| Was the version resolved accurately? | Declared ranges and actual versions can differ |
+| Are multiple versions of the same package present? | Fixing one path may not remove all versions |
+| Direct or transitive dependency? | Choose the right place to upgrade |
+| Which module uses it? | Avoid applying conclusions to all services |
+| Present in artifact/runtime? | Determine deployment scope |
+| Are advisory conditions relevant? | Understand impact and priority |
+| Is a fix or mitigation available? | Plan remediation |
+| Are there compatibility requirements? | Prepare change testing |
 
-Nếu thư viện cha vẫn kéo phiên bản cũ, chỉ thêm một dependency mới vào manifest có thể chưa đủ. Cần xem kết quả resolution và artifact sau build.
+If a parent library still pulls the old version, adding a new version line to a manifest may not suffice. Check resolution output and the post-build artifact.
 
-Nếu chưa có bản nâng cấp phù hợp, ghi phương án tiếp theo và owner; không tự đánh dấu fixed vì chưa thể sửa ngay.
+If no suitable upgrade exists yet, record next options and an owner; do not mark fixed simply because an immediate upgrade is unavailable.
 
-## 16. Severity và ưu tiên xử lý là hai việc liên quan
+## 16. Severity and Remediation Priority Are Two Related Tasks
 
-Severity giúp tổ chức findings theo mức độ. Thứ tự xử lý thực tế còn cần ngữ cảnh đã xác nhận.
+Severity helps organize findings by degree. Actual remediation order also needs verified context.
 
-Một bảng ưu tiên của đội có thể gồm:
+A team prioritization table can include:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Tính đúng của finding | Package, version hoặc luồng mã có khớp không? |
-| Phạm vi production | Service nào thực sự bị ảnh hưởng? |
-| Điều kiện sử dụng | Tính năng hoặc cấu hình liên quan có hoạt động không? |
-| Mức quan trọng | Service bảo vệ dữ liệu hoặc giao dịch gì? |
-| Khả năng tác động | Có thông tin exploit hoặc điều kiện liên quan nào? |
-| Khả năng khắc phục | Có bản sửa, thời gian kiểm thử và kế hoạch phát hành không? |
-| Biện pháp hiện có | Có kiểm soát nào được xác minh, giới hạn ở đâu? |
-| Độ mới dữ liệu | Inventory, scan và runtime lần cuối khi nào? |
+| Finding accuracy | Do package, version, or code flow match? |
+| Production scope | Which services are actually affected? |
+| Usage conditions | Is the relevant feature or config active? |
+| Criticality | What data or transactions does the service protect? |
+| Impact likelihood | Any exploit info or relevant exposure? |
+| Fixability | Is there a fix, test window, and release plan? |
+| Existing controls | Are verified controls in place, and where are their limits? |
+| Data freshness | How recent are inventory, scan, and runtime data? |
 
-Bảng này là mô hình ra quyết định gợi ý, không phải công thức của Datadog.
+This table is a suggested decision model, not a Datadog formula.
 
-Không dùng “severity thấp hơn” để hiểu là không cần chủ sở hữu. Không dùng “production” để hiểu mọi finding đều phải sửa bằng cùng một hành động tức thời.
+Do not interpret "lower severity" as "no owner needed". Do not interpret "production" as "every finding requires identical immediate emergency action".
 
-Một kết luận có căn cứ:
+A grounded conclusion:
 
-> Finding được xác nhận ở thư viện runtime của service quan trọng. Đội ưu tiên cập nhật dependency và kiểm thử tương thích. Chưa có dữ liệu trong hồ sơ này chứng minh bị khai thác.
+> Finding confirmed in a runtime library of a critical service. Team prioritizes updating the dependency and compatibility testing. No data in this record proves exploitation occurred.
 
-Câu này phân biệt rủi ro cần xử lý với một sự cố tấn công đã được xác nhận.
+This sentence separates a risk needing remediation from a confirmed attack incident.
 
-## 17. Quản lý ngoại lệ có ngữ cảnh
+## 17. Manage Exceptions with Context
 
-Trong một số trường hợp, đội có thể xác định finding không áp dụng, cần thêm thời gian hoặc được chấp nhận theo chính sách. Cần giữ lý do cụ thể.
+In some cases, a team may decide a finding does not apply, needs more time, or is accepted per policy. Preserve concrete reasons.
 
-Mẫu hồ sơ:
+Record template:
 
 ```text
-Finding và phạm vi:
+Finding and scope:
 Commit/package/version/service:
-Quyết định:
-Bằng chứng hỗ trợ:
-Điều kiện mà quyết định còn hiệu lực:
-Chủ sở hữu:
-Thời điểm xem lại:
-Sự kiện khiến phải đánh giá lại:
+Decision:
+Supporting evidence:
+Conditions under which decision remains valid:
+Owner:
+Review date:
+Events triggering re-evaluation:
 ```
 
-Ví dụ về điều kiện cần xem lại:
+Examples of conditions requiring review:
 
-- Dependency được đưa từ test vào runtime.
-- Một feature flag làm đường mã liên quan hoạt động.
-- Service bắt đầu tiếp nhận loại đầu vào mới.
-- Artifact hoặc deployment thay đổi.
-- Advisory có thông tin mới.
-- Biện pháp kiểm soát trước đó không còn áp dụng.
+- A test-only dependency moves into runtime.
+- A feature flag activates the relevant code path.
+- The service begins accepting new input types.
+- The artifact or deployment changes.
+- New advisory details emerge.
+- Prior compensating controls cease to apply.
 
-Không dùng một ngoại lệ cho version A để tự áp dụng cho mọi version tương lai. Không đánh dấu mọi finding của một rule là không liên quan chỉ vì một trường hợp đã có lý do loại trừ.
+Do not let an exception for version A automatically apply to all future versions. Do not mark every finding of a rule irrelevant just because one case had an exclusion rationale.
 
-Với license findings, phối hợp theo chính sách sử dụng dependency của tổ chức. Một tín hiệu license và một lỗ hổng kỹ thuật là hai loại quyết định khác nhau; không quy đổi chúng thành cùng một mức tác động chỉ vì cùng xuất hiện trong SCA.
+For license findings, coordinate under organizational dependency policies. A license signal and a technical vulnerability are two different types of decisions; do not equate their impact merely because both appear in SCA.
 
-## 18. PR comments giúp phản hồi, PR Gates thực thi điều kiện
+## 18. PR Comments Give Feedback; PR Gates Enforce Conditions
 
-Code Security có PR comments dạng inline hoặc summary; các comments được mô tả là diff-aware, tập trung vào vấn đề mới ở phần thay đổi. Có thể cấu hình theo scan type và severity trong phạm vi được hỗ trợ. [Pull Request Comments](https://docs.datadoghq.com/security/code_security/dev_tool_int/pull_request_comments/).
+Code Security provides inline or summary PR comments; comments are described as diff-aware, focusing on new issues in changed code. They can be configured by scan type and severity within supported scope. [Pull Request Comments](https://docs.datadoghq.com/security/code_security/dev_tool_int/pull_request_comments/).
 
-Comment giúp người sửa mã đọc finding ngay trong review. Nó không tự đồng nghĩa PR đã bị chặn merge.
+Comments help authors read findings directly in review. They do not automatically mean the PR is blocked from merging.
 
-PR Gates dùng findings từ sản phẩm tương thích để đánh giá điều kiện, tập trung vào violations mới do PR đưa vào thay vì toàn bộ tồn đọng từ trước. Sản phẩm nguồn phải được cấu hình cho repository. [PR Gates](https://docs.datadoghq.com/pr_gates/).
+PR Gates use findings from compatible products to evaluate conditions, focusing on new violations introduced by the PR rather than the entire pre-existing backlog. The source product must be configured for the repository. [PR Gates](https://docs.datadoghq.com/pr_gates/).
 
-Để chặn merge, cần cấu hình phía SCM theo hướng dẫn của provider, chẳng hạn đặt check thành required ở các nền tảng hỗ trợ cách này. Datadog cũng mô tả non-blocking rules để quan sát hành vi khi triển khai rule mới. [Set up PR Gate Rules](https://docs.datadoghq.com/pr_gates/setup/).
+To block merges, configure SCM-side settings per provider docs, such as marking checks required on platforms supporting that mechanism. Datadog also describes non-blocking rules for observing behavior when rolling out new rules. [Set up PR Gate Rules](https://docs.datadoghq.com/pr_gates/setup/).
 
-Vì vậy, có ba kết quả cần kiểm tra:
+Therefore, three outcomes need verification:
 
-| Phần | Câu hỏi |
+| Part | Question |
 | --- | --- |
-| Scan | Finding đúng commit đã được tạo chưa? |
-| Gate | Rule có đánh giá đúng phạm vi và điều kiện không? |
-| SCM policy | Kết quả đó có được yêu cầu trước merge không? |
+| Scan | Were findings generated for the exact commit? |
+| Gate | Did the rule evaluate the right scope and conditions? |
+| SCM policy | Is that check required before merge? |
 
-Một PR có comment cảnh báo nhưng vẫn merge được có thể phù hợp cấu hình quan sát. Một check thất bại nhưng không required cũng chưa tạo ra chính sách chặn mong muốn.
+A PR with warning comments that still merges may match an observation-only configuration. A failing check that is not required does not yet enforce the desired blocking policy.
 
-## 19. Triển khai gate theo câu hỏi cụ thể
+## 19. Roll Out Gates Based on Concrete Questions
 
-Một thiết kế pilot:
+A pilot design:
 
 ```text
-Repository: một service đã có scan hoạt động.
-Nguồn: SAST hoặc SCA.
-Điều kiện: loại finding và severity đã được đội xác định.
-Phạm vi: PR và branch theo hỗ trợ thực tế.
-Giai đoạn đầu: quan sát kết quả.
-Khi đủ bằng chứng: cấu hình enforcement theo quy trình của đội.
+Repository: a service with active scanning.
+Source: SAST or SCA.
+Criteria: finding types and severities defined by the team.
+Scope: PRs and branches per actual support.
+Initial phase: observe outcomes.
+With sufficient evidence: configure enforcement per team workflow.
 ```
 
-Không đặt một rule chung cho cả tổ chức trước khi biết tỷ lệ findings đúng, độ bao phủ scan và khả năng tiếp nhận của các team.
+Do not apply a single organization-wide rule before knowing true-positive rates, scan coverage, and team capacity to handle findings.
 
-Cần thử các trường hợp:
+Test these cases:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| PR không đưa thêm finding | Gate phản ánh đúng dữ liệu mới |
-| PR có finding thuộc điều kiện | Rule nhận diện và trả kết quả đúng |
-| Finding có sẵn trên baseline | Hiểu cách phân biệt với finding mới |
-| Scan chưa có kết quả | Không nhầm thành scan sạch |
-| Scope sai repository | Rule không tác động ngoài phạm vi dự kiến |
-| Người xem thiếu quyền | Có đường tiếp nhận để đọc finding phù hợp |
-| Sửa finding rồi chạy lại | Kết quả gắn với commit cập nhật |
+| PR adds no findings | Gate reflects new data accurately |
+| PR has finding matching criteria | Rule detects and returns expected outcome |
+| Finding pre-exists in baseline | Understand distinction from new findings |
+| Scan lacks results yet | Not mistaken for a clean scan |
+| Wrong repository scope | Rule does not affect outside intended scope |
+| Viewer lacks permissions | Clear path exists to view relevant findings |
+| Fix finding and rerun | Result attaches to updated commit |
 
-Dùng repository học tập hoặc thay đổi kiểm thử đã được phép. Không đưa một lỗ hổng thật vào luồng production chỉ để kiểm tra gate.
+Use a learning repository or approved test changes. Do not introduce a real vulnerability into production flows just to test a gate.
 
-Mô tả hành vi khi scanner hoặc upload lỗi là phần của thiết kế gate. Cách xử lý phụ thuộc yêu cầu của đội; điều quan trọng là không để một lỗi công cụ bị hiểu thành kết luận an toàn.
+Describing behavior when scanners or uploads fail is part of gate design. Handling depends on team needs; what matters is never letting a tool failure be interpreted as a safe result.
 
-## 20. Kết quả scan có thể thay đổi khi tri thức thay đổi
+## 20. Scan Results Can Change When Knowledge Changes
 
-Một dependency không đổi vẫn có thể được gắn advisory mới. Trong Datadog SCA, advisory mới được đối chiếu với inventory thư viện đã biết; góc nhìn repository theo commit và góc nhìn vulnerabilities có ngữ cảnh thời gian khác nhau. [SCA detection và advisory matching](https://docs.datadoghq.com/security/code_security/software_composition_analysis/#how-it-works).
+An unchanged dependency can still receive a new advisory. In Datadog SCA, new advisories are matched against known library inventories; the commit-level repository view and the vulnerabilities view have different time contexts. [SCA Detection and Advisory Matching](https://docs.datadoghq.com/security/code_security/software_composition_analysis/#how-it-works).
 
-Khi thấy “hôm qua scan sạch, hôm nay có finding”, kiểm tra:
+When seeing "yesterday's scan was clean, today there's a finding", check:
 
-- Có đổi commit hoặc scope không?
-- Có đổi ruleset hoặc phiên bản scanner không?
-- Có advisory hoặc thông tin phiên bản mới không?
-- Inventory được quan sát lần cuối khi nào?
-- Đang xem repository commit hay service/runtime?
-- Finding cũ được cập nhật trạng thái hay finding mới?
+- Did commit or scope change?
+- Did rulesets or scanner versions change?
+- Was a new advisory or version info published?
+- When was inventory last observed?
+- Are you viewing repository commit or service/runtime?
+- Was an old finding's status updated, or is it a new finding?
 
-Không lập tức kết luận pipeline đã làm sai hoặc ứng dụng mới đưa dependency đó vào.
+Do not immediately conclude the pipeline broke or the app just added that dependency.
 
-Ghi hai mốc riêng:
+Record two separate timestamps:
 
 ```text
-Thời điểm dữ liệu thành phần được thu thập.
-Thời điểm thông tin về vấn đề được biết hoặc cập nhật.
+When component inventory data was collected.
+When issue information was published or updated.
 ```
 
-Độ mới của hai nguồn đều ảnh hưởng kết luận. Inventory cũ có thể không phản ánh service hiện tại; advisory mới có thể làm thay đổi đánh giá đối với inventory chưa đổi.
+Freshness of both sources affects conclusions. Stale inventory may not reflect the current service; a new advisory can change assessments of an unchanged inventory.
 
-## 21. Mở rộng runtime SCA khi cần xác định service đang chạy
+## 21. Expand Runtime SCA When Needed to Identify Running Services
 
-Runtime SCA cần Agent, SDK phù hợp và application telemetry theo prerequisites. Tài liệu nêu SDK gửi web traces và có compatibility theo ngôn ngữ; có đường bật trong Code Security hoặc cấu hình SDK được hỗ trợ. [Set up Runtime SCA](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_runtime/).
+Runtime SCA requires the Agent, compatible SDK, and application telemetry per prerequisites. Docs state the SDK sends web traces and carries language compatibility; it can be enabled in Code Security or via supported SDK configs. [Set up Runtime SCA](https://docs.datadoghq.com/security/code_security/software_composition_analysis/setup_runtime/).
 
-Trong ngôn ngữ được hỗ trợ, cấu hình được tài liệu mô tả có thể dùng:
+In supported languages, documented configuration can use:
 
 ```text
 DD_APPSEC_SCA_ENABLED=true
 ```
 
-Giá trị trên không tự thay thế các prerequisites. Kiểm tra compatibility và cấu hình cụ thể của service trước khi áp dụng trong môi trường học tập.
+This setting does not replace prerequisites. Check compatibility and service-specific config before applying in a learning environment.
 
-Một kế hoạch mở rộng có thể là:
+An expansion plan can be:
 
-1. Chọn service có nhu cầu ưu tiên rõ.
-2. Xác định ngôn ngữ/SDK và đường telemetry.
-3. Xác nhận service/env/version được gắn đúng.
-4. Bật theo cơ chế và quyền của môi trường.
-5. Tạo hoặc quan sát traffic hợp lệ cần thiết.
-6. Xem dữ liệu inventory và thời điểm quan sát.
-7. Đối chiếu với artifact/deployment.
+1. Select a service with clear priority need.
+2. Identify language/SDK and telemetry path.
+3. Confirm service/env/version tags are attached accurately.
+4. Enable per environment mechanism and permissions.
+5. Generate or observe needed valid traffic.
+6. Inspect inventory data and observation timestamps.
+7. Cross-check against artifacts/deployments.
 
-Không dùng “đã đặt biến môi trường” làm bằng chứng runtime detection hoạt động. Kết quả cần là dữ liệu thực tế của đúng service và version.
+Do not use "environment variable set" as proof runtime detection works. The outcome must be real data for the right service and version.
 
-Không mặc định runtime SCA bao phủ mọi package của hệ điều hành hay mọi binary trong image. Độ bao phủ thư viện và hạ tầng cần được đọc theo loại sản phẩm tương ứng.
+Do not assume runtime SCA covers all OS packages or every binary inside an image. Library vs. infrastructure coverage must be read per the corresponding product type.
 
-## 22. Xác minh bản sửa ở cả source và runtime
+## 22. Verify Fixes in Both Source and Runtime
 
-Một PR nâng dependency có thể đi qua nhiều mốc:
+A PR upgrading a dependency can pass through several milestones:
 
 ```mermaid
 flowchart TD
-    A[Sửa mã hoặc dependency] --> B[Scan lại đúng commit]
-    B --> C[Tests xác nhận hành vi]
-    C --> D[Build artifact mới]
-    D --> E[Triển khai theo quy trình]
-    E --> F[Đối chiếu version và inventory runtime]
-    F --> G[Quan sát lỗi, độ trễ và kết quả người dùng]
+    A[Fix code or dependency] --> B[Rescan exact commit]
+    B --> C[Tests confirm behavior]
+    C --> D[Build new artifact]
+    D --> E[Deploy per workflow]
+    E --> F[Cross-check runtime version and inventory]
+    F --> G[Observe errors, latency, and user outcomes]
 ```
 
-Mỗi bước có một kết luận khác nhau:
+Each step establishes a different conclusion:
 
-| Bước | Điều đã xác nhận |
+| Step | What Is Confirmed |
 | --- | --- |
-| PR merge | Thay đổi đã vào nhánh đích |
-| Scan sau sửa | Finding được xử lý theo dữ liệu và scope scan |
-| Test pass | Hành vi được kiểm tra đạt kỳ vọng |
-| Build | Artifact cụ thể được tạo |
-| Deployment | Artifact được áp dụng theo nguồn triển khai |
-| Runtime inventory | Thành phần được quan sát ở service tương ứng |
-| Observability | Hành vi vận hành sau thay đổi trong phạm vi đo |
+| PR merge | Change entered target branch |
+| Post-fix scan | Finding addressed per scan data and scope |
+| Tests pass | Tested behavior meets expectations |
+| Build | Specific artifact created |
+| Deployment | Artifact applied per deployment source |
+| Runtime inventory | Component observed in corresponding service |
+| Observability | Post-change operational behavior within measured scope |
 
-Nếu production chưa triển khai artifact mới, finding runtime có thể vẫn đúng. Nếu triển khai mới chỉ ở một phần fleet, cần ghi phạm vi còn chạy phiên bản cũ.
+If production has not deployed the new artifact yet, the runtime finding may still be accurate. If the new rollout covers only part of the fleet, record the scope still running the old version.
 
-Với SAST, bản sửa có thể làm finding biến mất nhưng gây thay đổi nghiệp vụ ngoài ý định. Với SCA, nâng version có thể thay API, hiệu năng hoặc cấu hình. Dùng tests và telemetry để xác nhận phần hành vi đó.
+With SAST, a fix can clear a finding while causing unintended business behavior changes. With SCA, a version bump can alter APIs, performance, or configs. Use tests and telemetry to verify that behavior.
 
-Không chỉ nhìn tỷ lệ lỗi tổng thể; kiểm tra endpoint hoặc luồng nghiệp vụ liên quan tới thay đổi.
+Do not look solely at aggregate error rate; check endpoints or business flows tied to the change.
 
-## 23. Tình huống tổng hợp: dependency đã sửa trong repo nhưng còn ở production
+## 23. Comprehensive Scenario: Dependency Fixed in Repo Yet Present in Production
 
-Một tình huống giả định:
+A hypothetical scenario:
 
 ```text
-Repository checkout-service dùng example-parser 1.4.2.
-Advisory minh họa xác định 1.4.2 nằm trong phạm vi ảnh hưởng.
-PR cập nhật đường dependency để dùng 1.4.3.
-Scan commit mới không còn finding minh họa.
-Tests của luồng xử lý dữ liệu đạt.
-Artifact A được tạo từ commit mới.
-Production vẫn có instance chạy artifact cũ B.
+Repository checkout-service uses example-parser 1.4.2.
+Illustrative advisory identifies 1.4.2 as within affected range.
+PR updates dependency path to use 1.4.3.
+Scan on new commit no longer shows the illustrative finding.
+Tests for data-processing flow pass.
+Artifact A is built from the new commit.
+Production still has instances running old artifact B.
 ```
 
-Tại thời điểm đó, phát biểu đúng là:
+At that point, the accurate statement is:
 
-> Source của commit mới đã có kết quả scan phù hợp và artifact A đã được tạo. Chưa hoàn tất triển khai thay thế artifact B trên toàn phạm vi cần xử lý.
+> Source at the new commit has a clean scan outcome and artifact A has been built. Replacing artifact B across the full target scope has not yet completed deployment.
 
-Không ghi “đã khắc phục production” chỉ vì PR đã merge.
+Do not record "production remediated" simply because the PR merged.
 
-Sau rollout, đối chiếu:
+After rollout, verify:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Có đúng artifact A không? | Deployment record và định danh artifact |
-| Service/version khớp không? | Telemetry/runtime metadata |
-| Còn phiên bản cũ không? | Inventory hoặc nguồn kiểm kê phù hợp |
-| Hành vi đúng không? | Tests, lỗi và kết quả người dùng |
-| Có regression độ trễ không? | Metrics/traces ở luồng liên quan |
-| Phạm vi nào chưa quan sát đủ? | Ghi rõ nhóm instance hoặc traffic |
+| Is it artifact A? | Deployment record and artifact identifier |
+| Do service/version match? | Telemetry/runtime metadata |
+| Are old versions still running? | Inventory or appropriate audit source |
+| Is behavior right? | Tests, errors, and user outcomes |
+| Any latency regressions? | Metrics/traces on relevant flows |
+| Which scope lacks observation? | Note instance groups or traffic |
 
-Nếu chưa đủ runtime telemetry, dùng nguồn kiểm kê khác đã được xác nhận và ghi giới hạn. Không đợi một màn hình “sạch” bằng cách bỏ bộ lọc hoặc đổi tên service.
+If runtime telemetry is insufficient, use another verified audit source and record limits. Do not pursue a "clean" screen by dropping filters or renaming services.
 
-## 24. Khi mở rộng sang những loại thành phần khác
+## 24. When Expanding to Other Component Types
 
-SAST và SCA không bao phủ mọi vấn đề của một hệ thống.
+SAST and SCA do not cover every issue in a system.
 
-| Nhu cầu | Loại khả năng cần tìm hiểu |
+| Need | Capability Type to Explore |
 | --- | --- |
-| Bí mật bị đưa vào repository | Secret scanning |
-| Cấu hình hạ tầng trong mã | IaC security |
-| Package hệ điều hành hoặc image | Vulnerability management phù hợp hạ tầng |
-| Đường ứng dụng lúc chạy | Runtime code analysis hoặc khả năng bảo vệ ứng dụng tương ứng |
-| Hành vi tấn công | Các nguồn phát hiện runtime phù hợp |
-| Quyền cloud hoặc cấu hình triển khai | Sản phẩm/configuration assessment theo phạm vi đó |
+| Secrets committed to repository | Secret scanning |
+| Infrastructure configuration in code | IaC security |
+| OS packages or container images | Infrastructure-appropriate vulnerability management |
+| Application paths at runtime | Runtime code analysis or matching application protection |
+| Attack behavior | Appropriate runtime detection sources |
+| Cloud permissions or deployment configs | Posture/configuration assessment for that scope |
 
-Bảng là định hướng chọn câu hỏi, không phải yêu cầu bật tất cả sản phẩm.
+This table guides question selection, not a mandate to turn on all products.
 
-Đừng dùng kết quả SCA của thư viện ứng dụng để kết luận image container không còn lỗ hổng. Đừng dùng SAST để kết luận cấu hình cloud đang chạy đã đúng chỉ vì repository chứa một phần mã hạ tầng.
+Do not use application library SCA results to conclude container images have no vulnerabilities. Do not use SAST to conclude live cloud configurations are sound merely because the repository contains some infrastructure code.
 
-Mỗi lần mở rộng cần xác định lại đối tượng, độ bao phủ, quyền, nguồn dữ liệu và owner. Một chương trình quan sát tốt cho biết phần nào đã có bằng chứng và phần nào chưa có, thay vì dùng một từ “security” cho toàn bộ hệ thống.
+Every expansion needs redefining target, coverage, permissions, data sources, and owners. A sound observability program states which parts have evidence and which do not, rather than using one word "security" for the whole system.
 
-## 25. Quản lý dữ liệu và chi phí theo phạm vi có giá trị
+## 25. Manage Data and Costs by High-Value Scope
 
-Code findings có thể chứa đường dẫn, đoạn mã và ngữ cảnh nhạy cảm. Inventory dependency cũng có thể mô tả kiến trúc ứng dụng.
+Code findings can contain file paths, code snippets, and sensitive context. Dependency inventories can also reveal application architecture.
 
-Khi thiết kế phần mở rộng, quyết định:
+When designing expansion, decide:
 
-- Repository/service nào cần tham gia.
-- Ai cần đọc findings và đoạn mã.
-- Công cụ chạy ở đâu.
-- Dữ liệu nào được gửi hoặc lưu.
-- Thời gian scan và ảnh hưởng tới pipeline.
-- Chủ sở hữu credentials và integration.
-- Ai tiếp nhận findings và xác nhận sửa.
-- Usage/billing của sản phẩm theo cấu hình thực tế.
+- Which repositories/services need to participate.
+- Who needs to read findings and code snippets.
+- Where tools run.
+- Which data is sent or stored.
+- Scan duration and pipeline impact.
+- Owners of credentials and integrations.
+- Who triages findings and confirms fixes.
+- Product usage/billing under actual configuration.
 
-Không suy ra chi phí Code Security từ mô hình tính phí của CI Visibility hoặc Log Management. Đối chiếu thông tin hiện hành và phạm vi của tổ chức trước khi mở rộng hàng loạt.
+Do not infer Code Security costs from CI Visibility or Log Management pricing models. Check current terms and organizational scope before broad rollout.
 
-Một pilot có ích khi có cả dữ liệu và người sử dụng dữ liệu. Nếu chỉ tạo thêm hàng nghìn findings chưa có owner, chưa thể coi đó là cải thiện quy trình xử lý.
+A pilot is valuable when both data and data consumers exist. Generating thousands of unowned findings does not constitute improving remediation workflows.
 
-Ưu tiên các chỉ số có hành động đi kèm:
+Prioritize actionable metrics:
 
-| Chỉ số quản lý | Điều giúp quyết định |
+| Governance Metric | What It Helps Decide |
 | --- | --- |
-| Repository có scan hợp lệ | Độ bao phủ thực |
-| Findings đã được triage | Khả năng tiếp nhận |
-| Findings gắn owner/service | Đường khắc phục |
-| Thời gian tới bản sửa được xác nhận | Hiệu quả quy trình |
-| Findings tái xuất hiện | Chất lượng khắc phục và triển khai |
-| Scan lỗi hoặc thiếu scope | Khoảng trống dữ liệu |
-| Runtime còn phiên bản cũ | Phần triển khai chưa hoàn tất |
+| Repositories with valid scans | Actual coverage |
+| Triaged findings | Intake capacity |
+| Findings tied to owners/services | Remediation path |
+| Time to verified fix | Process effectiveness |
+| Recurring findings | Fix and deployment quality |
+| Failed scans or missing scope | Data gaps |
+| Runtime still on old versions | Incomplete rollout |
 
-Tổng số findings tăng có thể do mở rộng độ bao phủ hoặc advisory mới, không tự chứng minh chất lượng mã giảm. Tổng giảm có thể do scan thiếu dữ liệu, không tự chứng minh đã sửa.
+Total finding counts rising can reflect expanded coverage or new advisories, not worsening code quality. Total counts dropping can reflect missing scan data, not completed fixes.
 
-## 26. Bài thực hành: chọn một nhu cầu mở rộng có thể kiểm chứng
+## 26. Exercise: Choose One Verifiable Expansion Need
 
-Dùng repository hoặc dữ liệu học tập đã được phép. Không cần tạo một lỗ hổng thật trong production.
+Use a permitted learning repository or dataset. You do not need to introduce a real vulnerability into production.
 
-### Bước 1: Viết câu hỏi
+### Step 1: Write the Question
 
-Chọn một câu hỏi: mẫu vấn đề trong first-party code, dependency có advisory hoặc service còn chạy phiên bản cũ.
+Pick one question: pattern in first-party code, dependency with an advisory, or service still running an old version.
 
-### Bước 2: Chọn nguồn phù hợp
+### Step 2: Choose the Right Source
 
-Giải thích vì sao dùng SAST, static SCA hoặc runtime SCA. Ghi nguồn nào không thể trả lời đầy đủ câu hỏi.
+Explain why SAST, static SCA, or runtime SCA applies. Note which source cannot fully answer the question.
 
-### Bước 3: Xác định scope và compatibility
+### Step 3: Define Scope and Compatibility
 
-Ghi repository, commit, ngôn ngữ/package manager hoặc service/SDK. Kiểm tra dữ liệu đầu vào được hỗ trợ.
+Record repository, commit, language/package manager, or service/SDK. Verify supported input data.
 
-### Bước 4: Lập bảng quyền
+### Step 4: Build a Permission Table
 
-Phân biệt đọc source, upload kết quả, PR comments và merge policy. Chỉ đưa tính năng nằm trong phạm vi thực hành vào kế hoạch.
+Distinguish reading source, uploading results, PR comments, and merge policies. Include only features within exercise scope in the plan.
 
-### Bước 5: Đọc một kết quả
+### Step 5: Read One Result
 
-Dùng finding có sẵn hoặc kết quả mẫu được công cụ hỗ trợ. Ghi scan status, scope và bằng chứng; không chỉ chép severity.
+Use an existing finding or a tool-supported sample result. Record scan status, scope, and evidence; do not copy only severity.
 
-### Bước 6: Lập chuỗi truy vết
+### Step 6: Build the Traceability Chain
 
-Nối finding tới commit, run và artifact/service khi dữ liệu cho phép. Chỗ chưa nối được phải được đánh dấu.
+Link finding to commit, run, and artifact/service where data permits. Unlinked gaps must be flagged.
 
-### Bước 7: Đề xuất khắc phục
+### Step 7: Propose Remediation
 
-Nêu thay đổi dự kiến, test cần kiểm tra và điều kiện xác minh. Với dependency gián tiếp, xem đường resolve; với SAST, giữ hành vi hợp lệ.
+State planned change, tests to verify, and verification criteria. For transitive dependencies, inspect resolution paths; for SAST, preserve valid behavior.
 
-### Bước 8: Ghi tiêu chí hoàn tất
+### Step 8: Write Completion Criteria
 
-Tách “source đã sửa”, “artifact đã build”, “deployment đã áp dụng” và “runtime đã được xác nhận”. Nếu chỉ làm phân tích, ghi rõ phạm vi chưa thực hiện.
+Separate "source fixed", "artifact built", "deployment applied", and "runtime verified". If performing analysis only, clearly note unexecuted steps.
 
-Sản phẩm bài thực hành là một hồ sơ quyết định mở rộng và một ví dụ triage có thể được người khác kiểm tra lại.
+The exercise deliverable is an expansion decision record and a triage example another person can review.
 
-## 27. Những cách kết luận cần điều chỉnh
+## 27. Conclusions That Need Adjustment
 
-| Kết luận quá rộng | Cách diễn đạt phù hợp hơn |
+| Overbroad Conclusion | Better Phrasing |
 | --- | --- |
-| “Pipeline xanh nên mã an toàn” | Các bước đã cấu hình đạt; cần biết có những loại kiểm tra nào |
-| “SAST có finding nên đã bị tấn công” | Có vấn đề cần triage; tình trạng khai thác cần bằng chứng khác |
-| “Không có finding nghĩa là không có lỗ hổng” | Không phát hiện trong scope/rules/dữ liệu của scan đó |
-| “Dependency trong repo chắc chắn đang chạy production” | Cần nối tới artifact và deployment |
-| “Runtime chưa thấy nên có thể bỏ qua” | Kiểm tra độ bao phủ và điều kiện nạp trước khi kết luận |
-| “Nâng một dòng version là đã loại bản cũ” | Kiểm tra resolution, artifact và runtime |
-| “PR comment sẽ tự chặn merge” | Cần gate và SCM policy có hiệu lực |
-| “Scan lỗi nhưng pipeline xanh là đã đạt” | Chưa có kết luận scan cho commit |
-| “PR merge là remediation production hoàn tất” | Xác minh deployment và phạm vi còn chạy bản cũ |
-| “Severity là thứ tự xử lý duy nhất” | Kết hợp finding đúng với ngữ cảnh và chính sách |
-| “Ít findings hơn luôn tốt hơn” | Kiểm tra độ bao phủ, tri thức advisory và trạng thái dữ liệu |
-| “Bật mọi scanner là hoàn tất mở rộng” | Cần owner, triage và tiêu chí xác nhận kết quả |
+| "Pipeline is green so code is secure" | Configured steps passed; check which check types actually exist |
+| "SAST has a finding so we were attacked" | Issue needs triage; exploitation requires separate evidence |
+| "Zero findings means zero vulnerabilities" | Nothing detected within that scan's scope/rules/data |
+| "Dependency in repo is definitely in production" | Must link to artifact and deployment |
+| "Not seen in runtime so ignore it" | Check coverage and loading conditions before concluding |
+| "Bumped one version line so old version is gone" | Check resolution, artifact, and runtime |
+| "PR comment will automatically block merge" | Active gate and SCM policy are required |
+| "Scan errored but pipeline is green so it passed" | No scan conclusion exists for that commit |
+| "PR merge means production remediation complete" | Verify deployment and scope still running old versions |
+| "Severity is the sole remediation order" | Combine accurate finding with context and policy |
+| "Fewer findings is always better" | Check coverage, advisory freshness, and data status |
+| "Turning on all scanners finishes expansion" | Requires owners, triage, and outcome verification criteria |
 
-Quan hệ giữa observability và Code Security có ích khi mỗi nguồn giữ đúng vai trò: scan tìm vấn đề theo phạm vi phân tích, CI liên kết việc kiểm tra với thay đổi, tests bảo vệ hành vi và runtime giúp xác nhận thành phần cùng kết quả vận hành. Mở rộng theo một câu hỏi rõ và giữ chuỗi bằng chứng đó giúp đội xử lý findings có căn cứ thay vì chỉ tạo thêm một danh sách cảnh báo.
+The relationship between observability and Code Security is useful when each source keeps its role: scans locate issues within analysis scope, CI ties checks to changes, tests guard behavior, and runtime confirms active components and operational outcomes. Expanding around a clear question and preserving that evidence chain helps teams resolve findings on solid ground instead of merely generating another alert list.

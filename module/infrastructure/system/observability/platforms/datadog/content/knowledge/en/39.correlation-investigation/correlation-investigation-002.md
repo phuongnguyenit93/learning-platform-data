@@ -1,411 +1,411 @@
-# Đi từ triệu chứng người dùng đến service bị ảnh hưởng
+# Going from User Symptoms to the Affected Service
 
-“Bấm đặt hàng nhưng màn hình cứ quay” là một mô tả đúng về trải nghiệm, nhưng chưa phải tên lỗi kỹ thuật. Người dùng có thể đang chờ trình duyệt xử lý, một request mạng, API gateway, service nghiệp vụ hoặc một dependency. Bắt đầu bằng việc mở dashboard của service quen thuộc dễ khiến người điều tra bỏ qua phần đường đi thực sự có vấn đề.
+“I clicked place order and the screen just kept spinning” is an accurate description of the user experience, not yet a technical error name. The user could be waiting on browser processing, a network request, an API gateway, a business service, or a dependency. Starting by opening the dashboard of a familiar service easily causes investigators to miss the part of the path that actually has a problem.
 
-Mục tiêu của bước điều tra này là chuyển phản ánh của người dùng thành một chuỗi bằng chứng: thao tác nào, trong thời gian nào, request nào liên quan và service nào chịu ảnh hưởng. Trong Datadog, có thể kết nối RUM với APM, rồi dùng logs, metrics và bản đồ phụ thuộc để kiểm tra phạm vi. Chỉ ra service cần điều tra trước chưa có nghĩa đã xác nhận nguyên nhân gốc.
+The goal of this investigation step is to turn a user report into a chain of evidence: which action, during which time window, which request was involved, and which service was affected. In Datadog, you can connect RUM to APM, then use logs, metrics, and the dependency map to verify scope. Pointing out which service to investigate first does not mean root cause has been confirmed.
 
-Ví dụ xuyên suốt là ứng dụng mua hàng `shop-web` gọi `checkout-api`, sau đó gọi `inventory-api` để giữ hàng. Các tên, thời điểm và số liệu dưới đây là minh họa tự xây; không mô tả sự cố thật.
+The running example is a shopping app `shop-web` calling `checkout-api`, which then calls `inventory-api` to reserve stock. All names, timestamps, and numbers below are constructed illustrations; they do not describe a real incident.
 
-## 1. Định nghĩa đầu ra của bước điều tra
+## 1. Define the Output of the Investigation Step
 
-Một kết quả đủ để chuyển tiếp nên trả lời được:
+A result ready for handoff should answer:
 
-| Câu hỏi | Ví dụ đầu ra có thể kiểm chứng |
+| Question | Example verifiable output |
 | --- | --- |
-| Người dùng không làm được gì? | Không hoàn tất thao tác đặt hàng ở trang checkout |
-| Khi nào và ở đâu? | Khoảng 14:05–14:15, môi trường production, phiên bản web cụ thể |
-| Bằng chứng phía người dùng là gì? | Một view/session có request đặt hàng lỗi hoặc chậm |
-| Service nào liên quan trực tiếp? | Request đã liên kết tới entry span của `checkout-api` |
-| Phạm vi ảnh hưởng đã biết? | Tập request đặt hàng ở một version/region, chưa kết luận toàn hệ thống |
-| Cần điều tra tiếp ở đâu? | Span giữ hàng và log liên quan trong `inventory-api` |
-| Điều gì còn chưa rõ? | Chưa xác nhận vì sao dependency xử lý chậm |
+| What could the user not do? | Could not complete the order placement action on the checkout page |
+| When and where? | Around 14:05–14:15, production environment, specific web version |
+| What is the client-side evidence? | A view/session containing a failed or slow order-placement request |
+| Which service is directly involved? | Request linked to the entry span of `checkout-api` |
+| What is the known impact scope? | Order-placement requests in one version/region; not yet concluding system-wide |
+| Where to investigate next? | Stock-reservation span and related logs in `inventory-api` |
+| What remains unclear? | Not yet confirmed why the dependency processed slowly |
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Triệu chứng người dùng:** điều họ thấy hoặc tác vụ họ không hoàn tất được.
-- **Service bị ảnh hưởng:** service có chức năng, độ trễ hoặc kết quả bị tác động trong luồng đó.
-- **Vị trí nghi phát sinh vấn đề:** thành phần được bằng chứng hiện tại gợi ý cần điều tra sâu hơn.
+- **User symptom:** what they see or the task they could not complete.
+- **Affected service:** the service whose function, latency, or outcome was impacted in that flow.
+- **Suspected origin:** the component suggested by current evidence as needing deeper investigation.
 
-Một dependency lỗi có thể làm nhiều service phía trên cùng chậm. Ngược lại, service đầu vào có thể tạo request sai khiến dependency trả lỗi hợp lệ. Cần giữ cả chuỗi gọi và ý nghĩa nghiệp vụ trước khi gán trách nhiệm.
+A failing dependency can make multiple upstream services slow at the same time. Conversely, an entry service can construct an invalid request causing a dependency to return a legitimate error. Keep both the call chain and business semantics intact before assigning responsibility.
 
-## 2. Chuyển lời phản ánh thành phạm vi tìm kiếm
+## 2. Turn the Report into a Search Scope
 
-Từ một thông báo ngắn, ghi lại những gì đã biết và những gì còn thiếu. Không cần chờ đủ mọi thông tin mới bắt đầu kiểm tra dữ liệu hiện có.
+From a brief report, record what is known and what is missing. You do not need to wait for every piece of information before checking existing data.
 
-| Thông tin | Vì sao có ích | Khi chưa có |
+| Information | Why it helps | When unavailable |
 | --- | --- | --- |
-| Thời điểm và múi giờ | Khoanh đúng cửa sổ sự cố | Dùng khoảng ước lượng, ghi rõ độ bất định |
-| Trang hoặc màn hình | Thu hẹp hành trình | Bắt đầu từ chức năng nghiệp vụ được mô tả |
-| Thao tác | Phân biệt lỗi tải trang với lỗi gửi yêu cầu | Kiểm tra các thao tác gần thời điểm phản ánh |
-| Kết quả mong đợi và thực tế | Xác định điều gì được coi là thất bại | Tránh đồng nhất mọi HTTP 4xx với sự cố |
-| Thiết bị, trình duyệt, app version | Tìm nhóm bị ảnh hưởng | So sánh theo dữ liệu thu thập được |
-| Session, request ID hoặc mã hỗ trợ đã có | Tìm một thực thi cụ thể | Dùng phạm vi thời gian và các thuộc tính không nhạy cảm |
+| Timestamp and timezone | Narrows down the incident window | Use an estimated range and record uncertainty |
+| Page or screen | Narrows the user journey | Start from the described business feature |
+| Action | Separates page-load errors from submission errors | Inspect actions around the reported time |
+| Expected vs actual result | Defines what counts as failure | Avoid equating every HTTP 4xx with an incident |
+| Device, browser, app version | Identifies affected cohort | Compare across collected attributes |
+| Session, request ID, or support code if available | Finds a specific execution | Use time range and non-sensitive attributes |
 
-Ví dụ phiếu điều tra ban đầu:
+Initial investigation ticket example:
 
 ```text
-Phản ánh: bấm Đặt hàng, chờ khoảng 10 giây rồi thấy thông báo thử lại
-Khoảng thời gian: 14:05–14:15, UTC+07:00
-Ứng dụng: shop-web
-Môi trường: production
-Trang: /checkout
-Chưa biết: trình duyệt, request cụ thể, service trả lỗi
+Report: clicked Place Order, waited about 10 seconds, then saw a retry message
+Time range: 14:05–14:15, UTC+07:00
+Application: shop-web
+Environment: production
+Page: /checkout
+Unknown: browser, specific request, service returning error
 ```
 
-Múi giờ cần được chuẩn hóa khi đối chiếu. 14:10 UTC+07:00 tương ứng 07:10 UTC. Một biểu đồ lệch bảy giờ có thể trông như không có sự cố dù dữ liệu đã được nhận đầy đủ.
+Timezones must be normalized when cross-referencing. 14:10 UTC+07:00 corresponds to 07:10 UTC. A chart shifted by seven hours can look like there is no incident even though all data was ingested.
 
-Mở một cửa sổ đủ bao phủ trước và sau thời điểm phản ánh để thấy điểm bắt đầu, rồi thu hẹp dần. Không mở cả tháng và chọn sự kiện lỗi bất kỳ chỉ vì có tên tương tự. Giữ nguyên khoảng thời gian khi chuyển giữa RUM, APM và logs; nếu mở rộng cần ghi rõ lý do.
+Open a window wide enough to cover before and after the reported time to spot the onset, then narrow it down. Do not open an entire month and pick a random error event just because it has a similar name. Keep the same time range when switching between RUM, APM, and logs; if you expand it, state why.
 
-## 3. Bắt đầu từ trải nghiệm đã được quan sát
+## 3. Start from the Observed Experience
 
-Nếu ứng dụng đã có RUM, chọn đúng application và môi trường rồi tìm session hoặc view phù hợp. RUM phân biệt session, view, action, error và resource; các sự kiện trong cùng trang được liên kết với view qua `view.id`. Chọn đúng loại sự kiện trước khi dùng thuộc tính của loại đó để tìm. [Tìm kiếm RUM events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+If the application has RUM, select the right application and environment, then locate a matching session or view. RUM distinguishes session, view, action, error, and resource; events on the same page are linked to the view via `view.id`. Choose the right event type before searching with attributes specific to that type. [Search RUM events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-Với ví dụ, đường đi có thể là:
+For the example, the path may look like:
 
 ```text
-Session có phản ánh
+Reported session
   → View /checkout
-    → Action Đặt hàng
+    → Action Place Order
       → Resource POST /orders
-        → Trace backend liên quan, nếu đã được thu thập và liên kết
+        → Linked backend trace, if collected and correlated
 ```
 
-Đây là hướng lần theo bằng chứng trong cùng hành trình, không phải khẳng định mọi action tự động chứa tất cả error hoặc request xảy ra gần nó. Cần xem timeline và dữ liệu thực tế để xác định thao tác nào đã dẫn tới request nào.
+This is a path for following evidence within the same journey, not a claim that every action automatically contains every error or request occurring near it. Inspect the timeline and actual data to confirm which action led to which request.
 
-### 3.1. Tìm view hoặc session cụ thể
+### 3.1. Find a Specific View or Session
 
-Một truy vấn minh họa khi tên view đã được ứng dụng đặt là `/checkout`:
+An illustrative query when the application names the view `/checkout`:
 
 ```text
 env:prod service:shop-web @view.name:"/checkout"
 ```
 
-Tên môi trường và service phải thay bằng giá trị thực tế; ví dụ dùng `prod`, không giả định mọi tổ chức đều đặt tên như vậy. Chọn loại View để điều tra trang hoặc mở session liên quan từ một event đã tìm thấy.
+Replace environment and service names with actual values; the example uses `prod`, do not assume every organization names it that way. Select the View type to inspect the page, or open the associated session from a found event.
 
-Nếu đã có session ID do quy trình hỗ trợ cung cấp, dùng nó để tìm đúng hành trình thay vì tìm toàn bộ người dùng bằng thông tin cá nhân. Nếu có nhiều session phù hợp, đối chiếu thời gian, version và hành vi trước khi chọn một session làm mẫu.
+If a session ID was provided by support workflows, use it to find the exact journey rather than searching all users with personal information. If multiple sessions match, cross-check time, version, and behavior before choosing one as a sample.
 
-### 3.2. Đọc timeline trước khi nhảy sang backend
+### 3.2. Read the Timeline Before Jumping to the Backend
 
-RUM event side panel có Waterfall thể hiện các sự kiện liên quan của view. Có thể lọc theo thời gian hoặc thuộc tính; resource có thể dẫn tới backend trace đã được liên kết. [RUM Events Side Panel](https://docs.datadoghq.com/real_user_monitoring/explorer/events/).
+The RUM event side panel includes a Waterfall showing related events in the view. You can filter by time or attributes; resources can link to correlated backend traces. [RUM Events Side Panel](https://docs.datadoghq.com/real_user_monitoring/explorer/events/).
 
-Trong view mẫu, xác định:
+In the sample view, determine:
 
-1. Người dùng đã thực hiện thao tác đặt hàng chưa?
-2. Có request liên quan được phát ra không?
-3. Request bắt đầu và kết thúc khi nào, có phản hồi gì?
-4. Có lỗi JavaScript hoặc hoạt động phía trình duyệt xảy ra trước khi request được gửi không?
-5. Sau phản hồi, giao diện có chuyển sang bước tiếp theo hay tiếp tục treo?
+1. Did the user trigger the place-order action?
+2. Was a corresponding request issued?
+3. When did the request start and end, and what response was received?
+4. Did any JavaScript error or browser activity occur before the request was sent?
+5. After the response, did the UI advance to the next step or remain stuck?
 
-Một timeline minh họa:
+Illustrative timeline:
 
-| Mốc tương đối | Sự kiện | Ý nghĩa ban đầu |
+| Relative time | Event | Initial meaning |
 | --- | --- | --- |
-| 0 ms | Action Đặt hàng | Người dùng đã thao tác |
-| 60 ms | Bắt đầu `POST /orders` | Có request cần kiểm tra |
-| 8.100 ms | Nhận HTTP 504 | Có phản hồi lỗi ở đường gọi |
-| 8.150 ms | Hiện thông báo thử lại | Phù hợp triệu chứng được phản ánh |
+| 0 ms | Action Place Order | User interacted |
+| 60 ms | Start `POST /orders` | Request to inspect exists |
+| 8,100 ms | Received HTTP 504 | Error response on the call path |
+| 8,150 ms | Retry message displayed | Matches reported symptom |
 
-Chuỗi này xác định một request ứng viên. Nó chưa cho biết gateway tự timeout, service giữ hàng chậm hay mạng giữa các thành phần gặp vấn đề.
+This sequence identifies a candidate request. It does not yet tell whether the gateway timed out on its own, the stock-reservation service was slow, or networking between components had issues.
 
-### 3.3. Phân nhánh theo bằng chứng frontend
+### 3.3. Branch Based on Frontend Evidence
 
-| Quan sát | Hướng điều tra hợp lý | Điều chưa nên kết luận |
+| Observation | Reasonable next step | What not to conclude yet |
 | --- | --- | --- |
-| Không có request, có JavaScript error trước thao tác xử lý | Kiểm tra frontend version và lỗi script | Backend chắc chắn gây ra lỗi |
-| Có request và HTTP 5xx | Mở request/trace tương ứng, xác định nơi phát sinh phản hồi | Service cuối cùng trong sơ đồ là nguyên nhân gốc |
-| Request mạng không có phản hồi đọc được | Kiểm tra network, CORS, edge và dữ liệu backend hiện có | Service chưa bao giờ nhận request |
-| Request trả 2xx nhưng UI vẫn báo thất bại | Kiểm tra payload, kết quả nghiệp vụ và xử lý frontend | Giao dịch chắc chắn thành công vì HTTP 200 |
-| Chậm trước khi request bắt đầu | Kiểm tra xử lý ở trình duyệt và hành trình | Thời gian đó đều là latency API |
+| No request, JavaScript error before handler | Check frontend version and script errors | Backend definitely caused the error |
+| Request present and HTTP 5xx | Open corresponding request/trace, locate response origin | Last service in diagram is root cause |
+| Network request with no readable response | Check network, CORS, edge, and available backend data | Service never received the request |
+| Request returned 2xx but UI still reports failure | Inspect payload, business outcome, and frontend handling | Transaction definitely succeeded because HTTP 200 |
+| Delay before request started | Inspect browser processing and user journey | All that time is API latency |
 
-RUM resource có các thuộc tính như method, URL/path và status code của fetch/XHR. Chúng giúp phân biệt một API nghiệp vụ với ảnh, script hoặc request phân tích hành vi cùng xuất hiện trong view. [Dữ liệu resource của RUM Browser](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
+RUM resources carry attributes such as method, URL/path, and status code for fetch/XHR requests. They help separate a business API from images, scripts, or analytics calls appearing in the same view. [RUM Browser Resource Data](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/).
 
-## 4. Từ resource của người dùng sang service backend
+## 4. From User Resource to Backend Service
 
-Chọn đúng request nghiệp vụ trước khi mở trace. Trong view checkout có thể có request kiểm tra tồn kho, gửi đơn hàng, analytics và tải ảnh. Request chậm nhất của cả trang không nhất thiết là request đang chặn thao tác đặt hàng.
+Select the right business request before opening a trace. The checkout view might include inventory checks, order submission, analytics, and image loads. The slowest request on the whole page is not necessarily the one blocking order placement.
 
-Nếu cần tìm một nhóm request đặt hàng trong RUM, chọn loại Resource và dùng truy vấn minh họa:
+To find a group of order-placement requests in RUM, select the Resource type and use an illustrative query:
 
 ```text
 env:prod service:shop-web @resource.method:POST @resource.url_path:"/orders"
 ```
 
-Có thể thêm điều kiện status khi câu hỏi là tập request HTTP lỗi:
+You can add a status condition when looking for HTTP error requests:
 
 ```text
 @resource.status_code:[500 TO 599]
 ```
 
-Không giữ bộ lọc 5xx nếu đang điều tra HTTP 200 nhưng nghiệp vụ thất bại, hoặc request không có phản hồi đọc được. Bộ lọc là cách đặt câu hỏi lên dữ liệu; chọn điều kiện sai có thể loại chính các sự kiện cần tìm.
+Do not keep the 5xx filter if investigating HTTP 200 responses with business failures, or requests with no readable response. Filters are how you pose questions to the data; choosing the wrong condition can exclude the very events you need.
 
-### 4.1. Điều kiện để có liên kết RUM–APM
+### 4.1. Conditions for RUM–APM Correlation
 
-Datadog liên kết request frontend với trace backend qua distributed tracing. Với browser, cần backend được instrument, các URL first-party phù hợp nằm trong `allowedTracingUrls` và có trace tương ứng được nhận. Cấu hình truyền context phải phù hợp backend. [Kết nối RUM và traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
+Datadog links frontend requests to backend traces via distributed tracing. For browsers, the backend must be instrumented, matching first-party URLs must be listed in `allowedTracingUrls`, and the corresponding trace must be ingested. Context propagation settings must match the backend. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
 
-Khi đã có liên kết, mở trace từ resource thay vì tự tìm một trace gần thời điểm đó. Trace ID cung cấp liên hệ mạnh hơn việc hai biểu đồ cùng tăng vào lúc 14:10. Sau khi mở vẫn cần đối chiếu endpoint, thời gian và môi trường để bảo đảm đang đọc request mong muốn.
+When a link exists, open the trace directly from the resource instead of hunting for a trace around that timestamp. A trace ID provides stronger correlation than two charts both spiking at 14:10. After opening it, still verify endpoint, time, and environment to ensure you are reading the intended request.
 
-Một hostname public như `api.shop.example` có thể trỏ tới gateway phục vụ nhiều service. Không lấy hostname làm tên service backend một cách máy móc. Service thực tế cần được xác nhận từ span, route của gateway hoặc nguồn định tuyến đã biết.
+A public hostname like `api.shop.example` may point to a gateway serving many services. Do not mechanically treat the hostname as the backend service name. The actual service must be confirmed from spans, gateway routes, or a known routing source.
 
-### 4.2. Nếu không có trace để mở
+### 4.2. If There Is No Trace to Open
 
-Không thấy trace không đồng nghĩa request không đến backend. Cần kiểm tra các lớp riêng:
+Not seeing a trace does not mean the request never reached the backend. Check each layer separately:
 
-| Lớp | Câu hỏi kiểm tra |
+| Layer | Verification question |
 | --- | --- |
-| Phạm vi tìm kiếm | Đúng application, env, thời gian và request chưa? |
-| Browser instrumentation | Request có thuộc loại được theo dõi và URL được cấu hình phù hợp không? |
-| Truyền context | Gateway/proxy có chuyển context theo cơ chế backend hỗ trợ không? |
-| Backend instrumentation | Service tiếp nhận có phát span cho request đó không? |
-| Sampling và retention | Dữ liệu chi tiết tương ứng có được nhận và còn được giữ không? |
+| Search scope | Are application, env, time, and request right? |
+| Browser instrumentation | Is the request a tracked type and is the URL properly configured? |
+| Context propagation | Do gateways/proxies forward context using a mechanism the backend supports? |
+| Backend instrumentation | Does the receiving service emit spans for that request? |
+| Sampling and retention | Was the detailed data ingested and still retained? |
 
-Đối với request khác origin, các tracing header làm phát sinh yêu cầu CORS phù hợp; server cần cho phép các header và xử lý preflight theo cấu hình. Việc thiếu cấu hình ở đây cần được xử lý theo phạm vi origin cụ thể, không mở rộng tracing tới mọi bên thứ ba để thử. [Tracing headers và CORS của RUM–APM](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
+For cross-origin requests, tracing headers trigger CORS requirements; the server must allow those headers and handle preflight requests per configuration. Missing configuration here must be handled for specific origins rather than enabling tracing to all third parties to test. [RUM–APM Tracing Headers and CORS](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
 
-Nếu chưa thể dùng trace ID, có thể tìm theo request ID sẵn có trong quy trình hỗ trợ hoặc log gateway, rồi đối chiếu route, trạng thái và thời gian. Đây là hướng nối bằng chứng thay thế, cần ghi mức chắc chắn; chỉ trùng thời điểm chưa đủ khẳng định hai record là cùng một request.
+If a trace ID is unavailable, you can search by a request ID from support workflows or gateway logs, then cross-check route, status, and timestamp. This is an alternative correlation path whose certainty must be documented; matching timestamps alone do not prove two records belong to the same request.
 
-Không tăng tỷ lệ thu thập toàn hệ thống ngay khi thiếu một trace. Hãy xác định lớp thiếu trước, sau đó nếu cần thu thập bổ sung thì chọn phạm vi và thời gian phù hợp với câu hỏi điều tra.
+Do not raise system-wide collection rates immediately when a single trace is missing. Identify which layer is missing first; then, if additional collection is needed, choose a scope and duration suited to the investigation question.
 
-## 5. Đọc trace để xác định service chịu ảnh hưởng
+## 5. Read the Trace to Identify Affected Services
 
-Trace View cho phép xem một trace qua flame graph, span list, waterfall hoặc map, cùng metadata của các span. Header cho biết service/resource ở gốc, trace ID và thời gian; trục thời gian của các span giúp đọc đường gọi cụ thể. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
+Trace View lets you inspect a trace via flame graph, span list, waterfall, or map, along with span metadata. The header shows the root service/resource, trace ID, and duration; the span timeline lets you read the specific call path. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart LR
-    U["Người dùng: Đặt hàng"] --> W["shop-web"]
+    U["User: Place Order"] --> W["shop-web"]
     W --> G["api-gateway"]
     G --> C["checkout-api"]
     C --> I["inventory-api"]
-    I --> D["Database giữ hàng"]
+    I --> D["Stock reservation DB"]
 ```
 
-Đây là sơ đồ kiến trúc của ví dụ. Trace thực tế chỉ xác nhận các thành phần và quan hệ mà dữ liệu đã quan sát được; đừng điền những span còn thiếu bằng cách đoán theo sơ đồ.
+This is the example's architecture diagram. An actual trace only confirms the components and relationships observed in the data; do not fill in missing spans by guessing from the diagram.
 
-### 5.1. Phân biệt span gọi ra với service nhận cuộc gọi
+### 5.1. Distinguish Outbound Client Spans from the Receiving Service
 
-Một client span trong `checkout-api` có thể đo việc gọi `inventory-api`. Nếu trace còn có server span thuộc `inventory-api`, bằng chứng cho đường đi và thời gian xử lý ở service nhận rõ hơn. Nếu chỉ có client span, ta biết caller đang chờ hoặc nhận lỗi khi gọi dependency, nhưng chưa biết đầy đủ diễn biến trong dependency.
+A client span in `checkout-api` can measure the call to `inventory-api`. If the trace also includes a server span from `inventory-api`, evidence for the path and processing time on the receiving side is clearer. If only the client span exists, we know the caller waited or received an error calling the dependency, but not fully what happened inside the dependency.
 
-Tương tự, một span truy vấn SQL do ứng dụng tạo không tự chứng minh đã instrument process database. Cần đọc loại span, service/base service và metadata thay vì coi mọi hàng trên trace là một service độc lập có owner riêng.
+Similarly, an SQL query span emitted by the application does not by itself prove the database process is instrumented. Read span kind, service/base service, and metadata instead of treating every row in a trace as an independent service with its own owner.
 
-### 5.2. Đọc thời gian mà không cộng lặp
+### 5.2. Read Timing Without Double-Counting
 
-Các span thường lồng nhau. Ví dụ tự xây cho một request:
+Spans are often nested. Constructed example for one request:
 
-| Phần được đo | Duration minh họa | Cách đọc |
+| Measured part | Illustrative duration | How to read |
 | --- | --- | --- |
-| Entry span của gateway | 8.050 ms | Khoảng xử lý tổng ở gateway |
-| Entry span của `checkout-api` | 7.850 ms | Nằm trong khoảng chờ của gateway |
-| Lời gọi từ checkout sang inventory | 7.700 ms | Một phần của thời gian checkout |
-| Server span ở `inventory-api` | 7.600 ms | Có bằng chứng service nhận xử lý lâu |
-| SQL client span trong inventory | 7.400 ms | Một phần thời gian inventory dành cho lời gọi database |
+| Gateway entry span | 8,050 ms | Total handling interval at gateway |
+| `checkout-api` entry span | 7,850 ms | Lies within gateway wait interval |
+| Call from checkout to inventory | 7,700 ms | Part of checkout's time |
+| Server span in `inventory-api` | 7,600 ms | Evidence the receiving service spent a long time |
+| SQL client span in inventory | 7,400 ms | Part of inventory's time spent on database call |
 
-Không cộng các duration này để ra tổng thời gian người dùng. Chúng có thể bao gồm nhau. Cũng không gọi 7.400 ms là thời gian CPU của database; đó là khoảng đo ở một client span, cần điều tra sâu thêm để phân biệt thực thi, chờ, mạng và các yếu tố khác.
+Do not sum these durations to get total user time. They can overlap with one another. Also do not call 7,400 ms “database CPU time”; it is an interval measured on a client span, requiring deeper investigation to separate execution, waiting, networking, and other factors.
 
-Từ bảng này có thể nói: `checkout-api` chịu độ trễ của đường gọi giữ hàng; `inventory-api` là một service có bằng chứng thời gian xử lý cao trong request mẫu. Có thể ưu tiên xem hoạt động truy vấn tại inventory, nhưng chưa đủ để khẳng định nguyên nhân là thiếu index, khóa dữ liệu hay tài nguyên.
+From this table we can state: `checkout-api` experienced latency along the stock-reservation call; `inventory-api` is a service showing high processing duration in the sample request. You can prioritize inspecting query activity in inventory, though it is not yet enough to claim the cause is a missing index, locking, or resource exhaustion.
 
-### 5.3. Đọc lỗi theo tầng
+### 5.3. Read Errors Layer by Layer
 
-Một HTTP 504 ở gateway chỉ cho biết một phản hồi trên đường vào; service phía sau có thể trả lỗi, còn đang xử lý hoặc đã bị timeout ở một biên khác. Khi có dữ liệu, đối chiếu:
+An HTTP 504 at the gateway only tells you one response along the ingress path; the downstream service may have returned an error, may still be running, or may have timed out at another boundary. When data is available, compare:
 
-- Span nào kết thúc với lỗi và thông điệp gì?
-- Các span cha có chờ lời gọi đó trước khi kết thúc không?
-- Service nhận có ghi nhận request và kết luận riêng không?
-- Có retry khiến một thao tác người dùng tạo nhiều lời gọi không?
-- Lỗi ở dependency là lỗi hệ thống hay phản hồi nghiệp vụ dự kiến?
+- Which span ended with an error and what message?
+- Did parent spans wait for that call before finishing?
+- Did the receiving service record the request and its own outcome?
+- Were there retries causing one user action to generate multiple calls?
+- Is the dependency error a system fault or an expected business response?
 
-Một lần hết hàng trả 409 theo hợp đồng có thể là kết quả nghiệp vụ hợp lệ, trong khi lỗi frontend không xử lý được phản hồi đó vẫn khiến người dùng mắc kẹt. Service cần sửa hành vi có thể khác nơi phát ra status code. Vì vậy, giữ kết quả mong đợi của người dùng trong suốt đường điều tra.
+An out-of-stock case returning 409 by contract can be a valid business outcome, while a frontend bug failing to handle that response still leaves the user stuck. The service needing a behavior fix may differ from the one emitting the status code. Therefore, keep the user's expected outcome in mind throughout the investigation.
 
-## 6. Từ một request mẫu sang phạm vi service
+## 6. From a Sample Request to Service-Wide Scope
 
-Một trace xác nhận chuyện gì đã xảy ra với request đó. Để xác định sự cố rộng đến đâu, mở service và resource liên quan trong cùng khoảng thời gian, kiểm tra số request, lỗi và latency, rồi so sánh với thời gian trước đó.
+One trace confirms what happened to that request. To determine how widespread the issue is, open the relevant service and resource over the same time range, inspect requests, errors, and latency, and compare with an earlier period.
 
-Service Page tổng hợp dữ liệu về sức khỏe service, resource, dependencies, deployments và các phần điều tra liên quan. Dùng đây làm điểm tập hợp bằng chứng sau khi đã xác định được service ứng viên. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/).
+The Service Page summarizes service health, resources, dependencies, deployments, and related investigation areas. Use this as an evidence hub once a candidate service has been identified. [Service Page](https://docs.datadoghq.com/tracing/services/service_page/).
 
-Với `checkout-api`, ưu tiên resource thực tế phục vụ `POST /orders`, không chỉ đồ thị chung của mọi endpoint. Có thể tìm các span liên quan bằng query minh họa:
+For `checkout-api`, prioritize the actual resource serving `POST /orders`, not just aggregate charts across all endpoints. You can find related spans with an illustrative query:
 
 ```text
 env:prod service:checkout-api resource_name:"POST /orders"
 ```
 
-`resource_name` là thuộc tính dành riêng trong Trace Explorer; các span attribute khác thường dùng tiền tố `@`. Chọn giá trị resource mà dữ liệu thực tế ghi nhận, vì framework có thể đặt tên khác ví dụ. [Cú pháp Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/).
+`resource_name` is a reserved attribute in Trace Explorer; other span attributes typically use the `@` prefix. Choose the resource value actually recorded in the data, as frameworks may name it differently from the example. [Trace Explorer Query Syntax](https://docs.datadoghq.com/tracing/trace_explorer/query_syntax/).
 
-### 6.1. Tránh bị che bởi dữ liệu tổng hợp
+### 6.1. Avoid Being Masked by Aggregate Data
 
-Giả sử cùng cửa sổ có 10.000 request cho cả service, nhưng chỉ 80 request đặt hàng, trong đó 32 lỗi:
+Suppose in the same window there are 10,000 requests across the entire service, but only 80 order-placement requests, of which 32 fail:
 
 ```text
-Tỷ lệ lỗi toàn service: 32 / 10.000 = 0,32%
-Tỷ lệ lỗi ở phạm vi đặt hàng: 32 / 80 = 40%
+Service-wide error rate: 32 / 10,000 = 0.32%
+Order-placement error rate: 32 / 80 = 40%
 ```
 
-Cả hai con số đều đúng trong ví dụ. Con số toàn service có thể che một chức năng quan trọng đang gặp lỗi nặng. Đồng thời, 40% request đặt hàng lỗi chưa có nghĩa 40% người dùng bị ảnh hưởng: một người có thể gửi lại nhiều request.
+Both numbers are accurate in the example. The service-wide number can mask a critical feature failing heavily. At the same time, 40% failed order-placement requests does not mean 40% of users were affected: a single user might retry multiple times.
 
-Khi phân tích, ghi rõ mẫu số là request, session, người dùng quan sát được hay lần thực hiện tác vụ. Không thay đổi mẫu số giữa hai biểu đồ rồi xem chúng như cùng một tỷ lệ.
+When analyzing, specify whether the denominator is requests, sessions, observed users, or task attempts. Do not switch denominators between two charts and treat them as the same rate.
 
-### 6.2. So sánh những lát cắt có ý nghĩa
+### 6.2. Compare Meaningful Slices
 
-| Lát cắt | Câu hỏi điều tra |
+| Slice | Investigation question |
 | --- | --- |
-| Endpoint/resource | Chỉ luồng đặt hàng hay nhiều chức năng cùng bị ảnh hưởng? |
-| Backend version | Có tập trung ở bản triển khai mới không? |
-| Region/zone | Chỉ một vùng hay nhiều vùng? |
-| Pod/host | Có tập trung vào một nhóm instance không? |
-| Web version, browser, device | Có liên quan một bản frontend hoặc môi trường người dùng không? |
-| Trước và trong khoảng lỗi | Có thay đổi rõ ràng đúng thời gian triệu chứng không? |
+| Endpoint/resource | Only order placement or multiple features affected? |
+| Backend version | Concentrated in a new deployment? |
+| Region/zone | Only one zone or multiple? |
+| Pod/host | Concentrated on a subset of instances? |
+| Web version, browser, device | Tied to a frontend release or user environment? |
+| Before vs during error window | Clear change right around the symptom time? |
 
-Không tự động mang filter version của frontend sang backend. `shop-web` và `checkout-api` có thể có lịch phát hành khác nhau. Khi chuyển sản phẩm, giữ thời gian và môi trường, rồi xác nhận service/version đích theo dữ liệu của nó.
+Do not automatically carry a frontend version filter over to the backend. `shop-web` and `checkout-api` may have different release schedules. When switching products, keep time and environment, then confirm the target service/version from its own data.
 
-APM trace metrics đo request, lỗi và latency, có cơ chế tính khác với tập span được lưu để tìm kiếm. Với OpenTelemetry, sampling trước nơi tạo metrics có thể ảnh hưởng phạm vi tính toán. Vì vậy, không dùng số trace tìm thấy làm mẫu số đại diện cho toàn bộ lưu lượng nếu chưa biết đường thu thập. [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
+APM trace metrics measure requests, errors, and latency using a calculation mechanism different from the set of spans retained for search. With OpenTelemetry, sampling upstream of metric generation can affect calculation scope. Therefore, do not use the count of found traces as a denominator representing all traffic without knowing the collection pipeline. [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
 
-## 7. Dùng Service Map để mở rộng đúng hướng
+## 7. Use Service Map to Expand in the Right Direction
 
-Service Map hiển thị các service và quan hệ phụ thuộc quan sát được từ dữ liệu APM/RUM. Có thể inspect một service để xem phía gọi vào và phía nó gọi ra, rồi đi tiếp từng dependency. Bản đồ cũng hỗ trợ phạm vi thời gian và môi trường. [Service Map](https://docs.datadoghq.com/tracing/services/services_map/).
+Service Map displays services and dependency relationships observed from APM/RUM data. You can inspect a service to see upstream callers and downstream dependencies, then step along each dependency. The map also supports time ranges and environments. [Service Map](https://docs.datadoghq.com/tracing/services/services_map/).
 
-Trong ví dụ, bắt đầu từ `checkout-api` đã được nối với triệu chứng, sau đó kiểm tra `inventory-api`. Không tìm node có màu nổi bật nhất trên bản đồ rồi tuyên bố đó là nguyên nhân của phản ánh người dùng. Một node khác có thể đang có vấn đề nhưng không nằm trong request đặt hàng đang xét.
+In the example, start from `checkout-api` linked to the symptom, then check `inventory-api`. Do not find the brightest-colored node on the map and declare it the cause of the user report. Another node might have issues without being part of the order-placement request under review.
 
-Hai câu hỏi hữu ích khi mở rộng:
+Two useful questions when expanding:
 
-1. Những service nào gọi cùng dependency nghi vấn và có dấu hiệu tương tự?
-2. Có service cùng đường nghiệp vụ nhưng vẫn hoạt động bình thường để làm nhóm so sánh không?
+1. Which services call the same suspected dependency and show similar symptoms?
+2. Is there a service on a related business path still operating normally to serve as a comparison group?
 
-Ví dụ `checkout-api` và một luồng cập nhật giỏ hàng đều gọi inventory. Nếu cả hai cùng chậm ở lời gọi giữ hàng trong khoảng sự cố, phạm vi có thể rộng hơn một endpoint của checkout. Nếu chỉ checkout chậm trong khi lời gọi inventory từ luồng khác bình thường, cần kiểm tra khác biệt về operation, payload, version hoặc nhóm dữ liệu.
+For example, both `checkout-api` and a cart-update flow call inventory. If both are slow on stock-reservation calls during the incident window, the scope may be broader than one checkout endpoint. If only checkout is slow while inventory calls from the other flow are normal, check differences in operation, payload, version, or data cohort.
 
-Một cạnh trên Service Map cho biết quan hệ đã được quan sát, không chứng minh mọi request của caller đều dùng cạnh đó. Khi có filter hoặc độ bao phủ instrument chưa đầy đủ, bản đồ nhìn thấy cũng không thay thế bản mô tả toàn bộ kiến trúc. Dùng nó để chọn bước kiểm tra tiếp, rồi quay về trace và số liệu của phạm vi phù hợp.
+An edge on the Service Map indicates an observed relationship; it does not prove every request from the caller uses that edge. When filters are active or instrumentation coverage is incomplete, the visible map does not replace a full architecture specification. Use it to choose the next check, then return to traces and metrics for the relevant scope.
 
-## 8. Đối chiếu logs và hạ tầng mà không mất ngữ cảnh
+## 8. Cross-Check Logs and Infrastructure Without Losing Context
 
-Khi đã có service ứng viên, cần tìm bằng chứng hỗ trợ trong cùng request hoặc cùng tập thực thi. Logs có thể giải thích timeout, retry, validation hay lỗi kết nối mà span tổng quát chưa thể hiện đầy đủ.
+Once you have a candidate service, look for supporting evidence in the same request or execution set. Logs can explain timeouts, retries, validation, or connection errors that a general span does not fully show.
 
-Datadog hỗ trợ liên kết logs–traces qua trace ID, span ID cùng `env`, `service`, `version`. Các giá trị cần được thu thập thành attributes qua JSON hoặc parsing phù hợp. [Liên kết logs và traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Datadog supports logs–traces correlation via trace ID, span ID, along with `env`, `service`, and `version`. Values must be extracted into attributes through JSON or appropriate parsing. [Connect Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Ưu tiên mở log từ trace hoặc span khi đã có correlation. Nếu tìm thủ công, bắt đầu bằng service/env/thời gian, sau đó đối chiếu trace ID hay request ID. Một log “timeout” gần thời điểm lỗi nhưng thuộc request khác chỉ là gợi ý.
+Prefer opening logs from a trace or span when correlation is present. If searching manually, start with service/env/time, then match trace ID or request ID. A “timeout” log near the error time belonging to a different request is only a hint.
 
-Ví dụ bản ghi đã được xác nhận liên quan có thể nói:
+Example of a record confirmed as related might read:
 
 ```text
 service: inventory-api
 env: prod
 operation: reserve_stock
 outcome: timeout
-trace: cùng trace với request đặt hàng mẫu
+trace: same trace as the sample order-placement request
 ```
 
-Đây là bản mô tả bằng chứng, không phải schema log bắt buộc hoặc tên field được mọi ứng dụng tự sinh. Không tự thêm trace ID vào một log cũ để tạo cảm giác chúng đã liên kết.
+This is an evidence description, not a mandatory log schema or field names generated automatically by every app. Never manually inject a trace ID into an old log to make them look linked.
 
-### 8.1. Giữ service identity nhất quán
+### 8.1. Keep Service Identity Consistent
 
-Unified Service Tagging dùng `env`, `service`, `version` để kết nối và xem dữ liệu ở cùng phạm vi. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Unified Service Tagging uses `env`, `service`, and `version` to connect and view data within the same scope. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Nếu traces dùng `inventory-api` nhưng logs dùng tên container không liên quan, người điều tra có thể bỏ sót dữ liệu khi chuyển sản phẩm. Khi gặp khoảng trống, kiểm tra thuộc tính thực tế trước khi kết luận không có log.
+If traces use `inventory-api` while logs use an unrelated container name, investigators can miss data when switching products. When encountering gaps, check actual attributes before concluding logs do not exist.
 
-Version của từng service vẫn phải theo bản chạy của service đó. Việc dùng cùng một tag key không có nghĩa mọi service trong request phải có cùng giá trị version.
+Each service's version must still track that service's deployed release. Sharing the same tag key does not mean every service in a request must share the same version value.
 
-### 8.2. Dùng metrics hạ tầng làm bằng chứng hỗ trợ
+### 8.2. Use Infrastructure Metrics as Supporting Evidence
 
-Sau khi biết instance hoặc nhóm instance liên quan, xem các tín hiệu phù hợp với giả thuyết: CPU, memory, restart, network, connection pool hoặc hàng đợi đã có dữ liệu. Chọn đúng host/pod của service cần xét, cùng khoảng thời gian.
+Once the relevant instance or instance group is known, inspect signals aligned with the hypothesis: CPU, memory, restarts, network, connection pools, or queues that have telemetry. Pick the exact host/pod of the service in question over the same time window.
 
-| Quan sát | Gợi ý cần kiểm tra | Điều chưa được chứng minh |
+| Observation | Check suggested | What is not yet proven |
 | --- | --- | --- |
-| Một pod restart trong khoảng lỗi | Request có đi qua pod đó không? | Mọi người dùng đều bị pod đó ảnh hưởng |
-| CPU tăng cùng latency | Tải hoặc phần xử lý nào tăng? | CPU là nguyên nhân trực tiếp của tất cả timeout |
-| Pool chờ lâu | Những operation nào cần pool? | Database chắc chắn thiếu tài nguyên |
-| Nhiều service dùng chung host đều chậm | Có vấn đề tài nguyên chung không? | Service nào cũng có lỗi mã nguồn riêng |
+| A pod restarted during the error window | Did the request route through that pod? | All users were impacted by that pod |
+| CPU rose alongside latency | Which load or processing step increased? | CPU is the direct cause of all timeouts |
+| Pool wait times high | Which operations require the pool? | Database is definitely out of resources |
+| Multiple co-hosted services slowed down | Is there a shared resource contention? | Every service has its own code bug |
 
-Không bắt đầu từ mọi host trong hệ thống khi đã có trace chỉ ra một nhóm nhỏ. Cũng không bỏ qua service chỉ vì CPU thấp: chờ I/O, lock hoặc dependency có thể gây latency mà không làm CPU ứng dụng cao.
+Do not start with every host in the system when a trace already points to a small subset. Likewise, do not dismiss a service just because CPU is low: I/O waits, locks, or dependencies can cause latency without high application CPU.
 
-Trace và log được lấy mẫu độc lập, nên log có trace ID nhưng trace không được nhận hoặc không còn được giữ là tình huống có thể xảy ra. Ghi nhận giới hạn đó khi suy luận, thay vì xem nó luôn là cấu hình sai. [Lưu ý về sampling độc lập](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Traces and logs are sampled independently, so a log having a trace ID while the trace was not ingested or retained is an expected possibility. Note that limitation when reasoning rather than always assuming misconfiguration. [Note on Independent Sampling](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-## 9. Khi không có đủ RUM hoặc không tìm được session
+## 9. When RUM Is Insufficient or the Session Cannot Be Found
 
-Một phản ánh hợp lệ vẫn có thể không có session tương ứng trong tập dữ liệu đang xem. Có thể thiếu instrument ở màn hình đó, sai application, ngoài khoảng lưu giữ hoặc dữ liệu đã được sampling/lọc. Không tìm thấy một hành trình không chứng minh người dùng không gặp lỗi.
+A valid user report may still lack a corresponding session in the dataset being viewed. Instrumentation may be missing on that screen, wrong application selected, outside retention, or sampled/filtered out. Not finding a journey does not prove the user did not experience an error.
 
-Có thể đi theo đường thay thế, với mức chắc chắn được ghi rõ:
+You can take alternative paths, with certainty explicitly noted:
 
-| Đầu vào đang có | Đường tiếp cận |
+| Available input | Approach |
 | --- | --- |
-| Request ID do ứng dụng cấp | Tìm log/trace đã ghi ID đó rồi đối chiếu endpoint và thời gian |
-| Thời gian cùng URL thao tác | Kiểm tra gateway và API resource phù hợp trong cửa sổ hẹp |
-| Synthetic test thất bại cùng hành trình | Dùng request của test để xác định service ứng viên; kiểm tra dữ liệu người dùng riêng |
-| Chỉ phản ánh “checkout chậm” | Bắt đầu từ entry point của luồng đã biết, kiểm tra latency/error theo resource |
-| Chưa biết entry point backend | Xác nhận route/gateway hoặc bản đồ kiến trúc do nhóm sở hữu cung cấp |
+| Application-issued request ID | Search logs/traces recording that ID, then cross-check endpoint and time |
+| Timestamp and action URL | Inspect matching gateway and API resources in a narrow window |
+| Synthetic test failing on the same journey | Use the test's request to identify candidate services; check real user data separately |
+| Only a report “checkout is slow” | Start from the known flow entry point, inspect latency/errors by resource |
+| Unknown backend entry point | Confirm routes/gateway or architecture map provided by the owning team |
 
-Synthetic test tái hiện được lỗi giúp tăng bằng chứng về luồng, nhưng không tự đo số người dùng thật bị tác động. Một request kiểm thử thành công cũng không phủ định lỗi ở nhóm người dùng có trình duyệt, region hoặc dữ liệu đầu vào khác.
+A synthetic test reproducing an error strengthens evidence about the flow, but does not measure how many real users are affected. A passing test request also does not refute errors for user cohorts with different browsers, regions, or input data.
 
-Trong trường hợp chỉ có thời gian và endpoint, báo cáo nên dùng ngôn ngữ phù hợp: “Trong cùng cửa sổ, `POST /orders` ở `checkout-api` có lỗi tăng; chưa nối được trực tiếp tới session được phản ánh.” Câu này hữu ích và chính xác hơn việc khẳng định đã tìm đúng request khi chưa có ID liên kết.
+When you only have time and endpoint, reports should use accurate phrasing: “Within the same window, `POST /orders` on `checkout-api` saw increased errors; not yet directly linked to the reported session.” This is more useful and accurate than claiming you found the exact request without a linking ID.
 
-Nếu cần quan sát bổ sung, chọn một thao tác thực hành hoặc một request kiểm soát được để kiểm tra đường nối. Với tác vụ có tác dụng phụ như tạo đơn hàng hoặc thanh toán, dùng môi trường và dữ liệu kiểm thử phù hợp; không lặp lại giao dịch production chỉ để tìm trace.
+If additional observation is needed, use a lab exercise or a controlled request to verify the correlation path. For actions with side effects like placing orders or payments, use appropriate test environments and test data; do not repeat production transactions just to capture a trace.
 
-## 10. Kết luận theo mức bằng chứng
+## 10. Conclude According to Evidence Level
 
-Sau các bước trên, có thể chưa biết nguyên nhân gốc nhưng vẫn có đủ thông tin để chọn service và nhóm điều tra tiếp. Ghi kết luận thành các phần phân biệt được:
+After these steps, you may not yet know the root cause, yet still have enough information to select the service and team for next-step investigation. Record conclusions in distinct sections:
 
-| Mức | Ví dụ trong tình huống minh họa |
+| Level | Example in the illustrative scenario |
 | --- | --- |
-| Quan sát trực tiếp | RUM resource đặt hàng liên kết tới trace có entry span `checkout-api` |
-| Phạm vi đã kiểm tra | Lỗi tăng ở resource đặt hàng, không tăng tương tự ở endpoint đọc danh mục |
-| Quan hệ phụ thuộc đã thấy | Request mẫu gọi `inventory-api`; server span inventory kéo dài |
-| Giả thuyết ưu tiên | Chậm ở thao tác giữ hàng có thể đang làm checkout chờ và timeout |
-| Giới hạn | Chưa xác nhận cơ chế chậm bên trong inventory; chưa đủ dữ liệu định lượng người dùng ngoài mẫu RUM |
-| Bước tiếp theo | Điều tra operation giữ hàng với trace, logs và metrics tương ứng |
+| Direct observation | Order-placement RUM resource links to a trace with entry span `checkout-api` |
+| Checked scope | Errors rose on order-placement resource, without similar rise on catalog-read endpoint |
+| Observed dependency | Sample request calls `inventory-api`; inventory server span is prolonged |
+| Priority hypothesis | Slowness in stock reservation may be causing checkout to wait and time out |
+| Limitations | Internal slowness mechanism in inventory not yet confirmed; insufficient data to quantify users outside RUM sample |
+| Next step | Investigate stock-reservation operation with corresponding traces, logs, and metrics |
 
-### Ví dụ ghi nhận đủ để bàn giao
+### Example Handoff Note
 
 ```text
-Triệu chứng:
-  Đặt hàng chờ lâu rồi báo thử lại ở shop-web, khoảng 14:05–14:15 UTC+07.
+Symptom:
+  Order placement waited long then prompted retry in shop-web, ~14:05–14:15 UTC+07.
 
-Bằng chứng nối luồng:
-  View /checkout có POST /orders trả 504.
-  Resource liên kết tới trace của checkout-api trong env prod.
+Flow correlation evidence:
+  View /checkout had POST /orders returning 504.
+  Resource linked to checkout-api trace in env prod.
 
-Service chịu ảnh hưởng:
-  checkout-api: request đặt hàng có latency và lỗi tăng trong phạm vi đã chọn.
-  inventory-api: server span giữ hàng trong trace mẫu có thời gian cao.
+Affected services:
+  checkout-api: order-placement requests show elevated latency and errors in selected scope.
+  inventory-api: stock-reservation server span in sample trace shows high duration.
 
-Nhận định hiện tại:
-  Ưu tiên điều tra đường giữ hàng; chưa kết luận nguyên nhân nằm ở database.
+Current assessment:
+  Prioritize investigating the stock-reservation path; not yet concluding the cause is in the database.
 
-Bằng chứng cần đính kèm trong công việc thực tế:
-  Link RUM event/view, trace mẫu, query service/resource và cửa sổ thời gian.
+Evidence to attach in real work:
+  RUM event/view link, sample trace, service/resource queries, and time window.
 
-Điểm còn thiếu:
-  Phạm vi người dùng đầy đủ và nguyên nhân nội bộ của thao tác giữ hàng.
+Missing pieces:
+  Full user scope and internal cause of the stock-reservation operation.
 ```
 
-Các ID và link thực tế phải được ghi khi làm việc trên dữ liệu thật. Đừng tạo giá trị giả để làm mẫu ghi nhận trông hoàn chỉnh.
+Real IDs and links must be recorded when working on real data. Never fabricate values to make a record template look complete.
 
-Khi xác định owner, dùng metadata sở hữu service đã được tổ chức duy trì. Nhóm phát hiện triệu chứng ở frontend không mặc nhiên là nhóm chịu trách nhiệm mọi lỗi phía sau; nhóm sở hữu dependency cũng cần nhận chuỗi bằng chứng cụ thể thay vì chỉ một ảnh biểu đồ chậm.
+When identifying owners, use the service ownership metadata maintained by your organization. The team spotting the symptom on the frontend is not by default responsible for every downstream fault; the dependency owner also needs a concrete chain of evidence rather than just a screenshot of a slow chart.
 
-## 11. Bài thực hành: ba triệu chứng giống nhau, ba hướng điều tra
+## 11. Exercise: Three Similar Symptoms, Three Investigation Paths
 
-Trong một hệ thống thực hành có frontend và ít nhất một API được instrument, chuẩn bị ba tình huống riêng. Giữ dữ liệu, môi trường và thao tác có kiểm soát để tập trung vào cách lần theo bằng chứng.
+In a practice environment with a frontend and at least one instrumented API, prepare three separate scenarios. Keep data, environment, and actions controlled to focus on following the evidence.
 
-| Tình huống | Triệu chứng bên ngoài | Bằng chứng cần tìm | Kết luận ban đầu phù hợp |
+| Scenario | External symptom | Evidence to find | Appropriate initial conclusion |
 | --- | --- | --- | --- |
-| A: Lỗi script trước request | Bấm nút nhưng không hoàn tất | JavaScript error, không có request nghiệp vụ tương ứng trong timeline đã kiểm tra | Ưu tiên frontend và version liên quan |
-| B: Dependency chậm | Chờ lâu rồi báo thử lại | Resource chậm, trace qua entry service và dependency, thời gian chờ tương ứng | Entry service chịu ảnh hưởng; dependency cần điều tra tiếp |
-| C: Phản hồi 2xx nhưng dữ liệu không được UI xử lý | Giao diện vẫn treo | Request đã hoàn tất, lỗi xử lý kết quả phía client hoặc kết quả nghiệp vụ chưa đạt | Chưa thể kết luận API thành công về nghiệp vụ chỉ từ status |
+| A: Script error before request | Button clicked but never completes | JavaScript error, no matching business request in inspected timeline | Prioritize frontend and relevant version |
+| B: Slow dependency | Long wait then retry message | Slow resource, trace through entry service and dependency, corresponding wait | Entry service affected; dependency needs further investigation |
+| C: 2xx response but UI fails to process data | UI remains stuck | Request completed, client-side result handling error or unmet business outcome | Cannot conclude API succeeded in business terms from status alone |
 
-Với mỗi tình huống:
+For each scenario:
 
-1. Ghi triệu chứng bằng ngôn ngữ người dùng và cửa sổ thời gian.
-2. Tìm một hành trình hoặc request cụ thể.
-3. Ghi đường nối từ RUM sang backend nếu có.
-4. Xác định service bị ảnh hưởng và mức bằng chứng.
-5. Kiểm tra một tập request tương tự cùng một nhóm so sánh bình thường.
-6. Viết kết luận ngắn có giả thuyết, giới hạn và bước tiếp theo.
+1. Record the symptom in user terms and the time window.
+2. Find a specific journey or request.
+3. Document the correlation path from RUM to backend if available.
+4. Identify the affected service and evidence level.
+5. Inspect a set of similar requests alongside a normal comparison group.
+6. Write a short conclusion with hypothesis, limitations, and next step.
 
-Thử thêm một biến thể không giữ lại trace mẫu. Người học cần biết chuyển sang log/request ID hoặc kiểm tra service theo phạm vi, đồng thời hạ mức khẳng định về liên hệ trực tiếp. Mục tiêu không phải luôn tìm được một root cause, mà là chọn đúng đường điều tra và nói rõ dữ liệu đang hỗ trợ điều gì.
+Try adding a variant where the sample trace is not retained. Learners must switch to logs/request IDs or scoped service checks while lowering certainty on direct linkage. The goal is not always finding a single root cause, but picking the right investigation path and clearly stating what the data supports.
 
-## 12. Điều kiện kết thúc bước xác định service
+## 12. Exit Criteria for Service Identification
 
-Có thể chuyển sang điều tra sâu khi đã giữ được các đầu ra sau:
+You can move to deep investigation once you have captured these outputs:
 
-- Triệu chứng được mô tả thành hành động và kết quả thực tế của người dùng.
-- Thời gian, múi giờ, application/env và phạm vi ban đầu đã rõ.
-- Có một bằng chứng mẫu hoặc đã ghi rõ vì sao chưa nối trực tiếp được tới phản ánh.
-- Service/resource liên quan được xác định từ dữ liệu hoặc nguồn định tuyến đáng tin cậy.
-- Phạm vi lỗi được kiểm tra ở lát cắt thích hợp, có mẫu số và nhóm so sánh rõ ràng.
-- Service bị ảnh hưởng được phân biệt với vị trí nghi phát sinh nguyên nhân.
-- Link, query, owner cần phối hợp và câu hỏi điều tra tiếp đã được ghi lại.
+- Symptom described in terms of user action and actual result.
+- Time, timezone, application/env, and initial scope clarified.
+- Sample evidence found, or reason why it could not be directly linked to the report documented.
+- Involved service/resource identified from data or a reliable routing source.
+- Error scope checked on an appropriate slice, with clear denominator and comparison group.
+- Affected service distinguished from suspected origin.
+- Links, queries, owners to coordinate with, and next investigation questions recorded.
 
-Một đường điều tra tốt giữ được liên hệ giữa trải nghiệm người dùng và các thực thi kỹ thuật. Khi chuyển từ RUM sang APM, logs hoặc metrics, người điều tra luôn biết mình đang theo cùng bằng chứng, đang mở rộng phạm vi hay đang kiểm tra một giả thuyết mới.
+A solid investigation path preserves the link between user experience and technical executions. When moving from RUM to APM, logs, or metrics, the investigator always knows whether they are following the same evidence, expanding scope, or testing a new hypothesis.

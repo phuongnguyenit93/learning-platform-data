@@ -1,54 +1,54 @@
-# Namespace, tags, sample rate và cơ chế gom dữ liệu tại client
+# Namespace, Tags, Sample Rate, and Client-Side Aggregation Mechanisms
 
-Khi ứng dụng phát custom metrics, thư viện client có thể thêm prefix tên, gắn tags, lấy mẫu, giữ bộ đệm và gom dữ liệu trước khi gửi. Những cơ chế này giúp tổ chức dữ liệu và kiểm soát overhead, nhưng chúng cũng thay đổi thời điểm gửi, lượng quan sát và thông tin còn giữ lại.
+When an application emits custom metrics, the client library can prepend a name namespace, attach tags, sample, buffer, and aggregate data before sending. These mechanisms help organize data and control overhead, but they also change send timing, observation volume, and what information is retained.
 
-Để đọc đúng kết quả trong Datadog, cần phân biệt ba việc thường bị gọi chung là “gom dữ liệu”: đóng nhiều thông điệp vào một gói, tổng hợp các giá trị cùng ngữ cảnh và lấy mẫu bỏ bớt quan sát. Chúng giải quyết các bài toán khác nhau và không có cùng ảnh hưởng lên độ chính xác.
+To read results accurately in Datadog, you need to distinguish three things often lumped together as "batching/grouping": packing multiple messages into one packet, aggregating values sharing the same context, and sampling away observations. They solve different problems and do not have the same impact on accuracy.
 
-Bài học dùng các ví dụ DogStatsD và custom metrics. Khả năng, tên tùy chọn cùng giá trị mặc định phụ thuộc thư viện, phiên bản và phương thức truyền. Các đoạn mã giả mô tả ý nghĩa, không thay cho API của một thư viện cụ thể.
+This lesson uses DogStatsD and custom metrics examples. Capabilities, option names, and defaults depend on the library, version, and transport. Pseudocode snippets illustrate meaning and do not replace a specific library's API.
 
-## 1. Đường đi có thể đã xử lý dữ liệu ở client
+## 1. Where the Client May Have Altered Data
 
 ```mermaid
 flowchart LR
-    O[Phép đo trong ứng dụng] --> N[Thêm namespace và tags]
-    N --> S[Lấy mẫu nếu được cấu hình]
-    S --> A[Tổng hợp ở client nếu được hỗ trợ]
-    A --> B[Buffer và đóng gói]
-    B --> G[DogStatsD của Agent]
+    O[Measurement in application] --> N[Add namespace and tags]
+    N --> S[Sample if configured]
+    S --> A[Client-side aggregation if supported]
+    A --> B[Buffer and pack]
+    B --> G[Agent DogStatsD]
     G --> D[Datadog]
 ```
 
-Thứ tự thực tế và những bước được hỗ trợ có thể khác theo thư viện. Sơ đồ giúp đặt câu hỏi: dữ liệu đã bị đổi hoặc loại ở bước nào trước khi Agent nhìn thấy?
+Actual order and supported steps can vary by library. The diagram helps frame the question: at which step was data modified or dropped before the Agent saw it?
 
-Một lần gọi hàm metric không nhất thiết tạo ngay một gói mạng. Nó có thể được giữ lại cho đến thời điểm flush hoặc được loại theo chính sách lấy mẫu.
+A single metric call does not necessarily generate a network packet immediately. It may be held until a flush interval or dropped under a sampling policy.
 
-## 2. Namespace: tổ chức tên metric
+## 2. Namespace: Organizing Metric Names
 
-### 2.1. Namespace thường là prefix tên
+### 2.1. Namespace Is Usually a Name Prefix
 
-Giả sử client có namespace `commerce`, còn lời gọi phát metric dùng tên `checkout.completed`. Tên cuối có thể là:
+Suppose the client has namespace `commerce`, and a metric call uses the name `checkout.completed`. The final name might be:
 
 ```text
 commerce.checkout.completed
 ```
 
-Cách nối chính xác phụ thuộc client. Cần kiểm tra tên thực tế để tránh gắn prefix hai lần:
+Exact concatenation depends on the client. Check the resulting name to avoid double-prefixing:
 
 ```text
 commerce.commerce.checkout.completed
 ```
 
-Namespace tạo một vùng tên ổn định theo sản phẩm hoặc miền chức năng. Nó không tạo một ranh giới tài khoản hoặc quyền truy cập trong Datadog.
+A namespace creates a stable naming area by product or functional domain. It does not create an account or access-control boundary in Datadog.
 
-### 2.2. Namespace metric khác Kubernetes namespace
+### 2.2. Metric Namespace Differs from Kubernetes Namespace
 
-Trong bài, namespace mô tả tổ chức tên metric. Kubernetes namespace là phạm vi tài nguyên của cluster, thường xuất hiện qua metadata/tag tương ứng khi được thu thập.
+In this lesson, namespace describes metric name organization. A Kubernetes namespace is a cluster resource scope, typically appearing through corresponding metadata/tags when collected.
 
-Đặt prefix metric là `commerce` không đưa ứng dụng vào namespace Kubernetes `commerce`, cũng không tự thêm tag namespace triển khai.
+Setting a metric prefix of `commerce` does not place the application into the `commerce` Kubernetes namespace, nor does it automatically add a deployment namespace tag.
 
-### 2.3. Giữ các giá trị biến động ở ngữ cảnh phù hợp
+### 2.3. Keep Variable Values in Appropriate Context
 
-Một thiết kế có thể là:
+A clean design might look like:
 
 ```text
 Metric name: commerce.checkout.completed
@@ -58,167 +58,167 @@ Tags:
   region:ap-southeast-1
 ```
 
-Nếu mỗi môi trường có một tên khác như `prod.commerce...` và `test.commerce...`, việc tái sử dụng truy vấn có thể khó hơn. Tổ chức có thể có lý do riêng cho prefix, nhưng phải chọn một quy ước rõ.
+If each environment gets a different name like `prod.commerce...` and `test.commerce...`, reusing queries becomes harder. An organization may have specific reasons for prefixes, but a clear convention must be chosen.
 
-Không đưa request ID, customer ID hoặc timestamp vào namespace. Những giá trị đó làm danh tính metric tăng liên tục và không phù hợp mục đích phân nhóm thông thường.
+Do not put request IDs, customer IDs, or timestamps into the namespace. Those values cause metric identities to grow continuously and are unsuitable for normal grouping.
 
-### 2.4. Ghi rõ tên đầu vào và tên cuối
+### 2.4. Document Both Input Name and Final Name
 
-Trong hợp đồng metric, nên ghi cả tên mà mã ứng dụng gọi và tên mà người dùng truy vấn nếu client thêm prefix. Điều này giúp tránh tìm sai tên hoặc tạo hai chuẩn ở các service khác nhau.
+In the metric contract, record both the name the application code calls and the name users query if the client prepends a prefix. This avoids searching for the wrong name or creating two standards across different services.
 
-## 3. Tags: ngữ cảnh nền và ngữ cảnh từng phép đo
+## 3. Tags: Base Context and Per-Measurement Context
 
-Client có thể hỗ trợ tags dùng chung và tags truyền ở từng lần gọi.
+Clients may support shared base tags and tags passed on each call.
 
-Ví dụ:
+Example:
 
 ```text
-Tags nền:
+Base tags:
   env:prod
   service:checkout-api
 
-Tags của phép đo:
+Measurement tags:
   outcome:success
 ```
 
-Kết quả mong muốn có đủ ba chiều. Cần biết client ghép, thay thế hoặc xử lý trùng tag như thế nào, thay vì đoán từ chữ “default”.
+The desired result includes all three dimensions. Understand how the client merges, overrides, or handles duplicate tags rather than guessing from the word "default."
 
-### 3.1. Chọn nguồn chuẩn cho danh tính
+### 3.1. Choose a Canonical Source for Identity
 
-Các chiều service, môi trường và phiên bản nên thống nhất với instrumentation cùng đường thu thập khác. Nếu Agent nói `env:prod` nhưng client gắn `env:lab`, dữ liệu có thể có ngữ cảnh mâu thuẫn theo cách tuyến xử lý.
+`service`, `env`, and `version` dimensions should align with instrumentation and other collection paths. If the Agent reports `env:prod` while the client attaches `env:lab`, the data can end up with conflicting context depending on how the pipeline processes it.
 
-Không dùng nhiều lớp gán tag khác nhau để che một nguồn sai. Xác định nơi có trách nhiệm cấp giá trị chuẩn và kiểm tra dữ liệu cuối cùng.
+Do not layer multiple tag assignments on top of each other to mask a bad source. Identify who is responsible for providing canonical values and verify the final data.
 
-### 3.2. Tránh sửa một danh sách tag dùng chung ngoài ý muốn
+### 3.2. Avoid Mutating a Shared Tag List Unintentionally
 
-Trong ứng dụng đa luồng hoặc bất đồng bộ, một danh sách tag mutable dùng chung có thể bị thêm giá trị của request trước rồi dùng lại cho request sau.
+In multithreaded or asynchronous applications, a shared mutable tag list can pick up values from a previous request and reuse them on a later request.
 
-Ý tưởng an toàn hơn ở mức thiết kế:
-
-```text
-base_tags = ngữ cảnh ổn định, không sửa trong quá trình xử lý
-measurement_tags = bản sao hoặc cấu trúc riêng cho phép đo
-measurement_tags += những chiều hữu hạn cần cho phép đo
-```
-
-Cách thực hiện tùy ngôn ngữ và thư viện. Mục tiêu là mỗi phép đo có ngữ cảnh đúng, không bị rò giữa các công việc.
-
-### 3.3. Thứ tự và chuẩn hóa tags
-
-Tags về mặt ý nghĩa là các chiều phân loại, không phải một chuỗi có thứ tự nghiệp vụ. Một client có thể chuẩn hóa hoặc dùng một khóa nội bộ để gom các phép đo cùng ngữ cảnh.
-
-Giữ cách cung cấp nhất quán và dùng khả năng thư viện thay vì tự tạo nhiều cách biểu diễn cho cùng một tập. Điều này giúp giảm những nhóm buffer không cần thiết và dễ kiểm chứng hơn.
-
-### 3.4. Cardinality còn ảnh hưởng bộ nhớ client
-
-Nếu client giữ trạng thái tổng hợp theo tên/loại/tags, mỗi tổ hợp mới có thể cần một mục riêng trong bộ nhớ. Request ID mới mỗi lần gọi có thể làm tăng cả số chuỗi ở cuối lẫn số nhóm phải quản lý ở đầu.
-
-Không chỉ xem lượng byte mạng. Theo dõi tài nguyên ứng dụng, hàng đợi và dữ liệu bị bỏ nếu thư viện cung cấp thông tin đó.
-
-## 4. Ba cơ chế tối ưu cần tách riêng
-
-| Cơ chế | Làm gì? | Điều giữ nguyên hoặc thay đổi |
-| --- | --- | --- |
-| Buffer/đóng gói | Giữ rồi ghép nhiều thông điệp vào một lần gửi | Có thể giữ mọi giá trị nhưng làm trễ thời điểm gửi |
-| Tổng hợp ở client | Gộp nhiều phép đo cùng ngữ cảnh theo kiểu metric | Giảm chi tiết tùy phép tổng hợp |
-| Lấy mẫu | Chọn chỉ một phần quan sát để gửi | Làm tập quan sát không còn đầy đủ; cần ngữ nghĩa bù phù hợp |
-
-Một client có thể dùng cả ba. “Bật buffering” không có nghĩa tự bật sampling, và “gửi ít gói hơn” không có nghĩa số chuỗi metric đã giảm.
-
-## 5. Buffer và đóng nhiều thông điệp vào gói
-
-### 5.1. Mục đích
-
-Một ứng dụng có thể phát nhiều metric trong thời gian ngắn. Gửi riêng từng thông điệp tạo nhiều thao tác mạng. Buffering giữ dữ liệu trong một khoảng hoặc đến một giới hạn rồi flush.
-
-Với giao thức và client hỗ trợ, một gói có thể chứa nhiều thông điệp riêng. Từng thông điệp vẫn giữ tên, giá trị và tag của nó; đây chưa phải phép tính trung bình hay lấy mẫu.
-
-### 5.2. Các giới hạn cần biết
-
-- Buffer tối đa bao nhiêu và khi đầy làm gì?
-- Có background thread hoặc vòng sự kiện gửi không?
-- Flush theo thời gian, kích thước hay cả hai?
-- Kích thước gói tối đa được client, Agent và phương tiện truyền hỗ trợ là gì?
-- Lỗi gửi có được phản ánh hoặc retry không?
-- Khi tiến trình kết thúc, dữ liệu đang chờ được xử lý thế nào?
-
-Với UDP, gói quá lớn có thể liên quan đến giới hạn datagram hoặc phân mảnh trên đường truyền. Không lấy kích thước lý thuyết tối đa làm mục tiêu đóng gói. Dùng cấu hình phù hợp với client, Agent và môi trường mạng.
-
-Unix domain socket hoặc phương thức khác có đặc điểm riêng về giới hạn và backpressure. Cùng từ buffer không bảo đảm cùng hành vi ở mọi phương tiện.
-
-### 5.3. Buffering tạo độ trễ
-
-Độ trễ dữ liệu có thể gồm:
+A safer design pattern:
 
 ```text
-Chờ flush ở client
-  + chờ xử lý/gom ở Agent
-  + chờ gửi và xử lý phía nền tảng
+base_tags = stable context, never mutated during processing
+measurement_tags = copy or separate structure for the measurement
+measurement_tags += finite dimensions needed for the measurement
 ```
 
-Nếu monitor cần phát hiện nhanh, cần tính cả độ trễ này. Giảm flush interval có thể làm dữ liệu đi sớm hơn nhưng tăng số lần gửi; không tối ưu một phía mà bỏ qua overhead.
+Implementation varies by language and library. The goal is for each measurement to carry accurate context without leaking across concurrent tasks.
 
-### 5.4. Flush khi kết thúc không phải xác nhận đầu cuối
+### 3.3. Tag Ordering and Normalization
 
-Với job ngắn, cần dùng cơ chế flush/close đúng của thư viện trước khi thoát trong giới hạn phù hợp. Nếu không, ứng dụng có thể kết thúc khi bộ đệm chưa được gửi.
+Semantically, tags are classification dimensions, not a business-ordered list. A client may normalize or build an internal key to group measurements with the same context.
 
-Ngay cả khi flush trả về, mức bảo đảm phụ thuộc thư viện và giao thức. Nó không tự chứng minh Datadog đã lưu và truy vấn được mọi metric.
+Provide tags consistently and use library capabilities rather than inventing multiple representations for the same set. This reduces unnecessary buffer groups and simplifies verification.
 
-## 6. Tổng hợp dữ liệu ở client
+### 3.4. Cardinality Also Affects Client Memory
 
-### 6.1. Counter: gộp các phần tăng thêm
+If the client maintains aggregated state per name/type/tags, each new combination can require its own entry in memory. A new request ID on every call can inflate both final series count and the number of groups managed at the source.
 
-Nếu cùng một counter và cùng ngữ cảnh có các phần tăng:
+Do not look only at network bytes. Monitor application resources, queues, and dropped data if the library exposes that information.
+
+## 4. Separate the Three Optimization Mechanisms
+
+| Mechanism | What does it do? | What stays intact or changes? |
+|---|---|---|
+| Buffering/packing | Holds and packs multiple messages into one send | Can preserve all values while delaying send time |
+| Client-side aggregation | Combines multiple measurements sharing context per metric type | Reduces granularity depending on aggregation |
+| Sampling | Selects only a fraction of observations to send | Makes observation set incomplete; requires matching compensation semantics |
+
+One client can use all three. "Enabling buffering" does not imply enabling sampling, and "sending fewer packets" does not imply metric series count decreased.
+
+## 5. Buffering and Packing Multiple Messages into One Packet
+
+### 5.1. Purpose
+
+An application can emit many metrics in a short time. Sending each message individually creates many network operations. Buffering holds data for a duration or up to a limit before flushing.
+
+With supported protocols and clients, one packet can hold multiple distinct messages. Each message still retains its own name, value, and tags; this is not averaging or sampling yet.
+
+### 5.2. Limits You Need to Know
+
+- What is the max buffer size and what happens when full?
+- Is there a background thread or event loop sending?
+- Does flushing trigger on time, size, or both?
+- What is the maximum packet size supported by client, Agent, and transport?
+- Are send errors surfaced or retried?
+- When the process exits, what happens to pending data?
+
+With UDP, oversized packets can run into datagram limits or network fragmentation. Do not target the theoretical maximum size for packing. Use settings aligned with your client, Agent, and network environment.
+
+Unix domain sockets or other transports have their own limits and backpressure behavior. The same word "buffer" does not guarantee identical behavior across transports.
+
+### 5.3. Buffering Introduces Latency
+
+Data latency can consist of:
+
+```text
+Client flush wait
+  + Agent processing/aggregation wait
+  + backend submission and processing wait
+```
+
+If a monitor needs fast detection, account for this latency. Shortening the flush interval can get data out sooner at the cost of more sends; do not optimize one side while ignoring overhead.
+
+### 5.4. Flushing on Exit Is Not End-to-End Confirmation
+
+For short-lived jobs, use the library's proper flush/close mechanism before exiting within a bounded timeout. Otherwise, the application may terminate while buffered data has not been sent.
+
+Even when flush returns, the guarantee depends on the library and protocol. It does not by itself prove Datadog stored and made every metric queryable.
+
+## 6. Client-Side Aggregation
+
+### 6.1. Counter: Combining Increments
+
+If the same counter and context receive increments:
 
 ```text
 1 + 1 + 2 = 4
 ```
 
-Một client hỗ trợ tổng hợp có thể gửi phần tăng tổng là 4 trong khoảng tương ứng thay vì ba thông điệp riêng. Điều này cần giữ đúng ngữ nghĩa counter, không gửi nhầm tổng tích lũy từ lúc khởi động như một phần tăng mới.
+A client supporting aggregation can send a total increment of 4 for that interval instead of three separate messages. This must preserve counter increment semantics—never mistakenly send a cumulative total since startup as a new increment.
 
-Agent còn có chu kỳ xử lý và cách chuẩn hóa count/rate. Một điểm trên biểu đồ có thể khác con số gói vừa gửi do những bước phía sau.
+The Agent also has processing intervals and count/rate normalization. A point on a chart can differ from the number in the packet just sent due to downstream steps.
 
-### 6.2. Gauge: nhiều lần cập nhật có thể còn giá trị cuối
+### 6.2. Gauge: Multiple Updates May Keep Only the Last Value
 
-Giả sử gauge được cập nhật:
+Suppose a gauge is updated:
 
 ```text
 5 → 8 → 3
 ```
 
-Nếu client tổng hợp gauge theo giá trị cuối trong khoảng, dữ liệu gửi có thể chỉ là 3. Đỉnh 8 không còn là một quan sát riêng để nền tảng khôi phục.
+If the client aggregates gauges by keeping the last value in the interval, the sent data may only be 3. The peak of 8 is no longer a separate observation for the platform to recover.
 
-Điều này phù hợp nếu câu hỏi là trạng thái cuối của khoảng theo thiết kế. Nếu cần thấy đỉnh hoặc phân bố của các trạng thái, phải chọn nguồn/loại/phép tổng hợp phù hợp, không tự coi giá trị cuối là max.
+This fits when the question is the end-of-interval state by design. If you need to see peaks or state distributions, choose an appropriate source/type/aggregation—do not assume last value equals max.
 
-### 6.3. Histogram/distribution không thể thay bằng một mean tùy ý
+### 6.3. Histograms/Distributions Cannot Be Replaced by an Arbitrary Mean
 
-Với các giá trị 10, 10 và 1000 ms, gửi duy nhất trung bình 340 ms làm mất hình dạng phân bố. Một p95 tính từ một điểm 340 ms không đại diện ba quan sát gốc.
+Given values of 10, 10, and 1000 ms, sending only the average of 340 ms loses the distribution shape. A p95 computed from a single 340 ms point does not represent the three original observations.
 
-Nếu client hỗ trợ đóng gói nhiều giá trị hoặc tổng hợp bằng cấu trúc phân bố tương thích, dùng đúng cơ chế đó. Không tự thay mọi quan sát bằng mean rồi gửi như thể vẫn giữ được percentile.
+If the client supports packing multiple values or aggregating via a compatible distribution structure, use that mechanism. Do not replace all observations with a mean and send it as if percentiles were preserved.
 
-### 6.4. Tổng hợp cần cùng ngữ cảnh
+### 6.4. Aggregation Requires Identical Context
 
-Không gộp success và error nếu tag outcome là chiều cần phân tích. Không gộp giây và mili giây hoặc hai đại lượng khác nghĩa chỉ vì dùng cùng kiểu dữ liệu.
+Do not merge `success` and `error` if the `outcome` tag is an analysis dimension. Do not merge seconds and milliseconds or two different quantities just because they share a data type.
 
-Khóa nhóm của client thường liên quan đến tên, kiểu và tags theo cách thư viện triển khai. Cần hiểu tác động trước khi thay cấu hình tổng hợp.
+Client grouping keys typically involve metric name, type, and tags depending on library implementation. Understand the impact before changing aggregation settings.
 
-## 7. Sample rate: chỉ gửi một phần quan sát
+## 7. Sample Rate: Sending Only a Fraction of Observations
 
-### 7.1. Ý nghĩa xác suất
+### 7.1. Probabilistic Meaning
 
-Sample rate `p = 0,1` có thể có nghĩa mỗi quan sát được giữ với xác suất 10% trong một cơ chế lấy mẫu được hỗ trợ.
+A sample rate `p = 0.1` can mean each observation is retained with 10% probability in a supported sampling mechanism.
 
-Với counter DogStatsD, thông điệp được giữ có thể khai báo tỷ lệ:
+For a DogStatsD counter, a retained message can declare the rate:
 
 ```text
 commerce.checkout.completed:1|c|@0.1|#env:lab,service:checkout-api
 ```
 
-Thông điệp này chỉ hợp lý khi nguồn/client thực sự đã áp dụng cơ chế lấy mẫu tương ứng. Agent dùng thông tin tỷ lệ theo ngữ nghĩa được hỗ trợ để bù cho phần counter được giữ.
+This message is valid only when the source/client actually applied the corresponding sampling. The Agent uses the declared rate under supported semantics to compensate for the retained counter.
 
-**Không gửi mọi sự kiện với `@0.1` rồi kỳ vọng Agent tự chọn chỉ 10%.** Làm vậy có thể khiến số đếm bị bù sai và tăng cao hơn thực tế.
+**Do not send every event with `@0.1` expecting the Agent to pick only 10%.** Doing so can cause counts to be over-compensated and inflated beyond reality.
 
-### 7.2. Mã giả cho lấy mẫu counter
+### 7.2. Pseudocode for Counter Sampling
 
 ```text
 p = 0.1
@@ -229,81 +229,81 @@ for each completed_checkout:
         declare sample rate p in the supported protocol
 ```
 
-Một thư viện có thể tự thực hiện cả quyết định giữ và việc khai báo tỷ lệ khi truyền tham số sample rate. Nếu vậy, không lấy mẫu hoặc nhân bù thêm lần nữa ở mã ứng dụng nếu chưa có thiết kế rõ.
+A library may perform both the keep decision and rate declaration when you pass a sample rate parameter. If so, do not sample or multiply again in application code without an explicit design.
 
-### 7.3. Không bù hai lần
+### 7.3. Do Not Compensate Twice
 
-Với `p = 0,1`, một phần tăng 1 được giữ có trọng số ước lượng tương ứng với nhiều sự kiện. Nếu ứng dụng đã tự nhân thành 10 rồi còn khai báo `@0.1`, đường xử lý có thể tiếp tục bù và tạo kết quả sai.
+With `p = 0.1`, one retained increment of 1 has an estimated weight corresponding to multiple events. If the application already multiplied it to 10 and still declared `@0.1`, the pipeline may compensate again and produce wrong results.
 
-Chọn một cơ chế nhất quán, hiểu ai bỏ mẫu và ai áp dụng trọng số. Kiểm tra cấu hình mặc định của client cùng tham số của từng lời gọi.
+Pick one consistent mechanism, and understand who drops samples and who applies weights. Check client defaults along with per-call parameters.
 
-### 7.4. Không mặc định áp dụng cho mọi loại metric
+### 7.4. Do Not Assume It Applies to Every Metric Type
 
-Ví dụ trên dùng counter. Khả năng lấy mẫu, khai báo sample rate và cách xử lý của histogram, timer, gauge hoặc distribution phụ thuộc client/Agent và loại dữ liệu.
+The example above uses a counter. Sampling support, sample rate declaration, and handling for histograms, timers, gauges, or distributions depend on client/Agent and data type.
 
-Không suy rằng bỏ 90% gauge rồi nhân giá trị còn lại lên 10 sẽ khôi phục trạng thái thật. Gauge không phải số sự kiện độc lập theo cùng nghĩa đó.
+Do not assume dropping 90% of gauge reads and multiplying the remaining value by 10 restores the true state. A gauge is not independent event counts in that sense.
 
-Với phân bố, việc chọn quan sát và trọng số ảnh hưởng percentile cùng count. Chỉ dùng cơ chế được hỗ trợ, không tự áp công thức counter cho mọi loại.
+For distributions, observation selection and weighting affect percentiles and counts. Use only supported mechanisms; do not blindly apply counter formulas to every type.
 
-## 8. Lấy mẫu tạo sai số và khoảng mù
+## 8. Sampling Introduces Variance and Blind Spots
 
-### 8.1. Đúng theo kỳ vọng khác đúng tuyệt đối từng khoảng
+### 8.1. Unbiased in Expectation Differs from Exact per Interval
 
-Nếu có `N = 1000` sự kiện và giữ độc lập với `p = 0,1`, số được giữ kỳ vọng là 100. Lần thử thực tế có thể là 91, 104 hoặc giá trị khác.
+If there are `N = 1000` events kept independently with `p = 0.1`, the expected number retained is 100. An actual trial might yield 91, 104, or another value.
 
-Ước lượng đơn giản cho counter là:
+A simple estimate for a counter is:
 
 ```text
 estimated_count = retained_count / p
 ```
 
-Giữ 91 sự kiện cho ước lượng 910, không tự bằng 1000. Trong mô hình lấy mẫu độc lập này, ước lượng có thể không lệch về kỳ vọng nhưng vẫn có dao động ở mỗi khoảng.
+Retaining 91 events yields an estimate of 910, not automatically 1000. In this independent sampling model, the estimate can be unbiased in expectation yet still fluctuate in each interval.
 
-Đường truyền mất gói ngoài cơ chế lấy mẫu không tự được giải thích bằng sample rate đã khai báo. Đó là một nguồn mất dữ liệu khác cần được theo dõi.
+Packet loss on the transport outside the sampling mechanism is not explained by the declared sample rate. That is a separate source of data loss to monitor.
 
-### 8.2. Sự kiện hiếm rất dễ không có mẫu
+### 8.2. Rare Events Easily Go Unsampled
 
-Nếu chỉ có một lỗi và `p = 0,1`, xác suất không giữ lỗi đó là 90% trong mô hình lấy mẫu độc lập. Một biểu đồ không có lỗi ở khoảng này không chứng minh không có lỗi thực.
+If there is only one error and `p = 0.1`, the probability of not retaining that error is 90% under independent sampling. A chart showing zero errors in that interval does not prove there were zero real errors.
 
-Cân nhắc nhu cầu phát hiện lỗi hiếm trước khi giảm mẫu. Một metric khối lượng lớn và một metric sự cố hiếm có thể cần chính sách khác nhau, nếu thư viện và thiết kế hỗ trợ.
+Weigh the need to detect rare failures before lowering sample rates. A high-volume metric and a rare-incident metric may need different policies if the library and design support it.
 
-### 8.3. Tỷ lệ cũng cần xem cách lấy mẫu
+### 8.3. Ratios Must Account for Sampling Too
 
-Nếu success và error có sample rate khác nhau, phải hiểu việc bù có được thực hiện đúng ở cả hai nhóm không. Tử số và mẫu số từ hai tập lựa chọn khác nhau có thể tạo tỷ lệ sai nếu xử lý như số đếm thô.
+If `success` and `error` have different sample rates, verify whether compensation is applied properly to both groups. Numerators and denominators from differently sampled sets can produce wrong ratios if treated as raw counts.
 
-Lấy mẫu có chủ đích ưu tiên lỗi, một nhóm người dùng hoặc một loại request không tự là mẫu đại diện cho toàn traffic. Quy tắc chọn và ngữ nghĩa trọng số cần được ghi rõ.
+Targeted sampling that prioritizes errors, a user segment, or a request type is not automatically a representative sample of all traffic. Selection rules and weighting semantics must be documented.
 
-### 8.4. Cửa sổ nhỏ có thể dao động mạnh
+### 8.4. Small Windows Can Fluctuate Sharply
 
-Một tỷ lệ lấy mẫu chấp nhận được cho báo cáo dài có thể tạo dữ liệu rất thưa ở cửa sổ cảnh báo ngắn. Cần thử bằng traffic đại diện và xem cả lưu lượng cùng độ ổn định, không chỉ một trung bình dài ngày.
+A sample rate acceptable for long reports can yield very sparse data in short alert windows. Test with representative traffic and inspect both volume and stability, not just a multi-day average.
 
-## 9. Khi sampling và tổng hợp cùng hoạt động
+## 9. When Sampling and Aggregation Operate Together
 
-Hai thứ tự sau không nhất thiết có cùng đặc điểm:
+The following two orders do not necessarily share the same characteristics:
 
 ```text
-Lấy mẫu từng sự kiện → gộp phần được giữ → gửi
+Sample each event → aggregate retained portion → send
 ```
 
 ```text
-Gộp tất cả sự kiện → chọn giữ/bỏ cả nhóm → gửi
+Aggregate all events → keep or drop the entire group → send
 ```
 
-Chọn cả một nhóm lớn hoặc bỏ cả nhóm tạo kiểu dao động khác chọn độc lập từng sự kiện. Một lỗi ở gói cũng có thể làm mất nhiều thông điệp cùng lúc.
+Keeping or dropping a large group at once creates different variance than sampling each event independently. A single packet error can also drop many messages at the same time.
 
-Nếu nhiều phần tăng được gộp nhưng có sample rate khác nhau, không đặt tùy ý một tỷ lệ duy nhất cho tổng mà chưa tính đúng trọng số. Dùng cơ chế của thư viện được thiết kế cho việc đó và kiểm chứng hành vi.
+If increments with different sample rates are merged, do not arbitrarily assign a single rate to the sum without proper weighting. Use a library mechanism designed for it and verify the behavior.
 
-Cần ghi lại:
+Document:
 
-- Sampling diễn ra ở cấp sự kiện, lời gọi hay nhóm nào.
-- Client có tự bù hoặc chỉ khai báo tỷ lệ.
-- Tổng hợp theo khóa nào.
-- Flush interval và giới hạn buffer.
-- Những loại metric được áp dụng.
+- Whether sampling happens at event, call, or group level.
+- Whether the client compensates or only declares the rate.
+- Which key aggregation groups by.
+- Flush interval and buffer limits.
+- Which metric types are affected.
 
-## 10. Một hợp đồng cấu hình client có thể xem xét
+## 10. Example Client Configuration Intent Contract
 
-Ví dụ sau mô tả ý định, không phải schema của một thư viện cụ thể:
+The example below expresses intent, not a specific library's schema:
 
 ```yaml
 client_intent:
@@ -325,94 +325,94 @@ client_intent:
     bounded_shutdown_wait: true
 ```
 
-Ở lần instrument đầu, giữ tập dữ liệu nhỏ và sampling đầy đủ giúp kiểm tra hợp đồng dễ hơn. Khi đã có baseline overhead và dữ liệu, mới đánh giá thay đổi từng cơ chế theo mục tiêu cụ thể.
+On initial instrumentation, keeping a small data set with full sampling makes contract verification easier. Only once you have a baseline for overhead and data should you evaluate changing individual mechanisms for specific goals.
 
-Không chép các tên khóa khái niệm này vào file Agent hoặc ứng dụng mà chưa chuyển sang tùy chọn thật của thư viện đang dùng.
+Do not copy these conceptual key names into Agent or application config files without translating them to the actual options of the library in use.
 
-## 11. Kiểm chứng bằng một phép thử hữu hạn
+## 11. Verify with a Finite Test
 
-### Lượt A: không sampling
+### Run A: No Sampling
 
-Tạo một số sự kiện đã biết với cùng metric và tags. Kiểm tra logic nguồn, client flush, Agent và dữ liệu mới trong Datadog.
+Generate a known number of events with the same metric and tags. Check source logic, client flush, Agent, and new data in Datadog.
 
-Với counter qua DogStatsD, metric có thể được biểu diễn ở dạng rate; dùng count/rate và cửa sổ phù hợp khi so số lượng. Không so một điểm mỗi giây trực tiếp với tổng sự kiện của cả phút.
+For a counter via DogStatsD, the metric may be represented as a rate; use appropriate count/rate representations and windows when comparing totals. Do not compare a per-second point directly against a whole-minute event total.
 
-### Lượt B: bật đóng gói
+### Run B: Enable Packing
 
-Giữ nguyên dữ liệu logic, thay một cấu hình batching nếu hỗ trợ. Kỳ vọng số thao tác/gói gửi có thể giảm, nhưng ý nghĩa và tag của metric không đổi. Xác nhận độ trễ, lỗi và dữ liệu bị bỏ.
+Keep logical data identical, changing one batching setting if supported. Expect send operations/packets to potentially drop while metric meaning and tags remain unchanged. Verify latency, errors, and dropped data.
 
-### Lượt C: bật tổng hợp phù hợp
+### Run C: Enable Appropriate Aggregation
 
-Với counter, so phần tăng tổng theo khoảng. Với gauge, tạo chuỗi 5, 8, 3 và kiểm tra hành vi được client mô tả. Không kỳ vọng mọi lần cập nhật còn nguyên nếu tổng hợp chỉ giữ cuối.
+For counters, compare total increment over the interval. For gauges, produce the sequence 5, 8, 3 and check the behavior described by the client. Do not expect every update to survive if aggregation only keeps the last value.
 
-### Lượt D: thử sampling counter
+### Run D: Test Counter Sampling
 
-Tạo một tập sự kiện đủ cho việc quan sát sai số, dùng cơ chế sampling được hỗ trợ và biết tỷ lệ. Lặp một số lượt hữu hạn nếu cần để thấy dao động, không coi một lần khác kỳ vọng là bằng chứng duy nhất của lỗi.
+Generate enough events to observe variance, using a supported sampling mechanism and a known rate. Repeat a finite number of runs if needed to see fluctuation; do not treat a single deviation from expectation as sole proof of a bug.
 
-### Lượt E: thử vòng đời ngắn
+### Run E: Test Short Lifecycle
 
-Phát một nhóm nhỏ rồi kết thúc bằng cơ chế flush/close được hỗ trợ. Đối chiếu với trường hợp thoát không đúng vòng đời trong lab nếu được phép. Ghi rõ phần nào là bằng chứng gửi cục bộ và phần nào đã thấy ở Datadog.
+Emit a small batch then terminate using the supported flush/close mechanism. Compare against an improper-lifecycle exit in the lab if allowed. Document clearly which evidence is local send vs. observed in Datadog.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Mục | Cần ghi |
+| Item | What to record |
 | --- | --- |
-| Tên cuối | Namespace đã được nối ra sao |
-| Tags | Ngữ cảnh nền và từng lời gọi |
-| Kiểu metric | Counter/gauge/phân bố và hợp đồng |
-| Cấu hình client | Sampling, aggregation, batching, flush |
-| Đầu vào | Số sự kiện hoặc giá trị nguồn đã biết |
-| Kết quả | Giá trị truy vấn, cửa sổ và phép tổng hợp |
-| Giới hạn | Mất gói, dữ liệu muộn, buffer hoặc thông tin chưa xác nhận |
+| Final name | How namespace was concatenated |
+| Tags | Base context and per-call tags |
+| Metric type | Counter/gauge/distribution and contract |
+| Client config | Sampling, aggregation, batching, flush |
+| Input | Known event counts or source values |
+| Result | Query value, window, and aggregation |
+| Limitations | Packet loss, late data, buffering, or unconfirmed details |
 
-## 12. Hiệu năng, chi phí và độ tin cậy
+## 12. Performance, Cost, and Reliability
 
-### 12.1. Gửi ít gói không tự giảm số chuỗi
+### 12.1. Sending Fewer Packets Does Not Automatically Reduce Series Count
 
-Batching có thể giảm syscall và overhead mạng, nhưng nếu vẫn có cùng tên cùng tổ hợp tag, số chuỗi nguồn không tự giảm.
+Batching can reduce syscalls and network overhead, but if names and tag combinations stay the same, source series count does not automatically shrink.
 
-Sampling giảm số quan sát được gửi, nhưng không chắc giảm cardinality nếu mỗi quan sát được giữ vẫn mang một định danh mới. Tối ưu chi phí cần nhìn số chuỗi, loại dữ liệu và cách ghi nhận sử dụng thực tế.
+Sampling reduces sent observations, but does not necessarily reduce cardinality if every retained observation still carries a new identifier. Cost optimization requires looking at series count, data type, and actual usage reporting.
 
-### 12.2. Bộ đệm lớn không phải luôn tốt hơn
+### 12.2. A Larger Buffer Is Not Always Better
 
-Nó có thể giữ nhiều dữ liệu khi đầu ra chậm, nhưng dùng thêm bộ nhớ và tăng lượng có thể mất khi tiến trình dừng. Cần giới hạn cùng hành vi khi đầy.
+It can absorb data during slow output, but uses more memory and increases what can be lost if the process crashes. You need bounds and full-buffer behavior.
 
-Theo dõi thông tin lỗi gửi, hàng đợi, dữ liệu bị bỏ và tài nguyên ứng dụng nếu client hỗ trợ. Đừng để instrumentation trở thành nguồn áp lực không được quan sát.
+Monitor send errors, queue depth, dropped data, and application resources if the client supports them. Do not let instrumentation become an unobserved source of pressure.
 
-### 12.3. Vòng đời tiến trình quan trọng
+### 12.3. Process Lifecycle Matters
 
-Ứng dụng đa tiến trình, fork hoặc worker ngắn có thể có yêu cầu khởi tạo client riêng theo thư viện. Thread gửi và socket không nên được chia sẻ ngoài mô hình được hỗ trợ chỉ vì một biến global dễ dùng.
+Multiprocess apps, forks, or short-lived workers may have specific client initialization requirements per library. Sending threads and sockets should not be shared outside supported patterns simply because a global variable is convenient.
 
-Tài liệu vận hành cần ghi khi nào khởi tạo, khi nào flush và ai đóng client. Có giới hạn chờ khi shutdown để telemetry không giữ ứng dụng vô hạn.
+Operational docs should record when to initialize, when to flush, and who closes the client. Set a shutdown wait bound so telemetry does not hang the application indefinitely.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Prefix được thêm ở cả client lẫn tên lời gọi | Tên metric lặp hoặc khó tìm | Ghi tên đầu vào và tên cuối |
-| Base tags bị sửa theo request | Ngữ cảnh rò giữa các phép đo | Dùng cấu trúc riêng/không sửa dữ liệu nền theo thiết kế |
-| Gọi buffering là sampling | Đánh giá sai mất dữ liệu | Tách ba cơ chế và kiểm tra cấu hình |
-| Gửi mọi counter với sample rate nhỏ | Số đếm có thể bị bù quá mức | Thực sự lấy mẫu bằng cơ chế hỗ trợ |
-| Tự nhân giá trị rồi còn khai báo sample rate | Bù hai lần | Xác định một nơi chịu trách nhiệm trọng số |
-| Áp công thức counter cho gauge | Giá trị trạng thái bị phóng đại | Hiểu ngữ nghĩa từng loại |
-| Gửi mean thay toàn bộ phân bố | Mất phần đuôi và percentile | Dùng cấu trúc phân bố/packing được hỗ trợ |
-| Job thoát trước flush | Dữ liệu trong bộ đệm bị mất | Quản lý vòng đời client |
-| Buffer hoặc nhóm tổng hợp không giới hạn | Tăng bộ nhớ hoặc dữ liệu bị bỏ | Giới hạn và theo dõi overhead |
-| Tag mới cho từng quan sát | Tăng cardinality ở client và nền tảng | Giữ chiều ổn định, chi tiết ở logs/traces |
+| Prefix added in both client and call name | Repeated or hard-to-find metric names | Document input name and final name |
+| Base tags mutated per request | Context leaks across measurements | Use separate structures / keep base data immutable by design |
+| Calling buffering "sampling" | Misjudging data loss | Separate the three mechanisms and inspect config |
+| Sending every counter with a small sample rate | Counts can be over-compensated | Actually sample using a supported mechanism |
+| Multiplying values manually while also declaring sample rate | Double compensation | Assign weighting responsibility to a single place |
+| Applying counter formulas to gauges | State values become inflated | Understand each type's semantics |
+| Sending mean instead of the whole distribution | Tail and percentiles are lost | Use supported distribution/packing structures |
+| Job exits before flushing | Buffered data is lost | Manage client lifecycle |
+| Unbounded buffers or aggregation groups | Memory growth or dropped data | Bound and monitor overhead |
+| New tag per observation | Cardinality grows in client and platform | Keep stable dimensions; put details in logs/traces |
 
-## 14. Bài thực hành thiết kế cấu hình client
+## 14. Client Configuration Design Exercise
 
-Chọn một metric đếm và một gauge trong môi trường học:
+Pick one counting metric and one gauge in the learning environment:
 
-1. Xác định tên metric cuối cùng sau namespace.
-2. Phân loại tags nền và tags của từng phép đo.
-3. Đọc khả năng thực tế của thư viện về batching, aggregation và sampling.
-4. Viết hợp đồng cho từng cơ chế sẽ dùng.
-5. Thực hiện một lượt không sampling để xác nhận đường đi.
-6. Bật từng thay đổi riêng và ghi kết quả.
-7. Giải thích sai số khi lấy mẫu counter, gồm tình huống sự kiện hiếm.
-8. Mô tả dữ liệu có thể mất khi giữ giá trị cuối của gauge.
-9. Kiểm tra vòng đời flush/close của một job ngắn.
-10. Đánh giá số chuỗi và overhead thay vì chỉ đếm gói mạng.
+1. Determine the final metric name after applying namespace.
+2. Separate base tags from per-measurement tags.
+3. Read the library's actual capabilities for batching, aggregation, and sampling.
+4. Write the contract for each mechanism to be used.
+5. Run an unsampled pass to confirm the path.
+6. Enable each change individually and record results.
+7. Explain variance when sampling counters, including rare-event cases.
+8. Describe data that may be lost when keeping only a gauge's last value.
+9. Test the flush/close lifecycle of a short-lived job.
+10. Evaluate series count and overhead rather than counting only network packets.
 
-Người học hoàn thành bài khi giải thích được dữ liệu thay đổi ở đâu từ lời gọi ứng dụng đến metric truy vấn trong Datadog. Namespace và tags tạo ngữ cảnh; batching giảm số thao tác gửi; aggregation rút gọn theo loại; sampling chọn bớt quan sát với giới hạn thống kê. Chọn đúng từng cơ chế giúp custom metrics giữ được nghĩa trong khi overhead được kiểm soát.
+You complete the exercise successfully when you can explain where data changes between the application call and the queried metric in Datadog. Namespace and tags provide context; batching reduces send operations; aggregation condenses by type; sampling keeps fewer observations with statistical limits. Choosing each mechanism properly keeps custom metrics meaningful while controlling overhead.

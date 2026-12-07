@@ -1,52 +1,52 @@
-# Đo hàng đợi, số tác vụ hiện hành và thời gian chờ riêng với thời gian xử lý
+# Measuring Queue Depth, In-Flight Tasks, and Wait Time Separately from Processing Time
 
-Một worker xử lý hàng đợi cần trả lời ít nhất bốn câu hỏi: còn bao nhiêu tác vụ đang chờ, có bao nhiêu tác vụ đang được xử lý, mỗi tác vụ đã chờ bao lâu trước khi được nhận và worker mất bao lâu để xử lý sau khi bắt đầu. Bốn đại lượng này mô tả các trạng thái khác nhau và cần được instrument riêng.
+A queue-processing worker needs to answer at least four questions: how many tasks are currently waiting, how many tasks are currently being processed, how long did each task wait before being picked up, and how long did the worker take to process it after starting. These four quantities describe different states and must be instrumented separately.
 
-Micrometer cung cấp Gauge để quan sát queue depth và số tác vụ đang chạy, Timer để ghi thời gian chờ và thời gian xử lý, cùng Counter để đếm số tác vụ được nhận, hoàn tất, thất bại hoặc bị từ chối. Khi tách đúng các phép đo, dashboard có thể chỉ ra worker đang thiếu năng lực tiêu thụ, xử lý chậm hay bị nghẽn ở giai đoạn chờ.
+Micrometer provides Gauge to observe queue depth and active task count, Timer to record wait time and processing time, and Counter to count received, completed, failed, or rejected tasks. When these measurements are properly separated, dashboards can reveal whether workers lack consumption capacity, are processing slowly, or are bottlenecked in the waiting stage.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to module OBSERVABILITY_INSTRUMENTATION_MICROMETER. This module teaches how to use Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrate Spring Boot, export metrics to monitoring systems, control cardinality, test instrumentation, and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt queue depth, in-flight tasks, queue wait time và processing time.
-- Chọn Gauge cho giá trị hiện tại và Timer cho thời lượng của từng tác vụ.
-- Ghi thời điểm enqueue bằng đồng hồ monotonic để tính thời gian chờ.
-- Đo thời gian xử lý riêng sau khi worker bắt đầu thực thi tác vụ.
-- Theo dõi số tác vụ hoàn tất, thất bại và bị từ chối bằng Counter.
-- Thiết kế tag có cardinality thấp cho queue và worker.
-- Kiểm thử các meter bằng SimpleMeterRegistry.
-- Diễn giải queue depth, in-flight count và hai phân phối thời gian để tìm điểm nghẽn.
+- Distinguish queue depth, in-flight tasks, queue wait time, and processing time.
+- Choose Gauge for current values and Timer for per-task durations.
+- Record enqueue timestamps with a monotonic clock to calculate wait time.
+- Measure processing time separately after the worker begins executing the task.
+- Track completed, failed, and rejected tasks with Counters.
+- Design low-cardinality tags for queues and workers.
+- Test meters using SimpleMeterRegistry.
+- Interpret queue depth, in-flight count, and the two duration distributions to find bottlenecks.
 
-## 1. Bốn đại lượng cần đo riêng
+## 1. Four quantities to measure separately
 
-Xét một worker nhận tác vụ từ hàng đợi rồi xử lý. Mỗi tác vụ đi qua hai giai đoạn chính:
+Consider a worker taking tasks from a queue and processing them. Each task goes through two main stages:
 
-1. Tác vụ được đưa vào hàng đợi và chờ đến khi một worker lấy ra.
-2. Worker bắt đầu xử lý và tiếp tục cho đến khi hoàn tất hoặc thất bại.
+1. The task is placed in the queue and waits until a worker picks it up.
+2. The worker starts processing and continues until completion or failure.
 
-Ngoài thời gian, tại một thời điểm bất kỳ còn có hai số lượng cần quan sát: số tác vụ đang nằm trong hàng đợi và số tác vụ đang được xử lý.
+Beyond duration, at any point in time there are two counts to observe: the number of tasks sitting in the queue and the number of tasks currently being processed.
 
-| Đại lượng | Câu hỏi | Meter phù hợp | Ý nghĩa |
+| Quantity | Question | Suitable meter | Meaning |
 | --- | --- | --- | --- |
-| Queue depth | Hiện còn bao nhiêu tác vụ đang chờ? | Gauge | Số phần tử hiện có trong queue |
-| In-flight tasks | Hiện có bao nhiêu tác vụ đang chạy? | Gauge | Số tác vụ đã được worker nhận nhưng chưa kết thúc |
-| Queue wait time | Một tác vụ chờ bao lâu trước khi được xử lý? | Timer | Thời gian từ lúc enqueue đến lúc worker bắt đầu xử lý |
-| Processing time | Worker mất bao lâu để xử lý tác vụ? | Timer | Thời gian từ lúc bắt đầu xử lý đến lúc kết thúc |
+| Queue depth | How many tasks are currently waiting? | Gauge | Current number of elements in the queue |
+| In-flight tasks | How many tasks are currently running? | Gauge | Number of tasks picked up by workers and not yet finished |
+| Queue wait time | How long did a task wait before processing? | Timer | Time from enqueue until the worker starts processing |
+| Processing time | How long did the worker take to process the task? | Timer | Time from start of processing until completion |
 
-Có thể thêm các Counter để theo dõi luồng tác vụ:
+You can add Counters to track task flow:
 
-- `worker.tasks.submitted`: số tác vụ được đưa vào queue thành công.
-- `worker.tasks.rejected`: số tác vụ không được nhận do queue đầy hoặc chính sách từ chối.
-- `worker.tasks.completed`: số tác vụ hoàn tất.
-- `worker.tasks.failed`: số tác vụ xử lý thất bại.
+- `worker.tasks.submitted`: number of tasks successfully put into the queue.
+- `worker.tasks.rejected`: number of tasks rejected due to a full queue or rejection policy.
+- `worker.tasks.completed`: number of completed tasks.
+- `worker.tasks.failed`: number of tasks whose processing failed.
 
-Queue depth và in-flight count là giá trị hiện tại, có thể tăng hoặc giảm, nên dùng Gauge. Counter phù hợp với tổng số sự kiện tích lũy. Timer ghi nhận nhiều mẫu thời lượng và cung cấp count, total time, mean, max, histogram hoặc percentile theo cấu hình.
+Queue depth and in-flight count are current values that can rise or fall, so use Gauge. Counter fits cumulative event totals. Timer records multiple duration samples and provides count, total time, mean, max, histograms, or percentiles depending on configuration.
 
-## 2. Vòng đời tác vụ và điểm bắt đầu/kết thúc phép đo
+## 2. Task lifecycle and measurement start/end points
 
-Cần định nghĩa rõ các mốc thời gian trước khi viết instrumentation:
+Clearly define the timing milestones before writing instrumentation:
 
 ~~~mermaid
 sequenceDiagram
@@ -56,31 +56,31 @@ sequenceDiagram
     participant M as Micrometer
 
     P->>Q: Enqueue task
-    Note over P,Q: Lưu thời điểm enqueue
-    M->>M: Queue depth tăng
+    Note over P,Q: Save enqueue timestamp
+    M->>M: Queue depth increases
     W->>Q: Take task
-    Note over W: Bắt đầu queue wait sample
-    M->>M: Ghi queue wait Timer
-    M->>M: In-flight Gauge tăng
-    Note over W: Bắt đầu processing Timer
-    W->>W: Xử lý tác vụ
-    W->>M: Ghi completed hoặc failed
-    M->>M: Dừng processing Timer
-    M->>M: In-flight Gauge giảm
+    Note over W: Start queue wait sample
+    M->>M: Record queue wait Timer
+    M->>M: In-flight Gauge increases
+    Note over W: Start processing Timer
+    W->>W: Process task
+    W->>M: Record completed or failed
+    M->>M: Stop processing Timer
+    M->>M: In-flight Gauge decreases
 ~~~
 
-Hai Timer có ranh giới khác nhau:
+The two Timers have different boundaries:
 
-- Queue wait bắt đầu tại thời điểm tác vụ được chấp nhận vào queue và kết thúc khi worker đã lấy tác vụ để bắt đầu xử lý.
-- Processing bắt đầu ngay trước khi gọi logic xử lý và kết thúc sau khi logic đó hoàn tất hoặc ném exception.
+- Queue wait starts when the task is accepted into the queue and ends when the worker has taken the task to begin processing.
+- Processing starts right before invoking processing logic and ends after that logic completes or throws an exception.
 
-Không đo toàn bộ vòng lặp worker bằng một Timer processing. Nếu Timer bao gồm cả lời gọi `queue.take()`, nó sẽ tính cả thời gian thread nằm chờ khi queue rỗng. Khi đó, processing time bị phóng đại và không còn phản ánh thời gian xử lý tác vụ.
+Do not time the entire worker loop with a single processing Timer. If the Timer includes the `queue.take()` call, it will include the time the thread sat waiting while the queue was empty. That inflates processing time and no longer reflects task processing duration.
 
-## 3. Queue depth là Gauge
+## 3. Queue depth is a Gauge
 
-Queue depth cho biết số phần tử hiện đang chờ trong queue. Đây là giá trị tại thời điểm registry lấy mẫu, không phải tổng số tác vụ từng được gửi.
+Queue depth tells how many elements are currently waiting in the queue. This is the value at the moment the registry samples it, not the total number of tasks ever submitted.
 
-Với một `BlockingQueue`, có thể đăng ký Gauge trực tiếp:
+With a `BlockingQueue`, you can register a Gauge directly:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -100,36 +100,36 @@ public final class QueueMetrics {
         this.queue = queue;
 
         Gauge.builder("worker.queue.depth", queue, q -> q.size())
-                .description("Số tác vụ hiện đang chờ trong queue")
+                .description("Number of tasks currently waiting in the queue")
                 .tag("queue", queueName)
                 .register(registry);
     }
 }
 ~~~
 
-Gauge đọc `queue.size()` khi registry lấy mẫu. Không cần gọi increment hoặc decrement cho Gauge này; giá trị được lấy từ đối tượng queue đang được quan sát.
+The Gauge reads `queue.size()` when the registry samples it. There is no need to call increment or decrement for this Gauge; the value is read from the observed queue object.
 
-### Giữ tham chiếu đến đối tượng được đo
+### Keep a strong reference to the observed object
 
-Micrometer Gauge thường giữ weak reference đến đối tượng quan sát. Nếu queue chỉ là biến cục bộ và không còn tham chiếu mạnh, Gauge có thể không đọc được giá trị mong muốn sau khi đối tượng bị garbage collection.
+Micrometer Gauges typically hold a weak reference to the observed object. If the queue is only a local variable with no strong references remaining, the Gauge may fail to read the intended value after the object is garbage-collected.
 
-Ví dụ trên giữ queue trong field `this.queue`, nhờ đó queue còn sống cùng vòng đời của QueueMetrics. Tương tự, nếu dùng AtomicInteger làm nguồn Gauge, hãy giữ AtomicInteger trong field của component.
+The example above keeps the queue in `this.queue`, so the queue stays alive alongside the QueueMetrics lifecycle. Similarly, if using an AtomicInteger as the Gauge source, keep the AtomicInteger in a component field.
 
-Queue depth và in-flight được scrape độc lập, không phải một snapshot transaction. Trong khoảng rất ngắn giữa lúc `take()` lấy phần tử và lúc worker tăng in-flight, một lần scrape có thể thấy cả hai Gauge thấp hơn trạng thái logic ngay sau đó. Đây là đặc tính của các phép đo trạng thái đồng thời; không nên dùng hai Gauge này như một phép kiểm kê nguyên tử.
+Queue depth and in-flight are scraped independently, not as a transactional snapshot. In the brief instant between `take()` removing an element and the worker incrementing in-flight, a scrape might see both Gauges lower than the logical state immediately afterward. This is a property of concurrent state measurements; do not treat these two Gauges as an atomic inventory check.
 
-### Chú ý chi phí của size()
+### Watch out for the cost of size()
 
-Độ phức tạp và độ chính xác của `size()` phụ thuộc queue implementation. Với một số queue, thao tác này có thể tốn kém hoặc chỉ phản ánh snapshot gần đúng khi có nhiều producer/consumer đồng thời. Không nên gọi một phép tính O(n) trên mỗi lần scrape nếu queue có thể rất lớn.
+The complexity and accuracy of `size()` depend on the queue implementation. For some queues, this operation can be expensive or only reflect an approximate snapshot with multiple concurrent producers/consumers. Avoid calling an O(n) calculation on every scrape if the queue can grow very large.
 
-Nếu queue không cung cấp size rẻ và đáng tin cậy, có thể duy trì một AtomicInteger làm queue depth. Hãy tăng sau khi enqueue thành công và giảm đúng một lần khi dequeue hoặc loại bỏ thành công. Việc cập nhật phải nằm trong cùng luồng thao tác với queue để tránh đếm sai khi enqueue thất bại, dequeue đồng thời hoặc hủy tác vụ.
+If the queue does not provide a cheap and reliable size, you can maintain an AtomicInteger for queue depth. Increment after a successful enqueue and decrement exactly once upon a successful dequeue or removal. Updates must stay in the same operational path as the queue to avoid miscounting on failed enqueues, concurrent dequeues, or cancellations.
 
-Queue depth không nên dùng Counter vì số phần tử đang chờ có thể giảm khi worker lấy tác vụ ra. Counter chỉ tăng và không biểu diễn trạng thái hiện tại.
+Queue depth should not use a Counter because the number of waiting items decreases when workers take tasks. Counters only increase and cannot represent current state.
 
-## 4. In-flight tasks là Gauge
+## 4. In-flight tasks is a Gauge
 
-In-flight tasks là số tác vụ worker đã nhận và đang xử lý. Giá trị này tăng khi worker bắt đầu xử lý và giảm khi xử lý kết thúc, kể cả khi có exception.
+In-flight tasks is the number of tasks workers have picked up and are actively processing. This value increments when a worker starts processing and decrements when processing finishes, even if an exception is thrown.
 
-Dùng AtomicInteger để chia sẻ số lượng giữa các worker thread:
+Use an AtomicInteger to share the count across worker threads:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -147,7 +147,7 @@ public final class InFlightMetrics {
                 inFlight,
                 AtomicInteger::get
         )
-        .description("Số tác vụ hiện đang được xử lý")
+        .description("Number of tasks currently being processed")
         .tag("queue", queueName)
         .register(registry);
     }
@@ -162,15 +162,15 @@ public final class InFlightMetrics {
 }
 ~~~
 
-Đối tượng AtomicInteger được giữ trong field để Gauge luôn có nguồn dữ liệu. Khi có nhiều thread cùng xử lý một queue, tất cả phải cập nhật cùng bộ đếm in-flight của queue đó. Nếu mỗi worker có một AtomicInteger riêng, metric sẽ phản ánh số tác vụ theo từng worker; hãy chọn phạm vi tag và phạm vi bộ đếm theo câu hỏi cần trả lời.
+The AtomicInteger object is kept in a field so the Gauge always has a data source. When multiple threads process the same queue, all must update the same in-flight counter for that queue. If each worker has its own AtomicInteger, the metric reflects tasks per worker; choose the tag scope and counter scope according to the question to be answered.
 
-Luôn đặt thao tác giảm in-flight trong khối `finally`. Nếu chỉ giảm sau khi xử lý thành công, một exception có thể khiến số tác vụ đang chạy bị giữ lại mãi và Gauge tăng sai.
+Always place the decrement of in-flight in a `finally` block. If you only decrement after successful processing, an exception can leave the active task count stuck high forever and make the Gauge report false values.
 
-## 5. Đo queue wait time bằng đồng hồ monotonic
+## 5. Measure queue wait time with a monotonic clock
 
-Queue wait time là khoảng thời gian từ lúc producer đưa tác vụ vào queue đến lúc worker bắt đầu xử lý. Cần lưu mốc enqueue cùng tác vụ để worker tính được thời lượng khi lấy ra.
+Queue wait time is the duration from when a producer puts a task into the queue until a worker begins processing it. Store the enqueue timestamp with the task so the worker can calculate the duration when taking it out.
 
-Trong cùng một JVM, dùng `System.nanoTime()` để đo khoảng thời gian:
+Within the same JVM, use `System.nanoTime()` to measure elapsed intervals:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -192,13 +192,13 @@ public record QueuedTask<T>(
 }
 ~~~
 
-`System.nanoTime()` là đồng hồ monotonic dành cho đo khoảng thời gian. Giá trị gốc không phải timestamp lịch và không có ý nghĩa nếu so sánh với `Instant.now()`. Chỉ lấy hiệu giữa hai lần đọc nanoTime trong cùng tiến trình.
+`System.nanoTime()` is a monotonic clock meant for measuring elapsed intervals. Its raw value is not a wall-clock timestamp and has no meaning compared to `Instant.now()`. Only take the difference between two nanoTime readings within the same process.
 
-Không dùng `System.currentTimeMillis()` hoặc `Instant.now()` làm đồng hồ chính để tính duration nội bộ nếu có thể dùng nanoTime. Đồng hồ lịch có thể được điều chỉnh bởi NTP hoặc thao tác hệ thống, làm khoảng thời gian âm hoặc nhảy bất thường.
+Do not use `System.currentTimeMillis()` or `Instant.now()` as the primary clock for internal duration calculations when nanoTime is usable. Wall clocks can be adjusted by NTP or OS operations, making durations negative or jump unexpectedly.
 
-### Ghi nhận queue wait khi dequeue
+### Record queue wait upon dequeue
 
-Khi worker lấy được tác vụ, tính thời gian chờ trước khi bắt đầu xử lý:
+When the worker acquires a task, compute wait time before starting processing:
 
 ~~~java
 QueuedTask<Task> item = queue.take();
@@ -209,13 +209,13 @@ long waitNanos = startedAt - item.enqueuedAtNanos();
 queueWaitTimer.record(waitNanos, TimeUnit.NANOSECONDS);
 ~~~
 
-Mốc `startedAt` được lấy ngay sau khi `take()` trả về. Vì vậy, thời gian đo bao gồm thời gian tác vụ nằm trong queue và khoảng trễ lập lịch rất ngắn cho đến khi worker bắt đầu thực thi. Đây là một định nghĩa thực tế của queue wait time.
+`startedAt` is captured right after `take()` returns. Thus, the measured time includes the time the task sat in the queue plus the brief scheduling delay until the worker begins execution. This is a practical definition of queue wait time.
 
-Chỉ ghi mẫu queue wait cho tác vụ thực sự được worker lấy ra. Nếu enqueue bị từ chối, hãy tăng rejected counter. Nếu tác vụ bị hủy khi còn trong queue, hãy ghi nhận cancellation bằng Counter riêng nếu cần phân tích; không tạo một mẫu queue wait giả cho tác vụ chưa bao giờ được xử lý.
+Only record queue wait samples for tasks actually picked up by a worker. If enqueue is rejected, increment the rejected counter. If a task is cancelled while still in the queue, record cancellation with a separate Counter if analysis is needed; do not create a synthetic queue wait sample for a task that was never processed.
 
-## 6. Đo processing time bằng Timer riêng
+## 6. Measure processing time with a separate Timer
 
-Processing time chỉ bao gồm thời gian thực thi logic xử lý. Có thể dùng Timer.Sample để bắt đầu và dừng phép đo trong khối `try/finally`:
+Processing time includes only the execution time of the processing logic. You can use Timer.Sample to start and stop the measurement in a `try/finally` block:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -230,9 +230,9 @@ try {
 }
 ~~~
 
-Cách này bảo đảm Timer được ghi khi method kết thúc bình thường hoặc ném exception. Nếu muốn phân biệt success và failure, có thể dùng hai Timer có tag outcome cố định hoặc một Timer chung kết hợp với Counter failure.
+This ensures the Timer records whether the method exits normally or throws an exception. To distinguish success and failure, you can use two Timers with fixed outcome tags or one shared Timer combined with a failure Counter.
 
-Ví dụ tách theo outcome:
+Example splitting by outcome:
 
 ~~~java
 Timer processingSuccess = Timer.builder("worker.task.processing")
@@ -258,13 +258,13 @@ try {
 }
 ~~~
 
-Tag `outcome` chỉ có hai giá trị cố định nên cardinality được kiểm soát. Với hệ thống có nhiều loại exception, không nên dùng exception message làm tag. Có thể dùng exception class nếu danh mục class được giới hạn hoặc chuẩn hóa thành nhóm lỗi.
+The `outcome` tag has only two fixed values so cardinality stays controlled. For systems with many exception types, do not use exception messages as tags. You can use the exception class if the set of classes is bounded or normalized into error groups.
 
-Nếu không cần phân tích processing time theo kết quả, một Timer chung thường đơn giản hơn. Có thể giữ Counter riêng để đếm số tác vụ thất bại.
+If analyzing processing time by outcome is unnecessary, a single shared Timer is simpler. You can keep a separate Counter to count failed tasks.
 
-## 7. Kết hợp queue, in-flight và Timer trong một worker
+## 7. Combine queue, in-flight, and Timers in one worker
 
-Ví dụ sau minh họa một worker dùng BlockingQueue. Tất cả consumer thread gọi `runOne()` trên cùng đối tượng worker để chia sẻ Gauge in-flight. Mã rút gọn tập trung vào ranh giới đo lường:
+The following example illustrates a worker using a BlockingQueue. All consumer threads call `runOne()` on the same worker object to share the in-flight Gauge. The code is abbreviated to focus on measurement boundaries:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -299,7 +299,7 @@ public final class InstrumentedWorker<T> {
         this.queue = queue;
 
         Gauge.builder("worker.queue.depth", queue, q -> q.size())
-                .description("Số tác vụ hiện đang chờ")
+                .description("Number of tasks currently waiting")
                 .tag("queue", queueName)
                 .register(registry);
 
@@ -308,17 +308,17 @@ public final class InstrumentedWorker<T> {
                 inFlight,
                 AtomicInteger::get
         )
-        .description("Số tác vụ hiện đang được xử lý")
+        .description("Number of tasks currently being processed")
         .tag("queue", queueName)
         .register(registry);
 
         this.queueWait = Timer.builder("worker.queue.wait")
-                .description("Thời gian tác vụ chờ trong queue")
+                .description("Time tasks spend waiting in the queue")
                 .tag("queue", queueName)
                 .register(registry);
 
         this.processing = Timer.builder("worker.task.processing")
-                .description("Thời gian xử lý tác vụ")
+                .description("Task processing duration")
                 .tag("queue", queueName)
                 .register(registry);
 
@@ -372,7 +372,7 @@ public final class InstrumentedWorker<T> {
 }
 ~~~
 
-Record mang timestamp enqueue:
+Record carrying the enqueue timestamp:
 
 ~~~java
 public record QueuedTask<T>(
@@ -385,25 +385,25 @@ public record QueuedTask<T>(
 }
 ~~~
 
-Các điểm quan trọng trong ví dụ:
+Key points in this example:
 
-- Queue depth được đọc từ chính BlockingQueue.
-- In-flight dùng AtomicInteger và được cập nhật trong mọi đường kết thúc xử lý.
-- Queue wait được ghi ngay sau khi lấy tác vụ ra.
-- Processing Timer bắt đầu sau khi đã ghi queue wait.
-- Processing Timer dừng trong finally để bao gồm cả lần xử lý ném RuntimeException.
-- Submitted chỉ tăng khi queue nhận tác vụ.
-- Rejected tăng khi offer trả về false.
-- Completed và failed phản ánh kết quả xử lý.
-- Tag queue là giá trị cố định, không chứa task ID.
+- Queue depth is read from the BlockingQueue itself.
+- In-flight uses AtomicInteger and is updated on every processing exit path.
+- Queue wait is recorded right after dequeuing the task.
+- The processing Timer starts after queue wait has been recorded.
+- The processing Timer stops in finally so runs throwing RuntimeException are included.
+- Submitted increments only when the queue accepts the task.
+- Rejected increments when offer returns false.
+- Completed and failed reflect processing outcomes.
+- The queue tag is a fixed value, containing no task IDs.
 
-Ví dụ giả định `processor` ném RuntimeException cho lỗi nghiệp vụ. Nếu ứng dụng cần xử lý checked exception, có thể định nghĩa functional interface riêng cho processor và vẫn giữ cấu trúc `try/catch/finally`. Nếu worker có cơ chế retry, cần quyết định Timer đo mỗi lần thử hay toàn bộ vòng đời tác vụ; không trộn hai ngữ nghĩa vào cùng một metric.
+The example assumes `processor` throws RuntimeException for business/processing errors. If the application needs to handle checked exceptions, you can define a custom functional interface for the processor while keeping the `try/catch/finally` structure. If the worker retries tasks, decide whether Timers measure per attempt or the entire task lifecycle; do not mix the two semantics into a single metric.
 
-## 8. Tác vụ đang chạy lâu và LongTaskTimer
+## 8. Long-running tasks and LongTaskTimer
 
-Gauge in-flight trả lời câu hỏi hiện có bao nhiêu tác vụ đang xử lý. Timer thông thường chỉ ghi mẫu khi tác vụ kết thúc, nên dashboard chưa thấy thời lượng của một tác vụ vẫn đang chạy.
+The in-flight Gauge answers how many tasks are currently processing. A standard Timer only records a sample when the task finishes, so dashboards do not yet see how long a still-running task has been executing.
 
-Nếu cần quan sát các tác vụ dài đang hoạt động, Micrometer có LongTaskTimer. LongTaskTimer theo dõi số task đang active và thời gian hoạt động của chúng trước khi hoàn tất. Có thể bắt đầu một sample khi worker nhận task và dừng sample khi task kết thúc.
+If you need visibility into active long-running tasks, Micrometer offers LongTaskTimer. LongTaskTimer tracks the number of active tasks and their elapsed active time before completion. You can start a sample when the worker receives a task and stop it when the task ends.
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -422,28 +422,28 @@ try {
 }
 ~~~
 
-LongTaskTimer bổ sung góc nhìn về công việc đang chạy lâu. Nó không thay thế processing Timer nếu vẫn cần phân phối thời gian của các tác vụ đã hoàn tất. Cũng không cần tạo LongTaskTimer cho mọi tác vụ ngắn nếu Gauge in-flight và Timer thông thường đã trả lời đủ câu hỏi vận hành.
+LongTaskTimer adds visibility into long-running in-progress work. It does not replace the processing Timer if you still need the duration distribution of completed tasks. Nor is there a need to create a LongTaskTimer for every short task if the in-flight Gauge and regular Timer already answer all operational questions.
 
-## 9. Tag và cardinality cho metrics của queue
+## 9. Tags and cardinality for queue metrics
 
-Một bộ tag nhỏ giúp so sánh các queue hoặc worker pool:
+A small tag set helps compare queues or worker pools:
 
-| Tag | Giá trị phù hợp | Tránh |
+| Tag | Suitable values | Avoid |
 | --- | --- | --- |
-| `queue` | invoice, email, image | Tên queue do user tạo tùy ý |
-| `worker` | import, notification, thumbnail | Thread ID hoặc worker instance ID biến đổi liên tục |
-| `outcome` | success, failure, timeout | Exception message |
-| `priority` | low, normal, high | Giá trị priority tự do không giới hạn |
+| `queue` | invoice, email, image | Arbitrary user-created queue names |
+| `worker` | import, notification, thumbnail | Rapidly changing thread IDs or worker instance IDs |
+| `outcome` | success, failure, timeout | Exception messages |
+| `priority` | low, normal, high | Unbounded free-form priority values |
 
-Không đưa task ID, message ID, user ID, order ID hoặc payload vào tag. Các ID này phù hợp với log hoặc trace context, không phù hợp với metric dimension.
+Do not put task IDs, message IDs, user IDs, order IDs, or payloads into tags. Those IDs belong in logs or trace contexts, not metric dimensions.
 
-Nếu có nhiều instance chạy cùng queue, Resource attributes hoặc tag instance có thể giúp phân biệt nguồn dữ liệu tùy backend. Tuy nhiên, hãy thống nhất mô hình nhận diện instance ở registry/exporter và tránh lặp lại dimension không cần thiết.
+If multiple instances consume the same queue, Resource attributes or instance tags can distinguish data sources depending on the backend. However, standardize the instance identification model at the registry/exporter level and avoid repeating unnecessary dimensions.
 
-### Cấu hình histogram cho thời gian chờ và xử lý
+### Configure histograms for wait and processing time
 
-Mean queue wait thấp không bảo đảm mọi tác vụ đều được xử lý nhanh. Một số tác vụ có thể chờ rất lâu trong khi phần lớn được xử lý ngay. Histogram hoặc percentile giúp quan sát phần đuôi phân phối.
+A low mean queue wait does not guarantee every task is processed quickly. A few tasks may wait a very long time while most are picked up immediately. Histograms or percentiles help inspect the tail of the distribution.
 
-Ví dụ cấu hình SLO boundaries:
+Example configuring SLO boundaries:
 
 ~~~java
 Timer queueWait = Timer.builder("worker.queue.wait")
@@ -457,11 +457,11 @@ Timer queueWait = Timer.builder("worker.queue.wait")
         .register(registry);
 ~~~
 
-Chọn ngưỡng theo yêu cầu nghiệp vụ. Queue gửi email có thể chấp nhận chờ vài giây, trong khi queue xử lý giao dịch có thể cần ngưỡng thấp hơn. Histogram làm tăng số chuỗi thời gian theo bucket và tổ hợp tag, nên chỉ bật cho những queue cần phân tích phân phối.
+Choose thresholds based on business requirements. An email-sending queue might tolerate waiting several seconds, whereas a transaction-processing queue might need tighter thresholds. Histograms increase the number of time series across buckets and tag combinations, so enable them only for queues requiring distribution analysis.
 
-## 10. Kiểm thử bằng SimpleMeterRegistry
+## 10. Test with SimpleMeterRegistry
 
-SimpleMeterRegistry phù hợp để kiểm tra Gauge và Timer trong bộ nhớ mà không cần backend. Test dưới đây minh họa bốn đại lượng được giữ riêng:
+SimpleMeterRegistry is suited for checking Gauges and Timers in memory without a backend. The test below demonstrates keeping the four quantities separate:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -518,42 +518,42 @@ class WorkerQueueMetricsTest {
 }
 ~~~
 
-Test dùng thời lượng cố định để kiểm tra hai Timer không bị trộn lẫn. Trong test cho worker thật, hãy gọi submit, chạy một consumer và xác nhận queue depth giảm sau dequeue, in-flight tăng trong khi processor đang chạy rồi giảm khi processor kết thúc.
+The test uses fixed durations to verify that the two Timers are not mixed up. In tests for a real worker, call submit, run a consumer, and verify queue depth drops after dequeue, in-flight rises while the processor is running, and then drops when the processor finishes.
 
-Có thể dùng CountDownLatch để giữ processor ở trạng thái đang chạy trong lúc test đọc Gauge. Tránh dùng sleep dài vì test sẽ chậm và phụ thuộc lịch chạy thread.
+You can use CountDownLatch to hold the processor in a running state while the test reads Gauges. Avoid long sleeps because tests become slow and dependent on thread scheduling.
 
-### Các trường hợp nên kiểm thử thêm
+### Additional cases to test
 
-- Queue còn rỗng: queue depth bằng 0.
-- Enqueue thành công: submitted tăng và queue depth tăng.
-- Queue đầy: rejected tăng, không ghi queue wait cho tác vụ bị từ chối.
-- Worker dequeue: queue depth giảm và queue wait có một mẫu.
-- Processor thành công: completed tăng, processing Timer có một mẫu, in-flight trở về 0.
-- Processor ném exception: failed tăng, processing Timer vẫn ghi nhận và in-flight trở về 0.
-- Nhiều worker chạy song song: in-flight phản ánh tổng số tác vụ đang xử lý trong phạm vi đã chọn.
-- Hủy tác vụ trước dequeue: queue depth giảm và cancellation được ghi nhận theo chính sách.
-- Retry: xác nhận metric ghi theo từng attempt hay theo toàn bộ task lifecycle.
+- Empty queue: queue depth is 0.
+- Successful enqueue: submitted increments and queue depth increases.
+- Full queue: rejected increments, no queue wait recorded for the rejected task.
+- Worker dequeue: queue depth decreases and queue wait records one sample.
+- Processor succeeds: completed increments, processing Timer records one sample, in-flight returns to 0.
+- Processor throws exception: failed increments, processing Timer still records, and in-flight returns to 0.
+- Multiple workers running in parallel: in-flight reflects the total tasks active in the chosen scope.
+- Task cancelled before dequeue: queue depth decreases and cancellation is recorded per policy.
+- Retries: verify whether metrics record per attempt or across the entire task lifecycle.
 
-## 11. Diễn giải metrics để tìm điểm nghẽn
+## 11. Interpret metrics to locate bottlenecks
 
-Không nên xem queue depth riêng lẻ. Kết hợp queue depth, in-flight, queue wait và processing time sẽ cho bức tranh rõ hơn.
+Do not look at queue depth in isolation. Combining queue depth, in-flight, queue wait, and processing time gives a much clearer picture.
 
-| Quan sát | Diễn giải có thể | Hướng kiểm tra |
+| Observation | Possible interpretation | What to check |
 | --- | --- | --- |
-| Queue depth tăng liên tục, in-flight ở gần giới hạn worker | Tốc độ producer lớn hơn năng lực consumer | Tăng consumer có kiểm soát, tối ưu xử lý hoặc áp dụng backpressure |
-| Queue depth cao, in-flight thấp | Worker không nhận việc, bị pause hoặc không đủ consumer hoạt động | Kiểm tra thread pool, worker health, lock và dependency |
-| Queue wait tăng, processing time ổn định | Tác vụ chờ lâu trước khi được xử lý | Kiểm tra số worker, lịch chạy và tốc độ enqueue |
-| Processing time tăng, queue wait cũng tăng | Worker xử lý chậm làm backlog tích tụ | Kiểm tra CPU, GC, database và dịch vụ phụ thuộc |
-| Queue depth thấp nhưng queue wait p95 cao | Có burst ngắn hoặc thời gian chờ biến động mà snapshot Gauge không thể hiện | Xem histogram queue wait theo cửa sổ thời gian |
-| In-flight cao nhưng processing time thấp | Có nhiều tác vụ đồng thời, mỗi tác vụ nhanh | Kiểm tra concurrency limit và tải đầu vào |
-| Rejected tăng | Queue đầy hoặc chính sách từ chối đang hoạt động | Kiểm tra capacity, producer rate và backpressure |
-| Failed tăng cùng processing time tăng | Lỗi dependency hoặc xử lý thất bại kéo dài | Phân tích exception class, retry và dependency latency |
+| Queue depth rising steadily, in-flight near worker limit | Producer rate exceeds consumer capacity | Scale consumers with control, optimize processing, or apply backpressure |
+| Queue depth high, in-flight low | Workers are not picking up work, paused, or insufficient active consumers | Check thread pools, worker health, locks, and dependencies |
+| Queue wait rising, processing time stable | Tasks wait longer before being processed | Check worker count, scheduling, and enqueue rate |
+| Processing time rising, queue wait also rising | Slow worker processing causes backlog buildup | Check CPU, GC, database, and dependent services |
+| Queue depth low but queue wait p95 high | Short bursts or variable wait times missed by Gauge snapshots | Check queue wait histogram over time windows |
+| In-flight high but processing time low | Many concurrent fast tasks | Check concurrency limits and incoming load |
+| Rejected increasing | Queue full or rejection policy active | Check capacity, producer rate, and backpressure |
+| Failed increasing alongside processing time | Dependency errors or prolonged failing processing | Analyze exception classes, retries, and dependency latency |
 
-Queue depth là snapshot tại thời điểm scrape. Một queue có thể tăng vọt rồi giảm giữa hai lần scrape; Timer queue wait vẫn giữ lại các mẫu thời gian chờ của tác vụ đã được lấy ra. Vì vậy, kết hợp Gauge và Timer giúp quan sát cả trạng thái hiện tại lẫn trải nghiệm chờ đã xảy ra.
+Queue depth is a snapshot at scrape time. A queue can spike and drain between two scrapes; the queue wait Timer still retains wait-time samples of tasks that were dequeued. Therefore, combining Gauges and Timers reveals both current state and historical wait experience.
 
-### Ví dụ PromQL
+### PromQL examples
 
-Nếu dùng Prometheus và đã bật histogram cho các Timer, có thể truy vấn p95 queue wait:
+When using Prometheus with histograms enabled for Timers, you can query p95 queue wait:
 
 ~~~promql
 histogram_quantile(
@@ -575,19 +575,19 @@ histogram_quantile(
 )
 ~~~
 
-Queue depth hiện tại:
+Current queue depth:
 
 ~~~promql
 worker_queue_depth
 ~~~
 
-Số tác vụ đang xử lý:
+Active tasks being processed:
 
 ~~~promql
 worker_tasks_inflight
 ~~~
 
-Tốc độ hoàn tất tác vụ:
+Task completion rate:
 
 ~~~promql
 sum by (queue) (
@@ -595,72 +595,72 @@ sum by (queue) (
 )
 ~~~
 
-Tên series minh họa theo NamingConvention của Prometheus registry. Hãy xác nhận tên thực tế tại endpoint scrape trước khi đưa truy vấn vào dashboard. Nếu chưa bật histogram, không thể tính p95 từ các series count và sum đơn thuần.
+Series names follow the Prometheus registry NamingConvention. Verify actual names at the scrape endpoint before putting queries into dashboards. If histograms are not enabled, p95 cannot be computed from count and sum series alone.
 
-## 12. Phân biệt queue wait, processing và end-to-end time
+## 12. Distinguish queue wait, processing, and end-to-end time
 
-Với một tác vụ chỉ đi qua một queue và một lần xử lý, end-to-end time có thể được xem gần đúng là:
+For a task passing through a single queue and single processing step, end-to-end time can be approximated as:
 
 `end-to-end = queue wait + processing time`
 
-Tuy nhiên, hai phân phối không thể cộng percentile với nhau để tạo percentile end-to-end. Ví dụ, p95 queue wait cộng p95 processing không nhất thiết bằng p95 tổng thời gian của từng tác vụ. Nếu cần latency end-to-end, hãy đo trực tiếp từ lúc tiếp nhận đến khi hoàn tất bằng một Timer thứ ba.
+However, you cannot add percentiles of two distributions to obtain an end-to-end percentile. For instance, p95 queue wait plus p95 processing does not necessarily equal the p95 total duration of individual tasks. If end-to-end latency is required, measure it directly from acceptance to completion with a third Timer.
 
-Với retry, tác vụ có thể trải qua nhiều chu kỳ queue wait và processing. Hãy quyết định rõ:
+With retries, a task can go through multiple queue wait and processing cycles. Decide clearly:
 
-- Queue wait và processing được ghi theo từng attempt.
-- End-to-end time được ghi một lần cho toàn bộ task lifecycle.
-- Retry count được ghi bằng Counter hoặc một đại lượng phù hợp.
+- Queue wait and processing are recorded per attempt.
+- End-to-end time is recorded once for the entire task lifecycle.
+- Retry count is recorded with a Counter or an appropriate quantity.
 
-Không cộng các Timer đã ghi theo từng attempt rồi gọi đó là thời gian toàn bộ tác vụ nếu có thời gian backoff, chuyển queue hoặc chờ giữa các attempt.
+Do not add per-attempt Timers together and call that total task time if there are backoffs, queue transfers, or waits between attempts.
 
-### Queue trong cùng JVM và message broker phân tán
+### Same-JVM queues vs. distributed message brokers
 
-Ví dụ dùng `System.nanoTime()` chỉ đúng khi enqueue và dequeue diễn ra trong cùng JVM. Giá trị nanoTime không thể truyền từ producer process sang consumer process để so sánh.
+Examples using `System.nanoTime()` are valid only when enqueue and dequeue happen in the same JVM. A nanoTime value cannot be passed from a producer process to a consumer process for comparison.
 
-Với Kafka, RabbitMQ hoặc broker phân tán:
+With Kafka, RabbitMQ, or distributed brokers:
 
-- Dùng timestamp do broker cung cấp hoặc timestamp sự kiện được chuẩn hóa để ước lượng message age.
-- Kiểm tra clock synchronization và sai lệch đồng hồ giữa producer/consumer.
-- Ưu tiên broker lag/consumer lag metrics khi chúng đã phản ánh đúng semantics của hệ thống.
-- Dùng tracing context để phân tích hành trình qua nhiều service.
-- Đo processing time cục bộ bằng nanoTime tại consumer như bình thường.
+- Use broker-provided timestamps or normalized event timestamps to estimate message age.
+- Check clock synchronization and clock skew between producer and consumer.
+- Prefer broker lag/consumer lag metrics when they already reflect system semantics accurately.
+- Use tracing context to analyze multi-service journeys.
+- Measure local processing time at the consumer with nanoTime as usual.
 
-Không trừ hai giá trị nanoTime lấy từ hai JVM khác nhau.
+Do not subtract two nanoTime values obtained from two different JVMs.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng Counter cho queue depth | Không thể biểu diễn số phần tử đang giảm | Dùng Gauge |
-| Dùng một Timer bao quanh cả queue.take() và xử lý | Processing time gồm cả thời gian thread chờ queue rỗng | Tách queue wait và processing Timer |
-| Ghi queue wait tại lúc producer enqueue | Chỉ đo được thời gian tạo item, chưa đo thời gian chờ | Lưu mốc enqueue và ghi khi dequeue |
-| Dùng currentTimeMillis để đo duration nội bộ | Clock adjustment có thể làm sai thời lượng | Dùng System.nanoTime |
-| Dùng nanoTime giữa hai JVM | Hai mốc không cùng origin | Dùng broker timestamp hoặc telemetry phân tán |
-| Không giảm in-flight trong finally | Exception làm Gauge bị kẹt ở giá trị cao | Giảm trong finally |
-| Gauge giữ đối tượng tạm thời | Weak reference có thể mất nguồn dữ liệu | Giữ queue hoặc AtomicInteger trong field |
-| Gọi queue.size() tốn kém trên queue lớn | Scrape làm tăng tải ứng dụng | Kiểm tra implementation hoặc duy trì depth counter an toàn |
-| Dùng task ID làm tag | Cardinality tăng theo số tác vụ | Dùng queue/worker/outcome có tập giá trị hữu hạn |
-| Đếm tác vụ retry không rõ semantics | Count và latency khó diễn giải | Phân biệt attempt-level và task-level |
-| Chỉ nhìn queue depth | Bỏ lỡ thời gian chờ và tốc độ xử lý | Kết hợp Gauge, Timer và Counter |
-| Cộng p95 queue wait với p95 processing | Ước lượng end-to-end sai | Đo end-to-end Timer trực tiếp nếu cần |
+| Using Counter for queue depth | Cannot represent shrinking item count | Use Gauge |
+| Wrapping both queue.take() and processing in one Timer | Processing time includes time thread spent waiting on an empty queue | Separate queue wait and processing Timers |
+| Recording queue wait when producer enqueues | Measures item creation time, not actual wait time | Save enqueue timestamp and record upon dequeue |
+| Using currentTimeMillis for internal durations | Clock adjustments can corrupt durations | Use System.nanoTime |
+| Using nanoTime across two JVMs | The two readings do not share an origin | Use broker timestamps or distributed telemetry |
+| Not decrementing in-flight in finally | Exceptions leave Gauge stuck at a high value | Decrement in finally |
+| Gauge holding temporary objects | Weak reference may lose the data source | Keep queue or AtomicInteger in a field |
+| Calling expensive queue.size() on large queues | Scrapes add load to the application | Check implementation or maintain a safe depth counter |
+| Using task ID as a tag | Cardinality grows with task volume | Use bounded queue/worker/outcome tags |
+| Counting retried tasks with unclear semantics | Counts and latencies become hard to interpret | Separate attempt-level and task-level |
+| Looking only at queue depth | Misses wait times and processing speeds | Combine Gauge, Timer, and Counter |
+| Adding p95 queue wait and p95 processing | Produces inaccurate end-to-end estimate | Measure end-to-end Timer directly if needed |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-Trước khi đưa metrics cho worker vào production, hãy xác nhận:
+Before shipping worker metrics to production, verify:
 
-1. Queue depth có phản ánh số tác vụ đang chờ tại thời điểm lấy mẫu không?
-2. In-flight Gauge có tăng khi bắt đầu và giảm trong finally không?
-3. Queue wait bắt đầu tại enqueue và kết thúc khi worker bắt đầu xử lý không?
-4. Processing Timer có loại trừ thời gian queue rỗng và thời gian chờ lấy việc không?
-5. Timestamp nội bộ có dùng nanoTime trong cùng JVM không?
-6. Queue size có chi phí phù hợp với queue implementation không?
-7. Enqueue bị từ chối, tác vụ bị hủy và retry có semantics riêng không?
-8. Tag queue, worker và outcome có tập giá trị hữu hạn không?
-9. Histogram hoặc SLO boundary có phù hợp với yêu cầu nghiệp vụ không?
-10. Test đã xác nhận cả đường thành công, thất bại và concurrency chưa?
+1. Does queue depth reflect waiting tasks at sample time?
+2. Does the in-flight Gauge increment on start and decrement in finally?
+3. Does queue wait start at enqueue and end when the worker begins processing?
+4. Does the processing Timer exclude empty-queue idle time and polling wait?
+5. Do internal timestamps use nanoTime within the same JVM?
+6. Is queue size cost acceptable for the queue implementation?
+7. Do rejected enqueues, cancelled tasks, and retries have clear, separate semantics?
+8. Do queue, worker, and outcome tags have bounded value sets?
+9. Are histograms or SLO boundaries aligned with business needs?
+10. Have tests verified success, failure, and concurrency paths?
 
-## Kết luận
+## Conclusion
 
-Queue depth và in-flight tasks là hai Gauge mô tả trạng thái hiện tại; queue wait time và processing time là hai Timer mô tả hai giai đoạn khác nhau trong vòng đời tác vụ. Counter bổ sung số lượt gửi, từ chối, hoàn tất và thất bại. Tách các phép đo này giúp phân biệt backlog do consumer thiếu năng lực với xử lý chậm bên trong worker.
+Queue depth and in-flight tasks are two Gauges describing current state; queue wait time and processing time are two Timers describing two distinct stages of the task lifecycle. Counters add counts for submissions, rejections, completions, and failures. Separating these measurements helps distinguish backlog due to insufficient consumer capacity from slow processing inside workers.
 
-Hãy lưu mốc enqueue bằng nanoTime khi queue và worker cùng chạy trong một JVM, ghi queue wait ngay khi dequeue và chỉ đo processing quanh logic xử lý. Giữ tham chiếu đến nguồn Gauge, giảm in-flight trong finally, chuẩn hóa tag và kiểm thử cả trạng thái đồng thời. Khi cần thời gian toàn hành trình, đo end-to-end riêng thay vì cộng các percentile của hai Timer thành phần.
+Store enqueue timestamps with nanoTime when queue and worker run in the same JVM, record queue wait immediately upon dequeue, and wrap only the processing logic with the processing Timer. Keep strong references to Gauge sources, decrement in-flight in finally, normalize tags, and test concurrent states. When total journey duration is needed, measure end-to-end directly instead of adding percentiles from the two component Timers.

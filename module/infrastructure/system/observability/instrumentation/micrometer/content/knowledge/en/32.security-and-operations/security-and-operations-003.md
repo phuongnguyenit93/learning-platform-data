@@ -1,32 +1,32 @@
-# Quản lý token, URL đích và thông tin xác thực registry qua cấu hình riêng
+# Managing Tokens, Target URLs, and Registry Credentials via Dedicated Configuration
 
-Micrometer có thể xuất metrics đến nhiều hệ thống giám sát. Mỗi registry có thể cần URL, token, account ID, organization, bucket hoặc HTTP header riêng. Các giá trị này phải được cấu hình theo môi trường triển khai và được cấp từ nguồn quản lý bí mật; không đặt token thật trong source code, file cấu hình được commit hoặc tag của metric.
+Micrometer can export metrics to many monitoring systems. Each registry may require its own URL, token, account ID, organization, bucket, or HTTP headers. These values must be configured per deployment environment and supplied from a secret management source; do not put real tokens in source code, committed configuration files, or metric tags.
 
-Khi thiết kế cấu hình, hãy tách ba loại dữ liệu:
+When designing configuration, separate three kinds of data:
 
-1. **Địa chỉ đích:** URL, hostname, port và path của metrics endpoint. Đây thường là cấu hình môi trường, không nhất thiết là bí mật.
-2. **Thông tin xác thực:** API key, bearer token, username/password, client certificate hoặc private key. Đây là dữ liệu nhạy cảm và cần nguồn cấp riêng.
-3. **Thông tin mô tả service:** service name, environment, region hoặc deployment. Đây là metadata quan sát, không phải credential.
+1. **Target address:** URL, hostname, port, and path of the metrics endpoint. This is typically environment configuration, not necessarily a secret.
+2. **Credentials:** API key, bearer token, username/password, client certificate, or private key. These are sensitive data and require a dedicated source.
+3. **Service descriptors:** service name, environment, region, or deployment. These are observability metadata, not credentials.
 
-Sự tách biệt này giúp thay đổi endpoint mà không phải phát hành lại code, xoay vòng token mà không sửa artifact, và tránh gửi thông tin xác thực vào telemetry.
+This separation lets you change endpoints without re-releasing code, rotate tokens without modifying artifacts, and avoid sending credentials into telemetry.
 
-## Registry có thể push hoặc được scrape
+## Registries Can Push or Be Scraped
 
-Trước khi cấu hình credential, xác định registry dùng mô hình truyền dữ liệu nào:
+Before configuring credentials, determine which transfer model the registry uses:
 
-| Mô hình | Ví dụ | Ai chủ động kết nối? | Vị trí xác thực thường gặp |
+| Model | Examples | Who initiates the connection? | Typical authentication point |
 |---|---|---|---|
-| Pull/scrape | Prometheus scrape /actuator/prometheus | Prometheus gọi ứng dụng | Scraper hoặc reverse proxy xác thực với endpoint; ứng dụng bảo vệ Actuator |
-| Push | OTLP, Datadog, New Relic, InfluxDB | Ứng dụng gửi batch đến backend | Ứng dụng cung cấp token/header/API key cho registry |
-| Push qua gateway | Prometheus Pushgateway | Ứng dụng gửi đến Pushgateway, Prometheus scrape gateway | Ứng dụng xác thực với gateway; Prometheus xác thực khi scrape nếu gateway được bảo vệ |
+| Pull/scrape | Prometheus scraping `/actuator/prometheus` | Prometheus calls the application | Scraper or reverse proxy authenticates with the endpoint; the app protects Actuator |
+| Push | OTLP, Datadog, New Relic, InfluxDB | Application sends batches to the backend | Application provides token/header/API key to the registry |
+| Push via gateway | Prometheus Pushgateway | Application pushes to Pushgateway; Prometheus scrapes gateway | Application authenticates with the gateway; Prometheus authenticates when scraping if the gateway is protected |
 
-Không phải registry nào cũng có trường API key. Với Prometheus pull thông thường, ứng dụng không gửi token đến Prometheus khi export. Prometheus chủ động scrape endpoint; nếu endpoint cần bảo vệ, cấu hình TLS/auth ở web server, Spring Security hoặc proxy, đồng thời cấu hình scraper gửi credential tương ứng.
+Not every registry has an API key field. With standard Prometheus pull, the application does not send a token to Prometheus when exporting. Prometheus actively scrapes the endpoint; if the endpoint needs protection, configure TLS/auth on the web server, Spring Security, or proxy, and configure the scraper to send the corresponding credentials.
 
-Với registry push, credential thường nằm trong thuộc tính riêng của registry hoặc trong header HTTP. Không giả định token dùng cho Datadog cũng có thể dùng cho OTLP hoặc một môi trường khác.
+With push registries, credentials typically reside in registry-specific properties or HTTP headers. Do not assume a token used for Datadog can also be used for OTLP or another environment.
 
-## Quản lý dependency và cấu hình theo môi trường
+## Managing Dependencies and Environment-Specific Configuration
 
-Spring Boot tự cấu hình registry khi dependency tương ứng có trên classpath. Ví dụ, với OTLP:
+Spring Boot auto-configures a registry when the corresponding dependency is on the classpath. For example, with OTLP:
 
 ~~~kotlin
 dependencies {
@@ -35,9 +35,9 @@ dependencies {
 }
 ~~~
 
-Phiên bản registry nên được quản lý bởi Spring Boot dependency management hoặc BOM tương thích. Không tự ghép phiên bản Micrometer Core, registry implementation và Spring Boot khác dòng nếu chưa kiểm tra tương thích.
+Registry versions should be managed by Spring Boot dependency management or a compatible BOM. Do not manually mix different lines of Micrometer Core, registry implementations, and Spring Boot without verifying compatibility.
 
-File cấu hình được commit chỉ nên chứa giá trị mặc định không nhạy cảm hoặc placeholder:
+Committed configuration files should only contain non-sensitive defaults or placeholders:
 
 ~~~yaml
 management:
@@ -53,11 +53,11 @@ management:
           authorization: "Bearer ${METRICS_OTLP_TOKEN}"
 ~~~
 
-METRICS_OTLP_URL là cấu hình endpoint có thể thay đổi giữa local, staging và production. METRICS_OTLP_TOKEN được lấy từ môi trường chạy ứng dụng. Không thay placeholder bằng token thật trước khi commit.
+`METRICS_OTLP_URL` is endpoint configuration that can vary across local, staging, and production. `METRICS_OTLP_TOKEN` is supplied from the application's runtime environment. Do not replace placeholders with real tokens before committing.
 
-Nếu token bắt buộc trong môi trường production, để ứng dụng fail khi thiếu secret thay vì tự rơi về một endpoint hoặc credential mặc định không an toàn. Chỉ dùng default cho URL nếu default đó thực sự phù hợp với môi trường local; không đặt default cho token.
+If a token is mandatory in production, let the application fail when the secret is missing rather than falling back to an unsafe default endpoint or credential. Use defaults for URLs only if that default is genuinely appropriate for local development; never set defaults for tokens.
 
-Có thể tách phần cấu hình không nhạy cảm theo profile:
+Non-sensitive configuration can be separated by profile:
 
 ~~~yaml
 # application-prod.yml
@@ -70,11 +70,11 @@ management:
           authorization: "Bearer ${METRICS_OTLP_TOKEN}"
 ~~~
 
-Profile chỉ chọn cấu hình. Nó không phải kho bí mật: file profile vẫn có thể được đóng gói trong artifact hoặc lưu trong repository. Token phải đến từ biến môi trường, mounted secret hoặc secret manager.
+A profile only selects configuration. It is not a secret vault: profile files can still be packaged inside artifacts or stored in repositories. Tokens must come from environment variables, mounted secrets, or a secret manager.
 
-## Cấp token bằng biến môi trường
+## Supplying Tokens via Environment Variables
 
-Với môi trường đơn giản, hệ thống triển khai có thể inject token vào process environment. Ví dụ trên Linux:
+For simple environments, the deployment system can inject the token into the process environment. For example, on Linux:
 
 ~~~bash
 export METRICS_OTLP_URL="https://collector.example.net:4318/v1/metrics"
@@ -82,11 +82,11 @@ export METRICS_OTLP_TOKEN="<token-from-secret-store>"
 java -jar app.jar
 ~~~
 
-Trong CI/CD hoặc orchestrator, lấy giá trị từ secret store rồi inject vào process khi chạy. Không ghi token trực tiếp vào script được commit, command line argument, build log hoặc output chẩn đoán.
+In CI/CD or an orchestrator, fetch the value from a secret store and inject it into the process at runtime. Do not write tokens directly into committed scripts, command-line arguments, build logs, or diagnostic output.
 
-Biến môi trường giúp tách secret khỏi source code, nhưng không phải vault. Người có quyền đọc environment của process, cấu hình container hoặc crash dump có thể tiếp cận giá trị. Giới hạn quyền truy cập host/container và ưu tiên secret mount hoặc secret manager khi môi trường hỗ trợ.
+Environment variables separate secrets from source code, but they are not a vault. Anyone with permission to read process environments, container configurations, or crash dumps can access the value. Restrict host/container access and prefer mounted secrets or a secret manager when supported by the environment.
 
-Với thuộc tính map header, cách ít nhầm nhất là giữ key header trong YAML và dùng placeholder cho giá trị:
+For map header properties, the least error-prone approach is to keep the header key in YAML and use a placeholder for the value:
 
 ~~~yaml
 management:
@@ -97,26 +97,26 @@ management:
           authorization: "Bearer ${METRICS_OTLP_TOKEN}"
 ~~~
 
-Không dùng biến môi trường có tên header làm key mới một cách tùy tiện; kiểm tra quy tắc binding của phiên bản Spring Boot nếu muốn bind trực tiếp map từ environment.
+Do not arbitrarily use environment variable names containing header names as new keys; check the binding rules of your Spring Boot version if you want to bind maps directly from the environment.
 
-## Cấp token bằng mounted secret và config tree
+## Supplying Tokens via Mounted Secrets and Config Trees
 
-Trong container hoặc Kubernetes, có thể mount secret thành file chỉ đọc. Spring Boot hỗ trợ config tree để ánh xạ tên file thành property key.
+In containers or Kubernetes, secrets can be mounted as read-only files. Spring Boot supports config trees to map filenames to property keys.
 
-Ví dụ cấu trúc mount:
+Example mount structure:
 
 ~~~text
 /run/secrets/
   metrics.otlp.authorization
 ~~~
 
-Nội dung file metrics.otlp.authorization chỉ chứa token, không có tiền tố Bearer:
+The `metrics.otlp.authorization` file contains only the token, without the `Bearer` prefix:
 
 ~~~text
 <token-from-secret-store>
 ~~~
 
-Nạp config tree và tham chiếu secret trong cấu hình:
+Import the config tree and reference the secret in configuration:
 
 ~~~yaml
 spring:
@@ -132,13 +132,13 @@ management:
           authorization: "Bearer ${metrics.otlp.authorization}"
 ~~~
 
-Tên file trở thành property metrics.otlp.authorization. Placeholder thêm tiền tố Bearer khi tạo HTTP header. Nếu secret là bắt buộc, cân nhắc bỏ optional: để ứng dụng không khởi động khi mount bị thiếu. Đặt quyền file và quyền mount chỉ cho user chạy ứng dụng đọc.
+The filename becomes the `metrics.otlp.authorization` property. The placeholder adds the `Bearer` prefix when building the HTTP header. If the secret is mandatory, consider removing `optional:` so the application fails to start when the mount is missing. Set file and mount permissions so only the user running the application can read it.
 
-Tên file trong config tree phải phù hợp với property key mà ứng dụng tham chiếu. Kiểm tra mount thực tế và cấu hình import ở môi trường triển khai; đừng giả định secret đã được mount chỉ vì manifest có khai báo.
+Filenames in the config tree must match the property keys referenced by the application. Verify the actual mount and import configuration in the deployment environment; do not assume a secret is mounted just because a manifest declares it.
 
-## Cấu hình URL và header OTLP
+## Configuring OTLP URLs and Headers
 
-Với Micrometer OTLP registry, Spring Boot bind cấu hình dưới prefix management.otlp.metrics.export. URL HTTP metrics thường chứa path /v1/metrics:
+With the Micrometer OTLP registry, Spring Boot binds configuration under the `management.otlp.metrics.export` prefix. The HTTP metrics URL typically includes the `/v1/metrics` path:
 
 ~~~yaml
 management:
@@ -153,42 +153,42 @@ management:
         read-timeout: 10s
 ~~~
 
-Các điểm cần xác nhận:
+Items to verify:
 
-- URL trỏ đúng Collector hoặc backend, đúng scheme, hostname, port và path.
-- OTLP/HTTP thường dùng cổng 4318 và metrics path /v1/metrics.
-- OTLP/gRPC thường dùng cổng 4317; không thể đổi port của HTTP client rồi coi đó là gRPC.
-- Header chứa token phải theo đúng scheme mà backend yêu cầu, ví dụ Bearer hoặc header API key riêng.
-- step điều khiển chu kỳ publish; nó không phải thời gian timeout.
-- Timeout kết nối và timeout đọc cần phù hợp với mạng và kích thước batch.
+- The URL points to the right Collector or backend, with the right scheme, hostname, port, and path.
+- OTLP/HTTP typically uses port 4318 and metrics path `/v1/metrics`.
+- OTLP/gRPC typically uses port 4317; you cannot simply change the HTTP client's port and treat it as gRPC.
+- The header carrying the token must follow the scheme required by the backend, such as `Bearer` or a custom API key header.
+- `step` controls the publish interval; it is not a timeout duration.
+- Connect and read timeouts should match network conditions and batch sizes.
 
-Không nhúng token vào URL như https://user:password@host/path?token=... . URL thường xuất hiện trong log, exception, proxy access log và dashboard cấu hình. Dùng header hoặc cơ chế xác thực chính thức của registry.
+Do not embed tokens in URLs such as `https://user:password@host/path?token=...`. URLs frequently appear in logs, exceptions, proxy access logs, and configuration dashboards. Use headers or the registry's official authentication mechanism.
 
-Spring Boot cũng hỗ trợ thuộc tính management.otlp.metrics.export.headers.* cho header tùy chỉnh. Khi dùng cấu hình này, giữ tên header ổn định và chỉ đưa secret vào giá trị được inject từ nguồn bên ngoài.
+Spring Boot also supports `management.otlp.metrics.export.headers.*` properties for custom headers. When using this configuration, keep header names static and place secrets only in externally injected values.
 
-## TLS, CA riêng và mutual TLS
+## TLS, Private CAs, and Mutual TLS
 
-Token không thay thế mã hóa đường truyền. Khi gửi telemetry qua mạng, dùng HTTPS hoặc TLS của giao thức tương ứng. Xác minh certificate chain và hostname của endpoint; không tắt kiểm tra certificate để khắc phục tạm lỗi trust.
+A token does not replace transport encryption. When sending telemetry over the network, use HTTPS or the corresponding protocol's TLS. Verify the endpoint's certificate chain and hostname; do not disable certificate checks as a temporary workaround for trust errors.
 
-Nếu Collector dùng CA nội bộ, cấu hình trust material phù hợp cho HTTP client. Spring Boot có SSL bundle và thuộc tính registry như management.otlp.metrics.export.ssl.bundle ở các phiên bản hỗ trợ. Có thể khai báo bundle cho truststore hoặc client certificate theo yêu cầu endpoint.
+If the Collector uses an internal CA, configure appropriate trust material for the HTTP client. Spring Boot provides SSL bundles and registry properties such as `management.otlp.metrics.export.ssl.bundle` in supported versions. You can declare bundles for a truststore or client certificate as required by the endpoint.
 
-Mutual TLS sử dụng client certificate và private key để xác thực ứng dụng với server. Private key phải được cấp từ secret store hoặc file mount có quyền hạn chế. Không commit keystore, PEM private key hoặc password của keystore.
+Mutual TLS uses a client certificate and private key to authenticate the application to the server. The private key must be supplied from a secret store or a mounted file with restricted permissions. Do not commit keystores, PEM private keys, or keystore passwords.
 
-Nếu backend yêu cầu cả TLS client authentication và bearer token, hai cơ chế có thể cùng tồn tại: TLS xác thực kết nối ở tầng transport, còn token xác thực quyền ingest ở tầng ứng dụng. Cấu hình đúng theo chính sách backend.
+If the backend requires both TLS client authentication and a bearer token, both mechanisms can coexist: TLS authenticates the connection at the transport layer, while the token authorizes ingest permissions at the application layer. Configure according to the backend policy.
 
-## Mỗi registry có prefix và credential riêng
+## Each Registry Has Its Own Prefix and Credentials
 
-Spring Boot cung cấp property prefix theo từng registry. Ví dụ:
+Spring Boot provides property prefixes per registry. Examples:
 
-| Registry | Endpoint/đích | Credential hoặc metadata thường cấu hình |
+| Registry | Endpoint/target | Commonly configured credentials or metadata |
 |---|---|---|
-| OTLP | management.otlp.metrics.export.url | headers.*, SSL bundle |
-| Datadog | management.datadog.metrics.export.uri | api-key; application-key nếu cần metadata API |
-| New Relic | Endpoint mặc định hoặc management.newrelic.metrics.export.uri | api-key và account-id |
-| InfluxDB | management.influx.metrics.export.uri | token, org và bucket |
-| Prometheus scrape | Endpoint /actuator/prometheus | Auth/TLS bảo vệ endpoint và cấu hình tương ứng ở scraper/proxy |
+| OTLP | `management.otlp.metrics.export.url` | `headers.*`, SSL bundle |
+| Datadog | `management.datadog.metrics.export.uri` | `api-key`; `application-key` if metadata API is needed |
+| New Relic | Default endpoint or `management.newrelic.metrics.export.uri` | `api-key` and `account-id` |
+| InfluxDB | `management.influx.metrics.export.uri` | `token`, `org`, and `bucket` |
+| Prometheus scrape | `/actuator/prometheus` endpoint | Auth/TLS protecting the endpoint and matching scraper/proxy config |
 
-Ví dụ cấu hình Datadog:
+Datadog configuration example:
 
 ~~~yaml
 management:
@@ -201,9 +201,9 @@ management:
         step: 30s
 ~~~
 
-Chọn site URI phù hợp với tài khoản Datadog. API key phải được inject từ secret store. Không đưa application key vào cấu hình nếu chức năng export đang dùng không cần nó.
+Choose the site URI matching your Datadog account. The API key must be injected from a secret store. Do not include an application key in configuration if the export feature in use does not require it.
 
-Ví dụ cấu hình New Relic:
+New Relic configuration example:
 
 ~~~yaml
 management:
@@ -216,7 +216,7 @@ management:
         step: 30s
 ~~~
 
-Ví dụ cấu hình InfluxDB v2:
+InfluxDB v2 configuration example:
 
 ~~~yaml
 management:
@@ -229,11 +229,11 @@ management:
         token: ${INFLUX_TOKEN}
 ~~~
 
-Tên và tính sẵn có của property phụ thuộc phiên bản Spring Boot cùng registry implementation. Đối chiếu metadata cấu hình của đúng phiên bản đang dùng trước khi triển khai; không sao chép prefix từ một phiên bản khác mà chưa kiểm tra.
+Property names and availability depend on the Spring Boot version and registry implementation. Cross-check the configuration metadata of the exact version in use before deploying; do not copy prefixes from a different version without verifying.
 
-## Prometheus pull và bảo vệ Actuator endpoint
+## Prometheus Pull and Securing the Actuator Endpoint
 
-Prometheus thông thường scrape ứng dụng. Ứng dụng expose endpoint:
+Prometheus typically scrapes the application. The application exposes the endpoint:
 
 ~~~yaml
 management:
@@ -243,13 +243,13 @@ management:
         include: health,prometheus
 ~~~
 
-Endpoint /actuator/prometheus không phải nơi ứng dụng gửi token ingest. Prometheus kết nối đến endpoint này. Nếu cần xác thực, bảo vệ endpoint bằng Spring Security, reverse proxy hoặc service mesh; sau đó cấu hình Prometheus scrape client dùng TLS và credential tương ứng.
+The `/actuator/prometheus` endpoint is not where the application sends ingest tokens. Prometheus connects to this endpoint. If authentication is required, protect the endpoint using Spring Security, a reverse proxy, or a service mesh; then configure the Prometheus scrape client to use the corresponding TLS and credentials.
 
-Không expose toàn bộ Actuator chỉ để Prometheus scrape metrics. Chỉ expose endpoint cần thiết, giới hạn network access và tránh để health/configuration endpoint tiết lộ chi tiết nội bộ.
+Do not expose all of Actuator just so Prometheus can scrape metrics. Expose only necessary endpoints, restrict network access, and prevent health/configuration endpoints from revealing internal details.
 
-Nếu dùng Pushgateway, ứng dụng kết nối đến gateway theo cấu hình push registry. Khi đó cần bảo vệ đường ứng dụng → Pushgateway; Prometheus vẫn scrape Pushgateway theo cấu hình riêng. Đừng nhầm hai chặng xác thực này.
+If using Pushgateway, the application connects to the gateway according to push registry configuration. In that case, protect the application -> Pushgateway path; Prometheus still scrapes Pushgateway under its own configuration. Do not confuse these two authentication legs.
 
-Với Spring Boot Prometheus Pushgateway integration, cấu hình push và credential nằm dưới nhánh riêng:
+With Spring Boot Prometheus Pushgateway integration, push configuration and credentials sit under a dedicated branch:
 
 ~~~yaml
 management:
@@ -265,9 +265,9 @@ management:
           push-rate: 30s
 ~~~
 
-Nếu gateway dùng bearer token thay cho Basic authentication, dùng thuộc tính token được phiên bản Spring Boot hỗ trợ và không cấu hình đồng thời các cơ chế xác thực không cần thiết. Cổng, scheme và credential phải khớp với cấu hình gateway. Prometheus scrape gateway là một kết nối khác; nếu gateway bảo vệ endpoint scrape, cấu hình xác thực ở phía Prometheus riêng.
+If the gateway uses a bearer token instead of Basic authentication, use the `token` property supported by your Spring Boot version and do not configure unnecessary authentication mechanisms at the same time. The port, scheme, and credentials must match the gateway configuration. Prometheus scraping the gateway is a separate connection; if the gateway protects its scrape endpoint, configure authentication on the Prometheus side separately.
 
-Ví dụ khi gateway yêu cầu token:
+Example when the gateway requires a token:
 
 ~~~yaml
 management:
@@ -281,19 +281,19 @@ management:
           token: ${PUSHGATEWAY_TOKEN}
 ~~~
 
-Chọn cấu hình username/password hoặc token theo cơ chế gateway đang bật; không điền đồng thời chỉ để thử.
+Choose either username/password or token configuration according to the mechanism enabled on the gateway; do not populate both at once just to try them.
 
-## Không để credential lọt vào metric hoặc log
+## Do Not Leak Credentials into Metrics or Logs
 
-Token và thông tin xác thực không phải metadata của service. Không đưa chúng vào:
+Tokens and credentials are not service metadata. Do not put them into:
 
-- Meter name, tag, common tag hoặc distribution tag.
-- Observation low-cardinality/high-cardinality key value.
-- Resource attribute như service.name hoặc deployment.environment.
-- Exception message, log statement, tracing baggage hoặc span attribute.
-- URL query string, request path hoặc tên file metric.
+- Meter names, tags, common tags, or distribution tags.
+- Observation low-cardinality/high-cardinality key-values.
+- Resource attributes such as `service.name` or `deployment.environment`.
+- Exception messages, log statements, tracing baggage, or span attributes.
+- URL query strings, request paths, or metric filenames.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 registry.counter(
@@ -303,7 +303,7 @@ registry.counter(
 ).increment();
 ~~~
 
-Ví dụ đúng: metric chỉ ghi nhận trạng thái export theo nhóm hữu hạn, còn endpoint được cấu hình riêng:
+Correct example: the metric only records export status using a bounded set, while the endpoint is configured separately:
 
 ~~~java
 registry.counter(
@@ -313,28 +313,28 @@ registry.counter(
 ).increment();
 ~~~
 
-Không log nguyên header Authorization hoặc object cấu hình chứa token. Khi chẩn đoán, chỉ ghi backend, hostname đã được phép hiển thị, HTTP status, loại lỗi và correlation ID đã được làm sạch. Kiểm tra chính sách redaction của logging và Actuator; không giả định mọi phiên bản hoặc custom endpoint đều tự che mọi property nhạy cảm.
+Do not log raw `Authorization` headers or configuration objects containing tokens. When diagnosing issues, log only the backend, allowed hostname, HTTP status, error type, and a sanitized correlation ID. Review logging and Actuator redaction policies; do not assume every version or custom endpoint automatically masks every sensitive property.
 
-## Quyền tối thiểu, tách môi trường và rotation
+## Least Privilege, Environment Separation, and Rotation
 
-Token ingest nên có quyền tối thiểu cần thiết: chỉ ghi metrics vào đúng project, tenant hoặc organization. Không dùng token quản trị tài khoản nếu backend cung cấp token chỉ có quyền ingest. Tách token cho local, staging và production; tách token giữa service hoặc nhóm workload khi chính sách backend hỗ trợ.
+Ingest tokens should have the minimum required permissions: only writing metrics to the specific project, tenant, or organization. Do not use account administrator tokens if the backend offers ingest-only tokens. Separate tokens across local, staging, and production; separate tokens between services or workload groups when supported by backend policy.
 
-Quy trình rotation nên có các bước:
+A rotation workflow should include these steps:
 
-1. Tạo token mới với cùng quyền tối thiểu.
-2. Cập nhật secret store hoặc mounted secret cho workload.
-3. Khởi động lại hoặc reload cấu hình theo khả năng của ứng dụng.
-4. Xác nhận export thành công bằng log/metric và dữ liệu xuất hiện ở backend.
-5. Thu hồi token cũ sau khi các instance đã chuyển sang token mới.
-6. Kiểm tra không còn workload nào dùng token cũ.
+1. Create a new token with the same least-privilege permissions.
+2. Update the secret store or mounted secret for the workload.
+3. Restart or reload configuration according to the application's capabilities.
+4. Confirm successful export via logs/metrics and data appearing in the backend.
+5. Revoke the old token after all instances have switched to the new token.
+6. Verify no remaining workloads are using the old token.
 
-Nhiều registry đọc cấu hình lúc khởi tạo và không tự reload token khi file secret thay đổi. Nếu ứng dụng không hỗ trợ refresh an toàn, cần rollout instance mới để nạp credential mới. Không thu hồi token cũ trước khi xác nhận rollout hoàn tất, trừ khi token đã bị lộ và cần thu hồi khẩn cấp.
+Many registries read configuration at startup and do not automatically reload tokens when a secret file changes. If the application does not support safe refresh, roll out new instances to load the new credentials. Do not revoke the old token before confirming the rollout is complete, unless the token was compromised and requires emergency revocation.
 
-Thiết lập expiration và cảnh báo trước ngày hết hạn nếu backend hỗ trợ. Ghi nhận owner, mục đích, môi trường, quyền và ngày rotation của từng credential trong hệ thống quản lý secret; không ghi giá trị token vào tài liệu vận hành.
+Configure expiration and pre-expiration alerts if the backend supports them. Record the owner, purpose, environment, permissions, and rotation date of each credential in your secret management system; do not record token values in operational documentation.
 
-## Kiểm tra cấu hình mà không dùng token thật
+## Testing Configuration Without Real Tokens
 
-Có thể kiểm tra property binding bằng giá trị giả trong test:
+You can test property binding using dummy values in tests:
 
 ~~~yaml
 management:
@@ -346,58 +346,58 @@ management:
           authorization: "Bearer test-token"
 ~~~
 
-Test context có thể xác nhận registry nhận đúng URL và header mà không kết nối backend thật. Với integration test, dùng HTTP server giả lập hoặc Collector local để kiểm tra request, status và header đã gửi. Không in header đầy đủ trong test report; chỉ xác nhận header tồn tại hoặc so sánh trong bộ nhớ.
+Context tests can confirm the registry receives the expected URL and header without connecting to a real backend. For integration tests, use a mock HTTP server or a local Collector to inspect the sent requests, status codes, and headers. Do not print full headers in test reports; only assert the header exists or compare in memory.
 
-Các kiểm tra cần có:
+Checks to include:
 
-- URL đúng scheme, host, port và path.
-- Credential được bind từ property source dự kiến.
-- Thiếu token bắt buộc làm ứng dụng fail theo chính sách đã chọn.
-- Header được gửi đúng tên và scheme.
-- TLS xác minh certificate và hostname.
-- HTTP 401/403 được nhận diện là lỗi xác thực/phân quyền.
-- HTTP 404 hoặc lỗi protocol được phân biệt với lỗi token.
-- Credential không xuất hiện trong log, endpoint chẩn đoán hoặc metric tag.
-- Rotation thực sự chuyển workload sang token mới.
+- The URL has the right scheme, host, port, and path.
+- Credentials bind from the expected property source.
+- Missing mandatory tokens cause the application to fail according to the chosen policy.
+- Headers are sent with the exact name and scheme.
+- TLS verifies certificates and hostnames.
+- HTTP 401/403 responses are recognized as authentication/authorization errors.
+- HTTP 404 or protocol errors are distinguished from token errors.
+- Credentials do not appear in logs, diagnostic endpoints, or metric tags.
+- Rotation genuinely switches workloads to the new token.
 
-Không dùng token production trong unit test, screenshot, pastebin hoặc issue tracker. Test secret source bằng fixture giả; test kết nối production bằng quy trình vận hành được kiểm soát.
+Do not use production tokens in unit tests, screenshots, pastebins, or issue trackers. Test secret sources using mock fixtures; test production connectivity through controlled operational procedures.
 
-## Chẩn đoán lỗi export
+## Diagnosing Export Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| HTTP 401 | Token thiếu, sai, hết hạn hoặc header sai scheme | Kiểm tra property source, tên header và trạng thái token trong secret manager |
-| HTTP 403 | Token hợp lệ nhưng thiếu quyền ingest hoặc sai tenant/project | Kiểm tra scope, account, organization và project |
-| Connection refused | Host/port sai, Collector không chạy hoặc network policy chặn | Kiểm tra DNS, port, route và trạng thái receiver |
-| HTTP 404 | Sai path hoặc endpoint không hỗ trợ loại signal | Kiểm tra path, ví dụ OTLP metrics /v1/metrics |
-| TLS handshake failure | CA không tin cậy, certificate hết hạn, hostname mismatch hoặc client certificate sai | Kiểm tra truststore, SSL bundle, thời hạn và SAN của certificate |
-| Export vẫn đến localhost | URL chưa được override hoặc profile không được kích hoạt | Kiểm tra active profile và property source hiệu lực |
-| Chỉ một số instance export được | Secret mount hoặc environment khác nhau giữa replica | So sánh metadata cấu hình không nhạy cảm và rollout status |
-| Token cũ tiếp tục được dùng | Registry không reload config sau khi secret đổi | Rollout instance hoặc dùng cơ chế refresh được hỗ trợ |
-| Backend từ chối batch lớn | Payload/batch vượt giới hạn hoặc timeout | Kiểm tra batch size, step và response từ backend |
-| Log chứa credential | Log request/configuration quá chi tiết hoặc redaction thiếu | Dừng log nhạy cảm, xử lý log đã lộ và rotation token |
+| HTTP 401 | Missing, wrong, or expired token, or wrong header scheme | Check property source, header name, and token status in secret manager |
+| HTTP 403 | Valid token lacking ingest permission or wrong tenant/project | Check scope, account, organization, and project |
+| Connection refused | Wrong host/port, Collector not running, or network policy blocking | Check DNS, port, route, and receiver status |
+| HTTP 404 | Wrong path or endpoint does not support the signal type | Check path, e.g., OTLP metrics `/v1/metrics` |
+| TLS handshake failure | Untrusted CA, expired certificate, hostname mismatch, or wrong client certificate | Check truststore, SSL bundle, expiry, and certificate SAN |
+| Still exporting to localhost | URL not overridden or profile not activated | Check active profiles and effective property sources |
+| Only some instances export | Secret mount or environment differs across replicas | Compare non-sensitive config metadata and rollout status |
+| Old token continues to be used | Registry does not reload config after secret changes | Roll out instances or use a supported refresh mechanism |
+| Backend rejects large batches | Payload/batch exceeds limits or times out | Check batch size, step, and backend response |
+| Logs contain credentials | Overly verbose request/configuration logging or missing redaction | Stop sensitive logging, handle exposed logs, and rotate tokens |
 
-Không ghi token vào log để chứng minh cấu hình đã bind. Chỉ xác nhận secret có mặt, độ dài nếu chính sách cho phép, nguồn property hoặc trạng thái xác thực; tránh hiển thị prefix/suffix token vì vẫn có thể làm lộ thông tin.
+Do not log tokens to prove configuration bound properly. Only confirm the secret is present, its length if policy allows, the property source, or authentication status; avoid printing token prefixes/suffixes as they can still leak information.
 
-## Checklist vận hành
+## Operational Checklist
 
-- [ ] Đã xác định registry dùng pull, push hay push qua gateway.
-- [ ] URL đích được cấu hình riêng theo môi trường và đúng protocol/path.
-- [ ] Token hoặc credential được lấy từ secret manager, environment hoặc mounted secret.
-- [ ] File cấu hình được commit chỉ chứa placeholder, không có secret thật.
-- [ ] Mỗi registry dùng đúng property prefix và credential riêng.
-- [ ] Credential có quyền ingest tối thiểu và được tách theo môi trường.
-- [ ] Endpoint dùng TLS; certificate chain và hostname được xác minh.
-- [ ] Secret file có quyền đọc hạn chế và không được đóng gói vào image.
-- [ ] Không đưa credential vào URL, metric tag, resource attribute, trace hoặc log.
-- [ ] Actuator chỉ expose endpoint cần thiết và được bảo vệ phù hợp.
-- [ ] Có quy trình rotation, expiration và thu hồi token.
-- [ ] Đã kiểm tra HTTP 401/403, endpoint sai, TLS và network failure.
-- [ ] Đã xác nhận cấu hình thực tế trên mọi replica mà không in secret.
+- [ ] Identified whether the registry uses pull, push, or push via gateway.
+- [ ] Target URL is configured per environment with the correct protocol/path.
+- [ ] Tokens or credentials come from a secret manager, environment, or mounted secret.
+- [ ] Committed configuration files contain only placeholders, with no real secrets.
+- [ ] Each registry uses its own property prefix and dedicated credentials.
+- [ ] Credentials have least-privilege ingest permissions and are separated by environment.
+- [ ] Endpoints use TLS; certificate chain and hostname are verified.
+- [ ] Secret files have restricted read permissions and are not packaged into images.
+- [ ] No credentials placed in URLs, metric tags, resource attributes, traces, or logs.
+- [ ] Actuator exposes only needed endpoints and is properly secured.
+- [ ] Rotation, expiration, and revocation procedures exist for tokens.
+- [ ] Tested HTTP 401/403, wrong endpoint, TLS, and network failures.
+- [ ] Verified actual configuration across all replicas without printing secrets.
 
-Quản lý token, URL và credential theo cấu hình riêng giúp Micrometer xuất metrics đến đúng backend mà không gắn bí mật vào code hoặc telemetry. Giữ endpoint trong cấu hình môi trường, cấp credential từ secret source, tách quyền theo registry và xác minh TLS. Khi có rotation, kiểm tra từng instance đã nạp token mới rồi mới thu hồi token cũ; khi có lỗi export, chẩn đoán bằng endpoint, status và trạng thái cấu hình đã làm sạch thay vì ghi token ra log.
+Managing tokens, URLs, and credentials through dedicated configuration allows Micrometer to export metrics to the right backend without embedding secrets in code or telemetry. Keep endpoints in environment configuration, supply credentials from secret sources, separate permissions per registry, and verify TLS. During rotation, verify every instance has loaded the new token before revoking the old one; when export errors occur, diagnose using endpoints, status codes, and sanitized configuration state rather than writing tokens to logs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Metrics and Supported Registries](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)

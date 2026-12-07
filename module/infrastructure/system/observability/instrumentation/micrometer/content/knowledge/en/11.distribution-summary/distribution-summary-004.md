@@ -1,21 +1,21 @@
-# Chọn baseUnit và hệ số scale phù hợp với miền giá trị
+# Choosing baseUnit and scale Factor Matching the Value Range
 
-Khi dùng `DistributionSummary`, cần xác định rõ đơn vị của giá trị đầu vào và đơn vị mà hệ thống muốn lưu, phân tích, công bố. Micrometer cung cấp hai thiết lập có vai trò khác nhau: `baseUnit` mô tả đơn vị của phép đo; `scale` nhân giá trị được ghi nhận với một hệ số trước khi lưu vào summary. Chọn đúng cả hai giúp count, tổng, max, histogram và percentile có cùng ý nghĩa.
+When using `DistributionSummary`, you need to clearly define the unit of the input values and the unit the system wants to store, analyze, and publish. Micrometer provides two settings with distinct roles: `baseUnit` describes the unit of the measurement; `scale` multiplies each recorded value by a factor before storing it in the summary. Choosing both correctly ensures count, total, max, histograms, and percentiles share the same meaning.
 
-Ví dụ, một ứng dụng nhận kích thước payload theo KiB nhưng muốn metrics biểu diễn bằng byte. Có thể đặt `baseUnit("bytes")` và `scale(1024.0)`. Khi ứng dụng gọi `record(1.5)`, summary ghi nhận 1536 byte. `baseUnit` tự nó không chuyển đổi số liệu; phép nhân do `scale` thực hiện.
+For example, an application receives payload sizes in KiB but wants metrics expressed in bytes. You can set `baseUnit("bytes")` and `scale(1024.0)`. When the application calls `record(1.5)`, the summary records 1536 bytes. `baseUnit` alone does not convert numbers; multiplication is performed by `scale`.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `DistributionSummary` phù hợp để quan sát phân phối của đại lượng số như kích thước payload, số phần tử trong batch hoặc kích thước thông điệp. Bài này tập trung vào việc chọn đơn vị chuẩn và chuyển đổi giá trị sao cho các số đo được diễn giải đúng ở registry và backend.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `DistributionSummary` is suitable for observing the distribution of numeric quantities such as payload size, item count in a batch, or message size. This lesson focuses on choosing a standard unit and scaling values so measurements are interpreted accurately in the registry and backend.
 
-## 1. Phân biệt baseUnit và scale
+## 1. Distinguishing baseUnit and scale
 
-Hai thiết lập thường được dùng cùng nhau nhưng giải quyết hai vấn đề khác nhau:
+These two settings are often used together but solve two different problems:
 
-| Thiết lập | Vai trò | Có thay đổi giá trị ghi nhận không? |
+| Setting | Role | Does It Change the Recorded Value? |
 | --- | --- | --- |
-| `baseUnit` | Mô tả đơn vị của đại lượng mà summary biểu diễn | Không. Đây là metadata của meter |
-| `scale` | Nhân từng giá trị đầu vào trước khi ghi nhận | Có. Count không đổi, nhưng tổng, max và phân phối dựa trên giá trị đã scale |
+| `baseUnit` | Describes the unit of the quantity represented by the summary | No. It is meter metadata |
+| `scale` | Multiplies each input value before recording | Yes. Count stays unchanged, while total, max, and distribution are based on the scaled value |
 
-Ví dụ:
+Example:
 
 ```java
 DistributionSummary payload = DistributionSummary.builder("payload.size")
@@ -23,44 +23,44 @@ DistributionSummary payload = DistributionSummary.builder("payload.size")
         .scale(1024.0)
         .register(registry);
 
-payload.record(1.5); // đầu vào là 1.5 KiB, được ghi thành 1536 bytes
+payload.record(1.5); // input is 1.5 KiB, recorded as 1536 bytes
 ```
 
-Ở đây:
+Here:
 
-- `baseUnit("bytes")` nói rằng giá trị summary được diễn giải theo byte.
-- `scale(1024.0)` chuyển đầu vào từ KiB sang byte.
-- `record(1.5)` truyền 1,5 KiB; summary lưu giá trị sau chuyển đổi là 1536.
-- Count tăng một lần, tổng tăng 1536 và max hiện tại là 1536.
+- `baseUnit("bytes")` states that the summary values are interpreted in bytes.
+- `scale(1024.0)` converts input from KiB to bytes.
+- `record(1.5)` passes 1.5 KiB; the summary stores the converted value of 1536.
+- Count increments by one, total increases by 1536, and current max is 1536.
 
-Nếu bỏ `.scale(1024.0)`, `record(1.5)` chỉ ghi 1,5 nhưng meter vẫn mang metadata `bytes`. Kết quả đó sai đơn vị dù tên base unit trông có vẻ đúng. Ngược lại, nếu scale giá trị thành byte nhưng khai báo base unit là `kilobytes`, dữ liệu cũng bị mô tả sai.
+If `.scale(1024.0)` is omitted, `record(1.5)` only records 1.5 while the meter still carries `bytes` metadata. That result has the wrong unit even though the base unit name looks right. Conversely, if values are scaled to bytes while `baseUnit` is declared as `kilobytes`, the data is also misdescribed.
 
-## 2. Xác định đơn vị chuẩn trước khi chọn scale
+## 2. Defining the Standard Unit Before Choosing scale
 
-Trước khi tạo summary, hãy xác định ba điều:
+Before creating a summary, determine three things:
 
-1. API hoặc nguồn dữ liệu cung cấp giá trị đầu vào theo đơn vị nào?
-2. Đội vận hành muốn đọc và so sánh số liệu theo đơn vị nào?
-3. Hệ thống nhận hoặc quy ước metrics của tổ chức mong đợi đơn vị nào?
+1. In what unit does the API or data source provide the input value?
+2. In what unit does the operations team want to read and compare metrics?
+3. What unit do the receiving system or the organization's metric conventions expect?
 
-Đơn vị đầu ra nên thống nhất trên toàn bộ ứng dụng. Với kích thước dữ liệu, byte thường là đơn vị chuẩn thuận tiện để tổng hợp và so sánh. Với số lượng phần tử, có thể dùng `items` hoặc một tên đơn vị phù hợp. Với tỷ lệ, hãy xác định rõ giá trị là phần trăm hay tỷ lệ từ 0 đến 1; đừng để dashboard phải đoán.
+The output unit should be consistent across the entire application. For data size, bytes are usually a convenient standard unit for aggregation and comparison. For item counts, you can use `items` or another fitting unit name. For ratios, define clearly whether values are percentages or ratios from 0 to 1; do not force dashboards to guess.
 
-### Phân biệt kB, KiB, MB và MiB
+### Distinguishing kB, KiB, MB, and MiB
 
-Các tiền tố thập phân và nhị phân có hệ số khác nhau:
+Decimal and binary prefixes have different conversion factors:
 
-| Đơn vị đầu vào | Quy đổi sang byte | Hệ số scale |
+| Input Unit | Conversion to Bytes | Scale Factor |
 | --- | ---: | ---: |
-| kB (kilobyte thập phân) | 1 kB = 1.000 bytes | `1000.0` |
-| KiB (kibibyte) | 1 KiB = 1.024 bytes | `1024.0` |
-| MB (megabyte thập phân) | 1 MB = 1.000.000 bytes | `1_000_000.0` |
-| MiB (mebibyte) | 1 MiB = 1.048.576 bytes | `1_048_576.0` |
+| kB (decimal kilobyte) | 1 kB = 1,000 bytes | `1000.0` |
+| KiB (kibibyte) | 1 KiB = 1,024 bytes | `1024.0` |
+| MB (decimal megabyte) | 1 MB = 1,000,000 bytes | `1_000_000.0` |
+| MiB (mebibyte) | 1 MiB = 1,048,576 bytes | `1_048_576.0` |
 
-Không dùng lẫn `KB`, `KiB` và `kB` nếu nguồn dữ liệu có quy ước cụ thể. Nếu API trả về KiB, hãy dùng hệ số 1024; nếu trả về kB thập phân, hãy dùng hệ số 1000. Một hệ số sai làm mọi thống kê tổng và phân phối sai theo cùng tỷ lệ.
+Do not mix `KB`, `KiB`, and `kB` if the data source follows a specific convention. If the API returns KiB, use factor 1024; if it returns decimal kB, use factor 1000. A wrong factor skews every total and distribution statistic by the same ratio.
 
-## 3. Chuyển đổi KiB sang byte bằng scale
+## 3. Converting KiB to Bytes with scale
 
-Giả sử ứng dụng đọc kích thước payload từ một thư viện trả về KiB. Ta muốn backend hiển thị tất cả kích thước theo byte:
+Suppose an application reads payload sizes from a library that returns KiB. We want the backend to display all sizes in bytes:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -83,7 +83,7 @@ public class PayloadMetrics {
 }
 ```
 
-Khi nhận ba payload có kích thước 1,5 KiB, 2 KiB và 4 KiB:
+When receiving three payloads of sizes 1.5 KiB, 2 KiB, and 4 KiB:
 
 ```java
 payloadMetrics.recordKiB(1.5);
@@ -91,22 +91,22 @@ payloadMetrics.recordKiB(2.0);
 payloadMetrics.recordKiB(4.0);
 ```
 
-Các giá trị summary được ghi nhận theo byte:
+The summary values are recorded in bytes:
 
-| Giá trị đầu vào | Giá trị sau scale |
+| Input Value | Scaled Value |
 | ---: | ---: |
-| 1,5 KiB | 1.536 bytes |
-| 2 KiB | 2.048 bytes |
-| 4 KiB | 4.096 bytes |
-| **Tổng** | **7.680 bytes** |
+| 1.5 KiB | 1,536 bytes |
+| 2 KiB | 2,048 bytes |
+| 4 KiB | 4,096 bytes |
+| **Total** | **7,680 bytes** |
 
-Count là 3, tổng là 7.680 bytes và max là 4.096 bytes. Percentile hoặc histogram, nếu được cấu hình, cũng dựa trên các giá trị đã chuyển đổi theo scale.
+Count is 3, total is 7,680 bytes, and max is 4,096 bytes. Percentiles or histograms, if configured, are also based on the scaled values.
 
-Tên metric canonical vẫn là `payload.size`. Registry có thể công bố đơn vị trong tên theo naming convention của backend, chẳng hạn Prometheus có thể hiển thị dạng `payload_size_bytes`. Hãy kiểm tra endpoint export thực tế để xác nhận tên và đơn vị.
+The canonical metric name remains `payload.size`. The registry may publish the unit in the name according to the backend's naming convention—for example, Prometheus may display `payload_size_bytes`. Inspect the actual export endpoint to confirm name and unit.
 
-## 4. Khi đầu vào đã là đơn vị chuẩn
+## 4. When Input Is Already in the Standard Unit
 
-Nếu nguồn dữ liệu đã trả kích thước theo byte, không cần chuyển đổi:
+If the data source already returns size in bytes, no conversion is needed:
 
 ```java
 DistributionSummary payloadBytes = DistributionSummary
@@ -117,47 +117,47 @@ DistributionSummary payloadBytes = DistributionSummary
 payloadBytes.record(1536.0);
 ```
 
-Không đặt `scale(1024.0)` trong trường hợp này, vì giá trị 1536 byte sẽ bị nhân thêm lần nữa thành 1.572.864. Chỉ dùng scale khi đơn vị đầu vào khác đơn vị chuẩn đã chọn.
+Do not set `scale(1024.0)` in this case, because the value 1536 bytes would be multiplied again into 1,572,864. Only use `scale` when the input unit differs from the chosen standard unit.
 
-Nếu nhiều component có nguồn dữ liệu ở đơn vị khác nhau, hãy chuyển đổi chúng về cùng đơn vị trước khi ghi vào cùng meter ID. Ví dụ một component trả byte, component khác trả KiB: component thứ nhất ghi trực tiếp, component thứ hai nhân 1024 trước khi ghi. Không để cùng một meter nhận giá trị có đơn vị khác nhau.
+If multiple components receive data sources in different units, convert them to the same unit before recording into the same meter ID. For example, one component receives bytes and another receives KiB: the first records directly, while the second multiplies by 1024 before recording. Never allow the same meter to receive values in different units.
 
-## 5. Scale ảnh hưởng đến những thống kê nào?
+## 5. Which Statistics Does scale Affect?
 
-Với hệ số scale `s`, một giá trị đầu vào `x` được ghi nhận thành `x * s`. Count vẫn đếm số lần `record`, còn các thống kê về độ lớn dựa trên giá trị sau chuyển đổi.
+With scale factor `s`, an input value `x` is recorded as `x * s`. Count still counts `record` calls, while magnitude statistics are based on the converted values.
 
-| Thống kê | Tác động của scale |
+| Statistic | Effect of scale |
 | --- | --- |
-| `count()` | Không đổi; mỗi lần ghi nhận hợp lệ vẫn là một quan sát |
-| `totalAmount()` | Tổng các giá trị sau scale |
-| `max()` | Giá trị lớn nhất sau scale |
-| Histogram/bucket | Giá trị được phân loại theo miền sau scale |
-| Percentile | Phân vị được tính trên các giá trị sau scale |
+| `count()` | Unchanged; each valid recording remains one observation |
+| `totalAmount()` | Sum of scaled values |
+| `max()` | Largest value after scaling |
+| Histogram/buckets | Values are bucketed in the post-scale range |
+| Percentiles | Quantiles are computed on the scaled values |
 
-Ví dụ, nếu ghi `[1, 2, 4]` với scale 1024, count vẫn là 3; tổng đổi từ 7 thành 7168; max đổi từ 4 thành 4096. p50 hoặc p95 cũng được biểu diễn theo byte nếu đầu ra đã được chuẩn hóa thành byte.
+For example, if `[1, 2, 4]` are recorded with scale 1024, count remains 3; total changes from 7 to 7168; max changes from 4 to 4096. `p50` or `p95` are also expressed in bytes if the output is normalized to bytes.
 
-Vì scale ảnh hưởng đến mọi giá trị đo, hãy chọn hệ số ngay khi thiết kế meter. Thay đổi scale khi ứng dụng đang chạy hoặc giữa các phiên bản triển khai có thể làm thay đổi ý nghĩa của time series, dù tên metric vẫn giữ nguyên. Nếu cần thay đổi đơn vị chuẩn, hãy cân nhắc thay đổi hợp đồng metric, dashboard và alert đồng bộ; không để cùng một series chứa dữ liệu trước và sau chuyển đổi với đơn vị khác nhau.
+Because `scale` affects every measured value, choose the factor when designing the meter. Changing `scale` on a running application or between deployment versions can change the meaning of the time series even if the metric name stays the same. If you need to change the standard unit, plan synchronized updates to the metric contract, dashboards, and alerts; do not mix pre-change and post-change units in the same series.
 
-## 6. Chọn baseUnit theo miền dữ liệu
+## 6. Choosing baseUnit by Data Domain
 
-Base unit cần ngắn gọn, rõ nghĩa và nhất quán. Một số ví dụ:
+A base unit should be concise, meaningful, and consistent. Some examples:
 
-| Miền dữ liệu | Tên meter gợi ý | baseUnit gợi ý | Scale thường gặp |
+| Data Domain | Suggested Meter Name | Suggested baseUnit | Typical Scale |
 | --- | --- | --- | ---: |
-| Payload đã tính bằng byte | `payload.size` | `bytes` | `1.0` |
-| Payload đầu vào tính bằng KiB | `payload.size` | `bytes` | `1024.0` |
-| Số phần tử trong batch | `batch.items` | `items` | `1.0` |
-| Số message đầu vào tính theo nghìn message | `messages.received` | `messages` | `1000.0` |
-| Tỷ lệ đầu vào là phần trăm 0–100, muốn lưu dạng 0–1 | `cache.hit.ratio` | `ratio` | `0.01` |
+| Payload already in bytes | `payload.size` | `bytes` | `1.0` |
+| Payload input in KiB | `payload.size` | `bytes` | `1024.0` |
+| Number of items in batch | `batch.items` | `items` | `1.0` |
+| Input message count in thousands | `messages.received` | `messages` | `1000.0` |
+| Input ratio as 0–100 percentage, stored as 0–1 | `cache.hit.ratio` | `ratio` | `0.01` |
 
-Các tên đơn vị trong bảng là lựa chọn thiết kế; hãy kiểm tra quy ước naming convention và backend mà ứng dụng sử dụng. Với đại lượng đếm, nếu mỗi lần ghi nhận đã là số item thực tế, thường chỉ cần scale 1. Với tỷ lệ, phải thống nhất liệu 0,75 có nghĩa là 75% hay 0,75%; đặt tên, description và đơn vị để người đọc không nhầm.
+The unit names in the table are design choices; check the naming conventions and backend your application uses. For counted quantities, if each recording is already the actual item count, scale 1 is usually enough. For ratios, agree on whether 0.75 means 75% or 0.75; name, describe, and set units so readers are never confused.
 
-Không dùng `DistributionSummary` để đo thời gian chỉ vì thời lượng là một số. Với độ trễ hoặc thời lượng thao tác, `Timer` cung cấp ngữ nghĩa thời gian, count, tổng thời gian và các cấu hình phân phối phù hợp hơn. Distribution summary dành cho các đại lượng số không phải thời gian.
+Do not use `DistributionSummary` to measure time just because duration is a number. For latency or operation duration, `Timer` provides time semantics, count, total time, and better-suited distribution settings. Distribution summary is meant for non-time numeric quantities.
 
-## 7. Cấu hình histogram và SLO theo đơn vị sau scale
+## 7. Configuring Histograms and SLOs in Post-Scale Units
 
-Khi cần phân tích phân phối, có thể bật percentile hoặc histogram trên summary. Các ngưỡng bucket và SLO cần được xác định theo đơn vị mà summary thực sự ghi nhận sau scale.
+When distribution analysis is needed, you can enable percentiles or histograms on the summary. Bucket boundaries and SLOs must be specified in the unit the summary actually records after scaling.
 
-Ví dụ với payload đầu vào theo KiB và summary lưu theo byte:
+Example with payload input in KiB and summary stored in bytes:
 
 ```java
 DistributionSummary payload = DistributionSummary.builder("payload.size")
@@ -168,11 +168,11 @@ DistributionSummary payload = DistributionSummary.builder("payload.size")
         .register(registry);
 ```
 
-Các ngưỡng trong ví dụ tương ứng 1 KiB, 10 KiB và 100 KiB sau khi chuyển sang byte. Nếu ngưỡng được khai báo theo KiB trong khi giá trị histogram đã là byte, kết quả phân nhóm sẽ sai. Hãy ghi rõ đơn vị ngay cạnh ngưỡng trong tài liệu cấu hình và kiểm tra dữ liệu bucket ở registry đang dùng.
+The thresholds in the example correspond to 1 KiB, 10 KiB, and 100 KiB after conversion to bytes. If thresholds are declared in KiB while histogram values are already in bytes, bucketing will be wrong. Document the unit right next to thresholds in configuration docs and inspect bucket data in the registry being used.
 
-Percentile phía client và histogram phía backend có đặc điểm khác nhau. Percentile được tính trong từng instance không thể cộng hoặc tổng hợp trực tiếp thành percentile toàn cụm. Histogram với bucket tương thích cho phép backend tổng hợp các bucket của nhiều instance rồi tính percentile xấp xỉ. Khi dùng Prometheus, cần bật histogram phù hợp và truy vấn các chuỗi bucket thực tế đã export.
+Client-side percentiles and backend-side histograms have different characteristics. Percentiles computed within each instance cannot be added or aggregated directly into a cluster-wide percentile. Histograms with compatible buckets allow the backend to aggregate buckets across multiple instances and compute approximate percentiles. When using Prometheus, enable appropriate histograms and query the actual exported bucket series.
 
-Ví dụ truy vấn p95 trên histogram Prometheus sau khi xác nhận tên metric và label:
+Example query for p95 on a Prometheus histogram after confirming metric name and labels:
 
 ```promql
 histogram_quantile(
@@ -181,11 +181,11 @@ histogram_quantile(
 )
 ```
 
-Nếu cần phân tích theo loại payload hoặc endpoint, có thể giữ lại các label có cardinality thấp trong phép tổng hợp. Không đưa tên file, URL đầy đủ hoặc ID request vào tag chỉ để phân biệt từng payload.
+If you need to break down by payload type or endpoint, preserve low-cardinality labels in the aggregation. Do not put file names, full URLs, or request IDs into tags just to distinguish individual payloads.
 
-## 8. Kiểm thử baseUnit và scale bằng SimpleMeterRegistry
+## 8. Testing baseUnit and scale with SimpleMeterRegistry
 
-Unit test có thể xác minh count, tổng và max sau khi scale. Không cần khởi động backend bên ngoài:
+Unit tests can verify count, total, and max after scaling without starting an external backend:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -220,35 +220,35 @@ class PayloadMetricsTest {
 }
 ```
 
-Test xác nhận scale được áp dụng lên các giá trị đo. `SimpleMeterRegistry` phù hợp để kiểm tra hành vi instrumentation trong bộ nhớ; nó không xác minh tên export hoặc đơn vị mà Prometheus công bố. Với phần export, hãy thêm integration test hoặc kiểm tra endpoint `/actuator/prometheus` của ứng dụng.
+The test confirms that `scale` is applied to measured values. `SimpleMeterRegistry` is suitable for testing in-memory instrumentation behavior; it does not verify the export name or unit published by Prometheus. For export behavior, add integration tests or inspect the application's `/actuator/prometheus` endpoint.
 
-Nên có test cho trường hợp đầu vào đã ở đơn vị chuẩn để bảo đảm không scale lần thứ hai. Nếu dùng histogram hoặc SLO, hãy kiểm tra bucket và ngưỡng ở đúng đơn vị đầu ra.
+Include a test for inputs already in the standard unit to ensure scaling is not applied twice. If using histograms or SLOs, verify buckets and thresholds in the output unit.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `baseUnit` tự chuyển đổi giá trị | Số đo vẫn giữ giá trị đầu vào nhưng bị gắn nhãn đơn vị sai | Dùng `scale` để chuyển đổi và `baseUnit` để mô tả đơn vị sau chuyển đổi |
-| Khai báo baseUnit đúng nhưng chọn scale sai | Tổng, max và percentile sai theo hệ số | Xác nhận đơn vị nguồn và hệ số đổi đơn vị |
-| Scale dữ liệu đã ở đơn vị chuẩn | Giá trị bị nhân thêm một lần | Dùng scale 1 hoặc bỏ cấu hình scale |
-| Nhầm kB thập phân với KiB nhị phân | Kết quả lệch theo hệ số 1000/1024 | Ghi rõ quy ước đơn vị từ nguồn dữ liệu |
-| Cùng meter nhận dữ liệu ở nhiều đơn vị | Một time series trộn các giá trị không thể so sánh | Chuẩn hóa mọi đầu vào trước khi record |
-| Đặt SLO theo đơn vị đầu vào thay vì sau scale | Bucket hoặc ngưỡng không phản ánh miền dữ liệu | Khai báo ngưỡng theo đơn vị summary ghi nhận |
-| Dùng DistributionSummary để đo thời gian | Mất ngữ nghĩa và quy ước chuẩn của Timer | Dùng `Timer` cho duration |
-| Thay đổi scale mà giữ nguyên ý nghĩa metric | Lịch sử time series trộn hai đơn vị | Quản lý thay đổi như một thay đổi hợp đồng metric |
+| Assuming `baseUnit` converts values automatically | Measurements keep input values but get labeled with the wrong unit | Use `scale` to convert and `baseUnit` to describe the converted unit |
+| Declaring the right baseUnit but picking the wrong scale | Total, max, and percentiles are off by a factor | Confirm source unit and unit conversion factor |
+| Scaling data already in the standard unit | Values are multiplied an extra time | Use scale 1 or omit scale configuration |
+| Confusing decimal kB with binary KiB | Results diverge by a factor of 1000/1024 | Explicitly document unit convention from data source |
+| Same meter receives data in multiple units | One time series mixes incomparable values | Normalize all inputs before recording |
+| Setting SLOs in input unit instead of post-scale unit | Buckets or thresholds do not reflect data range | Declare thresholds in the unit recorded by the summary |
+| Using DistributionSummary to measure time | Loses standard `Timer` semantics and conventions | Use `Timer` for durations |
+| Changing scale while keeping metric meaning | Historical time series mixes two units | Manage changes as a metric contract change |
 
-## 10. Quy trình chọn đơn vị và scale
+## 10. Workflow for Choosing Unit and scale
 
-Khi thêm một `DistributionSummary`, hãy thực hiện theo trình tự:
+When adding a `DistributionSummary`, follow these steps:
 
-1. Xác định đại lượng cần đo và xác nhận nó không phải thời lượng.
-2. Ghi rõ đơn vị nguồn mà code nhận được.
-3. Chọn một đơn vị chuẩn để dashboard, alert và backend cùng sử dụng.
-4. Tính hệ số chuyển đổi từ đơn vị nguồn sang đơn vị chuẩn; dùng scale 1 nếu hai đơn vị đã giống nhau.
-5. Khai báo `baseUnit` theo đơn vị sau chuyển đổi và `scale` theo hệ số đã tính.
-6. Xác nhận mọi component ghi vào cùng meter đều dùng cùng đơn vị đầu vào hoặc cùng quy tắc chuyển đổi.
-7. Đặt histogram, percentile và SLO theo miền giá trị sau scale.
-8. Kiểm thử count, tổng, max và phân phối với `SimpleMeterRegistry`.
-9. Kiểm tra tên metric và đơn vị trong endpoint export của registry production.
+1. Identify the quantity to measure and confirm it is not a duration.
+2. Document the exact source unit received by the code.
+3. Choose one standard unit for dashboards, alerts, and backend to share.
+4. Calculate the conversion factor from source unit to standard unit; use scale 1 if both units are already the same.
+5. Declare `baseUnit` in the converted unit and `scale` with the calculated factor.
+6. Confirm that every component writing to the same meter uses the same input unit or the same conversion rule.
+7. Set histograms, percentiles, and SLOs in the post-scale value range.
+8. Test count, total, max, and distribution with `SimpleMeterRegistry`.
+9. Verify metric name and unit in the production registry's export endpoint.
 
-`baseUnit` mô tả đại lượng mà hệ thống nhận sẽ đọc; `scale` chuẩn hóa các giá trị trước khi Micrometer lưu chúng. Khi đơn vị nguồn, đơn vị chuẩn và hệ số chuyển đổi được xác định nhất quán, count, tổng, max và phân phối có thể được so sánh đúng giữa các instance và được diễn giải chính xác ở hệ thống giám sát.
+`baseUnit` describes the quantity the receiving system will read; `scale` normalizes values before Micrometer stores them. When the source unit, standard unit, and conversion factor are defined consistently, count, total, max, and distributions can be compared accurately across instances and interpreted properly in the monitoring system.

@@ -1,59 +1,59 @@
-# Custom spans và OpenTelemetry API với Datadog SDK
+# Custom Spans and the OpenTelemetry API with the Datadog SDK
 
-Automatic instrumentation thường cho biết request đi qua HTTP server, database, cache và các thư viện được hỗ trợ. Nhưng một bước nghiệp vụ như tính giá, chọn chính sách hoặc chuẩn bị giao dịch có thể chưa hiện thành một khối thời gian dễ hiểu. Custom span giúp đặt tên và đo đúng bước còn thiếu đó.
+Automatic instrumentation typically shows requests passing through the HTTP server, databases, caches, and supported libraries. However, a business step such as pricing calculation, policy selection, or transaction preparation may not appear as an easily understandable block of time. Custom spans help name and measure that missing step.
 
-Trong Java/Spring Boot, có thể viết custom instrumentation bằng OpenTelemetry Tracing API và để Datadog Java SDK đang chạy thực hiện việc tạo, xử lý và gửi telemetry. Bài học này dùng mô hình JVM đã nạp `dd-java-agent.jar`, gửi APM qua Datadog Agent; không yêu cầu chuyển toàn bộ ứng dụng sang một pipeline OTLP mới.
+In Java/Spring Boot, you can write custom instrumentation using the OpenTelemetry Tracing API and let the running Datadog Java SDK handle creating, processing, and shipping telemetry. This lesson uses a JVM loaded with `dd-java-agent.jar` sending APM through the Datadog Agent; it does not require migrating the entire application to a new OTLP pipeline.
 
-## 1. Tạo span để trả lời một câu hỏi cụ thể
+## 1. Create Spans to Answer a Specific Question
 
-Trước khi thêm code, viết câu hỏi mà span cần trả lời. Ví dụ:
+Before adding code, write down the question the span should answer. For example:
 
-| Câu hỏi | Instrumentation phù hợp |
+| Question | Appropriate instrumentation |
 | --- | --- |
-| Tính giá đơn hàng mất bao lâu? | Span bao quanh một lần tính giá |
-| Request thuộc kênh web hay mobile? | Thuộc tính phân loại trên span phù hợp |
-| Tại sao request gọi database chậm? | Xem span JDBC đã có, bổ sung nghiệp vụ nếu cần |
-| Hàm tiện ích này có được gọi không? | Có thể chỉ cần log/metric hoặc công cụ profiling |
-| Một tác vụ bất đồng bộ thuộc request nào? | Context propagation và lifecycle span đúng |
+| How long does order pricing take? | A span wrapping one pricing calculation |
+| Did the request come from web or mobile? | A classification attribute on the appropriate span |
+| Why did the request make a slow database call? | Inspect existing JDBC spans; add business context if needed |
+| Was this utility method called? | A log/metric or profiling tool may suffice |
+| Which request owns an asynchronous task? | Proper context propagation and span lifecycle |
 
-Không phải mọi phương thức đều cần span. Chọn ranh giới có ý nghĩa đối với điều tra, chẳng hạn `orders.price.calculate`, thay vì thêm một span cho từng phép cộng hoặc mỗi phần tử trong một vòng lặp lớn.
+Not every method needs a span. Pick boundaries meaningful to investigations, such as `orders.price.calculate`, instead of adding a span around every addition or every item in a large loop.
 
-Một cây trace mong muốn:
+A desired trace tree:
 
 ```text
 HTTP POST /orders                 ← auto instrumentation
-└─ orders.price.calculate          ← custom span
-   ├─ HTTP pricing-service         ← auto instrumentation nếu được hỗ trợ
-   └─ JDBC query                   ← auto instrumentation nếu được hỗ trợ
+└─ orders.price.calculate         ← custom span
+   ├─ HTTP pricing-service        ← auto instrumentation if supported
+   └─ JDBC query                  ← auto instrumentation if supported
 ```
 
-Nếu cùng một lần gọi HTTP đã có span tự động, tạo thêm một span HTTP thủ công giống hệt sẽ làm cây trace khó đọc và tăng volume. Custom span trong ví dụ là ranh giới tính giá nghiệp vụ, không phải bản sao của integration HTTP.
+If an HTTP call already has an automatic span, adding an identical manual HTTP span clutters the trace tree and inflates volume. The custom span in the example represents the business pricing boundary, not a duplicate of HTTP integration.
 
-## 2. Phân biệt API, SDK, Java agent và exporter
+## 2. Distinguish API, SDK, Java Agent, and Exporter
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| OpenTelemetry Tracing API | Các interface để lấy tracer, tạo span, thêm thuộc tính và quản lý context |
-| Datadog Java SDK | Implementation xử lý instrumentation và telemetry theo cấu hình Datadog |
-| `dd-java-agent.jar` | Artifact được JVM nạp để bật SDK/instrumentation trong mô hình của bài |
-| Datadog Agent | Nhận dữ liệu APM theo topology triển khai rồi chuyển tới Datadog |
-| Exporter/transport | Đường truyền dữ liệu; được chọn bởi cấu hình runtime/pipeline |
+| OpenTelemetry Tracing API | Interfaces to obtain a tracer, create spans, attach attributes, and manage context |
+| Datadog Java SDK | Implementation handling instrumentation and telemetry per Datadog configuration |
+| `dd-java-agent.jar` | Artifact loaded by the JVM to enable the SDK/instrumentation in this lesson's model |
+| Datadog Agent | Receives APM data per deployment topology and forwards it to Datadog |
+| Exporter/transport | Data shipping path; chosen by runtime/pipeline configuration |
 
-Ứng dụng phụ thuộc API để code biên dịch, còn runtime cung cấp implementation. Datadog hướng dẫn dùng OpenTelemetry API cho custom instrumentation và chỉ phụ thuộc API, không thêm OpenTelemetry SDK độc lập vào cùng mô hình bridge này. [Hướng dẫn custom instrumentation phía server](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/server-side/).
+The application depends on the API to compile code, while the runtime supplies the implementation. Datadog instructs using the OpenTelemetry API for custom instrumentation and depending only on the API, without adding a standalone OpenTelemetry SDK into this same bridge model. [Server-side custom instrumentation guide](https://docs.datadoghq.com/tracing/trace_collection/custom_instrumentation/server-side/).
 
-Không tự tạo thêm `OpenTelemetrySdk`, `SdkTracerProvider` hoặc exporter trong code chỉ để làm ví dụ chạy khi Datadog agent đã là implementation mong muốn. Hai implementation hoặc hai agent cùng sở hữu instrumentation có thể tạo dữ liệu trùng, tách context hoặc gửi qua hai pipeline khác nhau.
+Do not manually instantiate `OpenTelemetrySdk`, `SdkTracerProvider`, or exporters in code just to make an example run when the Datadog agent is already the intended implementation. Two implementations or two agents owning instrumentation can create duplicate data, split context, or ship over two separate pipelines.
 
-Đây là lựa chọn kiến trúc của bài. Nếu hệ thống chủ động dùng OpenTelemetry SDK/Collector riêng, phải thiết kế pipeline đó theo hướng dẫn tương ứng, không ghép từng mảnh cấu hình từ hai mô hình.
+This is the lesson's architectural choice. If a system intentionally uses a separate OpenTelemetry SDK/Collector, design that pipeline per its documentation rather than mixing configuration snippets from both models.
 
-## 3. Chuẩn bị dependency và bật hỗ trợ API
+## 3. Prepare Dependencies and Enable API Support
 
-Ứng dụng cần dependency có tọa độ:
+The application needs the dependency with coordinates:
 
 ```text
 io.opentelemetry:opentelemetry-api
 ```
 
-Ví dụ Maven, với property `otel.api.version` đã được định nghĩa trong cấu hình build bằng phiên bản tương thích đã chọn:
+Maven example, with property `otel.api.version` defined in build configuration as a chosen compatible version:
 
 ```xml
 <dependency>
@@ -63,11 +63,11 @@ Ví dụ Maven, với property `otel.api.version` đã được định nghĩa t
 </dependency>
 ```
 
-Nếu dự án đã quản lý phiên bản bằng BOM/dependency management phù hợp, dùng cơ chế đó nhất quán. Không thêm hai bản API hoặc chép agent JAR vào thư mục dependency của Spring Boot để thay cho cấu hình JVM.
+If the project already manages versions with an appropriate BOM/dependency management setup, use that mechanism consistently. Do not add two API versions or copy the agent JAR into Spring Boot's dependency directory in place of JVM configuration.
 
-Phiên bản API và tracer phải tương thích; chốt chúng trong quy trình build và triển khai. Tên package giống nhau không chứng minh mọi API mới đều được một tracer cũ hỗ trợ.
+API and tracer versions must be compatible; pin them in your build and deployment process. Identical package names do not prove every new API feature is supported by an older tracer.
 
-Trong mô hình custom tracing API này, bật bridge theo hướng dẫn Java của Datadog:
+In this custom tracing API model, enable the bridge per Datadog's Java guide:
 
 ```bash
 DD_SERVICE=orders-api \
@@ -79,36 +79,36 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Có thể dùng JVM system property tương ứng `-Ddd.trace.otel.enabled=true` trước `-jar`. Kiểm tra lựa chọn phù hợp với phiên bản SDK đang chạy. Bật `DD_TRACE_OTEL_ENABLED` hỗ trợ OpenTelemetry Tracing API; riêng cờ này không tự chọn OTLP trace export. [Tài liệu cấu hình Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+You can use the corresponding JVM system property `-Ddd.trace.otel.enabled=true` before `-jar`. Verify the appropriate setting for your running SDK version. Enabling `DD_TRACE_OTEL_ENABLED` enables OpenTelemetry Tracing API support; this flag alone does not select OTLP trace export. [Java SDK configuration documentation](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Địa chỉ loopback trong ví dụ chỉ đúng khi trace receiver có thể truy cập ở đó từ JVM. Trong container riêng, dùng endpoint của topology thực tế.
+Loopback in the example only holds when the trace receiver is reachable there from the JVM. In a separate container, use the endpoint for your actual topology.
 
-## 4. Năm khái niệm trong một custom span
+## 4. Five Concepts in a Custom Span
 
-| Khái niệm | Ý nghĩa thực hành |
+| Concept | Practical meaning |
 | --- | --- |
-| Tracer | Đối tượng API dùng tạo span cho một phạm vi instrumentation |
-| Span | Khoảng thời gian của một thao tác |
-| Parent context | Quan hệ nhân quả/span cha được dùng khi tạo span |
-| Scope | Khoảng mà context của span trở thành current trong luồng thực thi hiện tại |
-| End | Đánh dấu thao tác của span đã kết thúc |
+| Tracer | API object used to create spans for an instrumentation scope |
+| Span | Time interval of an operation |
+| Parent context | Causal relationship/parent span used when creating a span |
+| Scope | Interval during which a span's context becomes current on the running execution thread |
+| End | Marks that the span's operation has finished |
 
-Tên dùng trong `getTracer(...)` nhận diện phạm vi instrumentation, không phải cách đổi `DD_SERVICE`. Một service có thể có nhiều thư viện hoặc lớp instrumentation cùng tạo span.
+The name passed to `getTracer(...)` identifies the instrumentation scope, not a way to change `DD_SERVICE`. One service can have multiple libraries or instrumentation layers creating spans.
 
-Khi tạo span, context hiện tại được dùng làm parent nếu không chủ động ghi đè. Tạo span không tự làm span đó thành current. Cần quản lý scope để các thao tác bên trong có đúng quan hệ. [Tài liệu OpenTelemetry Java API](https://opentelemetry.io/docs/languages/java/api/).
+When creating a span, the current context is used as parent unless explicitly overridden. Creating a span does not automatically make that span current. You must manage scope so inner operations get the right relationship. [OpenTelemetry Java API documentation](https://opentelemetry.io/docs/languages/java/api/).
 
-Phân biệt hai thao tác đóng:
+Distinguish the two closing actions:
 
 ```text
-Đóng scope → khôi phục current context trước đó
-end span   → kết thúc khoảng thời gian của thao tác
+Close scope → restore previous current context
+end span    → finish the operation's time interval
 ```
 
-Chỉ làm một trong hai sẽ chưa hoàn thành lifecycle. Một span không được end có thể không được báo cáo đúng; một scope không đóng có thể làm công việc tiếp theo trên thread dùng nhầm context.
+Doing only one leaves the lifecycle incomplete. An un-ended span may not be reported properly; an unclosed scope can cause subsequent work on the thread to use the wrong context.
 
-## 5. Ví dụ hoàn chỉnh cho một thao tác đồng bộ
+## 5. Complete Example for a Synchronous Operation
 
-Lớp dưới đây bọc một phép tính giá đồng bộ. `Supplier<BigDecimal>` đại diện cho logic hiện có của ứng dụng; mọi exception thoát ra từ supplier được xem là thao tác tính giá thất bại theo hợp đồng ví dụ.
+The class below wraps a synchronous pricing calculation. `Supplier<BigDecimal>` represents existing application logic; any exception escaping the supplier is treated as a failed pricing operation per this example's contract.
 
 ```java
 package example.orders.observability;
@@ -160,7 +160,7 @@ public final class PricingTelemetry {
 }
 ```
 
-Cách sử dụng từ một service đang nằm trong request:
+Usage from a service currently handling a request:
 
 ```java
 BigDecimal total = pricingTelemetry.calculate(
@@ -169,39 +169,39 @@ BigDecimal total = pricingTelemetry.calculate(
         () -> pricingEngine.calculateCurrentOrder());
 ```
 
-Ở đoạn sử dụng, `pricingTelemetry` và `pricingEngine` là các đối tượng đã được ứng dụng tạo hoặc inject. Logic tính giá hiện có nằm trong supplier; lớp telemetry không thay cách tính giá hoặc nuốt exception.
+In the usage snippet, `pricingTelemetry` and `pricingEngine` are objects already created or injected by the application. Existing pricing logic stays inside the supplier; the telemetry class neither alters pricing nor swallows exceptions.
 
-`SpanKind.INTERNAL` phù hợp với bước nghiệp vụ nội bộ trong ví dụ. Không đặt `CLIENT` chỉ vì bên trong có HTTP call; span HTTP client riêng đã có thể được integration tạo và có mục đích khác.
+`SpanKind.INTERNAL` fits an internal business step in this example. Do not set `CLIENT` just because an HTTP call runs inside; a separate HTTP client span can already be created by integration and serves a different purpose.
 
-## 6. Đọc lifecycle trong ví dụ
+## 6. Reading the Lifecycle in the Example
 
-Trình tự của một lần gọi thành công:
+Sequence of a successful call:
 
 ```text
-Request span đang current
+Request span is current
     ↓ startSpan
-Tạo orders.price.calculate với parent từ request context
+Creates orders.price.calculate with parent from request context
     ↓ makeCurrent
-Đặt custom span thành current trong scope
+Makes custom span current within scope
     ↓ operation.get()
-Chạy nghiệp vụ, các instrumentation con dùng context phù hợp
-    ↓ đóng scope
-Khôi phục context trước đó
+Runs business logic; child instrumentation uses matching context
+    ↓ close scope
+Restores previous context
     ↓ finally / end
-Kết thúc custom span
+Ends custom span
 ```
 
-Nếu supplier ném exception, try-with-resources vẫn đóng scope. Catch ghi thông tin lên biến `span` đã tạo, sau đó ném lại lỗi. `finally` kết thúc span cho cả nhánh thành công và thất bại.
+If the supplier throws an exception, try-with-resources still closes the scope. Catch records info onto the created `span` variable, then rethrows the error. `finally` ends the span for both success and failure branches.
 
-Không gọi `Span.current().end()` để kết thúc một span mà đoạn code không sở hữu. Span current có thể là span HTTP do auto instrumentation quản lý. Chỉ chủ sở hữu lifecycle của span mới nên quyết định end nó.
+Do not call `Span.current().end()` to end a span that your code does not own. The current span may be an HTTP span managed by auto-instrumentation. Only the owner of a span's lifecycle should decide to end it.
 
-Nếu phương thức được gọi ngoài một request hoặc tác vụ có context, custom span có thể trở thành root. Đây không tự là lỗi: cần so với thiết kế. Nếu mong nó là child nhưng lại thành root, kiểm tra việc truyền context thay vì sửa trace ID bằng tay.
+If the method is invoked outside a request or context-bearing task, the custom span can become a root. That is not automatically a bug: compare against design. If it was expected to be a child yet became a root, check context propagation instead of altering trace IDs manually.
 
-Theo Tracing API, kết thúc span và gỡ context đang active là hai việc riêng; end một parent cũng không tự end các child còn chạy. [Đặc tả OpenTelemetry Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/).
+Per the Tracing API, ending a span and detaching the active context are separate operations; ending a parent also does not automatically end still-running children. [OpenTelemetry Tracing API specification](https://opentelemetry.io/docs/specs/otel/trace/api/).
 
-## 7. Gắn thuộc tính lên span hiện tại khi không cần thêm thời gian đo
+## 7. Attach Attributes to the Current Span When No Extra Timing Is Needed
 
-Nếu chỉ cần phân loại một bước đã có span phù hợp, có thể bổ sung thuộc tính mà không tạo custom span mới:
+If you only need to classify a step that already has a suitable span, you can add attributes without creating a new custom span:
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -211,62 +211,62 @@ current.setAttribute("orders.flow", "checkout");
 current.setAttribute("orders.priority", "normal");
 ```
 
-Đoạn này phải chạy ở vị trí có current span đúng với ý định. Nếu nó chạy trong một JDBC span hoặc một custom span con, thuộc tính sẽ được gắn lên span hiện tại đó, không tự được sao chép lên HTTP entry span.
+This snippet must execute where the intended span is current. If it runs inside a JDBC span or a child custom span, the attributes attach to that current span and are not automatically copied up to the HTTP entry span.
 
-Trước khi đặt thuộc tính, xác định nơi cần tìm kiếm:
+Before setting attributes, identify where you will query them:
 
-| Câu hỏi | Vị trí thuộc tính nên được cân nhắc |
+| Question | Span to consider placing attributes on |
 | --- | --- |
-| Tìm request theo luồng nghiệp vụ | Entry span hoặc span mà query request thực sự nhắm tới |
-| Phân tích bước tính giá | Custom pricing span |
-| Xác định kết quả gọi provider | Span thao tác provider phù hợp |
+| Find requests by business flow | Entry span or the span request queries actually target |
+| Analyze the pricing step | Custom pricing span |
+| Determine provider call outcome | Matching provider operation span |
 
-Không giữ một biến `Span` của request trong singleton rồi dùng lại cho request sau. Span mô tả một lần thao tác; tracer hoặc đối tượng instrumentation có thể dùng chung, còn current context cần được lấy trong đúng luồng thực thi.
+Do not store a request's `Span` in a singleton field and reuse it on a later request. A span represents a single operation execution; a tracer or telemetry helper can be shared, whereas current context must be retrieved inside the active execution flow.
 
-## 8. Đặt tên, thuộc tính và dữ liệu lỗi có kiểm soát
+## 8. Controlled Naming, Attributes, and Error Data
 
-Tên span nên ổn định:
+Span names should be stable:
 
 ```text
-Nên dùng:
+Recommended:
   orders.price.calculate
   orders.policy.evaluate
   orders.reservation.prepare
 
-Tránh đưa giá trị biến động vào tên:
+Avoid putting dynamic values in names:
   orders.price.calculate.order-984321
   evaluate.customer-alice@example.test
 ```
 
-Dùng thuộc tính có kiểu rõ ràng và số lượng giá trị phù hợp để mô tả khác biệt. Ví dụ `orders.channel` có `web`, `mobile`, `other`; `orders.line_count` là số; `orders.result` là một tập kết quả đã định nghĩa.
+Use attributes with clear types and bounded value sets to describe differences. For example, `orders.channel` has `web`, `mobile`, `other`; `orders.line_count` is numeric; `orders.result` is a defined outcome set.
 
-Không serialize toàn bộ order, request body hay đối tượng customer vào span. Chúng có thể chứa thông tin nhạy cảm, tăng kích thước dữ liệu và khó dùng trong truy vấn. Một mã nhóm hoặc phân loại có kiểm soát thường đủ cho mục đích điều tra.
+Do not serialize entire orders, request bodies, or customer objects onto spans. They can contain sensitive data, inflate payload size, and be hard to query. A group code or controlled classification usually suffices for investigation.
 
-Các key trong bài là namespace nghiệp vụ minh họa, không phải thuộc tính mà Datadog tự sinh cho mọi ứng dụng. Với HTTP, database hoặc messaging chuẩn, xem semantic conventions và integration hiện có trước khi tự định nghĩa một bộ key song song.
+The keys in this lesson are an illustrative business namespace, not attributes Datadog automatically generates for every application. For standard HTTP, database, or messaging operations, review semantic conventions and existing integrations before inventing a parallel key set.
 
-## 9. Phân biệt exception, error status và kết quả nghiệp vụ
+## 9. Distinguish Exceptions, Error Status, and Business Outcomes
 
-`recordException(...)` ghi thông tin exception; việc đánh dấu span lỗi là một quyết định riêng. Khi thao tác thất bại, ví dụ dùng thêm `setStatus(StatusCode.ERROR, ...)`. Không coi chỉ ghi exception là đã hoàn thành mọi yêu cầu phân loại lỗi. [Hướng dẫn ghi exception của OpenTelemetry](https://opentelemetry.io/docs/specs/otel/trace/exceptions/).
+`recordException(...)` records exception details; marking a span as errored is a separate decision. When an operation fails, also use `setStatus(StatusCode.ERROR, ...)`, for instance. Do not treat recording an exception alone as fulfilling all error classification needs. [OpenTelemetry exception recording guide](https://opentelemetry.io/docs/specs/otel/trace/exceptions/).
 
-Ba tình huống cần được phân biệt:
+Three situations to distinguish:
 
-| Tình huống | Cách mô tả phù hợp với hợp đồng thao tác |
+| Situation | Representation matching operation contract |
 | --- | --- |
-| Pricing service timeout làm không tính được giá | Pricing span thất bại, ghi exception và error status |
-| Khách hàng không đủ điều kiện hưởng khuyến mãi | Kết quả nghiệp vụ có thể là `not_eligible`, không mặc định là lỗi kỹ thuật |
-| Lần gọi đầu lỗi nhưng retry hoàn thành bước tính giá | Span lần gọi có thể lỗi; span tổng thể phản ánh kết quả cuối theo thiết kế |
+| Pricing service timeout prevents calculating price | Pricing span fails; record exception and error status |
+| Customer is ineligible for promotion | Business outcome can be `not_eligible`, not automatically a technical error |
+| First call fails yet retry finishes pricing | Attempt span can error; overall span reflects final outcome per design |
 
-Nếu nghiệp vụ dùng exception cho một từ chối dự kiến, không áp dụng catch mọi `RuntimeException` của ví dụ một cách máy móc. Tách loại lỗi hoặc đổi kết quả miền nghiệp vụ để phân loại đúng.
+If business logic uses exceptions for expected rejections, do not mechanically catch every `RuntimeException` as in the example. Separate exception types or return domain outcomes for accurate classification.
 
-Dùng status description ngắn và ổn định. Message/stack của exception có thể chứa dữ liệu từ đầu vào hoặc hệ thống ngoài; rà soát cách ứng dụng tạo exception trước khi ghi nó vào telemetry. Không đưa payload thật vào mô tả lỗi.
+Use short, stable status descriptions. Exception messages/stacks can contain input data or external system details; audit how the application builds exceptions before emitting them to telemetry. Do not put real payloads into error descriptions.
 
-Không đặt `OK` cuối cùng một cách vô điều kiện để “đánh dấu hoàn tất”, vì nó có thể làm sai ý nghĩa lỗi đã được ghi trước đó. Thành công thông thường có thể giữ trạng thái mặc định theo API và quy ước instrumentation đang áp dụng.
+Do not unconditionally set `OK` at the end to "mark completion," as doing so can override an error status recorded earlier. Normal success can keep the default status per the API and applicable instrumentation conventions.
 
-## 10. Context khi chuyển sang executor
+## 10. Context When Crossing to an Executor
 
-Current context trong luồng gọi không có nghĩa mọi thread tự nhìn thấy cùng context. Với executor, `CompletableFuture`, `@Async` hoặc reactive pipeline, kiểm tra support tự động của SDK và đường chạy thực tế trước khi bổ sung code thủ công.
+Having a current context on the calling thread does not mean every thread automatically sees the same context. For executors, `CompletableFuture`, `@Async`, or reactive pipelines, verify SDK automatic support and the actual execution path before adding manual code.
 
-Khi cần truyền context tường minh, nguyên tắc là capture context tại nơi gửi việc, rồi activate và đóng scope ở thread thực hiện việc. Ví dụ đồng bộ tính giá được gọi trong một tác vụ async:
+When explicit propagation is needed, the principle is capturing context where work is submitted, then activating and closing scope on the worker thread executing the work. Example synchronous pricing invoked inside an async task:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -290,15 +290,15 @@ public CompletableFuture<BigDecimal> calculateAsync(
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp ứng dụng có thể tham chiếu `PricingTelemetry`; executor và supplier do caller cung cấp. Custom span được tạo khi worker thực sự chạy. Vì vậy, thời lượng span này đo công việc trong worker, không bao gồm thời gian tác vụ nằm chờ trong queue trước đó.
+This illustrative method lives in an application class with access to `PricingTelemetry`; executor and supplier are provided by the caller. The custom span starts when the worker actually runs. Hence, this span's duration measures work inside the worker, excluding prior queue wait time.
 
-Không mở scope ở thread gửi việc rồi đóng scope đó ở worker. Mỗi scope phải được đóng tại đúng luồng/ngữ cảnh mà nó đã activate. Không lưu một context request để dùng cho công việc của nhiều request không liên quan.
+Do not open a scope on the submitting thread and try to close it on the worker. Each scope must close on the exact thread/context where it was activated. Do not cache one request context to reuse across unrelated requests.
 
-Nếu SDK đã truyền context đúng cho executor đang dùng, không cần thêm một lớp quản lý context chỉ để có cùng kết quả. Dùng ca kiểm tra parent/child thực tế để quyết định.
+If the SDK already propagates context properly for your executor, do not add another context-management wrapper just to achieve the same result. Use actual parent/child test cases to decide.
 
-## 11. Đo async và reactive theo thời điểm hoàn tất thật
+## 11. Measure Async and Reactive Against Real Completion
 
-Đoạn code sau có ý nghĩa khác với đo toàn bộ tác vụ:
+The following code means something different from measuring the entire task:
 
 ```text
 start span
@@ -308,26 +308,26 @@ finally:
     end span
 ```
 
-Nếu `startAsyncWork()` trả về future trước khi công việc kết thúc, span chỉ đo việc khởi động/lập lịch. Nó không tự kéo dài đến lúc future hoàn thành.
+If `startAsyncWork()` returns a future before work finishes, the span only measures submission/scheduling. It does not automatically extend until the future completes.
 
-Trước khi tạo async span, quyết định muốn đo:
+Before creating an async span, decide what to measure:
 
-| Mục tiêu | Mốc thời gian cần thể hiện |
+| Goal | Time interval to represent |
 | --- | --- |
-| Thời gian gửi/lập lịch | Bắt đầu submit đến khi submit xong |
-| Thời gian chờ hàng đợi | Chấp nhận tác vụ đến khi worker bắt đầu |
-| Thời gian xử lý | Worker bắt đầu đến khi xử lý xong |
-| Toàn bộ tác vụ | Bắt đầu hợp đồng async đến hoàn tất/thất bại/hủy |
+| Submission/scheduling time | From submit start until submit returns |
+| Queue wait time | From task acceptance until worker starts |
+| Processing time | From worker start until processing completes |
+| Full task | From async contract start until completion/failure/cancellation |
 
-Nếu muốn đo toàn bộ tác vụ, lifecycle phải gắn với completion, bao gồm exception và cancellation, đồng thời tránh end hai lần theo các callback cạnh tranh. Scope của từng đoạn chạy vẫn phải đóng đúng, không giữ mở trên một thread trong suốt thời gian chờ async.
+To measure the full task, bind span lifecycle to completion—including exceptions and cancellations—while avoiding double-ending across competing callbacks. Individual execution scopes must still close properly rather than staying open on a thread throughout the async wait.
 
-Với Reactor, một phương thức trả về `Mono` hoặc `Flux` chưa đồng nghĩa pipeline đã được subscribe và xử lý xong. Ví dụ scope đồng bộ trong bài không phải công thức đo toàn bộ reactive pipeline. Dùng integration và cơ chế context/lifecycle phù hợp với Reactor cùng SDK đang chạy, rồi kiểm tra subscription và completion bằng dữ liệu thực tế.
+With Reactor, a method returning `Mono` or `Flux` does not mean the pipeline has been subscribed to and completed. The synchronous scope pattern in this lesson is not a recipe for measuring an entire reactive pipeline. Use integrations and context/lifecycle mechanisms appropriate for Reactor and the running SDK, then verify subscription and completion with real data.
 
-## 12. Datadog @Trace là một lựa chọn khác cho ranh giới phương thức
+## 12. Datadog @Trace Is Another Option for Method Boundaries
 
-Với một phương thức đồng bộ đơn giản, Datadog cung cấp `@Trace` qua dependency `com.datadoghq:dd-trace-api`. Khi JVM có `dd-java-agent.jar` phù hợp, annotation có thể tạo span cho phương thức. [Ví dụ custom instrumentation bằng annotation](https://docs.datadoghq.com/tracing/guide/tutorial-enable-java-container-agent-host/).
+For a simple synchronous method, Datadog provides `@Trace` via dependency `com.datadoghq:dd-trace-api`. When the JVM has a compatible `dd-java-agent.jar`, the annotation can create a span for the method. [Annotation-based custom instrumentation example](https://docs.datadoghq.com/tracing/guide/tutorial-enable-java-container-agent-host/).
 
-Ví dụ phần khai báo:
+Example declaration:
 
 ```java
 import datadog.trace.api.Trace;
@@ -340,119 +340,119 @@ public PolicyResult evaluate(OrderInput input) {
 }
 ```
 
-`PolicyResult`, `OrderInput` và `evaluateRules` là kiểu và logic nghiệp vụ hiện có trong ví dụ. Để biên dịch, dùng phiên bản `dd-trace-api` tương thích với tracer trong cấu hình dependency của ứng dụng.
+`PolicyResult`, `OrderInput`, and `evaluateRules` are existing business types and logic in the example. To compile, use a `dd-trace-api` version compatible with the tracer in your application dependencies.
 
-Chọn một cách tạo span cho cùng một ranh giới. Nếu đã bọc `evaluate` bằng OpenTelemetry span rồi thêm `@Trace` cho chính phương thức đó, có thể tạo hai span trùng ý nghĩa. OpenTelemetry API phù hợp khi cần điều khiển một khối code, thuộc tính và lifecycle rõ; annotation thuận tiện khi muốn đo ranh giới phương thức được SDK hỗ trợ.
+Pick one span-creation method for the same boundary. Wrapping `evaluate` in an OpenTelemetry span and also adding `@Trace` to the same method can create two spans with duplicate meaning. The OpenTelemetry API fits when you need explicit control over a code block, attributes, and lifecycle; the annotation is convenient for SDK-supported method boundaries.
 
-Không dùng tùy chọn tách parent hoặc tạo root mới chỉ để custom span dễ thấy hơn. Quan hệ với request gọi nó là dữ liệu quan trọng cho điều tra.
+Do not use options that detach parents or force new roots just to make custom spans easier to spot. The relationship to the calling request is crucial data for investigation.
 
-## 13. Kiểm chứng custom span đã nối đúng vào trace
+## 13. Verify Custom Spans Link Properly into Traces
 
-Một ca xác minh nên bắt đầu bằng request có định danh thử không nhạy cảm và thời điểm rõ ràng. Trình tự:
+A verification run should start with a request carrying a non-sensitive test identifier and a clear timestamp. Sequence:
 
-1. Xác nhận JVM thực sự nạp Datadog Java agent và cấu hình hỗ trợ OpenTelemetry API đã có hiệu lực.
-2. Gọi endpoint đi qua đúng nhánh nghiệp vụ có custom span.
-3. Tìm request trong APM theo service, môi trường và thời gian.
-4. Mở trace, kiểm tra custom span là child ở vị trí dự kiến.
-5. Kiểm tra thời lượng có bao đúng công việc muốn đo không.
-6. Kiểm tra thuộc tính có nằm trên đúng span và đúng kiểu không.
-7. Chạy ca thất bại, kiểm tra status/exception và kết quả ứng dụng vẫn đúng.
-8. Chạy lại bằng nhánh executor/reactive nếu có để kiểm tra context propagation.
+1. Confirm the JVM actually loaded the Datadog Java agent and OpenTelemetry API support is active.
+2. Call the endpoint exercising the exact business branch with the custom span.
+3. Locate the request in APM by service, environment, and time.
+4. Open the trace and verify the custom span appears as a child in the expected position.
+5. Check whether duration covers the intended work.
+6. Check whether attributes sit on the right span with the right types.
+7. Run the failure case and confirm status/exception and application output remain valid.
+8. Re-run via executor/reactive branches if present to verify context propagation.
 
-Không chỉ kiểm tra số lượng span. Một custom span tồn tại nhưng đứng thành root ngoài ý định, có thời lượng gần 0 do end sớm hoặc chứa thuộc tính trên sai đối tượng vẫn chưa đáp ứng mục tiêu.
+Do not check span count alone. A custom span that exists yet stands alone as an unintended root, has near-zero duration from premature ending, or puts attributes on the wrong span still fails the goal.
 
-Các trường hợp cần đưa vào bộ ca:
+Cases to include in your test suite:
 
-| Ca | Điều mong đợi |
+| Case | Expectation |
 | --- | --- |
-| Đồng bộ thành công | Child span dưới request, có kết quả và thời lượng phù hợp |
-| Đồng bộ thất bại | Span kết thúc, lỗi được phân loại, exception vẫn truyền theo hợp đồng |
-| Từ chối nghiệp vụ dự kiến | Kết quả được mô tả đúng, không biến mọi từ chối thành lỗi kỹ thuật |
-| Worker async | Context đúng, scope không rò sang tác vụ tiếp theo |
-| Hai request chạy liên tiếp trên cùng thread pool | Không dùng nhầm parent của request trước |
-| Không có parent theo thiết kế | Root span mới là hành vi có chủ đích |
-| SDK/bridge không hoạt động trong môi trường thử | Nhận diện thiếu telemetry, không giả định API tự gửi dữ liệu |
+| Synchronous success | Child span under request with fitting outcome and duration |
+| Synchronous failure | Span ends, error classified, exception still propagates per contract |
+| Expected business rejection | Outcome described accurately without turning every rejection into a technical error |
+| Async worker | Correct context, scope does not leak to next task |
+| Sequential requests on same thread pool | Does not accidentally inherit previous request's parent |
+| Intentionally parentless by design | New root span is intentional behavior |
+| SDK/bridge inactive in test env | Recognizes missing telemetry rather than assuming the API ships data on its own |
 
-## 14. Span context hợp lệ chưa bằng span đã được giữ
+## 14. Valid Span Context Does Not Equal Retained Span
 
-Ba câu hỏi khác nhau:
+Three distinct questions:
 
 ```text
-Có span context hợp lệ không?
-Span có đang ghi nhận dữ liệu không?
-Dữ liệu cuối cùng có được ingest và index để tìm lịch sử không?
+Is there a valid span context?
+Is the span actively recording data?
+Was the final data ingested and indexed for historical search?
 ```
 
-Có context giúp duy trì quan hệ trace. Nó không bảo đảm span được chọn giữ ở mọi tầng. `isRecording()` cũng không phải xác nhận end to end rằng span đã tới Datadog hoặc đã được retention index.
+Having context preserves trace relationships. It does not guarantee the span is kept at every stage. `isRecording()` also is not end-to-end confirmation that a span reached Datadog or was indexed for retention.
 
-Nếu custom span không xuất hiện, phân loại vấn đề theo tầng:
+If a custom span is missing, triage by layer:
 
-| Tầng | Điều cần kiểm tra |
+| Layer | What to check |
 | --- | --- |
-| Code | Nhánh có chạy không, span có start/end không |
-| Runtime | Agent và bridge có hoạt động, API version có phù hợp không |
-| Context | Parent hiện tại có đúng, scope có bị rò không |
-| Transport/ingestion | Tracer kết nối Agent và dữ liệu có được ingest không |
-| Retention/search | Span có được index trong nguồn và cửa sổ đang tìm không |
+| Code | Did the branch execute; did the span start/end? |
+| Runtime | Are agent and bridge active; is API version compatible? |
+| Context | Was current parent right; did scope leak? |
+| Transport/ingestion | Does tracer reach Agent and is data ingested? |
+| Retention/search | Is the span indexed in the queried source and window? |
 
-Một span có thể thấy trong ngữ cảnh trace nhưng chưa tự trở thành đối tượng searchable riêng trong mọi dataset. Nếu muốn tìm theo `orders.channel` hoặc `orders.result`, kiểm tra query vào span mang thuộc tính đó và chính sách retention tương ứng.
+A span may be visible inside a trace without automatically becoming independently searchable in every dataset. If you want to filter by `orders.channel` or `orders.result`, check queries targeting the span holding those attributes and the applicable retention policy.
 
-Không thay sampling thành giữ mọi thứ chỉ để che lỗi instrumentation. Trước hết chứng minh span được tạo đúng, sau đó chọn mức giữ phục vụ mục tiêu vận hành và chi phí.
+Do not change sampling to keep everything just to mask instrumentation bugs. Prove the span is created properly first, then pick retention matching operational goals and cost.
 
-## 15. Theo dõi volume và công sức vận hành sau khi thêm custom spans
+## 15. Monitor Volume and Operational Effort After Adding Custom Spans
 
-Một span nghiệp vụ ở mỗi request có thể tăng lượng dữ liệu đáng kể khi traffic lớn. Span nằm trong vòng lặp sẽ tăng theo cả traffic lẫn số phần tử.
+One business span per request can add significant data volume under high traffic. A span inside a loop scales with both traffic and element count.
 
-Ví dụ:
+Example:
 
 ```text
-100 request/giây
-1 span tính giá/request
-→ khoảng 100 custom span/giây trước các quyết định sampling
+100 requests/sec
+1 pricing span/request
+→ ~100 custom spans/sec before sampling decisions
 
-100 request/giây
-200 span xử lý từng dòng hàng/request
-→ khoảng 20.000 custom span/giây trước các quyết định sampling
+100 requests/sec
+200 line-item spans/request
+→ ~20,000 custom spans/sec before sampling decisions
 ```
 
-Con số là mô hình số lượng, chưa phải lượng ingest, index hoặc công thức hóa đơn. Kích thước thuộc tính, sampling và retention còn quyết định mức sử dụng thực tế.
+These numbers model span count, not exact ingestion, indexing, or billing formulas. Attribute sizes, sampling, and retention also determine actual usage.
 
-Sau triển khai, đo:
+After deployment, measure:
 
-- Span và bytes ingest trên mỗi request trong nhóm traffic tương đương.
-- Span indexed theo phạm vi muốn giữ.
-- Độ trễ và tài nguyên ứng dụng sau giai đoạn warmup phù hợp.
-- Tỷ lệ ca điều tra có thêm bằng chứng hữu ích nhờ custom span.
+- Ingested spans and bytes per request across comparable traffic.
+- Indexed spans within the intended retention scope.
+- Application latency and resources after an appropriate warmup.
+- Share of investigations gaining useful evidence from the custom span.
 
-Nếu một span không giúp đặt giả thuyết, phân biệt kết quả hoặc xác định một đoạn thời gian có ý nghĩa, xem lại ranh giới đó. Một trace dễ giải thích thường hữu ích hơn một trace chỉ có rất nhiều ô nhỏ.
+If a span does not help form hypotheses, distinguish outcomes, or isolate a meaningful block of time, revisit that boundary. An explainable trace is usually more useful than one packed with tiny boxes.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Dấu hiệu | Nguyên nhân nên xem xét | Cách kiểm tra |
+| Symptom | Causes to check | How to verify |
 | --- | --- | --- |
-| Code biên dịch nhưng không có custom span | Chỉ có API, runtime bridge/agent chưa hoạt động | Cấu hình startup và SDK thực tế |
-| Auto spans có nhưng OTel custom spans không có | Hỗ trợ API chưa bật hoặc version không phù hợp | Cấu hình OTel API và dependency |
-| Custom span đứng riêng thành root | Mất parent context hoặc chủ động bỏ parent | Context tại thời điểm startSpan |
-| HTTP/JDBC span không nằm dưới custom span như dự kiến | Custom span chưa được makeCurrent | Scope của khối nghiệp vụ |
-| Các request nối nhầm nhau | Scope/context bị giữ ngoài lifecycle | Request liên tiếp trên cùng thread pool |
-| Span async quá ngắn | End khi trả future thay vì lúc thao tác hoàn tất | Mốc start/end và callback completion |
-| Exception có nhưng không được phân loại lỗi như mong đợi | Chỉ ghi exception, chưa đặt status đúng hợp đồng | Nhánh error và quy ước API |
-| Hai span cùng đo một hàm | Annotation cùng với span thủ công hoặc instrumentation trùng | Danh sách cơ chế tạo span |
-| Tên span thay đổi theo request | Đưa ID/đầu vào động vào tên | Quy tắc đặt tên ổn định |
-| Tìm theo thuộc tính không thấy dù mở trace thấy nó | Sai span mục tiêu hoặc retention dataset | Thuộc tính, span ID và nguồn truy vấn |
+| Code compiles yet no custom span appears | API-only present; runtime bridge/agent inactive | Startup config and actual SDK |
+| Auto spans appear yet OTel custom spans are missing | API support disabled or version incompatible | OTel API config and dependencies |
+| Custom span stands alone as root | Lost parent context or parent explicitly cleared | Context at `startSpan` time |
+| HTTP/JDBC spans do not nest under custom span as expected | Custom span not made current | Scope around business block |
+| Requests link together mistakenly | Scope/context kept past lifecycle | Sequential requests on same thread pool |
+| Async span is too short | Ended on future return instead of work completion | Start/end points and completion callbacks |
+| Exception recorded yet not flagged as error as expected | Only recorded exception without setting status per contract | Error branch and API convention |
+| Two spans measure the same method | Annotation combined with manual span or duplicate instrumentation | Inventory of span-creating mechanisms |
+| Span name changes per request | Dynamic IDs/inputs placed in span name | Stable naming rules |
+| Attribute query returns nothing despite visible in trace | Wrong target span or retention dataset | Attribute, span ID, and query source |
 
-## 17. Bài thực hành
+## 17. Lab Exercise
 
-Trong một Spring Boot service thử nghiệm đã có HTTP tracing:
+In a test Spring Boot service that already has HTTP tracing:
 
-1. Chọn một bước nghiệp vụ đồng bộ chưa có ranh giới rõ trong trace.
-2. Viết câu hỏi điều tra mà custom span sẽ trả lời.
-3. Thêm OpenTelemetry API tương thích và bật hỗ trợ API qua Datadog Java SDK.
-4. Tạo span có tên ổn định, hai thuộc tính phân loại và lifecycle được đóng đầy đủ.
-5. Chạy ca thành công, thất bại kỹ thuật và từ chối nghiệp vụ dự kiến.
-6. Đối chiếu parent/child, status, exception và thời lượng thực tế.
-7. Chuyển một lần gọi sang executor, xác minh context không bị mất hoặc rò sang request khác.
-8. Thử query trực tiếp thuộc tính trên custom span trong nguồn dữ liệu phù hợp.
-9. Đo lượng dữ liệu tăng trên mỗi request và giải thích vì sao ranh giới span đó có ích.
+1. Pick a synchronous business step lacking a clear boundary in the trace.
+2. Write the investigative question the custom span will answer.
+3. Add a compatible OpenTelemetry API dependency and enable API support via the Datadog Java SDK.
+4. Create a span with a stable name, two classification attributes, and a fully closed lifecycle.
+5. Run success, technical failure, and expected business rejection cases.
+6. Verify parent/child relationships, status, exceptions, and actual duration.
+7. Move one call onto an executor and verify context is neither lost nor leaked to another request.
+8. Test querying the attributes on the custom span directly in the appropriate dataset.
+9. Measure added data per request and explain why that span boundary is useful.
 
-Kết quả cần chứng minh được cả tính đúng của nghiệp vụ lẫn tính đúng của telemetry: custom span đo thao tác nào, thuộc request nào, kết thúc ở đâu và cung cấp thêm bằng chứng gì cho người vận hành.
+Results must prove both business correctness and telemetry correctness: which operation the custom span measures, which request it belongs to, where it ends, and what extra evidence it gives operators.

@@ -1,12 +1,12 @@
-# Tái sử dụng meter trong trường đối tượng và giảm tạo builder lặp lại
+# Reusing Meters in Object Fields and Reducing Repeated Builder Creation
 
-Trong Micrometer, một meter nên được đăng ký một lần rồi tái sử dụng trong suốt vòng đời của thành phần cần ghi nhận số liệu. Cách phổ biến trong ứng dụng Spring là inject `MeterRegistry`, tạo meter trong constructor và lưu tham chiếu vào trường `final`. Các phương thức nghiệp vụ chỉ gọi `increment()`, `record()` hoặc `record(value)` trên meter đã có.
+In Micrometer, a meter should be registered once and then reused throughout the lifecycle of the component recording the metrics. The common pattern in Spring applications is to inject `MeterRegistry`, create the meter in the constructor, and store the reference in a `final` field. Business methods simply call `increment()`, `record()`, or `record(value)` on the existing meter.
 
-Cách làm này giúp tên và tag được khai báo tập trung, tránh tạo builder và tra cứu registry lặp lại trên đường xử lý nóng (hot path), đồng thời làm rõ vòng đời của instrumentation. Registry vẫn nhận diện meter bằng tên và tập tag; nếu nhiều component đăng ký cùng danh tính trong một registry, chúng có thể dùng chung meter đó.
+This approach keeps names and tags declared in one central place, avoids creating builders and looking up the registry repeatedly on the hot path, and clarifies the instrumentation lifecycle. The registry still identifies meters by name and tag set; if multiple components register the same identity in one registry, they can share that meter.
 
-## 1. Builder và meter là hai đối tượng khác nhau
+## 1. Builder and meter are two distinct objects
 
-`Counter.builder(...)`, `Timer.builder(...)` và `DistributionSummary.builder(...)` tạo builder để mô tả meter. Khi gọi `register(registry)`, builder đăng ký meter vào registry và trả về đối tượng meter tương ứng.
+`Counter.builder(...)`, `Timer.builder(...)`, and `DistributionSummary.builder(...)` create a builder to describe a meter. When `register(registry)` is called, the builder registers the meter in the registry and returns the corresponding meter object.
 
 ```java
 Counter counter = Counter.builder("shop.orders.created")
@@ -14,10 +14,10 @@ Counter counter = Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-Sau khi đăng ký, ứng dụng nên giữ lại `counter` và cập nhật nó khi sự kiện xảy ra. Không cần tạo builder mới mỗi lần tăng counter:
+After registration, the application should keep `counter` and update it when events occur. There is no need to create a new builder every time the counter is incremented:
 
 ```java
-// Nên: đăng ký một lần, tái sử dụng nhiều lần.
+// Recommended: register once, reuse many times.
 private final Counter ordersCreated;
 
 public OrderMetrics(MeterRegistry registry) {
@@ -30,11 +30,11 @@ public void recordCreated() {
 }
 ```
 
-Builder là đối tượng cấu hình tạm thời; meter là đối tượng được registry quản lý và được dùng để ghi nhận số liệu. Lưu meter vào field giúp thể hiện rõ rằng component đang sử dụng một phép đo đã đăng ký.
+The builder is a temporary configuration object; the meter is the object managed by the registry and used to record measurements. Storing the meter in a field makes it clear that the component uses an already-registered measurement.
 
-## 2. Đăng ký meter trong constructor và lưu bằng field final
+## 2. Registering meters in the constructor and storing them in final fields
 
-Ví dụ một component quản lý counter và timer cho quy trình đơn hàng:
+Example of a component managing a counter and timer for an order workflow:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -73,15 +73,15 @@ public class OrderMetrics {
 }
 ```
 
-Spring tạo bean `OrderMetrics`, truyền registry vào constructor và component đăng ký hai meter trong lúc khởi tạo. Các lần gọi sau chỉ dùng field đã có.
+Spring creates the `OrderMetrics` bean, passes the registry into the constructor, and the component registers both meters during initialization. Subsequent calls only use the existing fields.
 
-Việc khai báo field là `final` bảo đảm tham chiếu đến meter không bị gán sang đối tượng khác sau khi constructor hoàn tất. Bản thân meter vẫn có thể thay đổi số liệu thông qua các phương thức cập nhật; `final` chỉ cố định tham chiếu.
+Declaring fields as `final` ensures the meter reference cannot be reassigned to another object after the constructor completes. The meter itself can still change its recorded values via update methods; `final` only fixes the reference.
 
-Constructor injection cũng làm dependency hiển thị rõ ràng và giúp unit test truyền một `SimpleMeterRegistry` trực tiếp mà không cần khởi tạo Spring context.
+Constructor injection also makes the dependency explicit and lets unit tests pass a `SimpleMeterRegistry` directly without starting a Spring context.
 
-## 3. Tránh tạo builder và tra cứu meter trên hot path
+## 3. Avoiding builder creation and meter lookups on the hot path
 
-Một cách viết có thể hoạt động nhưng không nên dùng thường xuyên là tạo builder trong mỗi lần xử lý:
+One pattern that works functionally but should not be used routinely is creating a builder on every processing call:
 
 ```java
 public void recordCreated(MeterRegistry registry) {
@@ -92,9 +92,9 @@ public void recordCreated(MeterRegistry registry) {
 }
 ```
 
-Mỗi lần gọi, code lại tạo builder, thiết lập metadata, gọi đăng ký và yêu cầu registry tìm meter theo danh tính. Registry thường tái sử dụng meter đã đăng ký với cùng tên và tag trong cùng registry, vì vậy đoạn code này không nhất thiết tạo ra một chuỗi thời gian mới mỗi lần. Tuy nhiên, nó vẫn lặp lại công việc cấu hình và tra cứu không cần thiết.
+On every call, the code creates a builder, sets metadata, invokes registration, and asks the registry to look up the meter by identity. The registry typically reuses an existing meter registered with the same name and tags in the same registry, so this snippet does not necessarily create a new time series each time. However, it still repeats unnecessary configuration and lookup work.
 
-Phiên bản nên dùng:
+Recommended version:
 
 ```java
 private final Counter ordersCreated;
@@ -108,13 +108,13 @@ public void recordCreated() {
 }
 ```
 
-`MeterRegistry.counter(name, tags...)` là API tiện ích để tìm hoặc tạo counter theo danh tính. Dùng API này trong constructor cũng được; điểm quan trọng là giữ kết quả trong field thay vì gọi lại trên mỗi sự kiện.
+`MeterRegistry.counter(name, tags...)` is a convenience API to find or create a counter by identity. Using this API in the constructor is fine; the key is keeping the result in a field rather than calling it again on every event.
 
-Không nên xem builder là một chi phí lớn trong mọi trường hợp. Builder thường nhẹ; lợi ích thực tế phụ thuộc tần suất gọi, loại meter và implementation registry. Lợi ích rõ ràng hơn là code có danh tính meter ổn định, ít thao tác lặp và dễ kiểm thử. Nếu tối ưu hiệu năng là mục tiêu chính, hãy đo profiling trước và sau thay đổi.
+Builders should not be treated as a massive cost in every case. Builders are usually lightweight; the actual benefit depends on call frequency, meter type, and registry implementation. The clearer benefit is code with stable meter identity, fewer repeated operations, and easier testing. If performance optimization is the primary goal, profile before and after the change.
 
-## 4. Meter trong field không có nghĩa mỗi object có một meter độc lập
+## 4. A meter in a field does not mean each object has an independent meter
 
-Registry nhận diện meter theo tên và tập tag. Nếu hai object cùng đăng ký `shop.orders.created` với cùng tag trong cùng một registry, registry sẽ tìm meter có sẵn thay vì tạo một chuỗi thời gian độc lập cho mỗi object.
+The registry identifies meters by name and tag set. If two objects both register `shop.orders.created` with the same tags in the same registry, the registry looks up the existing meter rather than creating an independent time series per object.
 
 ```java
 OrderMetrics first = new OrderMetrics(registry);
@@ -124,15 +124,15 @@ first.recordCreated();
 second.recordCreated();
 ```
 
-Nếu hai component đăng ký cùng danh tính, cả hai tham chiếu có thể cập nhật cùng một counter trong registry. Kết quả count tăng tổng cộng hai đơn vị.
+If two components register the same identity, both references can update the same counter in the registry. The resulting count increases by two units in total.
 
-Điều này phù hợp khi cả hai object đang ghi nhận cùng một đại lượng chung. Nếu cần phân biệt theo một chiều nghiệp vụ, hãy dùng tag có tập giá trị hữu hạn, ví dụ `channel=web` hoặc `channel=mobile`. Đừng thêm tag chỉ để tạo meter riêng cho từng object nếu không có câu hỏi vận hành cần phân tích theo chiều đó.
+This is appropriate when both objects are recording the same shared quantity. If you need to distinguish along a business dimension, use tags with a finite set of values, such as `channel=web` or `channel=mobile`. Do not add tags just to create separate meters per object unless there is an operational question that requires analyzing along that dimension.
 
-### 4.1. Tránh tag định danh object
+### 4.1. Avoiding object-identifying tags
 
-Không dùng object ID, user ID, order ID hoặc request ID làm tag để tách meter. Nếu mỗi object có một giá trị tag riêng, số meter và chuỗi thời gian có thể tăng theo số object được tạo.
+Do not use object ID, user ID, order ID, or request ID as tags to separate meters. If each object has its own tag value, the number of meters and time series can grow with the number of objects created.
 
-Nếu muốn phân biệt theo loại worker, loại client hoặc nhóm nghiệp vụ, hãy chuẩn hóa thành một danh sách giá trị nhỏ. Ví dụ:
+If you want to distinguish by worker type, client type, or business group, normalize to a small list of values. Example:
 
 ```java
 enum Channel {
@@ -143,11 +143,11 @@ enum Channel {
 }
 ```
 
-Sau đó đăng ký meter cho từng giá trị hợp lệ và tái sử dụng các meter tương ứng.
+Then register a meter for each valid value and reuse those meters.
 
-## 5. Tái sử dụng meter cho tập tag hữu hạn
+## 5. Reusing meters for a finite tag set
 
-Khi một component cần ghi nhận cùng metric theo một tập tag đã biết, có thể đăng ký trước meter cho mọi giá trị hợp lệ rồi lưu vào map. Ví dụ sau dùng `EnumMap` cho các kênh bán hàng:
+When a component needs to record the same metric across a known set of tags, you can pre-register meters for all valid values and store them in a map. The following example uses `EnumMap` for sales channels:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -187,11 +187,11 @@ public class ChannelOrderMetrics {
 }
 ```
 
-Các meter được đăng ký khi bean khởi tạo. Phương thức `recordCreated()` chỉ tra cứu map và tăng counter. Vì `Channel` là enum, tập tag value hữu hạn và dễ dự đoán.
+The meters are registered when the bean initializes. The `recordCreated()` method simply looks up the map and increments the counter. Because `Channel` is an enum, the tag value set is finite and predictable.
 
-### 5.1. Chuẩn hóa đầu vào trước khi chọn meter
+### 5.1. Normalizing input before selecting a meter
 
-Nếu dữ liệu đầu vào đến từ request hoặc hệ thống bên ngoài, không nên dùng trực tiếp chuỗi chưa kiểm soát làm tag. Hãy ánh xạ về enum hoặc tập value cố định:
+If input data comes from a request or an external system, do not use unchecked strings directly as tags. Map them to an enum or a fixed set of values:
 
 ```java
 private Channel normalizeChannel(String raw) {
@@ -212,13 +212,13 @@ private Channel normalizeChannel(String raw) {
 }
 ```
 
-Trong ví dụ đầy đủ, `OTHER` là nhóm dự phòng cho đầu vào không xác định. Chọn giá trị dự phòng có ý nghĩa thay vì gộp dữ liệu lạ vào một kênh hợp lệ.
+In the complete example, `OTHER` is the fallback group for unknown inputs. Choose a meaningful fallback value instead of merging unknown data into a valid channel.
 
-Ở nơi nhận chuỗi từ request hoặc hệ thống bên ngoài, hãy gọi `recordCreated(normalizeChannel(rawChannel))` để chỉ truyền enum đã được chuẩn hóa vào map meter.
+Where strings are received from requests or external systems, call `recordCreated(normalizeChannel(rawChannel))` so only the normalized enum is passed into the meter map.
 
-## 6. Khi tập tag không thể đăng ký trước
+## 6. When the tag set cannot be pre-registered
 
-Đôi khi tập tag chỉ biết được lúc chạy nhưng vẫn có giới hạn rõ ràng. Có thể dùng cache meter với `ConcurrentHashMap.computeIfAbsent` để chỉ đăng ký meter ở lần đầu gặp mỗi value:
+Sometimes the tag set is only known at runtime yet still has a clear bound. You can use a meter cache with `ConcurrentHashMap.computeIfAbsent` to register a meter only the first time each value is encountered:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -263,13 +263,13 @@ public class PartnerMetrics {
 }
 ```
 
-`ConcurrentHashMap` giúp các luồng cùng yêu cầu một key dùng chung kết quả đã tạo. Việc chuẩn hóa trước `computeIfAbsent` bảo đảm số key tối đa là bốn trong ví dụ. Nếu đầu vào không được giới hạn, map có thể tăng không giới hạn và làm chính ứng dụng tiêu thụ bộ nhớ; registry cũng có thể tạo quá nhiều meter.
+`ConcurrentHashMap` allows threads requesting the same key to share the created result. Normalizing before `computeIfAbsent` guarantees the maximum number of keys is four in this example. If inputs are unbounded, the map can grow indefinitely and consume memory in the application itself; the registry can also end up creating too many meters.
 
-Khi danh sách giá trị đã biết từ đầu, đăng ký trước bằng enum hoặc map thường đơn giản hơn. Chỉ dùng cache động khi có lý do rõ ràng và có giới hạn cardinality được kiểm soát.
+When the list of values is known upfront, pre-registering with an enum or map is usually simpler. Only use a dynamic cache when there is a clear reason and a controlled cardinality bound.
 
-## 7. Thread safety khi tái sử dụng meter
+## 7. Thread safety when reusing meters
 
-Các meter tiêu chuẩn của Micrometer được thiết kế để được cập nhật từ nhiều luồng. Có thể giữ một `Counter` hoặc `Timer` trong field `final` của bean singleton rồi gọi `increment()` hoặc `record()` từ nhiều request đồng thời.
+Micrometer's standard meters are designed to be updated from multiple threads. You can hold a `Counter` or `Timer` in a `final` field of a singleton bean and call `increment()` or `record()` from multiple concurrent requests.
 
 ```java
 @Component
@@ -286,13 +286,13 @@ public class MessageMetrics {
 }
 ```
 
-Field `final` bảo đảm mọi luồng nhìn thấy tham chiếu đã được khởi tạo an toàn khi bean được công bố qua Spring. Việc cập nhật nội bộ của meter tiêu chuẩn cũng hỗ trợ sử dụng đồng thời. Không cần tạo một meter riêng cho mỗi request để tránh tranh chấp.
+A `final` field guarantees all threads see the safely initialized reference when the bean is published by Spring. Internal updates on standard meters also support concurrent usage. There is no need to create a separate meter per request to avoid contention.
 
-Nếu meter được bọc trong một class tùy chỉnh hoặc nguồn dữ liệu của `Gauge`/`FunctionCounter` là đối tượng mutable, bạn vẫn phải bảo đảm nguồn dữ liệu đó an toàn khi nhiều luồng đọc và ghi. Thread safety của meter không tự động làm cho mọi object mà meter tham chiếu trở nên thread-safe.
+If a meter is wrapped in a custom class or the data source of a `Gauge`/`FunctionCounter` is a mutable object, you must still ensure that data source is safe for concurrent reads and writes. A meter's thread safety does not automatically make every object referenced by the meter thread-safe.
 
-## 8. Tái sử dụng Timer và DistributionSummary
+## 8. Reusing Timer and DistributionSummary
 
-Nguyên tắc giữ meter trong field áp dụng cho mọi loại meter. Ví dụ với `DistributionSummary`:
+The principle of holding meters in fields applies to every meter type. Example with `DistributionSummary`:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -319,23 +319,23 @@ public class PayloadMetrics {
 }
 ```
 
-`DistributionSummary` được đăng ký một lần. Mỗi lần xử lý payload chỉ ghi giá trị vào meter đã có. Cùng cách đó, một `Timer` được giữ trong field và tái sử dụng cho mọi thao tác thuộc cùng metric/tag set.
+`DistributionSummary` is registered once. Each payload processing call simply records the value into the existing meter. In the same way, a `Timer` is kept in a field and reused for all operations belonging to the same metric/tag set.
 
-Không tạo builder mới chỉ để thay đổi giá trị đo. Builder mô tả meter; giá trị được ghi nhận bằng phương thức của meter sau khi đăng ký.
+Do not create a new builder just to change the measured value. The builder describes the meter; values are recorded using the meter's methods after registration.
 
-## 9. Vòng đời component và registry
+## 9. Component and registry lifecycle
 
-Trong Spring Boot, một bean `@Component` mặc định thường là singleton trong application context. Vì vậy, meter được giữ trong field của component tồn tại trong suốt vòng đời context và có thể được dùng lại qua nhiều request.
+In Spring Boot, a `@Component` bean is typically a singleton in the application context by default. Therefore, meters stored in the component's fields live for the entire context lifecycle and can be reused across many requests.
 
-Nếu component có scope prototype hoặc được tạo thủ công nhiều lần, mỗi instance có thể chạy constructor và đăng ký meter lại. Registry vẫn tra cứu theo danh tính; cùng tên và tag có thể trả về cùng meter, nhưng builder và thao tác đăng ký vẫn bị lặp. Hãy cân nhắc scope của component và không tạo instrumentation object mới theo từng request nếu không cần.
+If a component has prototype scope or is instantiated manually multiple times, each instance can run the constructor and re-register the meters. The registry still looks up by identity; the same name and tags can return the same meter, yet the builder and registration call are still repeated. Consider component scope and avoid creating new instrumentation objects per request unnecessarily.
 
-Không đóng registry được inject vào component. Registry là tài nguyên do application context hoặc cấu hình cấp ứng dụng quản lý. Component chỉ sở hữu tham chiếu đến meter mà nó sử dụng.
+Do not close the registry injected into a component. The registry is a resource managed by the application context or application-level configuration. The component owns only the references to the meters it uses.
 
-Với `Gauge`, cần giữ cả đối tượng trạng thái được đo đủ lâu vì Micrometer thường dùng weak reference đến object nguồn. Lưu meter vào field không thay thế yêu cầu giữ sống đối tượng mà gauge đọc.
+With `Gauge`, keep the measured state object alive long enough because Micrometer typically holds a weak reference to the source object. Storing the meter in a field does not replace the requirement to keep the object read by the gauge alive.
 
-## 10. Kiểm thử việc tái sử dụng meter
+## 10. Testing meter reuse
 
-Có thể dùng `SimpleMeterRegistry` để xác minh component đăng ký meter đúng tên và các lần gọi cập nhật cùng một meter:
+You can use `SimpleMeterRegistry` to verify that the component registers meters with the expected names and that calls update the same meter:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -361,35 +361,35 @@ class OrderMetricsTest {
 }
 ```
 
-Trong ví dụ này, `OrderMetrics` đăng ký một counter và một timer. Ba lần gọi `recordCreated()` chỉ cập nhật counter đã có; số meter trong registry không tăng theo số lần gọi.
+In this example, `OrderMetrics` registers one counter and one timer. Three calls to `recordCreated()` only update the existing counter; the number of meters in the registry does not grow with the number of calls.
 
-Với component có tag, hãy kiểm tra số lượng meter theo số tổ hợp hợp lệ, không theo số request. Nếu dùng map cache, hãy kiểm tra đầu vào không hợp lệ được chuẩn hóa về nhóm dự phòng và số key không vượt giới hạn.
+For components with tags, verify that the meter count matches the number of valid combinations, not the number of requests. If using a map cache, verify that invalid inputs are normalized to the fallback group and the key count does not exceed the limit.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-- **Tạo builder trong mỗi phương thức nghiệp vụ:** lặp lại cấu hình và thao tác đăng ký/tra cứu trên hot path.
-- **Không lưu meter trả về từ `register()`:** component phải tìm lại meter khi cần ghi nhận.
-- **Nhầm builder với meter:** builder dùng để cấu hình; meter mới là đối tượng dùng để cập nhật số liệu.
-- **Cho rằng mỗi object có meter độc lập:** cùng tên và tag trong cùng registry có thể dùng chung một meter.
-- **Gắn ID object làm tag:** tạo cardinality cao và làm số meter tăng theo số object.
-- **Cache tag không giới hạn:** map và registry cùng tăng theo số value mới.
-- **Tạo component instrumentation theo request:** constructor và đăng ký meter bị lặp không cần thiết.
-- **Dùng static meter gắn với registry:** có thể làm dependency ẩn và gây rò rỉ trạng thái giữa các application context hoặc test.
-- **Cho rằng field final giải quyết mọi thread safety:** nguồn dữ liệu mutable được gauge/function meter đọc vẫn cần cơ chế đồng bộ phù hợp.
-- **Tối ưu builder mà không đo:** builder thường nhẹ; hãy tập trung vào tính nhất quán và chỉ tối ưu sâu khi profiling cho thấy cần thiết.
+- **Creating builders inside every business method:** repeats configuration and registration/lookup operations on the hot path.
+- **Not saving the meter returned from `register()`:** forces the component to look up the meter again when recording.
+- **Confusing builders with meters:** builders are for configuration; meters are the objects used to update measurements.
+- **Assuming every object gets an independent meter:** the same name and tags in the same registry can share a single meter.
+- **Using object IDs as tags:** creates high cardinality and grows meter counts with the number of objects.
+- **Unbounded tag caching:** both the map and the registry grow with every new value.
+- **Creating instrumentation components per request:** repeats constructor execution and meter registration unnecessarily.
+- **Using static meters bound to a registry:** can introduce hidden dependencies and leak state across application contexts or tests.
+- **Assuming final fields solve all thread safety:** mutable data sources read by gauges or function meters still require proper synchronization.
+- **Optimizing builders without measuring:** builders are usually lightweight; focus on consistency and only optimize deeply when profiling shows it is necessary.
 
-## 12. Checklist tái sử dụng meter
+## 12. Checklist for meter reuse
 
-- [ ] Inject `MeterRegistry` qua constructor.
-- [ ] Đăng ký meter trong constructor hoặc bước khởi tạo một lần của bean.
-- [ ] Lưu meter trả về vào field `final`.
-- [ ] Phương thức nghiệp vụ chỉ cập nhật meter đã đăng ký.
-- [ ] Dùng cùng tên và tập tag cho cùng một đại lượng.
-- [ ] Dùng enum hoặc map cho tập tag hữu hạn; chuẩn hóa trước khi tra cứu.
-- [ ] Giới hạn cardinality nếu phải cache meter theo key động.
-- [ ] Không tạo component instrumentation mới theo từng request.
-- [ ] Không đóng registry dùng chung hoặc giữ static reference không cần thiết.
-- [ ] Kiểm thử số meter và giá trị sau nhiều lần cập nhật.
-- [ ] Đo profiling trước khi kết luận builder lặp lại là nút thắt hiệu năng.
+- [ ] Inject `MeterRegistry` via the constructor.
+- [ ] Register meters in the constructor or a one-time bean initialization step.
+- [ ] Store returned meters in `final` fields.
+- [ ] Business methods only update registered meters.
+- [ ] Use the same name and tag set for the same quantity.
+- [ ] Use an enum or map for finite tag sets; normalize before lookup.
+- [ ] Bound cardinality if meters must be cached by dynamic keys.
+- [ ] Do not instantiate new instrumentation components per request.
+- [ ] Do not close shared registries or hold unnecessary static references.
+- [ ] Test meter counts and values after multiple updates.
+- [ ] Profile before concluding repeated builders are a performance bottleneck.
 
-Tái sử dụng meter trong field giúp instrumentation có vòng đời rõ ràng và tránh lặp lại công việc đăng ký trong mỗi lần xử lý. Hãy để component khởi tạo meter một lần, giữ tham chiếu ổn định, kiểm soát tag và chỉ cập nhật số liệu trên đường nghiệp vụ. Cách làm này vừa dễ duy trì vừa giúp giảm công việc không cần thiết trong hot path.
+Reusing meters in fields gives instrumentation a clear lifecycle and avoids repeating registration work on every execution. Have components initialize meters once, keep stable references, control tags, and only update measurements along business paths. This approach is both easier to maintain and helps eliminate unnecessary work on the hot path.

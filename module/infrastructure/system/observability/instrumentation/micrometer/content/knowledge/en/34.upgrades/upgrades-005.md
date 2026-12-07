@@ -1,65 +1,65 @@
-# Giữ tương thích dashboard và cảnh báo khi thay đổi phép đo
+# Maintaining Dashboard and Alert Compatibility When Changing Measurements
 
-Metric là một hợp đồng dữ liệu giữa ứng dụng và hệ thống quan sát. Dashboard, PromQL query, recording rule, alert rule và quy trình vận hành đều dựa vào tên metric, loại meter, đơn vị, tag, semantics và cấu hình phân phối. Vì vậy, một thay đổi instrumentation có thể không làm ứng dụng lỗi compile hoặc runtime nhưng vẫn làm dashboard trống, alert không kích hoạt, ngưỡng cảnh báo sai hoặc chuỗi thời gian bị chia thành nhiều nhóm khó so sánh.
+Metrics are a data contract between the application and the observability system. Dashboards, PromQL queries, recording rules, alert rules, and operational runbooks all rely on metric names, meter types, units, tags, semantics, and distribution settings. Consequently, an instrumentation change may pass compilation and runtime without errors yet still leave dashboards blank, silence alerts, skew thresholds, or fragment time series into incomparable groups.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, hãy xem mỗi metric được export là một giao diện được tiêu thụ bởi hệ thống bên ngoài. Trước khi đổi phép đo, cần xác định consumer nào đang dùng nó, thay đổi có tương thích không và cần giai đoạn chuyển tiếp nào. Không nên đổi tên, đơn vị hoặc tag chỉ vì code mới trông gọn hơn nếu chưa có kế hoạch cập nhật dashboard và alert.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, treat every exported metric as an interface consumed by external systems. Before modifying a measurement, identify which consumers rely on it, whether the change is compatible, and what transition period is needed. Do not change names, units, or tags merely because new code looks cleaner without a plan to update dashboards and alerts.
 
-## 1. Metric schema là hợp đồng vận hành
+## 1. The Metric Schema Is an Operational Contract
 
-Một metric contract nên mô tả ít nhất các thành phần sau:
+A metric contract should document at least the following elements:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Element | Question to answer | Example |
 | --- | --- | --- |
-| Name | Tên metric trong Micrometer và tên sau khi export là gì? | shop.orders.created → tên Prometheus theo convention. |
-| Type | Counter, Gauge, Timer hay DistributionSummary? | Counter cho tổng số đơn được tạo. |
-| Unit | Giá trị đo bằng giây, byte, item hay đơn vị nào? | Timer export theo giây ở Prometheus. |
-| Tags/labels | Có những key nào và mỗi key có tập giá trị nào? | service, route, outcome. |
-| Semantics | Giá trị tăng dần, trạng thái hiện tại hay phân phối? | Counter tích lũy; Gauge có thể tăng và giảm. |
-| Aggregation | Có thể sum, rate, max hay histogram quantile không? | Rate của counter; p95 từ histogram bucket. |
-| Distribution config | Histogram, SLO boundary hoặc percentile nào được xuất? | Bucket tại 100 ms, 300 ms và 1 s. |
-| Ownership | Team/service nào chịu trách nhiệm duy trì metric? | Order service team. |
-| Consumers | Dashboard, alert, recording rule hoặc SLO nào dùng metric? | Checkout latency dashboard. |
+| Name | What is the name in Micrometer and after export? | `shop.orders.created` → Prometheus name per convention. |
+| Type | Counter, Gauge, Timer, or DistributionSummary? | Counter for total orders created. |
+| Unit | Is the value measured in seconds, bytes, items, or another unit? | Timer exported in seconds for Prometheus. |
+| Tags/labels | What keys exist and what value sets does each key allow? | service, route, outcome. |
+| Semantics | Monotonically increasing value, current state, or distribution? | Cumulative Counter; Gauge can rise and fall. |
+| Aggregation | Can it be summed, rated, maxed, or queried for histogram quantiles? | Rate of counter; p95 from histogram buckets. |
+| Distribution config | Which histograms, SLO boundaries, or percentiles are exported? | Buckets at 100 ms, 300 ms, and 1 s. |
+| Ownership | Which team/service owns maintaining the metric? | Order service team. |
+| Consumers | Which dashboards, alerts, recording rules, or SLOs use the metric? | Checkout latency dashboard. |
 
-Một metric contract tốt còn ghi rõ ý nghĩa nghiệp vụ và điều kiện cập nhật. Hai metric có cùng tên và type nhưng một metric đếm đơn được tạo, metric kia đếm đơn được chấp nhận sau kiểm tra rủi ro, vẫn không thể thay thế nhau nếu dashboard hoặc alert phụ thuộc ý nghĩa cũ.
+A solid metric contract also states the business meaning and update conditions. Two metrics with the same name and type—where one counts created orders and the other counts orders accepted after risk checks—cannot replace each other if dashboards or alerts depend on the original meaning.
 
-## 2. Những thay đổi có thể phá vỡ tương thích
+## 2. Changes That Can Break Compatibility
 
-Không phải mọi thay đổi đều có mức rủi ro như nhau. Cần đánh giá tác động đến tên, label set, unit, type và semantics.
+Not all changes carry the same risk. Assess impacts on names, label sets, units, types, and semantics.
 
-| Thay đổi | Rủi ro | Vì sao |
+| Change | Risk | Why |
 | --- | --- | --- |
-| Đổi metric name | Breaking | Query cũ không còn tìm thấy series cũ. |
-| Đổi tag key | Breaking | Selector và grouping theo key cũ không còn khớp. |
-| Đổi tag value hoặc quy ước value | Có thể breaking | Dashboard có thể lọc theo tập value cũ hoặc phân nhóm sai. |
-| Đổi unit nhưng giữ name | Breaking | Threshold và trục dashboard diễn giải sai scale. |
-| Đổi Counter thành Gauge hoặc ngược lại | Breaking | Hàm PromQL và ý nghĩa dữ liệu khác nhau. |
-| Đổi Timer thành DistributionSummary | Breaking | Exported samples, unit và query histogram có thể thay đổi. |
-| Đổi semantics nhưng giữ name/type | Rất nguy hiểm | Query vẫn chạy nhưng trả lời một câu hỏi khác. |
-| Thêm tag mới | Có điều kiện | Series identity và grouping thay đổi; cardinality tăng. |
-| Bỏ tag | Có điều kiện | Nhiều series có thể gộp hoặc mất khả năng phân biệt. |
-| Thay histogram buckets | Có điều kiện | Quantile, SLO calculation và series count có thể thay đổi. |
-| Đổi description/help text | Thường ít ảnh hưởng query | Nhưng có thể ảnh hưởng tài liệu và kiểm tra exposition. |
+| Rename metric | Breaking | Old queries no longer find the previous series. |
+| Rename tag key | Breaking | Selectors and groupings on the old key no longer match. |
+| Change tag values or value conventions | Potentially breaking | Dashboards may filter on the old value set or group incorrectly. |
+| Change unit while keeping name | Breaking | Alert thresholds and dashboard axes misinterpret the scale. |
+| Change Counter to Gauge or vice versa | Breaking | PromQL functions and data semantics differ. |
+| Change Timer to DistributionSummary | Breaking | Exported samples, units, and histogram queries may change. |
+| Change semantics while keeping name/type | Very dangerous | Queries still run but answer a different question. |
+| Add a new tag | Conditional | Series identity and grouping change; cardinality increases. |
+| Remove a tag | Conditional | Multiple series may merge or lose granularity. |
+| Change histogram buckets | Conditional | Quantiles, SLO calculations, and series counts may shift. |
+| Change description/help text | Usually low query impact | May still affect documentation and exposition checks. |
 
-Nguyên tắc an toàn: nếu consumer bên ngoài có thể nhìn thấy sự khác biệt và phải thay query, dashboard, alert hoặc diễn giải số liệu, hãy coi đó là thay đổi contract và lập kế hoạch migration.
+Safe rule: if an external consumer can observe a difference and must alter queries, dashboards, alerts, or interpretations, treat it as a contract change and prepare a migration plan.
 
-## 3. Giữ ổn định metric name và semantics
+## 3. Keep Metric Names and Semantics Stable
 
-Tên metric nên phản ánh đại lượng đo, không gắn chi tiết triển khai có thể thay đổi thường xuyên. Hãy dùng namespace và quy ước nhất quán, ví dụ:
+Metric names should reflect the measured quantity rather than implementation details that change frequently. Use consistent namespaces and conventions, for example:
 
-- shop.orders.created: tổng số đơn được tạo.
-- shop.orders.rejected: tổng số đơn bị từ chối.
-- shop.checkout.duration: thời gian xử lý checkout.
-- shop.payload.size: phân phối kích thước payload.
+- `shop.orders.created`: total orders created.
+- `shop.orders.rejected`: total orders rejected.
+- `shop.checkout.duration`: checkout processing duration.
+- `shop.payload.size`: payload size distribution.
 
-Không đổi shop.orders.created thành shop.orders.accepted nếu điểm ghi nhận đã chuyển từ “đã tạo” sang “được chấp nhận”. Đây là hai sự kiện khác nhau. Tạo metric mới giúp dashboard phân biệt được thay đổi nghiệp vụ.
+Do not repurpose `shop.orders.created` as `shop.orders.accepted` if the recording point moved from "created" to "accepted." Those are two distinct events. Creating a new metric lets dashboards distinguish the business change.
 
-Cũng không dùng một metric name cho hai đại lượng khác đơn vị hoặc semantics ở các phiên bản service khác nhau. Một query có thể vẫn trả về số, nhưng kết quả tổng hợp không còn ý nghĩa.
+Likewise, never reuse one metric name for two quantities with different units or semantics across service versions. Queries might still return numbers, yet aggregated results become meaningless.
 
-## 4. Đơn vị là một phần của contract
+## 4. Units Are Part of the Contract
 
-Đơn vị cần được giữ ổn định và khai báo nhất quán. Với Timer, Micrometer nhận duration cùng TimeUnit và registry chuyển đổi sang base unit của backend. Với Prometheus, duration thường được export theo giây. Với DistributionSummary, đơn vị phụ thuộc đại lượng mà ứng dụng ghi nhận và base unit được cấu hình.
+Units must stay stable and be declared consistently. With `Timer`, Micrometer accepts a duration with a `TimeUnit` and the registry converts it to the backend's base unit. With Prometheus, durations are typically exported in seconds. With `DistributionSummary`, the unit depends on the recorded quantity and configured base unit.
 
-Ví dụ ghi Timer đúng đơn vị:
+Example of recording a Timer with the right unit:
 
 ```java
 Timer checkout = Timer.builder("shop.checkout.duration")
@@ -69,54 +69,54 @@ Timer checkout = Timer.builder("shop.checkout.duration")
 checkout.record(250, TimeUnit.MILLISECONDS);
 ```
 
-Khi xuất sang Prometheus, giá trị duration được chuẩn hóa theo giây theo convention của registry. Không nhân hoặc chia giá trị lần nữa trong query nếu registry đã chuyển đổi đơn vị.
+When exported to Prometheus, duration values are normalized to seconds per the registry's convention. Do not multiply or divide values again in queries if the registry has already converted the unit.
 
-Đổi từ milliseconds sang seconds nhưng giữ metric name và không cập nhật alert threshold có thể tạo lỗi nghiêm trọng. Ví dụ alert từng dùng 500 ms có thể cần chuyển thành 0,5 s nếu query đọc metric theo giây. Hãy kiểm tra đồng thời code, output exposition, query và threshold.
+Switching from milliseconds to seconds while keeping the metric name and forgetting to update alert thresholds can cause severe errors. For instance, an alert previously set to 500 ms may need to become 0.5 s if the query reads the metric in seconds. Check code, exposition output, queries, and thresholds together.
 
-Với custom Gauge hoặc FunctionCounter, tên và base unit cũng phải mô tả đúng giá trị trả về. Không đặt hậu tố _seconds nếu callback thực tế trả về milliseconds.
+For custom `Gauge` or `FunctionCounter` meters, names and base units must accurately describe the returned value. Do not attach a `_seconds` suffix if the callback actually returns milliseconds.
 
-## 5. Type và semantics quyết định cách query
+## 5. Type and Semantics Dictate How to Query
 
-| Micrometer type | Semantics thường dùng | Cách query thường gặp |
+| Micrometer type | Common semantics | Common query pattern |
 | --- | --- | --- |
-| Counter | Tổng tích lũy chỉ tăng | rate(counter_total[5m]) hoặc increase(counter_total[1h]). |
-| Gauge | Giá trị hiện tại có thể tăng/giảm | Đọc trực tiếp, aggregate theo trạng thái phù hợp. |
-| Timer | Count và tổng thời gian, có thể kèm histogram | Rate của count; histogram quantile nếu bucket được export. |
-| DistributionSummary | Count, tổng giá trị và phân phối đại lượng | Histogram query hoặc tổng/đếm theo use case. |
-| LongTaskTimer | Số tác vụ đang chạy và thời lượng của tác vụ còn mở | Dùng cho hoạt động kéo dài đang diễn ra. |
+| Counter | Monotonically increasing cumulative total | `rate(counter_total[5m])` or `increase(counter_total[1h])`. |
+| Gauge | Current value that can go up or down | Read directly, aggregate according to state semantics. |
+| Timer | Count and total time, optionally with histograms | Rate of count; histogram quantile if buckets are exported. |
+| DistributionSummary | Count, sum, and distribution of a quantity | Histogram query or sum/count per use case. |
+| LongTaskTimer | Active task count and duration of open tasks | Used for long-running in-progress operations. |
 
-Không đổi một Counter thành Gauge rồi giữ nguyên query rate(...). Gauge không có semantics counter monotonic và rate trên gauge không trả lời câu hỏi “số sự kiện mỗi giây” một cách đáng tin cậy.
+Do not convert a `Counter` into a `Gauge` while keeping `rate(...)` queries. A Gauge does not have monotonic counter semantics, and running `rate` on a Gauge does not reliably answer "events per second."
 
-Không đổi Timer thành DistributionSummary chỉ để đổi cách hiển thị. Timer có semantics thời gian và base unit riêng; DistributionSummary đo đại lượng số tổng quát.
+Do not switch a `Timer` to a `DistributionSummary` merely to change display formatting. A Timer carries dedicated time semantics and base unit handling; a DistributionSummary measures general numeric quantities.
 
-## 6. Tag key và tag value cũng là schema
+## 6. Tag Keys and Tag Values Are Also Schema
 
-Dashboard thường lọc theo tag key, ví dụ service, method, route hoặc outcome. Đổi route thành uri có thể làm query cũ không còn khớp. Đổi value từ success sang SUCCESS cũng có thể làm alert không nhận diện được nhóm cũ.
+Dashboards frequently filter by tag keys such as `service`, `method`, `route`, or `outcome`. Renaming `route` to `uri` breaks existing selectors. Changing values from `success` to `SUCCESS` can prevent alerts from matching the old group.
 
-Hãy quy định rõ:
+Enforce clear rules:
 
-- Tag key có tên ổn định và ý nghĩa đơn nhất.
-- Tag value được chuẩn hóa, viết thường/hoa theo một quy tắc.
-- Route dùng URI template, không dùng path chứa ID động.
-- Outcome/status có tập giá trị hữu hạn.
-- Không đưa trace ID, span ID, request ID, user ID hoặc exception message vào metric tag.
-- Thêm/bỏ tag phải đánh giá cardinality và ảnh hưởng đến query grouping.
+- Tag keys have stable names and unambiguous meanings.
+- Tag values follow normalized, consistent casing rules.
+- Routes use URI templates rather than paths containing dynamic IDs.
+- Outcome/status tags have a finite set of values.
+- Never place trace IDs, span IDs, request IDs, user IDs, or exception messages into metric tags.
+- Adding/removing tags must be evaluated for cardinality and query grouping effects.
 
-### 6.1. Thêm tag có thể làm thay đổi query dù selector vẫn chạy
+### 6.1. Adding a Tag Can Alter Queries Even When Selectors Still Match
 
-Một query chỉ chọn service="order-service" có thể tiếp tục khớp sau khi thêm tag region. Tuy nhiên, query dùng sum by (service) có thể thay đổi số series đầu vào nhưng vẫn tổng hợp được; query dùng sum by (service, route) sẽ bỏ qua chiều mới; dashboard dùng legend hoặc variable có thể hiển thị khác.
+A query selecting `service="order-service"` may continue matching after a `region` tag is added. However, a query using `sum by (service)` changes its input series count while still aggregating; a query using `sum by (service, route)` ignores the new dimension; and dashboard legends or variables may display differently.
 
-Nguy hiểm hơn là query dùng phép so sánh label chính xác, hoặc alert dựa vào một nhóm label set cụ thể. Vì vậy, thêm tag không tự động là breaking trong mọi trường hợp, nhưng phải kiểm tra các consumer có grouping hoặc alert identity phụ thuộc label set.
+More dangerously, queries relying on exact label matching or alerts keyed on a specific label set can break. Therefore, adding a tag is not automatically non-breaking in all cases; check consumers whose grouping or alert identity depends on the label set.
 
-### 6.2. Bỏ tag có thể gộp các series
+### 6.2. Removing a Tag Can Collapse Series
 
-Nếu bỏ tag region, các series trước đây phân biệt theo từng region có thể được gộp trong query tổng hợp. Dashboard mất khả năng phân tích theo vùng; alert grouping cũng có thể giảm số alert instance. Đây là thay đổi thông tin có thể truy vấn, dù metric name không đổi.
+If the `region` tag is removed, series previously separated by region collapse together in aggregate queries. Dashboards lose per-region breakdowns, and alert grouping may produce fewer alert instances. This changes queryable information even though the metric name stays unchanged.
 
-## 7. Histogram buckets là một phần của hợp đồng SLO
+## 7. Histogram Buckets Are Part of the SLO Contract
 
-Với Timer hoặc DistributionSummary, histogram bucket boundaries quyết định backend có thể tính quantile và SLO threshold như thế nào. Nếu dashboard dùng histogram_quantile(0.95, ...), thay đổi bucket configuration có thể làm độ chính xác và kết quả quantile thay đổi.
+For `Timer` or `DistributionSummary`, histogram bucket boundaries govern how the backend computes quantiles and SLO thresholds. If a dashboard uses `histogram_quantile(0.95, ...)`, changing bucket configuration can alter both accuracy and quantile values.
 
-Ví dụ cấu hình Timer có histogram và SLO boundaries:
+Example Timer configuration with histograms and SLO boundaries:
 
 ```java
 Timer.builder("shop.checkout.duration")
@@ -128,19 +128,19 @@ Timer.builder("shop.checkout.duration")
         .register(registry);
 ```
 
-Trước khi thay bucket:
+Before modifying buckets:
 
-1. Xác định dashboard đang dùng histogram quantile hay chỉ count/sum.
-2. Xác định alert/SLO threshold đang dựa vào bucket boundary nào.
-3. So sánh bucket cũ và mới trên cùng một khoảng tải thử nghiệm.
-4. Ước lượng số series tăng/giảm.
-5. Kiểm tra exporter và backend có giữ đủ bucket cần thiết không.
+1. Check whether dashboards use histogram quantiles or only count/sum.
+2. Identify which bucket boundaries alerts and SLO thresholds rely on.
+3. Compare old and new buckets under identical test load.
+4. Estimate the increase or decrease in series count.
+5. Verify the exporter and backend retain all required buckets.
 
-Không loại bỏ bucket đang được alert sử dụng trước khi thay alert. Nếu bucket mới không còn boundary tại SLO threshold, có thể cần tính lại SLO hoặc giữ boundary tương ứng trong cấu hình mới.
+Do not remove a bucket used by an alert before updating the alert. If the new bucket set lacks a boundary at the SLO threshold, you may need to recalculate the SLO or retain that boundary in the new configuration.
 
-## 8. Ví dụ query và những phụ thuộc cần giữ
+## 8. Query Examples and Dependencies to Preserve
 
-Counter request:
+Request counter:
 
 ```promql
 sum by (service) (
@@ -148,9 +148,9 @@ sum by (service) (
 )
 ```
 
-Query trên phụ thuộc vào tên exported metric và semantics Counter. Nếu đổi metric name hoặc type, phải cập nhật query.
+This query depends on the exported metric name and Counter semantics. If the metric name or type changes, update the query.
 
-P95 latency từ histogram:
+P95 latency from histogram:
 
 ```promql
 histogram_quantile(
@@ -161,20 +161,20 @@ histogram_quantile(
 )
 ```
 
-Query này phụ thuộc vào:
+This query depends on:
 
-- Tên histogram bucket metric.
-- Label le do Prometheus histogram sử dụng.
-- Label service còn tồn tại.
-- Timer được export thành histogram bucket.
-- Bucket boundaries đủ để ước lượng p95.
-- Unit là giây nếu dashboard hiển thị seconds.
+- The histogram bucket metric name.
+- The `le` label used by Prometheus histograms.
+- The presence of the `service` label.
+- The Timer being exported as histogram buckets.
+- Bucket boundaries dense enough to estimate p95.
+- Units in seconds if the dashboard displays seconds.
 
-Một query đúng cú pháp vẫn có thể sai về mặt vận hành nếu metric đổi unit hoặc semantics. Test cần kiểm tra cả dữ liệu export và ý nghĩa của query.
+A syntactically valid query can still be operationally wrong if the metric changed units or semantics. Tests must validate both exported data and query meaning.
 
-## 9. Alert rule cần được nâng cấp cùng metric
+## 9. Alert Rules Must Be Upgraded Alongside Metrics
 
-Alert rule là consumer quan trọng nhất vì thay đổi metric có thể khiến cảnh báo không kích hoạt hoặc kích hoạt liên tục. Ví dụ rule dựa trên error ratio:
+Alert rules are the most critical consumers because metric changes can silence alerts or trigger false positives. Example rule based on error ratio:
 
 ```yaml
 groups:
@@ -196,24 +196,24 @@ groups:
           summary: Order creation error rate is above 5 percent
 ```
 
-Nếu đổi tên một trong hai Counter, đổi semantics của failed/created hoặc thay cách phân loại outcome, phải cập nhật rule và kiểm tra lại denominator. Điều kiện thứ hai trong ví dụ chỉ đánh giá tỷ lệ khi có traffic; khi không có traffic, alert tỷ lệ lỗi không phát sinh. Nếu cần cảnh báo riêng cho tình trạng không có dữ liệu hoặc service không scrape được, hãy tạo alert riêng dùng absent() hoặc up thay vì ép denominator về một hằng số làm sai tỷ lệ ở lưu lượng thấp.
+If either Counter is renamed, failed/created semantics change, or outcome classification changes, update the rule and re-verify the denominator. The second condition in the example evaluates the ratio only when traffic exists; when there is no traffic, the error-rate alert does not fire. If you need separate alerting for missing data or an unscrapeable service, create a dedicated alert using `absent()` or `up` instead of clamping the denominator to a constant that skews the ratio at low traffic.
 
-Alert cần giữ ổn định:
+Keep alerts stable across:
 
-- Điều kiện và ý nghĩa nghiệp vụ.
-- Đơn vị/ngưỡng so sánh.
-- Label dùng để group alert.
-- for duration và severity.
-- Hành vi khi không có dữ liệu.
-- Annotation và runbook link.
+- Trigger condition and business meaning.
+- Comparison units and thresholds.
+- Labels used for alert grouping.
+- `for` duration and severity.
+- Behavior when data is absent.
+- Annotations and runbook links.
 
-Không chỉ sửa tên metric trong expr; hãy kiểm tra alert instance labels và routing sau khi thay đổi tag.
+Do not only edit the metric name inside `expr`; also verify alert instance labels and routing after tag changes.
 
-## 10. Recording rules và dashboard query là consumer riêng
+## 10. Recording Rules and Dashboard Queries Are Separate Consumers
 
-Recording rule thường lưu kết quả query dưới một metric name mới. Nếu input metric đổi, recording rule có thể ngừng cập nhật và dashboard vẫn hiển thị dữ liệu cũ cho đến khi retention hết.
+Recording rules often persist query results under a new metric name. If the input metric changes, the recording rule stops updating while dashboards continue displaying stale historical data until retention expires.
 
-Ví dụ:
+Example:
 
 ```yaml
 groups:
@@ -223,26 +223,26 @@ groups:
         expr: sum by (service) (rate(shop_orders_created_total[5m]))
 ```
 
-Khi đổi metric nguồn, cần cập nhật recording rule trước hoặc cùng thời điểm triển khai metric mới. Kiểm tra rule evaluation error và xác minh series output mới có mặt.
+When changing a source metric, update the recording rule before or alongside deploying the new metric. Check for rule evaluation errors and verify the new output series is present.
 
-Recording rule có thể cung cấp một lớp tương thích cho query dẫn xuất. Tuy nhiên, không thể tùy tiện tạo lại một Counter thô từ một rate đã tổng hợp: loại dữ liệu và semantics đã khác. Hãy đặt tên recording rule thể hiện rõ đây là rate, ratio, quantile hoặc aggregate.
+Recording rules can provide a compatibility layer for derived queries. However, you cannot arbitrarily reconstruct a raw Counter from an already-aggregated rate: data types and semantics differ. Name recording rules clearly to indicate whether they represent rates, ratios, quantiles, or aggregates.
 
-Dashboard cũng có thể phụ thuộc vào:
+Dashboards can also depend on:
 
-- Metric name và label selector.
-- Variable query như label_values(...).
-- Legend format và panel transformation.
-- Unit, axis min/max và threshold.
-- Recording rule thay vì metric gốc.
-- Annotation hoặc link mở trace/log.
+- Metric names and label selectors.
+- Template variable queries such as `label_values(...)`.
+- Legend formats and panel transformations.
+- Units, axis min/max bounds, and thresholds.
+- Recording rules instead of raw metrics.
+- Annotations or links to traces/logs.
 
-Kiểm tra tất cả panel, variable và alert thay vì chỉ tìm tên metric trong một dashboard.
+Inspect every panel, variable, and alert rather than searching only for a metric name in one dashboard.
 
-## 11. Chiến lược migration: dual-publish trong thời gian chuyển tiếp
+## 11. Migration Strategy: Time-Bounded Dual-Publish
 
-Khi thay đổi là breaking, một cách an toàn là phát metric cũ và metric mới song song trong một khoảng thời gian. Cả hai được ghi từ cùng một sự kiện nghiệp vụ, nhưng có metric name riêng để consumer có thể chuyển dần.
+When a change is breaking, a safe approach is to emit both the old and new metrics in parallel for a period. Both are recorded from the same business event, but under separate metric names so consumers can migrate gradually.
 
-Ví dụ đổi tên Counter:
+Example renaming a Counter:
 
 ```java
 @Component
@@ -264,59 +264,59 @@ public class OrderMetrics {
 }
 ```
 
-Ví dụ này chỉ đúng nếu mỗi lần gọi vẫn mang ý nghĩa tương thích với metric cũ. Nếu metric mới đo một sự kiện nghiệp vụ khác, không được tăng cả hai từ cùng một điểm gọi chỉ để giữ dashboard; hãy ghi mỗi metric ở đúng event tương ứng.
+This example is valid only if each call still preserves semantics compatible with the old metric. If the new metric measures a different business event, never increment both from the same call site just to keep a dashboard alive; record each metric at its proper event.
 
-Trong giai đoạn dual-publish:
+During dual-publish:
 
-1. Xác nhận metric mới có name, type, unit, tag và semantics đúng.
-2. Deploy code phát metric mới và metric cũ.
-3. Xác minh cả hai xuất hiện trong scrape/export.
-4. Cập nhật dashboard, recording rules và alert sang metric mới.
-5. So sánh hai metric trên cùng khoảng thời gian và cùng population.
-6. Theo dõi consumer còn truy vấn metric cũ.
-7. Chỉ bỏ metric cũ sau khi consumer đã chuyển và thời gian deprecation đã hết.
+1. Confirm the new metric has the right name, type, unit, tags, and semantics.
+2. Deploy code emitting both the new and old metrics.
+3. Verify both appear in scrapes/exports.
+4. Update dashboards, recording rules, and alerts to the new metric.
+5. Compare both metrics over the same window and population.
+6. Monitor consumers still querying the old metric.
+7. Remove the old metric only after consumers have migrated and the deprecation window has ended.
 
-Cảnh báo: không cộng metric cũ và mới trong cùng một query nếu chúng đại diện cho cùng sự kiện. Trong thời gian dual-publish, dashboard phải chọn một phiên bản hoặc so sánh riêng; nếu cộng cả hai, số liệu bị nhân đôi.
+Warning: never sum the old and new metrics in the same query if they represent the same event. During dual-publish, dashboards must select one version or compare them separately; summing both doubles the numbers.
 
-## 12. Khi nào dùng recording rule thay cho dual-publish?
+## 12. When to Use Recording Rules Instead of Dual-Publish?
 
-Nếu không thể thay code ngay hoặc có nhiều consumer cần thời gian chuyển đổi, recording rule có thể tạo một series dẫn xuất tương thích với dashboard cũ. Ví dụ, dashboard cũ cần một rate đã tổng hợp theo service; recording rule mới có thể giữ tên output cũ trong lúc đọc metric nguồn mới.
+If code cannot be changed immediately or many consumers need time to migrate, a recording rule can synthesize a derived series compatible with older dashboards. For instance, an old dashboard expects a per-service rate; a new recording rule can preserve the old output name while reading the new source metric.
 
-Tuy nhiên, recording rule chỉ phù hợp khi biểu thức mới có thể tái tạo đúng semantics cũ. Nó không khôi phục được thông tin đã mất như tag bị xóa, bucket boundary không còn hoặc độ phân giải dữ liệu thấp hơn.
+However, a recording rule is suitable only when the new expression can faithfully reproduce the old semantics. It cannot recover lost information such as a removed tag, a missing bucket boundary, or lower resolution.
 
-Chọn dual-publish khi:
+Choose dual-publish when:
 
-- Có thể sửa instrumentation và deploy code.
-- Cần giữ nguyên dữ liệu raw metric cho consumer cũ.
-- Cần so sánh trực tiếp metric cũ và mới.
+- Instrumentation can be updated and code deployed.
+- Raw metric data must be preserved for old consumers.
+- Direct comparison between old and new metrics is required.
 
-Chọn recording rule hoặc query compatibility layer khi:
+Choose a recording rule or query compatibility layer when:
 
-- Thay đổi nằm ở query/aggregation.
-- Có thể tái tạo đúng output cũ từ dữ liệu mới.
-- Muốn chuyển dashboard mà chưa phải cập nhật tất cả cùng lúc.
+- The change resides in query/aggregation.
+- The old output can be accurately reconstructed from the new data.
+- You want to transition dashboards without updating all of them simultaneously.
 
-Nếu metric mới không chứa đủ thông tin để tạo output cũ, hãy cập nhật consumer thay vì giả lập một series tương thích sai nghĩa.
+If the new metric lacks enough information to build the old output, update the consumers rather than faking a misleading compatible series.
 
-## 13. Quản lý thời gian deprecation và xóa metric cũ
+## 13. Manage the Deprecation Window and Old Metric Removal
 
-Không xóa metric cũ ngay khi code mới được deploy. Một quy trình deprecation nên có:
+Do not remove the old metric as soon as new code is deployed. A deprecation process should document:
 
-- Chủ sở hữu metric và ngày bắt đầu deprecation.
-- Tên metric thay thế và mapping tag/unit.
-- Danh sách dashboard, alert, recording rule và service consumer.
-- Thời gian chạy song song.
-- Điều kiện hoàn tất migration.
-- Ngày dự kiến loại bỏ metric cũ.
-- Runbook xử lý nếu consumer chưa chuyển.
+- Metric owner and deprecation start date.
+- Replacement metric name and tag/unit mapping.
+- List of dashboards, alerts, recording rules, and consumer services.
+- Parallel-run duration.
+- Migration completion criteria.
+- Planned removal date for the old metric.
+- Runbook for consumers that have not migrated yet.
 
-Có thể phát cảnh báo hoặc log khi metric cũ vẫn được query nếu nền tảng hỗ trợ query audit. Nếu không có query audit, hãy kiểm tra repository dashboard/rule, cấu hình alert và trao đổi với owner các consumer.
+You can emit warnings or logs when the old metric is still queried if the platform supports query auditing. If query auditing is unavailable, search dashboard/rule repositories, alert configs, and coordinate with consumer owners.
 
-Retention của backend có nghĩa series cũ có thể còn tồn tại sau khi ngừng export. Điều đó không đồng nghĩa metric vẫn được cập nhật. Phân biệt dữ liệu lịch sử còn lưu với metric mới đang được scrape.
+Backend retention means old series can remain visible after export stops. That does not mean the metric is still being updated. Distinguish stored historical data from actively scraped metrics.
 
-## 14. Kiểm thử metric contract qua exposition
+## 14. Test the Metric Contract via Exposition
 
-Test chỉ đọc registry.get(...).counter().count() chưa xác minh tên export, unit, label hoặc bucket. Với Prometheus, hãy kiểm tra nội dung PrometheusMeterRegistry.scrape():
+Tests that only read `registry.get(...).counter().count()` do not verify exported names, units, labels, or buckets. With Prometheus, assert against the contents of `PrometheusMeterRegistry.scrape()`:
 
 ```java
 @Test
@@ -337,58 +337,58 @@ void exportsTheExpectedMetricContract() {
 }
 ```
 
-Package Prometheus registry thay đổi giữa các dòng Micrometer; dùng package phù hợp với phiên bản Spring Boot/Micrometer của dự án. Assertion nên tập trung vào các thành phần contract cần giữ, không snapshot toàn bộ exposition nếu thứ tự sample/comment không phải hợp đồng.
+The Prometheus registry package varies across Micrometer versions; use the package matching your project's Spring Boot/Micrometer version. Assertions should target the contract elements that must hold, rather than snapshotting the entire exposition output if sample order or comments are not part of the contract.
 
-Với Timer/histogram, kiểm tra:
+For Timers/histograms, verify:
 
-- Tên sample sau naming convention.
-- Unit và scale.
-- Count và sum.
-- Bucket cần thiết cho SLO.
-- Tag keys/values.
-- Không xuất tag động như trace ID hoặc order ID.
+- Sample names after naming conventions.
+- Units and scaling.
+- Count and sum.
+- Buckets needed for SLOs.
+- Tag keys and values.
+- Absence of dynamic tags such as trace IDs or order IDs.
 
-## 15. Kiểm thử PromQL và alert rule
+## 15. Test PromQL and Alert Rules
 
-Metric exposition test không chứng minh PromQL và alert rule vẫn cho kết quả đúng. Nên có rule test bằng promtool test rules cho các trường hợp:
+Metric exposition tests do not prove PromQL and alert rules still produce valid results. Write rule tests using `promtool test rules` covering:
 
-- Tỷ lệ lỗi vượt ngưỡng.
-- Không có traffic.
-- Counter reset khi process restart.
-- Thiếu series hoặc metric bị drop.
-- Tag mới xuất hiện hoặc tag cũ bị bỏ.
-- Histogram có bucket boundary mới.
-- Alert giữ for duration và grouping đúng.
+- Error rate exceeding the threshold.
+- Zero traffic.
+- Counter resets on process restart.
+- Missing series or dropped metrics.
+- New tags appearing or old tags removed.
+- Histograms with new bucket boundaries.
+- Alerts honoring `for` duration and expected grouping.
 
-Ví dụ test rule cần tạo input series với label set đại diện, sau đó xác minh alert được kích hoạt đúng thời điểm. Nếu đổi label key, test sẽ phát hiện selector hoặc grouping không còn khớp.
+Rule tests should construct input series with representative label sets, then verify alerts fire at the expected times. If a label key changes, tests catch selectors or groupings that no longer match.
 
-Đối với dashboard, có thể quản lý dashboard JSON/provisioning trong version control và kiểm tra các query quan trọng bằng test hoặc review có checklist. Nếu dashboard được quản lý thủ công trên UI, cần có bước xác minh sau migration và lưu phiên bản có thể rollback.
+For dashboards, manage dashboard JSON/provisioning in version control and validate critical queries via tests or checklist reviews. If dashboards are managed manually in a UI, include a post-migration verification step and save a rollback version.
 
-## 16. Kiểm tra tương thích khi thêm tag
+## 16. Check Compatibility When Adding Tags
 
-Thêm tag mới không nhất thiết làm query cũ mất dữ liệu, nhưng có thể tăng cardinality và thay đổi cách grouping. Trước khi thêm, tính số giá trị tối đa và tổ hợp với các tag hiện có.
+Adding a new tag does not necessarily cause old queries to lose data, but it can raise cardinality and alter grouping. Before adding one, calculate the maximum number of values and combinations with existing tags.
 
-Ví dụ hiện tại có:
+Suppose you currently have:
 
-- service: 4 giá trị.
-- route: 20 giá trị.
-- outcome: 3 giá trị.
+- `service`: 4 values.
+- `route`: 20 values.
+- `outcome`: 3 values.
 
-Số series tiềm năng tối đa là 4 × 20 × 3 = 240 cho một metric family. Nếu thêm region với 10 giá trị, con số có thể tăng lên 2.400.
+The maximum potential series count is 4 × 20 × 3 = 240 for one metric family. Adding `region` with 10 values raises that to 2,400.
 
-Không đưa tag có giá trị gần như duy nhất mỗi request vào metric. Nếu cần chiều chi tiết, hãy dùng log field, span attribute hoặc trace context.
+Never put tags whose values are nearly unique per request into metrics. When granular dimensions are needed, use log fields, span attributes, or trace context.
 
-Khi thêm tag, kiểm tra dashboard:
+When adding a tag, check dashboards:
 
-- Có cần thêm variable/filter mới không?
-- Legend có quá nhiều series không?
-- Query có cần sum by hoặc without thay đổi không?
-- Alert grouping có tạo quá nhiều alert instance không?
-- Có ảnh hưởng giới hạn cardinality ở registry/backend không?
+- Are new variables or filters needed?
+- Will legends render too many series?
+- Do queries need updated `sum by` or `without` clauses?
+- Will alert grouping spawn too many alert instances?
+- Does it affect registry or backend cardinality limits?
 
-## 17. Kiểm tra unit và threshold của alert
+## 17. Check Alert Units and Thresholds
 
-Một alert threshold phải cùng đơn vị với biểu thức được so sánh. Ví dụ p95 latency trong seconds:
+An alert threshold must use the same unit as the expression being compared. For example, p95 latency in seconds:
 
 ```promql
 histogram_quantile(
@@ -399,65 +399,65 @@ histogram_quantile(
 ) > 0.5
 ```
 
-Ngưỡng 0.5 ở đây là 0,5 giây. Nếu metric cũ được biểu diễn bằng milliseconds và threshold là 500, đổi sang seconds mà giữ threshold 500 sẽ làm alert gần như không hoạt động đúng.
+Here, the threshold `0.5` represents 0.5 seconds. If the old metric was in milliseconds with a threshold of `500`, switching to seconds while keeping threshold `500` breaks alert behavior.
 
-Khi đổi unit, cập nhật đồng thời:
+When changing units, update all of the following together:
 
-- Metric description và base unit.
-- Dashboard axis/unit.
-- Query conversion nếu có.
-- Alert threshold.
-- SLO calculation và error budget.
-- Runbook và tài liệu vận hành.
+- Metric description and base unit.
+- Dashboard axis and unit settings.
+- Query conversions, if any.
+- Alert thresholds.
+- SLO calculations and error budgets.
+- Runbooks and operational documentation.
 
-Không dựa vào hậu tố metric name một mình; xác minh sample thực tế và convention của registry.
+Do not rely on metric name suffixes alone; verify actual samples and registry conventions.
 
-## 18. Rollout và rollback
+## 18. Rollout and Rollback
 
-Một migration metrics nên được triển khai như một thay đổi API:
+Treat a metrics migration like an API change:
 
-1. **Inventory:** liệt kê metric và consumer đang dùng.
-2. **Contract review:** xác định name/type/unit/tag/semantics/buckets mới.
-3. **Test:** thêm exposition test và rule test cho schema mới.
-4. **Dual-publish:** xuất cũ và mới nếu cần tương thích.
-5. **Deploy:** triển khai instrumentation trước hoặc cùng thời điểm consumer migration theo thứ tự đã chọn.
-6. **Switch consumers:** chuyển dashboard, recording rules và alerts.
-7. **Observe:** so sánh sample, rate, histogram và alert behavior.
-8. **Deprecate:** thông báo metric cũ sắp bị loại bỏ.
-9. **Remove:** ngừng metric cũ sau khi hết consumer.
-10. **Rollback:** giữ khả năng bật lại metric cũ hoặc revert consumer nếu output mới sai.
+1. **Inventory:** list affected metrics and active consumers.
+2. **Contract review:** define the new name/type/unit/tags/semantics/buckets.
+3. **Test:** add exposition tests and rule tests for the new schema.
+4. **Dual-publish:** emit old and new metrics if compatibility is required.
+5. **Deploy:** roll out instrumentation before or alongside consumer migration in the planned order.
+6. **Switch consumers:** migrate dashboards, recording rules, and alerts.
+7. **Observe:** compare samples, rates, histograms, and alert behavior.
+8. **Deprecate:** announce upcoming removal of the old metric.
+9. **Remove:** retire the old metric once no consumers remain.
+10. **Rollback:** keep the ability to re-enable the old metric or revert consumers if new output is wrong.
 
-Nếu consumer được deploy trước producer, query có thể không có dữ liệu trong khoảng chuyển tiếp. Nếu producer bị gỡ metric cũ trước consumer, dashboard/alert cũ có thể hỏng ngay. Hãy chọn thứ tự dựa trên khả năng dual-publish và backward compatibility.
+If consumers are deployed before producers, queries may return no data during the interim. If producers drop old metrics before consumers migrate, old dashboards and alerts break immediately. Order deployments based on dual-publish capability and backward compatibility.
 
-## 19. Bảng triệu chứng sau khi thay đổi metric
+## 19. Post-Change Symptom Lookup Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Dashboard trống sau deploy | Metric name hoặc tag key đổi | So sánh raw exposition và query selector. |
-| Dashboard hiển thị giá trị lớn/nhỏ bất thường | Unit hoặc scale thay đổi | Kiểm tra sample và threshold conversion. |
-| Error rate về 0 hoặc không có dữ liệu | Counter semantics/label outcome đổi | Kiểm tra numerator, denominator và no-data behavior. |
-| P95 nhảy đột ngột | Histogram bucket hoặc unit thay đổi | So sánh bucket, count, sum và quantile query. |
-| Alert không còn kích hoạt | Selector không khớp hoặc rule chưa cập nhật | Chạy rule test và kiểm tra alert expression. |
-| Alert tạo nhiều instance hơn | Tag/grouping mới làm tăng label combinations | Kiểm tra group labels và cardinality. |
-| Tổng số request tăng gấp đôi | Query cộng cả metric cũ và mới trong dual-publish | Chọn một metric version trong query. |
-| Recording rule không có sample mới | Input metric name/tag đã đổi | Kiểm tra rule evaluation và raw series. |
-| Dashboard cũ còn dữ liệu nhưng đứng yên | Backend còn giữ lịch sử sau khi producer ngừng export | Kiểm tra timestamp sample mới nhất. |
+| Dashboards blank after deploy | Metric name or tag key changed | Compare raw exposition with query selectors. |
+| Dashboards show abnormally large/small values | Unit or scale changed | Inspect samples and threshold conversions. |
+| Error rate drops to 0 or shows no data | Counter semantics or outcome labels changed | Check numerator, denominator, and no-data behavior. |
+| P95 jumps unexpectedly | Histogram buckets or unit changed | Compare buckets, count, sum, and quantile queries. |
+| Alerts stop firing | Selector mismatch or rule not updated | Run rule tests and inspect alert expressions. |
+| Alerts create more instances | New tag/grouping increased label combinations | Inspect group labels and cardinality. |
+| Total requests double | Query sums both old and new metrics during dual-publish | Select a single metric version in queries. |
+| Recording rule stops producing new samples | Input metric name or tag changed | Check rule evaluation and raw series. |
+| Old dashboard still shows data but frozen | Backend retains history after producer stopped exporting | Check timestamp of the latest sample. |
 
-## 20. Checklist giữ tương thích dashboard và alert
+## 20. Checklist for Preserving Dashboard and Alert Compatibility
 
-- [ ] Ghi metric contract gồm name, type, unit, tags, semantics và distribution config.
-- [ ] Liệt kê dashboard, alert, recording rule, SLO và consumer liên quan.
-- [ ] Đánh giá thay đổi nào là breaking.
-- [ ] Giữ tên và semantics ổn định nếu không có nhu cầu thay đổi rõ ràng.
-- [ ] Khi đổi name/type/unit/tag, tạo metric version mới hoặc migration tương thích.
-- [ ] Dual-publish trong thời gian chuyển tiếp khi cần giữ consumer cũ.
-- [ ] Không cộng metric cũ và mới nếu cùng đo một sự kiện.
-- [ ] Kiểm tra histogram bucket và SLO boundary trước khi thay.
-- [ ] Cập nhật PromQL, dashboard unit/legend/threshold và alert grouping.
-- [ ] Chạy exposition test và Prometheus rule test.
-- [ ] Theo dõi output mới trước khi xóa metric cũ.
-- [ ] Ghi thời gian deprecation và owner chịu trách nhiệm.
-- [ ] Có kế hoạch rollback nếu query hoặc alert thay đổi sai.
-- [ ] Kiểm soát cardinality và không đưa ID động vào metric labels.
+- [ ] Documented the metric contract including name, type, unit, tags, semantics, and distribution config.
+- [ ] Listed all affected dashboards, alerts, recording rules, SLOs, and consumers.
+- [ ] Evaluated which changes are breaking.
+- [ ] Kept names and semantics stable unless a clear need for change exists.
+- [ ] Created a versioned metric or compatible migration when changing name/type/unit/tags.
+- [ ] Dual-published during transition when older consumers must be supported.
+- [ ] Ensured old and new metrics are never summed if measuring the same event.
+- [ ] Verified histogram buckets and SLO boundaries before changing them.
+- [ ] Updated PromQL queries, dashboard units/legends/thresholds, and alert groupings.
+- [ ] Ran exposition tests and Prometheus rule tests.
+- [ ] Monitored new output before deleting old metrics.
+- [ ] Recorded deprecation timeframe and responsible owner.
+- [ ] Prepared a rollback plan in case queries or alerts behave incorrectly.
+- [ ] Controlled cardinality and kept dynamic IDs out of metric labels.
 
-Giữ tương thích dashboard và cảnh báo bắt đầu từ việc xem metric như một contract có người tiêu thụ. Tên, type, unit, tag, semantics và histogram đều có thể ảnh hưởng query hoặc threshold. Với thay đổi breaking, hãy tạo đường chuyển tiếp có thể quan sát: phát metric mới song song, chuyển dashboard và alert, kiểm tra dữ liệu cùng rule behavior, rồi mới ngừng metric cũ. Cách làm này giữ cho số đo vận hành có ý nghĩa xuyên suốt quá trình nâng cấp instrumentation, thay vì chỉ bảo đảm code mới chạy thành công.
+Maintaining dashboard and alert compatibility starts by treating metrics as a contract with consumers. Names, types, units, tags, semantics, and histograms can all affect queries or thresholds. For breaking changes, establish an observable transition path: emit the new metric in parallel, migrate dashboards and alerts, verify data and rule behavior, and only then retire the old metric. This approach keeps operational metrics meaningful throughout instrumentation upgrades rather than merely ensuring new code runs without crashing.

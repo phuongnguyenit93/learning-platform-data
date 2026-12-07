@@ -1,33 +1,33 @@
-# Kiểm chứng số lần tăng và tránh ghi nhận trùng một sự kiện
+# Verifying Increment Counts and Avoiding Duplicate Event Recording
 
-Một `Counter` trong Micrometer chỉ hữu ích khi mỗi lần tăng tương ứng với một sự kiện được định nghĩa rõ ràng. Nếu cùng một đơn hàng bị đếm ở controller, service và consumer, hoặc một message được giao lại sau timeout, số đo có thể lớn hơn số sự kiện nghiệp vụ thực tế. Ngược lại, nếu tăng counter trước khi giao dịch được commit rồi giao dịch rollback, số đo có thể ghi nhận một kết quả chưa từng được lưu thành công.
+A `Counter` in Micrometer is only useful when each increment corresponds to a clearly defined event. If the same order is counted in the controller, service, and consumer, or if a message is redelivered after a timeout, the measurement can exceed the actual number of business events. Conversely, if a counter is incremented before a transaction commits and the transaction rolls back, the measurement can record an outcome that was never persisted.
 
-Để kiểm chứng số lần tăng, cần xác định chính xác sự kiện nào được đếm, chọn một điểm ghi nhận có ngữ nghĩa ổn định, xử lý retry và redelivery bằng cơ chế idempotency của nghiệp vụ, rồi kiểm tra `count()` bằng test. Counter là dữ liệu quan sát tích lũy; nó không phải cơ chế chống trùng và cũng không thay thế sổ cái hay dữ liệu giao dịch có tính bền vững.
+To verify increment counts, define exactly which event is counted, choose a single recording point with stable semantics, handle retries and redeliveries through business idempotency mechanisms, and verify `count()` with tests. A counter is cumulative observability data; it is not a deduplication mechanism, nor does it replace a ledger or durable transactional data.
 
-## Xác định một lần tăng đại diện cho điều gì
+## Defining What a Single Increment Represents
 
-Trước khi viết `increment()`, hãy diễn đạt tên metric thành một câu có thể kiểm chứng. Ví dụ:
+Before writing `increment()`, express the metric name as a testable sentence. For example:
 
-- `orders.created`: số đơn hàng được tạo thành công và được chấp nhận vào hệ thống.
-- `payments.attempted`: số lần hệ thống bắt đầu thử thanh toán, kể cả lần thử lại.
-- `payments.succeeded`: số lần thanh toán hoàn tất thành công theo định nghĩa nghiệp vụ.
-- `messages.processed`: số message được xử lý thành công lần đầu.
-- `messages.duplicate`: số lần consumer nhận message đã được xử lý trước đó.
+- `orders.created`: number of orders successfully created and accepted into the system.
+- `payments.attempted`: number of times the system initiates a payment attempt, including retries.
+- `payments.succeeded`: number of payments completed successfully per the business definition.
+- `messages.processed`: number of messages processed successfully for the first time.
+- `messages.duplicate`: number of times a consumer receives a message already processed previously.
 
-Các tên này mô tả những sự kiện khác nhau. Một lần checkout có thể tạo ra ba lần thử thanh toán nhưng chỉ tạo một đơn hàng. Nếu tất cả cùng tăng một counter tên `orders.completed`, dashboard sẽ không thể phân biệt retry với kết quả nghiệp vụ.
+These names describe distinct events. One checkout can produce three payment attempts yet create only one order. If all of them increment a single counter named `orders.completed`, dashboards will be unable to distinguish retries from business outcomes.
 
-| Câu hỏi cần trả lời | Sự kiện nên đếm | Vị trí ghi nhận phù hợp |
+| Question to answer | Event to count | Appropriate recording location |
 |---|---|---|
-| Có bao nhiêu yêu cầu được gửi đến hệ thống? | Request được tiếp nhận | Điểm vào ứng dụng hoặc bộ lọc HTTP |
-| Có bao nhiêu lần thử gọi dịch vụ thanh toán? | Mỗi lần gọi thực tế | Bên trong thao tác được retry |
-| Có bao nhiêu đơn hàng được tạo thành công? | Một đơn hàng mới được commit | Sau khi giao dịch tạo đơn hàng thành công |
-| Có bao nhiêu message bị giao lại? | Một lần nhận trùng đã được nhận diện | Nhánh phát hiện duplicate ở consumer |
+| How many requests were sent to the system? | Request received | Application entry point or HTTP filter |
+| How many attempts were made to call the payment service? | Each actual call | Inside the retried operation |
+| How many orders were successfully created? | One newly committed order | After the order creation transaction succeeds |
+| How many messages were redelivered? | One identified duplicate delivery | Duplicate detection branch in the consumer |
 
-Một counter nên có một định nghĩa sự kiện và một chủ sở hữu instrumentation rõ ràng. Nếu nhiều lớp đều cần quan sát cùng một quy trình, mỗi lớp có thể có metric riêng với ngữ nghĩa riêng; đừng để nhiều lớp cùng tăng một counter đại diện cho một kết quả duy nhất.
+A counter should have one event definition and one clear instrumentation owner. If multiple layers need to observe the same workflow, each layer can have its own metric with its own semantics; do not let multiple layers increment the same counter representing a single outcome.
 
-## Cách Counter tích lũy số lần tăng
+## How Counter Accumulates Increments
 
-`Counter` biểu diễn một giá trị tích lũy chỉ tăng. Gọi `increment()` để tăng một đơn vị hoặc `increment(amount)` để tăng một lượng dương. `count()` trả về tổng số đã ghi nhận trong vòng đời của meter ở registry hiện tại.
+`Counter` represents a monotonically increasing cumulative value. Call `increment()` to add one unit or `increment(amount)` to add a positive amount. `count()` returns the total recorded during the meter's lifecycle in the current registry.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -38,7 +38,7 @@ public class OrderMetrics {
 
     public OrderMetrics(MeterRegistry registry) {
         this.ordersCreated = Counter.builder("orders.created")
-                .description("Số đơn hàng được tạo thành công")
+                .description("Number of orders successfully created")
                 .tag("channel", "web")
                 .register(registry);
     }
@@ -53,13 +53,13 @@ public class OrderMetrics {
 }
 ```
 
-Trong ứng dụng thực tế, tag `channel` thường được truyền từ ngữ cảnh nghiệp vụ nhưng phải được chuẩn hóa về tập giá trị hữu hạn như `web`, `mobile` hoặc `partner`. Ví dụ trên cố định `web` để tập trung vào cách đăng ký và đọc counter.
+In a real application, the `channel` tag is usually passed from business context, but it must be normalized to a finite value set such as `web`, `mobile`, or `partner`. The example above fixes `web` to focus on registering and reading the counter.
 
-Không dùng counter để biểu diễn số lượng hiện tại có thể tăng và giảm, chẳng hạn số kết nối đang mở hoặc số message còn trong hàng đợi. Những đại lượng đó phù hợp với `Gauge`. Counter cũng không phải đồng hồ đo thời gian; hãy dùng `Timer` cho thời lượng thao tác.
+Do not use a counter to represent current quantities that can increase and decrease, such as open connections or messages remaining in a queue. Those quantities are suited for `Gauge`. Nor is a counter a clock for measuring duration; use `Timer` for operation durations.
 
-## Ghi nhận đúng một lần ở ranh giới nghiệp vụ
+## Recording Exactly Once at the Business Boundary
 
-Giả sử một đơn hàng được tạo qua các lớp HTTP controller, application service và repository. Nếu cả ba lớp cùng gọi `ordersCreated.increment()`, một đơn hàng có thể bị đếm ba lần. Chọn một ranh giới đại diện cho sự kiện, thường là nơi ứng dụng xác nhận kết quả nghiệp vụ thành công, rồi đặt thao tác tăng counter ở đó.
+Suppose an order is created through an HTTP controller, an application service, and a repository. If all three layers call `ordersCreated.increment()`, one order can be counted three times. Choose one boundary that represents the event—typically where the application confirms the successful business outcome—and place the counter increment there.
 
 ```java
 @Service
@@ -82,15 +82,15 @@ public class CreateOrderService {
 }
 ```
 
-Đoạn mã minh họa vị trí instrumentation sau khi repository trả về kết quả lưu. Nếu `save(...)` thất bại trước khi trả về, counter không tăng. Tuy nhiên, nếu phương thức đang chạy trong một transaction lớn hơn, việc `save(...)` trả về chưa có nghĩa transaction đã commit. Khi transaction có thể rollback sau đó, cần đặt phép tăng sau commit như phần tiếp theo.
+The code snippet illustrates placing instrumentation after the repository returns the save result. If `save(...)` fails before returning, the counter does not increment. However, if the method runs inside a larger transaction, `save(...)` returning does not yet mean the transaction has committed. When the transaction can roll back afterward, place the increment after commit as shown in the next section.
 
-Một nguyên tắc hữu ích là phân biệt rõ các giai đoạn: *được tiếp nhận*, *được thử xử lý*, *được lưu thành công* và *được commit*. Đặt tên counter và vị trí tăng theo đúng giai đoạn cần đo. Nhờ vậy, một lỗi sau khi tiếp nhận không bị hiểu nhầm thành một đơn hàng đã tạo thành công.
+A useful principle is to clearly separate stages: *received*, *attempted*, *saved successfully*, and *committed*. Set the counter name and increment location according to the exact stage being measured. That way, a failure after intake is not mistaken for a successfully created order.
 
-## Tránh đếm một kết quả chưa commit
+## Avoiding Counting an Uncommitted Outcome
 
-Micrometer cập nhật counter ngay khi gọi `increment()`. Việc tăng counter không tham gia transaction cơ sở dữ liệu. Nếu code tăng counter rồi transaction rollback, số đo không tự giảm lại.
+Micrometer updates a counter immediately when `increment()` is called. Counter increments do not participate in database transactions. If code increments a counter and the transaction rolls back, the metric does not automatically decrement.
 
-Trong Spring, có thể phát một application event bên trong transaction và dùng `@TransactionalEventListener` ở pha `AFTER_COMMIT` để tăng counter sau khi giao dịch commit:
+In Spring, you can publish an application event inside the transaction and use `@TransactionalEventListener` in the `AFTER_COMMIT` phase to increment the counter after the transaction commits:
 
 ```java
 public record OrderCreatedEvent(String channel) {}
@@ -131,29 +131,29 @@ public class OrderMetricsListener {
 }
 ```
 
-Listener chỉ chạy sau khi transaction thành công commit, nên rollback thông thường không làm counter tăng. Event cần được phát trong một transaction đang hoạt động để listener `AFTER_COMMIT` nhận được nó; nếu không có transaction, listener mặc định không chạy trừ khi bật `fallbackExecution` một cách có chủ đích.
+The listener only runs after the transaction commits successfully, so normal rollbacks do not increment the counter. The event must be published inside an active transaction for the `AFTER_COMMIT` listener to receive it; if there is no transaction, the listener does not run by default unless `fallbackExecution` is intentionally enabled.
 
-Có một giới hạn cần hiểu: cập nhật metric sau commit vẫn là thao tác trong bộ nhớ của tiến trình. Nếu JVM dừng ngay sau khi database commit nhưng trước khi listener tăng counter, metric có thể bị thiếu. Nếu yêu cầu đếm chính xác và có thể phục hồi sau sự cố, hãy dùng dữ liệu giao dịch hoặc transactional outbox làm nguồn sự thật, rồi xuất metric từ quy trình đọc dữ liệu bền vững. Không thể biến một lần `increment()` trong JVM thành một phần nguyên tử của transaction database.
+There is a limitation to understand: updating a metric after commit is still an in-memory process operation. If the JVM stops right after the database commits but before the listener increments the counter, the metric may be missed. If exact, crash-recoverable counting is required, use transactional data or a transactional outbox as the source of truth, then emit metrics from a process reading durable data. You cannot make an in-JVM `increment()` call an atomic part of a database transaction.
 
-## Retry và redelivery có thể tạo lần tăng lặp
+## Retries and Redeliveries Can Cause Repeated Increments
 
-Retry là việc thực hiện lại một thao tác sau lỗi tạm thời hoặc timeout. Redelivery là việc broker gửi lại message mà consumer chưa xác nhận hoặc chưa hoàn tất ack. Cả hai đều có thể khiến cùng một yêu cầu nghiệp vụ đi qua code nhiều lần.
+A retry is re-executing an operation after a transient error or timeout. Redelivery is a broker re-sending a message that the consumer has not acknowledged or completed acking. Both can cause the same business request to pass through code multiple times.
 
-Ví dụ, dịch vụ thanh toán đã xử lý yêu cầu nhưng phản hồi bị timeout. Client gửi lại yêu cầu. Nếu mỗi lần vào service đều tăng `payments.succeeded`, cùng một khoản thanh toán có thể bị đếm nhiều lần dù chỉ có một giao dịch thành công.
+For example, the payment service has processed a request, but the response times out. The client resends the request. If every entry into the service increments `payments.succeeded`, the same payment may be counted multiple times even though only one transaction succeeded.
 
-Hãy quyết định metric cần đếm:
+Decide what the metric should count:
 
-- Nếu cần biết tải và số lần gọi thực tế, tăng `payments.attempted` cho mỗi lần thử. Retry phải làm counter này tăng thêm.
-- Nếu cần biết số thanh toán thành công theo nghiệp vụ, chỉ tăng `payments.succeeded` khi kết quả mới được xác nhận và đã qua kiểm tra idempotency.
-- Nếu cần biết số lần phát hiện yêu cầu lặp, tăng riêng `payments.duplicate` hoặc `messages.duplicate` trong nhánh phát hiện trùng.
+- If you need to know actual load and call volume, increment `payments.attempted` for each attempt. Retries must increment this counter further.
+- If you need to know successful business payments, increment `payments.succeeded` only when a new outcome is confirmed and has passed the idempotency check.
+- If you need to know how often duplicate requests are detected, increment `payments.duplicate` or `messages.duplicate` separately in the duplicate detection branch.
 
-Không loại bỏ retry khỏi metric attempts: retry là một phần của tải thực tế và có thể làm tăng chi phí hoặc khuếch đại sự cố. Điều cần tránh là cộng một kết quả nghiệp vụ nhiều lần vào counter kết quả thành công.
+Do not exclude retries from attempt metrics: retries are part of actual load and can increase cost or amplify incidents. What must be avoided is adding a single business outcome multiple times to the success outcome counter.
 
-## Idempotency là cơ chế chống xử lý trùng
+## Idempotency Is the Mechanism to Prevent Duplicate Processing
 
-Idempotency bảo đảm nhiều lần nhận cùng một yêu cầu logic không tạo ra nhiều kết quả nghiệp vụ. Một hệ thống thường dùng idempotency key hoặc event ID để nhận diện yêu cầu đã xử lý. Việc lưu dấu đã xử lý phải có tính bền vững và được phối hợp với transaction nghiệp vụ.
+Idempotency ensures that receiving the same logical request multiple times does not produce multiple business outcomes. A system typically uses an idempotency key or event ID to identify already-processed requests. Recording that an event has been processed must be durable and coordinated with the business transaction.
 
-Ví dụ về luồng consumer:
+Example of a consumer flow:
 
 ```java
 @Transactional
@@ -169,28 +169,28 @@ public void handle(OrderCreatedMessage message) {
 }
 ```
 
-Trong ví dụ, `processedMessages` cần có ràng buộc duy nhất trên `eventId`, và thao tác ghi dấu cùng cập nhật projection phải thuộc transaction phù hợp. Chỉ kiểm tra `existsById` rồi ghi riêng rẽ mà không có ràng buộc duy nhất hoặc kiểm soát cạnh tranh có thể để hai consumer đồng thời cùng xử lý một event. Cách xử lý lỗi unique constraint cần được chuyển thành nhánh duplicate phù hợp.
+In this example, `processedMessages` needs a unique constraint on `eventId`, and marking it processed along with updating the projection must belong to an appropriate transaction. Simply checking `existsById` and writing separately without a unique constraint or concurrency control can allow two concurrent consumers to process the same event. Unique constraint violation handling must be routed into the appropriate duplicate branch.
 
-Counter `messages.duplicate` nên được tăng khi consumer nhận diện một event đã xử lý. Counter `orders.processed` nên tăng sau khi lần xử lý mới commit, chẳng hạn thông qua listener `AFTER_COMMIT`. Đừng lưu event ID vào tag hoặc tạo một counter riêng cho từng event: việc đó làm cardinality tăng không giới hạn và metric không phải kho dedup.
+The `messages.duplicate` counter should increment when the consumer identifies an already-processed event. The `orders.processed` counter should increment after the new processing commits, such as via an `AFTER_COMMIT` listener. Do not store the event ID in a tag or create a separate counter per event: that makes cardinality grow without bound, and metrics are not a deduplication store.
 
-Với message broker có giao nhận at-least-once, idempotency thường là trách nhiệm của consumer. Cơ chế exactly-once của một thành phần hoặc broker không tự động bảo đảm toàn bộ side effect ngoài broker, như cập nhật database và tăng metric, cũng exactly-once.
+With a message broker offering at-least-once delivery, idempotency is usually the consumer's responsibility. An exactly-once mechanism in one component or broker does not automatically guarantee that all side effects outside the broker—such as database updates and metric increments—are also exactly-once.
 
-## Tránh ghi nhận trùng khi dùng nhiều lớp instrumentation
+## Avoiding Duplicate Recording Across Multiple Instrumentation Layers
 
-Một số nguồn trùng phổ biến:
+Several common sources of duplication:
 
-1. **Instrumentation lặp ở nhiều tầng:** controller, service và repository cùng tăng một counter kết quả.
-2. **Retry interceptor:** method được gọi lại nhiều lần nhưng counter kết quả đặt bên trong method retry.
-3. **Message redelivery:** consumer nhận lại event sau khi xử lý thành công nhưng ack bị mất hoặc timeout.
-4. **Callback lặp:** listener hoặc handler có thể được gọi lại bởi framework, scheduler hoặc logic thử lại.
-5. **Transaction rollback:** counter tăng trước khi transaction hoàn tất và không thể rollback theo database.
-6. **Đếm cả ở producer và consumer:** producer ghi nhận message đã publish, consumer ghi nhận message đã xử lý; hai metric này hợp lệ nếu tên và ngữ nghĩa khác nhau, nhưng không nên cùng tăng một counter tên `events.completed`.
+1. **Duplicate instrumentation across layers:** controller, service, and repository all increment the same outcome counter.
+2. **Retry interceptor:** a method is retried multiple times while the outcome counter sits inside the retried method.
+3. **Message redelivery:** a consumer receives an event again after successful processing because the ack was lost or timed out.
+4. **Repeated callbacks:** a listener or handler can be invoked repeatedly by a framework, scheduler, or retry logic.
+5. **Transaction rollback:** a counter increments before the transaction completes and cannot roll back with the database.
+6. **Counting in both producer and consumer:** producer records messages published and consumer records messages processed; both metrics are valid if their names and semantics differ, but they must not both increment one counter named `events.completed`.
 
-Hãy rà soát toàn bộ đường đi của một sự kiện và xác định đúng một điểm sở hữu counter cho từng kết quả. Nếu cần đo nhiều giai đoạn, đặt tên riêng theo giai đoạn để người đọc dashboard không nhầm chúng là cùng một loại sự kiện.
+Review the entire path of an event and designate exactly one counter ownership point for each outcome. If you need to measure multiple stages, give each stage a separate name so dashboard readers do not mistake them for the same event type.
 
-## Kiểm chứng số lần tăng bằng SimpleMeterRegistry
+## Verifying Increment Counts with SimpleMeterRegistry
 
-`SimpleMeterRegistry` cho phép kiểm tra giá trị counter ngay trong unit test mà không cần backend bên ngoài:
+`SimpleMeterRegistry` allows testing counter values directly in unit tests without an external backend:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -221,23 +221,23 @@ class OrderMetricsTest {
 }
 ```
 
-Test trên kiểm tra trực tiếp ngữ nghĩa tăng counter. Với service nghiệp vụ, nên kiểm tra cả hành vi khi xử lý thành công, thất bại và nhận lại cùng một event:
+This test directly checks counter increment semantics. For business services, also test behavior on success, failure, and redelivery of the same event:
 
-| Tình huống | Kết quả mong đợi cho counter thành công | Counter khác có thể tăng |
-|---|---:|---|
-| Một đơn hàng mới commit | +1 | `orders.attempted` +1 nếu có đo lần thử |
-| Transaction rollback | +0 | `orders.failed` hoặc `orders.attempted` tùy định nghĩa |
-| Cùng event được giao lại sau khi đã xử lý | +0 | `messages.duplicate` +1 |
-| Một yêu cầu retry ba lần rồi thành công | +1 | `payments.attempted` +3 |
-| Hai event ID khác nhau tạo hai đơn hàng mới | +2 | — |
+| Scenario | Expected result for success counter | Other counters that may increment |
+|---|---|---|
+| One new order commits | +1 | `orders.attempted` +1 if attempts are measured |
+| Transaction rolls back | +0 | `orders.failed` or `orders.attempted` depending on definition |
+| Same event redelivered after already being processed | +0 | `messages.duplicate` +1 |
+| One request retries three times then succeeds | +1 | `payments.attempted` +3 |
+| Two distinct event IDs create two new orders | +2 | — |
 
-Để test idempotency, gọi consumer hai lần với cùng event ID và xác nhận side effect nghiệp vụ chỉ được áp dụng một lần. Sau đó kiểm tra counter kết quả thành công tăng một lần và counter duplicate tăng một lần. Bài test này phải kiểm tra cơ chế dedup của service/repository; chỉ kiểm tra `Counter.count()` không chứng minh được nghiệp vụ đã chống trùng.
+To test idempotency, invoke the consumer twice with the same event ID and verify that business side effects are applied only once. Then verify the success outcome counter incremented once and the duplicate counter incremented once. This test must verify the service/repository's deduplication mechanism; checking `Counter.count()` alone does not prove business deduplication works.
 
-## Kiểm tra đồng thời và phạm vi của count()
+## Concurrency Checks and the Scope of count()
 
-Micrometer meter được thiết kế để cập nhật từ nhiều luồng trong cùng registry. Tuy nhiên, test đồng thời nên kiểm tra số lần tăng dự kiến sau khi các worker hoàn tất, thay vì đọc count giữa lúc các luồng vẫn đang chạy.
+Micrometer meters are designed to be updated from multiple threads within the same registry. However, concurrency tests should verify the expected increment count after all workers complete, rather than reading count while threads are still running.
 
-Ví dụ đơn giản để xác nhận tổng số lần tăng:
+Simple example to verify total increments:
 
 ```java
 int workers = 4;
@@ -262,53 +262,53 @@ pool.shutdown();
 assertThat(counter.count()).isEqualTo(4_000.0);
 ```
 
-Đoạn mã cần các import `java.util.ArrayList`, `java.util.List`, `java.util.concurrent.ExecutorService`, `java.util.concurrent.Executors` và `java.util.concurrent.Future`; trong test thực tế hãy đóng executor trong `finally` hoặc dùng fixture quản lý vòng đời phù hợp. Mục đích của ví dụ là đợi tất cả tác vụ kết thúc trước khi so sánh tổng.
+This snippet requires imports `java.util.ArrayList`, `java.util.List`, `java.util.concurrent.ExecutorService`, `java.util.concurrent.Executors`, and `java.util.concurrent.Future`; in real tests, close the executor in a `finally` block or use an appropriate lifecycle fixture. The purpose of the example is waiting for all tasks to finish before comparing the total.
 
-`count()` là tổng tích lũy trong meter hiện tại, không phải tốc độ theo giây và cũng không nhất thiết là tổng lịch sử của toàn hệ thống. Counter trong registry của một JVM có thể bắt đầu lại khi tiến trình khởi động lại. Với backend time-series, hãy dùng phép tính như `rate()` hoặc `increase()` để xử lý counter theo thời gian và theo từng instance.
+`count()` is the cumulative total in the current meter, not a per-second rate and not necessarily the historical total across the whole system. A counter in a JVM's registry can start over when the process restarts. For time-series backends, use functions such as `rate()` or `increase()` to process counters over time and per instance.
 
-## Giữ tag có cardinality thấp
+## Keeping Tags Low Cardinality
 
-Counter thường được phân nhóm bằng tag như `channel`, `result`, `payment_method` hoặc `region`. Mỗi tổ hợp tag tạo ra một meter ID riêng. Không thêm `orderId`, `eventId`, `requestId`, email hoặc exception message làm tag để phân biệt từng lần tăng.
+Counters are commonly grouped by tags such as `channel`, `result`, `payment_method`, or `region`. Each tag combination produces a distinct meter ID. Do not add `orderId`, `eventId`, `requestId`, email, or exception message as a tag to distinguish individual increments.
 
-Ví dụ tốt:
+Good example:
 
 ```java
 registry.counter("payments.succeeded", "provider", "bank-a").increment();
 registry.counter("payments.succeeded", "provider", "bank-b").increment();
 ```
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
 registry.counter("payments.succeeded", "orderId", order.id()).increment();
 ```
 
-Nếu cần tìm một giao dịch cụ thể, dùng log hoặc trace với ID tương quan phù hợp. Metric trả lời câu hỏi tổng hợp như có bao nhiêu giao dịch thành công theo provider, không lưu danh sách định danh của từng giao dịch.
+If you need to find a specific transaction, use logs or traces with appropriate correlation IDs. Metrics answer aggregate questions such as how many successful transactions occurred per provider, not store lists of individual transaction identifiers.
 
-## Quy trình điều tra khi count không khớp
+## Investigation Procedure When Count Does Not Match
 
-Khi dashboard hiển thị số lượng khác với kỳ vọng, kiểm tra theo trình tự:
+When dashboards show a different count than expected, check in order:
 
-1. **Chốt định nghĩa:** counter đang đếm request, attempt, event được nhận hay kết quả đã commit?
-2. **Tìm tất cả điểm tăng:** tìm mọi lời gọi `increment()` cho tên meter và kiểm tra instrumentation ở các tầng, interceptor và listener.
-3. **Kiểm tra retry/redelivery:** cùng một thao tác có thể đi qua code bao nhiêu lần? Metric nào cần đếm từng lần thử và metric nào chỉ đếm kết quả mới?
-4. **Kiểm tra transaction:** counter có tăng trước commit hoặc trong nhánh có thể rollback không?
-5. **Kiểm tra idempotency:** event ID hoặc idempotency key có được lưu bền vững và bảo vệ khỏi xử lý đồng thời không?
-6. **Kiểm tra tag:** dashboard có đang lọc đúng `channel`, `result`, `instance` và các chiều khác không?
-7. **Kiểm tra phạm vi thời gian:** `count()` trong JVM là tổng từ lúc meter được tạo; truy vấn backend có thể dùng `rate`, `increase` hoặc cửa sổ thời gian khác.
+1. **Confirm the definition:** is the counter counting requests, attempts, received events, or committed outcomes?
+2. **Find all increment sites:** search for every `increment()` call for the meter name and check instrumentation across layers, interceptors, and listeners.
+3. **Check retries/redeliveries:** how many times can the same operation pass through the code? Which metric should count every attempt and which should only count new outcomes?
+4. **Check transactions:** does the counter increment before commit or inside a branch that can roll back?
+5. **Check idempotency:** is the event ID or idempotency key durably persisted and protected against concurrent processing?
+6. **Check tags:** is the dashboard filtering on the right `channel`, `result`, `instance`, and other dimensions?
+7. **Check time scope:** `count()` in the JVM is the total since meter creation; backend queries may use `rate`, `increase`, or a different time window.
 
-Không sửa sai lệch bằng cách giảm counter hoặc phát một giá trị âm. Counter có ngữ nghĩa chỉ tăng; nếu cần hiệu chỉnh số liệu nghiệp vụ, hãy sửa nguồn dữ liệu chuẩn và xây dựng metric hiệu chỉnh riêng với tên, ý nghĩa rõ ràng.
+Do not fix discrepancies by decrementing the counter or emitting a negative value. Counters have monotonically increasing semantics; if business figures need correction, fix the authoritative data source and build a separate adjustment metric with a clear name and meaning.
 
-## Checklist hoàn thành
+## Completion Checklist
 
-- [ ] Mỗi counter có định nghĩa sự kiện rõ ràng, ví dụ attempt, accepted, succeeded hoặc duplicate.
-- [ ] Mỗi kết quả nghiệp vụ chỉ có một điểm instrumentation sở hữu việc tăng counter.
-- [ ] Retry và redelivery được đo riêng với kết quả nghiệp vụ đã deduplicate.
-- [ ] Counter thành công chỉ tăng sau thời điểm thành công được định nghĩa; transaction cần commit được xử lý sau commit.
-- [ ] Cơ chế idempotency dùng ID bền vững và có bảo vệ khi xử lý đồng thời.
-- [ ] Unit test xác nhận số lần tăng với `SimpleMeterRegistry`.
-- [ ] Integration test xác nhận cùng event gửi lại không tạo side effect nghiệp vụ hoặc counter thành công trùng.
-- [ ] Tag chỉ dùng tập giá trị hữu hạn và không chứa định danh từng giao dịch.
-- [ ] Dashboard và truy vấn phân biệt tổng tích lũy, tốc độ và khoảng thời gian.
+- [ ] Each counter has a clear event definition, such as attempt, accepted, succeeded, or duplicate.
+- [ ] Each business outcome has a single instrumentation point owning the counter increment.
+- [ ] Retries and redeliveries are measured separately from deduplicated business outcomes.
+- [ ] Success counters only increment after the defined success point; metrics requiring committed transactions are handled after commit.
+- [ ] Idempotency mechanisms use durable IDs and are protected under concurrent processing.
+- [ ] Unit tests verify increment counts with `SimpleMeterRegistry`.
+- [ ] Integration tests verify that redelivering the same event does not cause duplicate business side effects or duplicate success counter increments.
+- [ ] Tags use only finite value sets and contain no per-transaction identifiers.
+- [ ] Dashboards and queries distinguish cumulative totals, rates, and time intervals.
 
-Kiểm chứng một counter không chỉ là xác nhận `count()` tăng đúng trong một unit test. Cần chứng minh điểm ghi nhận khớp với định nghĩa sự kiện, transaction và idempotency bảo vệ kết quả nghiệp vụ, còn retry hoặc redelivery được phản ánh bằng metric riêng. Khi các quy tắc này rõ ràng, số đo mới giúp diễn giải vận hành mà không nhầm số lần thử với số kết quả thực tế.
+Verifying a counter is not just confirming that `count()` increases properly in a unit test. You must prove that the recording point matches the event definition, transactions and idempotency protect business outcomes, and retries or redeliveries are reflected by separate metrics. When these rules are clear, measurements aid operational interpretation without confusing attempt counts with actual outcomes.

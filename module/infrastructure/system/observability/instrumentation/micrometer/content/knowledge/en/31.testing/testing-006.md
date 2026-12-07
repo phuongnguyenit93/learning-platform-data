@@ -1,64 +1,64 @@
-# Kiểm thử bộ lọc chặn meter, biến đổi nhãn và xung đột danh tính
+# Testing MeterFilter Denial, Tag Transformation, and Identity Collisions
 
-MeterFilter quyết định meter nào được đăng ký, thay đổi Meter.Id trước khi đăng ký và có thể cấu hình thống kê phân phối cho Timer hoặc DistributionSummary. Một filter sai có thể làm mất metric quan trọng, xóa tag cần thiết, gộp hai chuỗi dữ liệu khác nghĩa hoặc tạo xung đột với quy tắc của backend.
+MeterFilter decides which meters are registered, transforms `Meter.Id` before registration, and can configure distribution statistics for Timer or DistributionSummary. A faulty filter can drop important metrics, strip necessary tags, merge two distinct series, or conflict with backend rules.
 
-Kiểm thử MeterFilter cần xác minh cả kết quả trong MeterRegistry lẫn dữ liệu mà registry exporter thực sự công bố. SimpleMeterRegistry phù hợp cho unit test vì giữ meter trong bộ nhớ; khi quy tắc phụ thuộc Prometheus hoặc backend cụ thể, cần thêm integration test với registry đó.
+Testing MeterFilter requires verifying both the result inside MeterRegistry and the data that an exporter registry actually publishes. SimpleMeterRegistry is well suited for unit tests because it keeps meters in memory; when rules depend on Prometheus or a specific backend, add integration tests with that registry.
 
-## 1. MeterFilter tham gia vào quá trình đăng ký như thế nào?
+## 1. How Does MeterFilter Participate in Registration?
 
-Một meter được tạo từ tên và tags. Registry áp dụng các MeterFilter đã đăng ký trước khi lưu meter. Filter có thể:
+A meter is created from a name and tags. The registry applies registered MeterFilters before storing the meter. A filter can:
 
-1. Chấp nhận hoặc từ chối meter.
-2. Biến đổi tên, tags, description hoặc base unit của Meter.Id.
-3. Cấu hình distribution statistics cho Timer và DistributionSummary.
+1. Accept or deny the meter.
+2. Transform the name, tags, description, or base unit of `Meter.Id`.
+3. Configure distribution statistics for Timer and DistributionSummary.
 
-Các filter được áp dụng theo thứ tự cấu hình. Những biến đổi ID được nối tiếp; quyết định chấp nhận hoặc từ chối được đánh giá qua các filter theo quy tắc MeterFilterReply.
+Filters are applied in the order they are configured. ID transformations are chained sequentially; accept or deny decisions are evaluated across filters according to `MeterFilterReply` rules.
 
 ~~~mermaid
 flowchart TD
-    A["Instrumentation tạo meter với name + tags"] --> B["MeterFilter 1: map / accept"]
+    A["Instrumentation creates meter with name + tags"] --> B["MeterFilter 1: map / accept"]
     B --> C["MeterFilter 2: map / accept"]
-    C --> D["MeterFilter tiếp theo"]
-    D --> E{"Kết quả đăng ký"}
-    E -->|DENY| F["Trả về NOOP meter"]
-    E -->|ACCEPT hoặc không bị DENY| G["Tạo hoặc lấy meter theo ID sau biến đổi"]
+    C --> D["Next MeterFilter"]
+    D --> E{"Registration result"}
+    E -->|DENY| F["Return NOOP meter"]
+    E -->|ACCEPT or not DENY| G["Create or retrieve meter by transformed ID"]
     G --> H["MeterRegistry"]
 ~~~
 
-Ba giá trị của MeterFilterReply:
+Three values of `MeterFilterReply`:
 
-| Reply | Ý nghĩa | Kết quả |
+| Reply | Meaning | Result |
 |---|---|---|
-| DENY | Từ chối đăng ký | Registry trả về meter NOOP; dữ liệu ghi vào bị bỏ |
-| NEUTRAL | Không quyết định | Tiếp tục xét filter khác |
-| ACCEPT | Chấp nhận ngay | Dừng xét các quyết định accept tiếp theo và đăng ký meter |
+| DENY | Reject registration | Registry returns a NOOP meter; recorded data is discarded |
+| NEUTRAL | Undecided | Continue evaluating remaining filters |
+| ACCEPT | Accept immediately | Stop evaluating subsequent accept decisions and register meter |
 
-Điểm cần nhớ: filter chỉ tác động khi meter được đăng ký. Hãy cấu hình registry và thêm toàn bộ MeterFilter trước khi instrumentation tạo meter. Thêm filter sau khi meter đã tồn tại không biến đổi lại các meter cũ.
+Important note: filters only take effect when a meter is registered. Configure the registry and add all MeterFilters before instrumentation creates meters. Adding a filter after meters already exist does not retroactively transform existing meters.
 
-## 2. Dùng SimpleMeterRegistry cho unit test
+## 2. Using SimpleMeterRegistry for Unit Tests
 
-SimpleMeterRegistry giữ số liệu trong bộ nhớ và không gửi dữ liệu đến hệ thống giám sát. Nó giúp kiểm tra nhanh:
+SimpleMeterRegistry keeps measurements in memory and does not send data to monitoring systems. It allows fast verification of:
 
-- Meter có được đăng ký hay không.
-- Meter bị từ chối có trở thành NOOP không.
-- Name và tags sau biến đổi là gì.
-- Hai lần đăng ký có dùng chung một meter ID không.
-- Số lượng meter có đúng giới hạn hay không.
+- Whether a meter was registered.
+- Whether a denied meter became NOOP.
+- What the transformed name and tags are.
+- Whether two registrations share the same meter ID.
+- Whether the meter count stays within limits.
 
-Ví dụ dependency Gradle nếu dự án chưa được BOM quản lý:
+Example Gradle dependencies if the project is not yet BOM-managed:
 
 ~~~gradle
 testImplementation("io.micrometer:micrometer-core")
 testImplementation("org.junit.jupiter:junit-jupiter")
 ~~~
 
-Khi dự án dùng Spring Boot hoặc Micrometer BOM, không cần tự khai báo version riêng cho dependency đã được BOM quản lý.
+When a project uses Spring Boot or the Micrometer BOM, there is no need to specify versions manually for BOM-managed dependencies.
 
-Mỗi test nên tạo registry riêng. Tránh dùng Metrics.globalRegistry trong unit test vì meter và filter có thể tồn tại xuyên suốt nhiều test, làm kết quả phụ thuộc thứ tự chạy.
+Each test should create its own registry. Avoid using `Metrics.globalRegistry` in unit tests because meters and filters can persist across multiple tests, making results dependent on execution order.
 
-## 3. Kiểm thử filter từ chối meter
+## 3. Testing a Filter That Denies Meters
 
-Filter tiện ích denyNameStartsWith từ chối mọi meter có tên bắt đầu bằng tiền tố được chỉ định:
+The convenience filter `denyNameStartsWith` rejects any meter whose name starts with the specified prefix:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -102,9 +102,9 @@ class MeterFilterDenyTest {
 }
 ~~~
 
-Test thứ nhất xác nhận hai hành vi: meter không xuất hiện trong registry và thao tác increment trên NOOP meter không làm phát sinh dữ liệu. Chỉ kiểm tra giá trị Counter trả về là 0 chưa đủ; nên xác nhận meter không được đăng ký bằng registry.find hoặc registry.getMeters.
+The first test verifies two behaviors: the meter does not appear in the registry and incrementing the NOOP meter produces no data. Checking only that the returned Counter value is 0 is insufficient; verify that the meter is unregistered using `registry.find` or `registry.getMeters`.
 
-Có thể kiểm tra một điều kiện phức tạp hơn bằng predicate:
+You can test a more complex condition using a predicate:
 
 ~~~java
 registry.config().meterFilter(
@@ -115,11 +115,11 @@ registry.config().meterFilter(
 );
 ~~~
 
-Predicate nhận Meter.Id nên có thể kiểm tra tên, tag keys và tag values đã có ở thời điểm đăng ký. Không dùng predicate để đọc request context thay đổi theo từng lần gọi.
+The predicate receives `Meter.Id`, so it can inspect the name, tag keys, and tag values present at registration time. Do not use the predicate to read per-call dynamic request context.
 
-## 4. Kiểm thử whitelist và thứ tự ACCEPT/DENY
+## 4. Testing Whitelists and ACCEPT/DENY Ordering
 
-Một cách phổ biến để chỉ giữ lại nhóm metric cần thiết là chấp nhận prefix mong muốn, sau đó từ chối mọi meter còn lại:
+A common pattern to keep only a desired metric group is accepting the wanted prefix and then denying everything else:
 
 ~~~java
 @Test
@@ -139,15 +139,15 @@ void acceptPrefixThenDenyEverythingElse() {
 }
 ~~~
 
-Meter có prefix http. nhận reply ACCEPT nên được đăng ký mà không cần xét các quyết định accept tiếp theo. Meter còn lại nhận NEUTRAL từ filter đầu, sau đó bị filter deny từ chối.
+Meters with prefix `http.` receive reply `ACCEPT` and are registered without checking subsequent accept decisions. Remaining meters receive `NEUTRAL` from the first filter and are then rejected by the `deny` filter.
 
-Thứ tự filter là một phần của cấu hình. Đổi thứ tự hoặc thêm một filter ACCEPT/DENY tổng quát có thể làm thay đổi kết quả. Nên viết test cho các nhánh quan trọng thay vì chỉ kiểm tra một metric đại diện.
+Filter order is part of the configuration. Changing the order or adding a broad ACCEPT/DENY filter can alter outcomes. Write tests for key branches rather than testing only a single representative metric.
 
-## 5. Kiểm thử biến đổi tag value
+## 5. Testing Tag Value Transformation
 
-MeterFilter.replaceTagValues thay thế giá trị của một tag theo hàm ánh xạ. Đây là cách hữu ích để chuẩn hóa một số giá trị có cardinality cao thành các nhóm hữu hạn.
+`MeterFilter.replaceTagValues` replaces a tag's value using a mapping function. This is useful for normalizing high-cardinality values into finite groups.
 
-Ví dụ, URL chứa ID người dùng được chuẩn hóa về route template:
+For example, URLs containing user IDs are normalized to a route template:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -193,13 +193,13 @@ void normalizesDynamicUriAndMergesEquivalentMeters() {
 }
 ~~~
 
-Hai ID ban đầu có giá trị uri khác nhau. Sau khi filter thay thế tag value, cả hai trở thành cùng một ID và registry trả về cùng Counter. Đây là aggregation có chủ đích: hai request cùng route template được gộp vào một chuỗi dữ liệu.
+The two initial IDs had different `uri` values. After the filter replaces the tag value, both become the same ID and the registry returns the same Counter. This is intentional aggregation: two requests matching the same route template are merged into one time series.
 
-Kết quả này cũng cho thấy vì sao cần kiểm thử identity sau biến đổi. Nếu hàm thay thế vô tình gộp hai nhóm nghiệp vụ khác nhau, số liệu sẽ mất khả năng phân biệt dù meter vẫn hoạt động bình thường.
+This result also shows why testing identity after transformation is important. If the replacement function accidentally merges two distinct business groups, measurements lose granularity even though the meter appears to work normally.
 
-## 6. Kiểm thử ignoreTags và renameTag
+## 6. Testing ignoreTags and renameTag
 
-ignoreTags loại bỏ các tag keys được chỉ định khỏi mọi meter. Khi một tag bị loại bỏ, các meter trước đó khác nhau chỉ bởi tag đó có thể trở thành cùng ID và được gộp.
+`ignoreTags` removes specified tag keys from every meter. When a tag is removed, meters that previously differed only by that tag can become the same ID and merge.
 
 ~~~java
 @Test
@@ -237,7 +237,7 @@ void ignoredTagCanCauseTwoIdsToBecomeOne() {
 }
 ~~~
 
-renameTag đổi tên một tag key trong nhóm meter có prefix phù hợp:
+`renameTag` renames a tag key in meters matching a prefix:
 
 ~~~java
 registry.config().meterFilter(
@@ -249,13 +249,13 @@ registry.config().meterFilter(
 );
 ~~~
 
-Sau biến đổi, meter có tên bắt đầu bằng http.server dùng tag uri thay cho path. Hãy kiểm tra cả tên key cũ và mới trong test để tránh dashboard hoặc truy vấn vẫn dựa trên schema cũ.
+After transformation, meters starting with `http.server` use the `uri` tag instead of `path`. Check both the old and new key names in tests to avoid dashboards or queries still relying on the old schema.
 
-Không đổi tên tag nếu key đích đã tồn tại mà chưa xác định rõ cách xử lý hai giá trị. Hai key cùng được đổi về một key có thể tạo ID không mong muốn hoặc làm mất thông tin.
+Do not rename a tag if the target key already exists without clearly defining how the two values should be handled. Two keys renamed to the same target key can produce unexpected IDs or lose information.
 
-## 7. Kiểm thử custom map trên Meter.Id
+## 7. Testing Custom map on Meter.Id
 
-Khi filter cần thay đổi nhiều phần của Meter.Id cùng lúc, có thể triển khai MeterFilter.map:
+When a filter needs to change multiple parts of `Meter.Id` at once, implement `MeterFilter.map`:
 
 ~~~java
 registry.config().meterFilter(new MeterFilter() {
@@ -271,7 +271,7 @@ registry.config().meterFilter(new MeterFilter() {
 });
 ~~~
 
-Có thể kiểm tra name và tag sau mapping:
+You can verify the name and tag after mapping:
 
 ~~~java
 @Test
@@ -303,11 +303,11 @@ void customMapRenamesMeterAndAddsSourceTag() {
 }
 ~~~
 
-map nên là phép biến đổi ổn định dựa trên Meter.Id và cấu hình cố định như application name hoặc region. Không dùng map để lấy user ID, request ID hoặc dữ liệu của request hiện tại. MeterFilter chạy tại thời điểm đăng ký meter; dữ liệu động theo từng request phải được đưa vào instrumentation hoặc ObservationConvention.
+`map` should be a deterministic transformation based on `Meter.Id` and static configuration such as application name or region. Do not use `map` to pull user IDs, request IDs, or current request data. `MeterFilter` runs at meter registration time; per-request dynamic data must be supplied in instrumentation or an `ObservationConvention`.
 
-## 8. Giới hạn cardinality bằng maximumAllowableTags
+## 8. Limiting Cardinality with maximumAllowableTags
 
-maximumAllowableTags giới hạn số giá trị khác nhau của một tag key cho nhóm meter có tên bắt đầu bằng prefix. Khi vượt giới hạn, filter onMaxReached được áp dụng cho meter mới.
+`maximumAllowableTags` limits the number of distinct values for a tag key on meters whose name starts with a prefix. When the limit is exceeded, the `onMaxReached` filter is applied to new meters.
 
 ~~~java
 @Test
@@ -344,32 +344,32 @@ void deniesMetersAfterTagValueLimit() {
 }
 ~~~
 
-Trong ví dụ, hai giá trị uri đầu tiên được đăng ký; giá trị thứ ba bị từ chối vì vượt giới hạn. Có thể thay MeterFilter.deny() bằng một filter khác để xử lý meter vượt ngưỡng theo chính sách mong muốn.
+In the example, the first two `uri` values are registered; the third is denied because it exceeds the limit. You can replace `MeterFilter.deny()` with another filter to handle meters past the threshold according to your desired policy.
 
-maximumAllowableTags là hàng rào bảo vệ ở registry, không thay thế việc chuẩn hóa route và thiết kế tag đúng ngay trong instrumentation. Nếu filter từ chối meter vượt ngưỡng, số liệu của những meter đó bị bỏ. Hãy ghi nhận cảnh báo hoặc log khi giới hạn bị chạm để phát hiện lỗi cardinality thay vì xem việc mất metric là hành vi bình thường.
+`maximumAllowableTags` is a guardrail at the registry level, not a substitute for route normalization and proper tag design in instrumentation. If the filter denies meters beyond the threshold, measurements for those meters are dropped. Log or emit a warning when the limit is hit to detect cardinality bugs rather than treating metric loss as normal.
 
-maximumAllowableMetrics cũng có thể giới hạn tổng số meter được đăng ký. Khi dùng giới hạn tổng, hãy bảo đảm những metric quan trọng có cơ hội được đăng ký trước các meter ít quan trọng hơn; giới hạn này không tự hiểu mức độ ưu tiên nghiệp vụ.
+`maximumAllowableMetrics` can also cap the total number of registered meters. When using a total cap, ensure critical metrics get a chance to register before less important ones; this cap does not inherently understand business priority.
 
-## 9. Phân biệt identity collision với khác biệt tag schema
+## 9. Distinguishing Identity Collision from Tag Schema Differences
 
-Meter trong Micrometer được nhận diện bằng tên và tập tags. Có hai tình huống cần phân biệt:
+Meters in Micrometer are identified by name and tag set. Two situations should be distinguished:
 
-| Tình huống | Ý nghĩa | Kết quả có thể xảy ra |
+| Situation | Meaning | Possible outcome |
 |---|---|---|
-| Hai ID khác nhau bị filter chuẩn hóa thành cùng name và tags | Identity collision sau mapping | Registry dùng chung meter; số liệu được gộp |
-| Cùng metric name nhưng các meter có tập tag keys khác nhau | Schema của metric không nhất quán | Registry/backend cụ thể có thể cảnh báo hoặc từ chối một meter |
+| Two distinct IDs normalized by a filter into the same name and tags | Identity collision after mapping | Registry shares one meter; measurements are merged |
+| Same metric name but meters have different sets of tag keys | Inconsistent metric schema | Specific registry/backend may warn or reject a meter |
 
-Ví dụ collision sau mapping:
+Example of collision after mapping:
 
-- ID A: http.server.requests, uri=/users/42
-- ID B: http.server.requests, uri=/users/84
-- Sau chuẩn hóa: cả hai có uri=/users/{id}
+- ID A: `http.server.requests`, `uri=/users/42`
+- ID B: `http.server.requests`, `uri=/users/84`
+- After normalization: both have `uri=/users/{id}`
 
-Hai ID đã trở thành một identity. Nếu chúng cùng biểu diễn route template thì aggregation là đúng. Nếu chúng đại diện cho hai nhóm cần theo dõi riêng, filter đang làm mất dữ liệu phân loại.
+The two IDs have become one identity. If both represent the same route template, aggregation is correct. If they represent two groups that must be tracked separately, the filter is losing classification data.
 
-Khác biệt tag keys là vấn đề khác. Hai meter cùng tên nhưng một meter có tag method, meter còn lại có tag status sẽ tạo ra hai schema label khác nhau. Prometheus khuyến cáo mạnh rằng mọi series thuộc cùng metric family nên có tập label keys nhất quán. Tùy Prometheus client và phiên bản, schema không nhất quán có thể tạo cảnh báo hoặc khiến meter không được đăng ký; vì vậy instrumentation nên giữ cùng tập tag keys cho một metric name.
+Tag key differences are a separate issue. Two meters with the same name where one has a `method` tag and the other has a `status` tag create two different label schemas. Prometheus strongly recommends that all series belonging to the same metric family have a consistent set of label keys. Depending on the Prometheus client and version, inconsistent schemas may generate warnings or prevent a meter from registering; therefore, instrumentation should keep the same set of tag keys for a given metric name.
 
-Cách thiết kế ổn định là luôn phát đủ tag keys, dùng giá trị dự phòng cho chiều không áp dụng:
+A stable design is to always emit the full set of tag keys, using fallback values for inapplicable dimensions:
 
 ~~~java
 registry.counter(
@@ -385,11 +385,11 @@ registry.counter(
 ).increment();
 ~~~
 
-Cả hai series đều có method và status. Nếu một chiều chưa biết, dùng giá trị hữu hạn như unknown hoặc none theo quy ước của ứng dụng.
+Both series have `method` and `status`. If a dimension is unknown, use a bounded value like `unknown` or `none` per application convention.
 
-## 10. Kiểm thử schema tag với PrometheusMeterRegistry
+## 10. Testing Tag Schema with PrometheusMeterRegistry
 
-SimpleMeterRegistry không mô phỏng mọi ràng buộc của exporter. Với ứng dụng xuất Prometheus, nên có một integration test tạo PrometheusMeterRegistry và kiểm tra exposition:
+SimpleMeterRegistry does not model every exporter constraint. For applications exporting to Prometheus, include an integration test that creates a `PrometheusMeterRegistry` and checks the exposition output:
 
 ~~~java
 import io.micrometer.prometheusmetrics.PrometheusConfig;
@@ -427,9 +427,9 @@ class PrometheusMeterIdentityTest {
 }
 ~~~
 
-Đây là kiểm tra integration với Prometheus client mới, dùng package io.micrometer.prometheusmetrics. Nếu dự án dùng registry legacy simpleclient, package và constructor khác; giữ dependency và API đồng bộ với BOM của dự án.
+This is an integration check against the newer Prometheus client, using package `io.micrometer.prometheusmetrics`. If the project uses the legacy `simpleclient` registry, package names and constructors differ; keep dependencies and APIs aligned with the project's BOM.
 
-Có thể đăng ký listener để thu thập lý do meter registration thất bại:
+You can register a listener to collect meter registration failure reasons:
 
 ~~~java
 List<String> registrationFailures = new ArrayList<>();
@@ -439,11 +439,11 @@ registry.config().onMeterRegistrationFailed(
 );
 ~~~
 
-Khi test một trường hợp cố ý tạo schema không nhất quán, kiểm tra listener, log và scrape output theo hành vi của phiên bản Prometheus client đang dùng. Không giả định mọi phiên bản client đều báo lỗi theo cùng một cách. Test ổn định nhất là bảo đảm instrumentation luôn tạo cùng tập tag keys cho một metric name.
+When testing a case that intentionally creates an inconsistent schema, inspect the listener, logs, and scrape output according to the behavior of the Prometheus client version in use. Do not assume all client versions report errors identically. The most reliable test ensures instrumentation always produces the same set of tag keys for a metric name.
 
-## 11. Kiểm thử xung đột do filter gộp hai ID
+## 11. Testing Collisions Where Filters Merge Two IDs
 
-Một test nên xác nhận rõ khi nào aggregation là chủ ý:
+A test should explicitly verify when aggregation is intentional:
 
 ~~~java
 @Test
@@ -481,19 +481,19 @@ void mappingCollisionIsIntentionalAndObservable() {
 }
 ~~~
 
-Nếu yêu cầu nghiệp vụ cần so sánh north và south, test trên phải thất bại theo thiết kế: hai vùng đang bị gộp thành domestic. Hãy giữ riêng các giá trị đó hoặc chỉ gộp những giá trị thực sự tương đương.
+If business requirements need to compare `north` and `south`, the test above should fail by design: both regions are being merged into `domestic`. Keep those values separate or merge only truly equivalent values.
 
-Một test identity nên kiểm tra cả ba điều:
+An identity test should verify all three things:
 
-1. ID sau filter có đúng name và tags mong đợi không?
-2. Các meter khác nguồn có bị gộp thành cùng ID không?
-3. Nếu được gộp, aggregation có đúng với ý nghĩa nghiệp vụ không?
+1. Does the post-filter ID have the expected name and tags?
+2. Are meters from different sources merged into the same ID?
+3. If merged, does the aggregation match the business meaning?
 
-## 12. Kiểm thử thứ tự map và accept
+## 12. Testing map and accept Ordering
 
-Các filter có thể cùng biến đổi ID và đưa ra quyết định accept/deny. Nên viết test để bảo đảm thứ tự đã cấu hình không làm thay đổi kết quả ngoài ý muốn.
+Filters can combine ID transformations with accept/deny decisions. Write tests to ensure configured ordering does not cause unintended side effects.
 
-Ví dụ, thêm tag common trước khi từ chối meter:
+For example, adding common tags before denying meters:
 
 ~~~java
 import io.micrometer.core.instrument.Tags;
@@ -505,13 +505,13 @@ registry.config()
     .meterFilter(MeterFilter.denyNameStartsWith("debug."));
 ~~~
 
-Khi test, kiểm tra meter được phép có tag application=checkout và meter có prefix debug. không xuất hiện. Nếu có nhiều filter map, hãy kiểm tra ID cuối cùng sau toàn bộ biến đổi, không chỉ kiểm tra kết quả của một filter riêng lẻ.
+When testing, verify that allowed meters receive the `application=checkout` tag and meters with the `debug.` prefix do not appear. If there are multiple `map` filters, verify the final ID after all transformations rather than testing only a single filter in isolation.
 
-Không phụ thuộc vào thứ tự khai báo ngẫu nhiên của Spring bean. Nếu một chính sách cần chạy trước chính sách khác, hãy cấu hình thứ tự rõ ràng trong nơi tạo registry hoặc dùng cơ chế ordering của Spring theo phiên bản ứng dụng.
+Do not rely on arbitrary Spring bean declaration order. If one policy must run before another, configure the order explicitly where the registry is created or use Spring's ordering mechanism appropriate for the application version.
 
-## 13. Kiểm thử MeterFilter trong Spring Boot
+## 13. Testing MeterFilter in Spring Boot
 
-Trong Spring Boot, có thể khai báo MeterFilter thành bean để áp dụng cho các registry do Boot quản lý:
+In Spring Boot, you can declare a `MeterFilter` as a bean to apply it to Boot-managed registries:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -528,7 +528,7 @@ class MetricsFilterConfiguration {
 }
 ~~~
 
-Một integration test với ApplicationContext cần xác nhận bean filter thực sự được gắn vào MeterRegistry mà ứng dụng dùng:
+An integration test with `ApplicationContext` should verify that the filter bean is actually attached to the `MeterRegistry` used by the application:
 
 ~~~java
 @SpringBootTest
@@ -553,63 +553,62 @@ class MetricsFilterIntegrationTest {
 }
 ~~~
 
-Nếu ứng dụng có nhiều registry, hãy xác minh filter được áp dụng đúng registry và không vô tình chặn metric ở một backend khác. Filter là cấu hình của registry; không mặc định rằng một registry phụ hoặc registry tự tạo ngoài Spring sẽ nhận cùng bean.
+If the application has multiple registries, verify that the filter is applied to the right registry and does not accidentally block metrics on another backend. Filters are per-registry configuration; do not assume a secondary or manually created registry outside Spring receives the same beans.
 
-## 14. Bộ test tối thiểu cho một chính sách MeterFilter
+## 14. Minimum Test Suite for a MeterFilter Policy
 
-Một chính sách filter nên có các ca kiểm thử tương ứng với quyết định của nó:
+A filter policy should have test cases corresponding to its decisions:
 
-| Nhóm | Ca kiểm thử | Điều cần xác nhận |
+| Group | Test case | What to verify |
 |---|---|---|
-| Deny | Meter khớp điều kiện | Không đăng ký, thao tác ghi trở thành NOOP |
-| Allow | Meter không khớp điều kiện | Vẫn được đăng ký và ghi nhận |
-| Accept/Deny chain | Meter thuộc whitelist và ngoài whitelist | Đúng kết quả theo thứ tự filter |
-| Transform | Tag value hoặc key được chuẩn hóa | ID cuối có đúng name và tags |
-| Collision | Hai ID sau map trở thành một | Chỉ một meter và aggregation đúng hoặc được phát hiện |
-| Cardinality cap | Tag value vượt giới hạn | Meter vượt ngưỡng bị xử lý theo onMaxReached |
-| Backend schema | Cùng metric name có tập tag keys ổn định | Registry exporter scrape được dữ liệu mong đợi |
-| Spring Boot | Filter bean được auto-configure | Registry do ứng dụng quản lý áp dụng đúng filter |
+| Deny | Meter matches condition | Not registered; recording operations become NOOP |
+| Allow | Meter does not match condition | Still registered and recording |
+| Accept/Deny chain | Whitelisted and non-whitelisted meters | Right outcome according to filter order |
+| Transform | Tag value or key is normalized | Final ID has exact expected name and tags |
+| Collision | Two IDs become one after map | Single meter and intended aggregation or detected collision |
+| Cardinality cap | Tag values exceed limit | Excess meters handled according to `onMaxReached` |
+| Backend schema | Same metric name has consistent tag keys | Exporter registry scrapes expected data |
+| Spring Boot | Filter bean auto-configured | Application-managed registry applies the filter |
 
-Đừng chỉ kiểm tra implementation của MeterFilter bằng cách gọi trực tiếp map() hoặc accept(). Cần tạo meter qua MeterRegistry để xác nhận toàn bộ chuỗi filter và hành vi đăng ký.
+Do not test a `MeterFilter` implementation solely by calling `map()` or `accept()` directly. Create meters through `MeterRegistry` to verify the full filter chain and registration behavior.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Thêm filter sau khi meter đã đăng ký | Meter cũ không được biến đổi lại | Cấu hình filter trước instrumentation |
-| Chỉ kiểm tra Counter trả về là 0 | Không phân biệt meter NOOP với meter thật chưa được increment | Kiểm tra registry.find và registry.getMeters |
-| Nghĩ DENY ném exception | Test kỳ vọng sai; code có thể tiếp tục với NOOP | Xác minh meter không được đăng ký và dữ liệu bị bỏ |
-| Dùng ACCEPT mà không hiểu thứ tự | Một filter tổng quát có thể cho qua meter ngoài ý muốn | Test các nhánh ACCEPT, NEUTRAL và DENY |
-| Chuẩn hóa tag quá rộng | Nhiều nhóm dữ liệu bị gộp | Kiểm tra identity sau mapping và ý nghĩa aggregation |
-| Dùng MeterFilter để đọc request context | Tag động không đúng vòng đời đăng ký | Đưa dữ liệu request vào instrumentation |
-| Đổi tag key mà không cập nhật dashboard | Truy vấn cũ không còn tìm thấy series | Quản lý schema và migration tag |
-| Cùng metric name nhưng thiếu tag key ở một số meter | Exporter/backend có thể từ chối hoặc diễn giải không nhất quán | Phát đủ tag keys với giá trị dự phòng |
-| Chỉ test bằng SimpleMeterRegistry | Bỏ sót giới hạn của Prometheus hoặc backend khác | Thêm integration test với registry đích |
-| Dùng global registry trong test | Meter/filter rò rỉ giữa các test | Tạo registry riêng cho mỗi test |
+| Adding filters after meters were registered | Existing meters are not transformed | Configure filters before instrumentation |
+| Checking only that returned Counter equals 0 | Fails to distinguish a NOOP meter from an unincremented real meter | Check `registry.find` and `registry.getMeters` |
+| Assuming DENY throws an exception | Wrong test expectation; code continues with NOOP | Verify meter is unregistered and data is dropped |
+| Using ACCEPT without understanding order | A broad filter may let unintended meters through | Test ACCEPT, NEUTRAL, and DENY branches |
+| Overly broad tag normalization | Multiple data groups merged together | Verify post-mapping identity and aggregation meaning |
+| Using MeterFilter to read request context | Dynamic tags mismatch registration lifecycle | Pass request data in instrumentation |
+| Renaming tag keys without updating dashboards | Legacy queries no longer find series | Manage schema and tag migrations |
+| Same metric name missing tag keys on some meters | Exporter/backend may reject or interpret inconsistently | Emit full tag key set with fallback values |
+| Testing only with SimpleMeterRegistry | Misses constraints of Prometheus or other backends | Add integration tests with the target registry |
+| Using global registry in tests | Meters/filters leak across tests | Create a separate registry for each test |
 
-## 16. Checklist trước khi đưa MeterFilter vào production
+## 16. Pre-Production Checklist for MeterFilter
 
-- [ ] Registry được cấu hình trước khi meter đầu tiên được đăng ký.
-- [ ] Mỗi filter có test cho nhánh DENY và nhánh được phép.
-- [ ] Test xác nhận meter bị từ chối là NOOP và không có trong registry.
-- [ ] Thứ tự ACCEPT, NEUTRAL và DENY được kiểm thử.
-- [ ] Name và tags sau map được xác minh qua MeterRegistry.
-- [ ] Các trường hợp hai ID bị gộp đã được kiểm tra theo ý nghĩa nghiệp vụ.
-- [ ] Tag value được chuẩn hóa về route template hoặc nhóm hữu hạn.
-- [ ] maximumAllowableTags có chính sách onMaxReached và cảnh báo phù hợp.
-- [ ] Cùng metric name luôn dùng cùng tập tag keys.
-- [ ] Có integration test với Prometheus hoặc registry đích.
-- [ ] Registration failure được quan sát khi exporter cung cấp callback.
-- [ ] Spring Boot registry và registry phụ đều có cấu hình filter dự kiến.
-- [ ] Unit test dùng registry riêng, không dùng global state.
+- [ ] Registry is configured before the first meter is registered.
+- [ ] Each filter has tests for both DENY and allowed branches.
+- [ ] Tests verify denied meters are NOOP and absent from the registry.
+- [ ] Ordering of ACCEPT, NEUTRAL, and DENY is tested.
+- [ ] Post-map name and tags are verified via `MeterRegistry`.
+- [ ] Cases where two IDs merge are checked against business meaning.
+- [ ] Tag values are normalized to route templates or finite groups.
+- [ ] `maximumAllowableTags` has an appropriate `onMaxReached` policy and alerting.
+- [ ] The same metric name always uses the same set of tag keys.
+- [ ] Integration tests exist with Prometheus or the target registry.
+- [ ] Registration failures are observed when the exporter provides a callback.
+- [ ] Spring Boot registries and secondary registries have the expected filter configuration.
+- [ ] Unit tests use isolated registries without global state.
 
-MeterFilter vừa là lớp kiểm soát chi phí vừa là một phần của schema metrics. Kiểm thử cần xác nhận meter bị chặn có thực sự biến thành NOOP, tag được chuẩn hóa đúng, và hai ID sau biến đổi có bị gộp ngoài ý muốn hay không. Cuối cùng, hãy kiểm tra schema tag bằng registry exporter thực tế: một MeterRegistry đơn giản có thể chấp nhận nhiều ID, trong khi Prometheus khuyến cáo mạnh việc giữ tập label keys nhất quán cho cùng metric name.
+MeterFilter serves as both a cost-control layer and part of the metrics schema. Tests must verify that blocked meters truly become NOOP, tags are normalized properly, and post-transformation IDs do not collide unexpectedly. Finally, verify tag schemas with an actual exporter registry: a simple `MeterRegistry` may accept mismatched IDs, whereas Prometheus strongly recommends keeping a consistent set of label keys for the same metric name.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html)
 - [Micrometer Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html)
 - [MeterFilter API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/config/MeterFilter.html)
 - [MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
-

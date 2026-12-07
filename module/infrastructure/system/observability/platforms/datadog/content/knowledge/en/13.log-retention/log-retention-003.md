@@ -1,106 +1,106 @@
-# Exclusion filter, sampling và quota theo index
+# Exclusion filters, sampling, and per-index quotas
 
-Trong Datadog, không phải mọi log đã được ingest đều cần giữ trong index với cùng chính sách. Log lỗi, sự kiện nghiệp vụ quan trọng, log truy cập thành công và thông báo health check có giá trị điều tra khác nhau.
+In Datadog, not every ingested log needs to be kept in an index under the same policy. Error logs, critical business events, successful access logs, and health-check messages carry different investigative value.
 
-Bài này thuộc phần **Lưu trữ logs**, tập trung vào cách kiểm soát số lượng log được index mà vẫn hiểu rõ phần dữ liệu đang giữ. Ba công cụ chính là exclusion filter, sampling và daily quota theo index. Mục tiêu không chỉ là giảm số bản ghi, mà còn là giải thích được vì sao một log có hoặc không còn trong kết quả truy vấn.
+This lesson belongs to **Log Retention**, focusing on how to control the number of indexed logs while clearly understanding the retained data. The three main tools are exclusion filters, sampling, and per-index daily quotas. The goal is not only reducing record counts, but also being able to explain why a log is or is no longer in query results.
 
-Các con số, tên index và tỷ lệ dưới đây là ví dụ thiết kế cho môi trường lab, không phải cấu hình mặc định hay khuyến nghị áp dụng nguyên xi cho production.
+The numbers, index names, and rates below are design examples for a lab environment, not default configurations or recommendations to apply verbatim to production.
 
-## 1. Phân biệt ba quyết định
+## 1. Distinguish three decisions
 
-| Cơ chế | Câu hỏi nó trả lời | Ví dụ |
+| Mechanism | Question it answers | Example |
 |---|---|---|
-| Index filter | Log được định tuyến vào index nào? | Log cần giữ ưu tiên vào index riêng |
-| Exclusion filter và sampling | Trong log thuộc index đó, phần nào được loại khỏi index? | Loại 90% log truy cập thành công |
-| Daily quota | Index còn được nhận thêm bao nhiêu log trong chu kỳ ngày? | Tối đa một lượng bản ghi đã định |
-| Retention | Log đã được giữ có thể truy vấn trong bao lâu? | Giữ theo thời hạn được cấu hình |
+| Index filter | Which index is the log routed to? | Priority logs go to a dedicated index |
+| Exclusion filter and sampling | Within logs in that index, which part is excluded from indexing? | Exclude 90% of successful access logs |
+| Daily quota | How many more logs can the index accept in the daily cycle? | Up to a defined cap of records |
+| Retention | How long can retained logs be queried? | Kept for the configured duration |
 
-Retention không thay thế quota. Một index có retention ngắn vẫn có thể nhận lượng log rất lớn trong ngày. Quota cũng không thay thế sampling: quota có thể làm phần cuối ngày không còn được index, còn sampling phân bổ việc giữ một phần dữ liệu theo quy tắc.
+Retention does not replace a quota. An index with short retention can still receive a huge log volume within a single day. A quota also does not replace sampling: a quota can cut off indexing at the end of the day, whereas sampling distributes retention of a subset of data according to rules.
 
-Một câu mô tả chính sách đầy đủ có thể là:
+A complete policy statement might read:
 
-> Log quan trọng vào index riêng. Log thường được lấy mẫu theo nhóm sự kiện, chịu quota của index thường và có retention phù hợp nhu cầu điều tra.
+> Important logs go to a dedicated index. Routine logs are sampled by event group, subject to the routine index quota, and have retention suited to investigation needs.
 
-Khi thiếu một phần trong mô tả này, người dùng dễ hiểu nhầm rằng “không tìm thấy” đồng nghĩa với “ứng dụng không hề phát sinh”.
+When part of this description is missing, users easily mistake “not found” for “the application never emitted it.”
 
-## 2. Đi đúng thứ tự từ định tuyến đến quota
+## 2. Follow the exact order from routing to quota
 
-Datadog định tuyến một log vào index đầu tiên có filter phù hợp. Log không được sao chép vào mọi index có thể khớp. [Hướng dẫn chiến lược index của Datadog](https://www.datadoghq.com/architecture/a-guide-to-log-management-indexing-strategies-with-datadog/)
+Datadog routes a log to the first index whose filter matches. A log is not copied into every index it could match. [Datadog's Guide to Log Management Indexing Strategies](https://www.datadoghq.com/architecture/a-guide-to-log-management-indexing-strategies-with-datadog/)
 
-Trong một index, chỉ exclusion filter đang bật đầu tiên khớp với log được áp dụng; các filter phía sau không tiếp tục xử lý log đó. Quota được tính trên các log đáng lẽ được index sau exclusion filters. Khi cạn quota, log mới không tiếp tục được index. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/)
+Within an index, only the first enabled exclusion filter that matches the log applies; subsequent filters do not process that log further. The quota is counted against logs that would otherwise be indexed after exclusion filters. Once the quota is exhausted, new logs are no longer indexed. [Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/)
 
-Mô hình tư duy:
+Mental model:
 
 ```text
-Log đã tới luồng xử lý phù hợp
+Log reaches the appropriate processing stream
     ↓
-Chọn index khớp đầu tiên
+Select first matching index
     ↓
-Tìm exclusion filter đang bật khớp đầu tiên
+Find first matching enabled exclusion filter
     ↓
-Quyết định giữ hoặc loại theo sampling của filter đó
+Decide keep or drop per that filter's sampling rate
     ↓
-Nếu được giữ, xét giới hạn quota của index
+If kept, check the index's quota limit
     ↓
-Log được index và chịu retention tương ứng
+Log is indexed and subject to corresponding retention
 ```
 
-Đây là mô hình giải thích quyết định lưu vào index, không phải toàn bộ kiến trúc thu thập log.
+This is a model explaining index storage decisions, not the entire log collection architecture.
 
-### Ví dụ về thứ tự index
+### Example of index order
 
-Giả sử có ba index theo thứ tự:
+Suppose there are three indexes in order:
 
-| Thứ tự | Index | Filter |
+| Order | Index | Filter |
 |---:|---|---|
 | 1 | `lab-important` | `env:lab @retention_class:important` |
 | 2 | `lab-routine` | `env:lab` |
 | 3 | `fallback` | `*` |
 
-Một log vừa có `env:lab` vừa có `retention_class=important` vào `lab-important`. Nó không vào thêm `lab-routine`.
+A log with both `env:lab` and `retention_class=important` enters `lab-important`. It does not also enter `lab-routine`.
 
-Nếu chuyển `lab-routine` lên đầu, mọi log lab sẽ khớp ở đó trước. Khi ấy việc tạo index important chưa đủ để bảo vệ dữ liệu mong muốn.
+If `lab-routine` is moved to the top, every lab log matches there first. Creating the important index is then insufficient to protect the desired data.
 
-Tương tự, một catch-all `*` đặt đầu danh sách làm các filter phía sau mất cơ hội chọn log.
+Similarly, a catch-all `*` at the top of the list prevents subsequent filters from selecting logs.
 
-### Không dựa vào index sau để cứu quota của index trước
+### Do not rely on later indexes to rescue an earlier index's quota
 
-Nếu log đã được định tuyến vào index ưu tiên, việc index đó cạn quota không có nghĩa log tự đi tiếp sang index thường hoặc fallback. Khi thiết kế, phải xử lý quota của đúng index chịu trách nhiệm cho loại dữ liệu đó.
+If a log is routed to a priority index, that index exhausting its quota does not cause the log to fall through to the routine or fallback index. In design, manage the quota of the specific index responsible for that data class.
 
-Đây là hệ quả cần nhớ của lựa chọn index đầu tiên: thứ tự định tuyến là chính sách chọn nơi nhận, không phải danh sách các nơi thử lần lượt cho đến khi tìm được nơi còn dung lượng.
+This is a key consequence of first-match index selection: routing order is a policy selecting the destination, not a list of places to try sequentially until one with remaining capacity is found.
 
-## 3. Exclusion filter loại khỏi index, không phải mọi nơi lưu
+## 3. Exclusion filters exclude from the index, not from all storage
 
-Exclusion filter quyết định phần log không được giữ trong index. Log bị loại vẫn có thể dùng trong Live Tail, log-based metrics và archive nếu các đường đó được cấu hình phù hợp. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/#exclusion-filters)
+Exclusion filters determine which logs are not kept in the index. Excluded logs can still be used in Live Tail, log-based metrics, and archives if those paths are configured appropriately. [Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/#exclusion-filters)
 
-Cần phân biệt:
+Distinguish:
 
-| Hành động | Điều có thể đạt được |
+| Action | What it can achieve |
 |---|---|
-| Giảm log phát sinh tại ứng dụng | Giảm dữ liệu từ nguồn |
-| Loại log trước khi gửi hoặc trước khi ingest | Giảm dữ liệu đi tới các bước phía sau |
-| Exclude tại index | Giảm phần được giữ trong index |
-| Giảm retention | Thay đổi thời gian lưu của dữ liệu được giữ |
-| Thiết lập archive | Tạo đường lưu dài hạn theo cấu hình riêng |
+| Reduce log emission in the application | Reduce data at the source |
+| Drop logs before sending or before intake | Reduce data reaching downstream steps |
+| Exclude at the index | Reduce the portion kept in the index |
+| Reduce retention | Change how long retained data stays |
+| Configure an archive | Create a long-term storage path per separate configuration |
 
-Vì exclusion diễn ra ở chính sách index, không coi nó là biện pháp tự xóa dữ liệu nhạy cảm khỏi mọi luồng. Nếu cần làm sạch một trường trước khi dữ liệu rời môi trường hoặc trước khi xử lý ở nơi khác, đó là yêu cầu thiết kế thu thập và xử lý riêng.
+Because exclusion occurs at the index policy level, do not treat it as a measure that automatically strips sensitive data from every stream. Sanitizing a field before data leaves an environment or before processing elsewhere is a separate collection and processing design requirement.
 
-Archive cũng không tự tồn tại chỉ vì bật exclusion. Datadog cho phép cấu hình archive để chuyển log đã ingest, gồm cả log không được index, tới hệ thống lưu trữ cloud của tổ chức. Cần xác nhận đường archive và quyền ghi thực sự hoạt động. [Tài liệu Log Archives](https://docs.datadoghq.com/logs/log_configuration/archives/)
+Archives also do not exist automatically just because exclusions are enabled. Datadog allows configuring archives to forward ingested logs—including non-indexed logs—to the organization's cloud storage. Verify that the archive path and write permissions actually work. [Log Archives Documentation](https://docs.datadoghq.com/logs/log_configuration/archives/)
 
-## 4. Đọc đúng tỷ lệ loại bỏ và tỷ lệ giữ lại
+## 4. Read exclusion rates and retention rates correctly
 
-Trong ngữ cảnh exclusion, tỷ lệ cần đọc theo hướng **loại bỏ**.
+In the context of exclusions, rates must be read in the **exclusion** direction.
 
-| Tỷ lệ loại bỏ | Tỷ lệ giữ kỳ vọng | Ý nghĩa |
+| Exclusion rate | Expected retention rate | Meaning |
 |---:|---:|---|
-| 0% | 100% | Không loại các log thuộc quy tắc này |
-| 50% | 50% | Giữ khoảng một nửa |
-| 90% | 10% | Giữ khoảng một phần mười |
-| 100% | 0% | Loại toàn bộ log thuộc quy tắc này |
+| 0% | 100% | Do not exclude logs matching this rule |
+| 50% | 50% | Keep roughly half |
+| 90% | 10% | Keep roughly one tenth |
+| 100% | 0% | Exclude all logs matching this rule |
 
-Trong API, `sample_rate` biểu diễn tỷ lệ exclusion dưới dạng số; giá trị `1.0` loại toàn bộ log khớp. Filter còn có tên, query và trạng thái bật/tắt. [Tài liệu API Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+In the API, `sample_rate` expresses the exclusion ratio as a number; a value of `1.0` excludes all matching logs. Filters also have a name, query, and enabled/disabled state. [Update an Index API Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
 
-Một exclusion object minh họa:
+An illustrative exclusion object:
 
 ```json
 {
@@ -113,127 +113,127 @@ Một exclusion object minh họa:
 }
 ```
 
-Đối tượng này thể hiện ý định loại 90% nhóm sự kiện được chọn, không phải giữ 90%.
+This object expresses the intent to exclude 90% of the selected event group, not to keep 90%.
 
-Đây là ví dụ cấu trúc để đọc hiểu, không phải toàn bộ request cập nhật index.
+This is a structural example for reading comprehension, not a complete index update request.
 
-### Sampling là kỳ vọng, không phải đếm chính xác từng lô nhỏ
+### Sampling is an expectation, not an exact count per small batch
 
-Nếu một nhóm có 10.000 log và tỷ lệ giữ là 10%, số được giữ kỳ vọng khoảng 1.000. Không nên kiểm thử bằng yêu cầu “gửi đúng 10 log thì phải thấy đúng 1 log”.
+If a group has 10,000 logs and the keep rate is 10%, the expected kept count is around 1,000. Do not test by expecting “send exactly 10 logs and see exactly 1 log.”
 
-Khi dữ liệu ít, biến động tương đối có thể lớn. Với log hiếm nhưng quan trọng, sampling có thể làm mất toàn bộ mẫu cần điều tra trong một khoảng ngắn.
+At low volume, relative variance can be large. For rare but critical logs, sampling can drop every sample needed for an investigation during a short window.
 
-Vì vậy, trước khi chọn tỷ lệ hãy trả lời:
+Therefore, before choosing a rate, answer:
 
-- Có cần một số lượng tối thiểu bằng chứng cho loại sự kiện này không?
-- Mỗi bản ghi có giá trị riêng hay phần lớn chỉ mô tả hoạt động lặp lại?
-- Nếu mất một nhóm sự kiện hiếm, có nguồn bằng chứng khác không?
-- Việc giữ mẫu có đủ cho mục tiêu điều tra, hay chỉ phù hợp theo dõi xu hướng?
+- Is a minimum amount of evidence needed for this event type?
+- Does each record carry distinct value, or do most describe repetitive activity?
+- If a rare group of events is lost, is there another source of evidence?
+- Is keeping a sample sufficient for investigation goals, or only suitable for trend monitoring?
 
-Không có một tỷ lệ chung phù hợp mọi loại log.
+No single rate fits all log types.
 
-## 5. Hai filter khớp không có nghĩa áp dụng hai lần sampling
+## 5. Two matching filters do not apply sampling twice
 
-Giả sử danh sách exclusion của một index là:
+Suppose an index's exclusion list is:
 
-| Thứ tự | Tên | Query | Loại bỏ |
+| Order | Name | Query | Exclude |
 |---:|---|---|---:|
 | 1 | sample-lab | `env:lab` | 90% |
 | 2 | drop-debug | `status:debug` | 100% |
 
-Một log lab có status debug khớp filter đầu tiên. Nó được xét theo tỷ lệ 90%; filter thứ hai không được dùng cho log đó.
+A lab log with status debug matches the first filter. It is evaluated under the 90% rate; the second filter is not applied to that log.
 
-Hệ quả: khoảng 10% log debug trong phạm vi lab có thể vẫn được index. Người cấu hình không thể suy ra “có drop-debug phía sau nên debug chắc chắn bị loại”.
+Consequence: roughly 10% of debug logs in the lab scope may still be indexed. An operator cannot conclude “there is a drop-debug rule below, so debug is definitely dropped.”
 
-Muốn ưu tiên loại debug, cần thay thứ tự hoặc làm điều kiện không chồng lấn.
+To prioritize dropping debug, reorder the rules or make the conditions non-overlapping.
 
-### Không nhân các tỷ lệ như một chuỗi lọc
+### Do not multiply rates like a filter chain
 
-Với hai filter cùng có thể khớp:
+For two filters that can match the same log:
 
 ```text
-Filter A: loại 90%
-Filter B: loại 50%
+Filter A: exclude 90%
+Filter B: exclude 50%
 ```
 
-Không tính tỷ lệ giữ là:
+Do not calculate the kept rate as:
 
 ```text
 10% × 50% = 5%
 ```
 
-Với những log đã khớp A đầu tiên, quyết định thuộc về A. B không tiếp tục giảm phần còn lại của cùng log.
+For logs that match A first, A makes the decision. B does not further reduce the remainder of those same logs.
 
-Đây là khác biệt giữa một danh sách quy tắc có ưu tiên và một chuỗi xử lý trong đó mọi bước đều chạy.
+This is the difference between a prioritized rule list and a processing pipeline where every step runs.
 
-### Filter đang tắt không có cùng vai trò với filter đang bật
+### A disabled filter does not play the same role as an enabled one
 
-Một quy tắc đặt đầu nhưng đang tắt không quyết định sampling của log. Khi bật lại, nó có thể che khuất các quy tắc phía sau.
+A rule placed at the top while disabled does not govern log sampling. When re-enabled, it can shadow rules below it.
 
-Trước khi thay trạng thái, ghi nhận cả vị trí lẫn query. Chỉ nhìn tên “temporary-debug” hoặc tỷ lệ phần trăm chưa đủ để hiểu tác động.
+Before toggling state, record both position and query. Looking only at a name like “temporary-debug” or a percentage is not enough to understand the impact.
 
-## 6. Thiết kế một danh sách quy tắc dễ giải thích
+## 6. Design an explainable rule list
 
-Giả sử `lab-routine` đã nhận những log không thuộc index important. Thiết kế mẫu:
+Suppose `lab-routine` receives logs not belonging to the important index. Sample design:
 
-| Ưu tiên | Điều kiện | Loại bỏ | Mục đích |
+| Priority | Condition | Exclude | Purpose |
 |---:|---|---:|---|
-| 1 | `@retain_for_incident:true` | 0% | Giữ nhóm được đánh dấu điều tra |
-| 2 | `@event.name:health_check` | 100% | Không index health check lặp lại |
-| 3 | Hoàn tất HTTP với status 2xx | 90% | Giữ mẫu hoạt động thành công |
-| 4 | `status:debug` | 100% | Loại debug còn lại |
-| Không khớp | Các log khác | Không bị các quy tắc này loại | Giữ cho nhu cầu chưa phân loại |
+| 1 | `@retain_for_incident:true` | 0% | Keep group flagged for investigation |
+| 2 | `@event.name:health_check` | 100% | Do not index repetitive health checks |
+| 3 | HTTP completed with 2xx status | 90% | Keep a sample of successful activity |
+| 4 | `status:debug` | 100% | Exclude remaining debug logs |
+| Unmatched | Other logs | Not excluded by these rules | Keep for unclassified needs |
 
-Điều kiện hoàn tất 2xx ở hàng 3:
+The 2xx completion condition in row 3:
 
 ```text
 @event.name:http_request_completed @http.status_code:[200 TO 299]
 ```
 
-Các trường này cần tồn tại, có kiểu phù hợp và có ý nghĩa thống nhất trước khi dựa vào chúng để định tuyến hoặc sampling.
+These fields must exist, have appropriate types, and carry consistent meaning before relying on them for routing or sampling.
 
-Tìm theo thuộc tính dùng tiền tố `@`, còn các thuộc tính dành riêng như `service` và `status` không dùng tiền tố đó. Full-text search `*:...` không áp dụng cho index filters. [Tài liệu Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
+Searching by attribute uses the `@` prefix, whereas reserved attributes like `service` and `status` do not use that prefix. Full-text search `*:...` does not apply to index filters. [Log Search Syntax Documentation](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
-### Theo dõi đường đi của từng sự kiện
+### Trace the path of individual events
 
-| Sự kiện | Quy tắc đầu tiên khớp | Kết quả theo chính sách mẫu |
+| Event | First matching rule | Outcome under sample policy |
 |---|---|---|
-| Health check có retain_for_incident=true | 1 | Không bị exclusion loại |
-| Health check không có cờ giữ | 2 | Bị loại khỏi index |
-| Hoàn tất HTTP 200, status info | 3 | Giữ mẫu khoảng 10% |
-| Hoàn tất HTTP 200, status debug | 3 | Vẫn dùng sampling 10%, chưa xét hàng 4 |
-| Debug khác | 4 | Bị loại khỏi index |
-| HTTP 500, status error | Không khớp bốn hàng trên | Không bị các filter này loại |
+| Health check with retain_for_incident=true | 1 | Not excluded |
+| Health check without retain flag | 2 | Excluded from index |
+| HTTP 200 completed, status info | 3 | Sampled at ~10% kept |
+| HTTP 200 completed, status debug | 3 | Still uses 10% sampling; row 4 not evaluated |
+| Other debug | 4 | Excluded from index |
+| HTTP 500, status error | Matches none of the four rows | Not excluded by these filters |
 
-Hàng HTTP 200 có status debug cho thấy thứ tự là một quyết định thật sự. Nếu muốn loại mọi debug ngoại trừ cờ giữ, chuyển drop-debug lên trước quy tắc sampling 2xx.
+The HTTP 200 row with status debug shows that order is a real decision. To drop all debug except those with the retain flag, move `drop-debug` above the 2xx sampling rule.
 
-Không thể đánh giá một filter tách rời khỏi các filter đứng trước nó.
+You cannot evaluate a filter in isolation from the filters preceding it.
 
-### Cờ giữ không vượt qua mọi giới hạn
+### A retain flag does not bypass all limits
 
-`retain_for_incident=true` trong thiết kế chỉ tránh exclusion của các quy tắc phía sau. Nó không tạo thêm quota, không vượt qua retention và không sửa việc log bị mất trước ingest.
+`retain_for_incident=true` in the design only avoids exclusion by subsequent rules. It does not create extra quota, bypass retention, or fix logs lost before intake.
 
-Nếu nhóm này thật sự quan trọng, cần xem lại cách tách index và ngân sách tương ứng, thay vì coi một cờ là bảo đảm lưu trữ vô điều kiện.
+If this group is truly critical, revisit separating indexes and managing budgets accordingly, rather than treating a flag as an unconditional storage guarantee.
 
-## 7. Sampling theo bản ghi và theo thực thể
+## 7. Sampling per record vs. per entity
 
-Hai mục tiêu phổ biến:
+Two common goals:
 
-1. Giữ một phần log để có cái nhìn đại diện.
-2. Giữ tương đối đầy đủ ngữ cảnh của một số thực thể, chẳng hạn request hoặc session.
+1. Keep a fraction of logs for a representative view.
+2. Keep relatively complete context for certain entities, such as requests or sessions.
 
-Với mục tiêu thứ hai, có thể chọn thuộc tính làm khóa sampling. Theo API, khi đặt `sample_attribute`, chỉ log có thuộc tính đó mới được sampling theo cấu hình này. [Tài liệu API Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+For the second goal, an attribute can be chosen as the sampling key. Per the API, when `sample_attribute` is set, only logs carrying that attribute are sampled under this configuration. [Update an Index API Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
 
-Ví dụ ý định:
+Example intent:
 
 ```text
 Query: env:lab @session_id:*
-Khóa sampling: session_id
-Loại bỏ: 90%
-Mục tiêu: chọn giữ một phần session để đọc được nhiều bước liên quan
+Sampling key: session_id
+Exclude: 90%
+Goal: keep a fraction of sessions so multiple related steps can be read
 ```
 
-Trong cấu trúc API, khóa có thể được biểu diễn như:
+In the API structure, the key can be expressed as:
 
 ```json
 {
@@ -247,370 +247,370 @@ Trong cấu trúc API, khóa có thể được biểu diễn như:
 }
 ```
 
-### Vì sao khóa nhóm có ích cho điều tra?
+### Why is a grouping key useful for investigations?
 
-Giả sử một session có mười log liên quan. Nếu các bản ghi bị chọn độc lập, có thể chỉ giữ một vài bước rời rạc. Sampling theo một khóa ổn định giúp hướng chính sách tới việc giữ hoặc loại ngữ cảnh của các thực thể đã chọn.
+Suppose a session has ten related logs. If records are chosen independently, only a few disconnected steps might be kept. Sampling by a stable key steers the policy toward keeping or excluding the context of selected entities.
 
-Đây không phải bảo đảm tuyệt đối rằng mọi log của session sẽ hiện diện. Những log có thể:
+This is not an absolute guarantee that every log of a session will be present. Logs may:
 
-- Thiếu khóa hoặc dùng khóa khác.
-- Đi qua filter hay index khác.
-- Bị loại bởi một quy tắc ưu tiên trước đó.
-- Xuất hiện sau khi quota đã cạn.
-- Chưa tới được Datadog.
-- Có retention khác nhau.
+- Lack the key or use a different key.
+- Pass through a different filter or index.
+- Be excluded by an earlier priority rule.
+- Arrive after the quota is exhausted.
+- Never reach Datadog.
+- Have different retention periods.
 
-Với trace, Datadog hỗ trợ sampling dựa trên trace ID và có cơ chế dùng thông tin trace khi sampling từng log. Không giả định sampling mặc định luôn độc lập theo từng dòng. Nếu cần nhất quán giữa nhiều index, tài liệu hướng dẫn dùng cùng khóa và cùng tỷ lệ, đồng thời kiểm tra filter và thứ tự quy tắc. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/#sampling-consistently-with-higher-level-entities)
+For traces, Datadog supports sampling based on trace ID and has mechanisms to use trace information when sampling individual logs. Do not assume default sampling is always independent per line. If consistency across multiple indexes is needed, documentation advises using the same key and same rate while checking filters and rule order. [Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/#sampling-consistently-with-higher-level-entities)
 
-### Xử lý log thiếu khóa
+### Handle logs missing the key
 
-Tạo một truy vấn kiểm tra riêng:
+Create a separate verification query:
 
 ```text
 env:lab -@session_id:*
 ```
 
-Sau đó quyết định chính sách rõ ràng cho nhóm này. Đừng coi thiếu khóa là một thực thể có ID chung hoặc tự mặc định nó bị loại theo cùng tỷ lệ.
+Then decide an explicit policy for this group. Do not treat missing keys as a shared entity ID or assume they are excluded at the same rate.
 
-Một cách dễ đọc là tách điều kiện có khóa và thiếu khóa thành hai phạm vi không chồng lấn, kèm quy tắc cụ thể cho từng phạm vi.
+A readable approach is splitting the keyed and unkeyed conditions into two non-overlapping scopes with explicit rules for each.
 
-## 8. Ước lượng số lượng sau sampling
+## 8. Estimate counts after sampling
 
-Giả sử một ngày có các nhóm không chồng lấn:
+Suppose a day has these non-overlapping groups:
 
-| Nhóm | Log/ngày | Tỷ lệ giữ | Log giữ kỳ vọng |
+| Group | Logs/day | Keep rate | Expected kept logs |
 |---|---:|---:|---:|
-| Quan trọng | 100.000 | 100% | 100.000 |
-| HTTP 2xx thông thường | 8.000.000 | 10% | 800.000 |
-| Health check | 1.500.000 | 0% | 0 |
-| Các log thường khác | 400.000 | 100% | 400.000 |
-| Tổng | 10.000.000 | — | 1.300.000 |
+| Important | 100,000 | 100% | 100,000 |
+| Routine HTTP 2xx | 8,000,000 | 10% | 800,000 |
+| Health check | 1,500,000 | 0% | 0 |
+| Other routine logs | 400,000 | 100% | 400,000 |
+| Total | 10,000,000 | — | 1,300,000 |
 
-Phép tính:
-
-```text
-N_giữ_kỳ_vọng = tổng của N_nhóm × tỷ_lệ_giữ_nhóm
-```
-
-Trong ví dụ, phần important vào index riêng. Index routine dự kiến nhận:
+Calculation:
 
 ```text
-800.000 + 400.000 = 1.200.000 log/ngày
+N_expected_kept = sum of N_group × keep_rate_group
 ```
 
-Đây là ước lượng khi:
-
-- Cách phân loại đúng.
-- Các nhóm không chồng lấn trong phép tính.
-- Thứ tự filter phù hợp.
-- Lưu lượng gần với giả định.
-- Chưa bị quota cắt bớt.
-
-Nếu hai nhóm chồng lấn, trước tiên phân chia theo quy tắc đầu tiên khớp. Không cộng ước lượng từng query một cách độc lập rồi gọi đó là tổng.
-
-### Tại sao tỷ lệ giảm không bằng tỷ lệ giảm mọi loại chi phí?
-
-Loại 87% bản ghi khỏi index không có nghĩa tổng hóa đơn observability giảm đúng 87%. Dữ liệu đã ingest, archive, metrics và các dịch vụ khác có cơ chế tính riêng.
-
-Dùng mô hình số lượng để đánh giá phần index đang thiết kế, rồi đối chiếu usage và hợp đồng thực tế. Không suy ra giá tiền từ một phần trăm sampling.
-
-## 9. Daily quota là giới hạn theo chu kỳ, không phải lấy mẫu đều
-
-Daily quota giới hạn số log được index trong chu kỳ ngày của index. Có thể cấu hình thời điểm reset; thay đổi quota và ngưỡng cảnh báo có hiệu lực ngay. Datadog phát sự kiện khi đạt mức cảnh báo hoặc cạn quota. [Tài liệu Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/#set-daily-quota)
-
-Giả sử quota routine là:
+In the example, the important portion goes to a dedicated index. The routine index is expected to receive:
 
 ```text
-1.500.000 log / chu kỳ ngày
+800,000 + 400,000 = 1,200,000 logs/day
 ```
 
-Sau sampling, index dự kiến nhận 1.200.000 log. Dư địa còn:
+This estimate holds when:
+
+- Classification is accurate.
+- Groups do not overlap in the calculation.
+- Filter ordering is appropriate.
+- Traffic matches assumptions.
+- Volume is not yet truncated by a quota.
+
+If two groups overlap, first partition them by the first-matching rule. Do not sum independent query estimates and call that the total.
+
+### Why doesn't the reduction rate equal the reduction across all costs?
+
+Excluding 87% of records from an index does not mean the total observability bill drops by 87%. Ingested data, archives, metrics, and other services have separate accounting mechanisms.
+
+Use volume models to evaluate the index portion being designed, then reconcile against actual usage and contracts. Do not infer monetary cost from a single sampling percentage.
+
+## 9. Daily quota is a cycle cap, not uniform sampling
+
+A daily quota limits the number of logs indexed during the index's daily cycle. Reset time can be configured; quota and warning threshold changes take effect immediately. Datadog emits events when the warning threshold or quota limit is reached. [Indexes Documentation](https://docs.datadoghq.com/logs/log_configuration/indexes/#set-daily-quota)
+
+Suppose the routine quota is:
 
 ```text
-1.500.000 - 1.200.000 = 300.000 log
+1,500,000 logs / daily cycle
 ```
 
-Dư địa này không đảm bảo đủ cho một đợt tăng lớn, nhưng cho phép tính thay vì chọn quota tùy ý.
-
-### Tính thời gian còn lại khi có đợt tăng
-
-Giả sử:
+After sampling, the index is expected to receive 1,200,000 logs. Remaining headroom:
 
 ```text
-Quota: 1.500.000
-Đã dùng: 1.100.000
-Tốc độ được giữ gần đây: 100 log/giây
+1,500,000 - 1,200,000 = 300,000 logs
 ```
 
-Ước lượng:
+This headroom does not guarantee coverage for a major spike, but it allows calculation instead of picking an arbitrary quota.
+
+### Estimate time remaining during a spike
+
+Suppose:
 
 ```text
-Còn lại = 400.000 log
-Thời gian tới quota ≈ 400.000 / 100 = 4.000 giây
-                    ≈ 66,7 phút
+Quota: 1,500,000
+Used: 1,100,000
+Recent retained rate: 100 logs/second
 ```
 
-Đây là dự báo dựa trên tốc độ gần đây. Tốc độ có thể thay đổi, nên không dùng thời gian ước lượng như một cam kết chính xác.
-
-### Cạn quota có thể làm mất phần cuối cửa sổ quan sát
-
-Sampling có thể giữ một phần của nhiều giai đoạn. Quota lại có thể cho phép index hoạt động bình thường tới một mốc rồi ngừng nhận thêm trong phần còn lại của chu kỳ.
-
-Hệ quả là số log cuối ngày giảm không nhất thiết phản ánh ứng dụng ít hoạt động hơn. Nó có thể phản ánh việc hệ thống đã chạm giới hạn lưu vào index.
-
-Nếu index chứa cả log ít giá trị lẫn lỗi quan trọng, một đợt log ồn có thể dùng hết quota trước khi lỗi cần điều tra xảy ra. Tách chính sách theo giá trị dữ liệu giúp giới hạn ảnh hưởng này.
-
-### Ghi rõ mốc reset và múi giờ
-
-“Quota mỗi ngày” chưa đủ rõ nếu không nói chu kỳ bắt đầu lúc nào.
-
-Ví dụ kế hoạch vận hành:
+Estimate:
 
 ```text
-Reset tại 00:00, UTC+07:00
-Ngưỡng cảnh báo: 80%
-Người chịu trách nhiệm: nhóm vận hành lab
+Remaining = 400,000 logs
+Time to quota ≈ 400,000 / 100 = 4,000 seconds
+               ≈ 66.7 minutes
 ```
 
-Đây là lựa chọn minh họa, không phải mốc mặc định. Khi cấu hình thật, đối chiếu giờ hiển thị trong giao diện hoặc API và giờ đội vận hành dùng để bàn giao.
+This is a projection based on recent velocity. Rates can change, so do not treat estimated time as an exact commitment.
 
-## 10. Thiết kế cảnh báo trước khi quota cạn
+### Exhausting quota can blind the end of the observation window
 
-Một chính sách mẫu:
+Sampling can preserve a portion across many periods. A quota, however, can let an index operate normally up to a point and then stop accepting more for the rest of the cycle.
 
-| Mức | Điều kiện thiết kế | Hành động |
+Consequently, a drop in log counts late in the day does not necessarily mean the application was quieter. It may reflect the system hitting the index storage limit.
+
+If an index holds both low-value logs and critical errors, a burst of noisy logs can consume the quota before an investigable error occurs. Separating policies by data value helps limit this impact.
+
+### Specify reset time and timezone
+
+“Daily quota” is unclear without stating when the cycle starts.
+
+Example operational plan:
+
+```text
+Reset at 00:00, UTC+07:00
+Warning threshold: 80%
+Owner: lab operations team
+```
+
+This is an illustrative choice, not a default time. When configuring in practice, verify the time shown in the UI or API against the time the operations team uses for handoffs.
+
+## 10. Design alerts before quota exhaustion
+
+A sample policy:
+
+| Level | Design condition | Action |
 |---|---|---|
-| Theo dõi | Lưu lượng sau sampling lệch khỏi nền bình thường | Xem service và nhóm sự kiện tăng |
-| Cảnh báo | Dùng 80% quota | Ước lượng thời gian còn lại, kiểm tra nguồn ồn |
-| Khẩn cấp theo nhu cầu | Sự kiện quota reached | Xác nhận gián đoạn index, đánh giá cách tiếp tục điều tra |
+| Monitor | Post-sampling traffic deviates from normal baseline | Check which service and event group increased |
+| Warning | 80% quota used | Estimate time remaining, inspect noisy sources |
+| Urgent as needed | Quota reached event | Confirm indexing interruption, evaluate how to continue investigations |
 
-Datadog có hướng dẫn tạo Event monitor cho sự kiện quota reached theo index. Query mẫu của hướng dẫn là:
+Datadog provides guidance for creating an Event monitor on per-index quota reached events. The guide's sample query is:
 
 ```text
 source:datadog datadog_index:* "daily quota reached"
 ```
 
-Có thể nhóm theo `datadog_index` và chọn cửa sổ ngày khớp mốc reset để trạng thái phản ánh chu kỳ quota. [Hướng dẫn theo dõi quota index](https://docs.datadoghq.com/logs/guide/best-practices-for-log-management/#alert-on-indexes-reaching-their-daily-quota)
+You can group by `datadog_index` and choose a daily window aligned with the reset time so the state reflects the quota cycle. [Index Quota Monitoring Guide](https://docs.datadoghq.com/logs/guide/best-practices-for-log-management/#alert-on-indexes-reaching-their-daily-quota)
 
-Trước khi dùng, kiểm tra sự kiện thực tế trong tài khoản và xác nhận tag nhóm đã xuất hiện. Không chỉ sao chép query rồi giả định mọi đích thông báo đã hoạt động.
+Before using it, verify actual events in your account and confirm the grouping tag is present. Do not simply copy the query and assume all notification targets work.
 
-Một thông báo hữu ích cần có:
-
-```text
-Index nào bị ảnh hưởng?
-Quota và phần đã sử dụng là bao nhiêu?
-Chu kỳ reset vào lúc nào?
-Service hoặc event nào đang tăng?
-Log quan trọng có chung index không?
-Archive và metric có còn hoạt động không?
-Ai quyết định thay đổi tạm thời?
-Khi nào khôi phục cấu hình?
-```
-
-Không để chính cơ chế cảnh báo phụ thuộc hoàn toàn vào số log trong index đang cạn quota. Nên có tín hiệu về usage hoặc sự kiện quota để phân biệt ứng dụng yên lặng với việc ngừng index.
-
-## 11. Sampling thay đổi ý nghĩa của phép tổng hợp
-
-Log monitor chỉ đánh giá indexed logs được hỗ trợ. Vì vậy, thay chính sách index có thể thay đầu vào của cảnh báo. [Tài liệu Log Monitor](https://docs.datadoghq.com/monitors/types/log/)
-
-Ví dụ:
+A useful alert should include:
 
 ```text
-Ứng dụng phát sinh:
-990 request thành công
-10 request lỗi
-
-Được giữ trong index:
-99 thành công
-10 lỗi
+Which index is affected?
+What is the quota and how much is used?
+When does the cycle reset?
+Which service or event is spiking?
+Do critical logs share this index?
+Are archives and metrics still operating?
+Who decides temporary changes?
+When is configuration restored?
 ```
 
-Tỷ lệ lỗi trong các request gốc:
+Do not let the alerting mechanism itself depend entirely on log counts inside the quota-exhausted index. Include usage signals or quota events to distinguish a quiet application from stopped indexing.
+
+## 11. Sampling changes the meaning of aggregations
+
+Log monitors only evaluate supported indexed logs. Therefore, changing index policies can alter alert inputs. [Log Monitor Documentation](https://docs.datadoghq.com/monitors/types/log/)
+
+Example:
 
 ```text
-10 / 1.000 = 1%
+Application emits:
+990 successful requests
+10 error requests
+
+Retained in index:
+99 successes
+10 errors
 ```
 
-Tỷ lệ lỗi trong log được index:
+Error rate in original requests:
 
 ```text
-10 / 109 ≈ 9,17%
+10 / 1,000 = 1%
 ```
 
-Công thức tính trên index không sai. Nó đang đo một tập đã được giữ với tỷ lệ khác nhau theo loại sự kiện.
-
-Những đại lượng dễ bị ảnh hưởng:
-
-- Tổng số request suy từ Count của log.
-- Tỷ lệ lỗi khi tử số và mẫu số bị giữ khác nhau.
-- Số người dùng hoặc session duy nhất.
-- Thống kê độ trễ nếu xác suất giữ liên quan đến độ trễ.
-- Cảnh báo đếm lỗi nếu lỗi cũng bị sampling.
-- So sánh giữa giai đoạn trước và sau khi đổi chính sách.
-
-### Không tự nhân ngược để “khôi phục số thật”
-
-Nếu giữ 10% bản ghi, nhân Count với 10 chỉ có thể là một ước lượng dưới những giả định thích hợp. Nó không khôi phục từng sự kiện bị mất, không giải quyết được thay đổi tỷ lệ theo nhóm và không dùng được như công thức chung cho unique count hay percentile.
-
-Nếu cần KPI từ luồng log trước exclusion tại index, cân nhắc log-based metrics với bộ lọc và tag đã được thiết kế. Chúng được sinh tại ingest và có chính sách chi phí riêng. [Tài liệu Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/)
-
-Ngay cả khi dùng metric, vẫn phải xác nhận ứng dụng phát sinh đủ sự kiện và đường thu thập hoạt động. Metric không tự sửa dữ liệu đã mất trước khi tới nơi tính.
-
-## 12. Thực hành thay đổi trong lab
-
-Không cần tạo hàng triệu log để hiểu quy tắc. Một tập nhỏ có nhãn rõ đủ để kiểm tra định tuyến và thứ tự; tỷ lệ sampling cần quan sát trên lượng phù hợp hơn.
-
-### Bước 1: mô tả trạng thái trước thay đổi
-
-Ghi lại trong tài liệu vận hành của bài tập:
+Error rate in indexed logs:
 
 ```text
-Thứ tự index
-Filter của từng index
-Thứ tự exclusion đang bật
-Tỷ lệ exclusion và khóa sampling
-Quota, mốc reset, ngưỡng cảnh báo
-Nguồn log quan trọng
-Dashboard và monitor phụ thuộc
+10 / 109 ≈ 9.17%
 ```
 
-Nếu dùng API cập nhật, lưu ý thao tác PUT thay thế cấu hình index bằng cấu hình gửi lên; một đoạn JSON minh họa không nên được gửi như bản cập nhật đầy đủ. [Tài liệu API Update an index](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+The index calculation is not buggy. It is measuring a set retained at different rates by event type.
 
-### Bước 2: chuẩn bị các loại sự kiện dễ nhận diện
+Quantities easily affected:
 
-| Loại | Trường quan trọng |
+- Total requests inferred from log Count.
+- Error rates when numerator and denominator are kept at different rates.
+- Unique users or sessions.
+- Latency statistics if keep probability correlates with latency.
+- Error-count alerts if errors are also sampled.
+- Comparisons between periods before and after a policy change.
+
+### Do not multiply back automatically to “recover true numbers”
+
+If keeping 10% of records, multiplying Count by 10 can only serve as an estimate under appropriate assumptions. It does not restore individual lost events, does not resolve group-specific rate differences, and cannot serve as a general formula for unique counts or percentiles.
+
+If KPIs are needed from the log stream prior to index exclusions, consider log-based metrics with designed filters and tags. They are generated at ingest and carry their own cost policy. [Generate Metrics from Ingested Logs Documentation](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/)
+
+Even when using metrics, still verify the application emits sufficient events and the collection path is working. Metrics do not fix data lost before reaching the calculation point.
+
+## 12. Practice changes in the lab
+
+You do not need millions of logs to understand the rules. A small clearly labeled set suffices to test routing and ordering; sampling ratios require observing a more suitable volume.
+
+### Step 1: document state before changes
+
+Record in the exercise runbook:
+
+```text
+Index order
+Filter of each index
+Order of enabled exclusions
+Exclusion rates and sampling keys
+Quota, reset time, warning thresholds
+Critical log sources
+Dependent dashboards and monitors
+```
+
+If updating via API, note that the PUT operation replaces the index configuration with the submitted payload; an illustrative JSON snippet should not be sent as a complete update. [Update an Index API Documentation](https://docs.datadoghq.com/api/latest/logs-indexes/update-an-index/)
+
+### Step 2: prepare identifiable event types
+
+| Type | Key fields |
 |---|---|
 | Important | `retention_class=important` |
 | Health check | `event.name=health_check` |
-| HTTP thành công | `event.name=http_request_completed`, HTTP 200 |
-| HTTP lỗi | Cùng loại sự kiện, HTTP 500 |
+| HTTP success | `event.name=http_request_completed`, HTTP 200 |
+| HTTP error | Same event type, HTTP 500 |
 | Debug | `status=debug` |
-| Log cần giữ tạm | `retain_for_incident=true` |
-| Thiếu khóa nhóm | Không có session ID |
+| Log needing temporary retention | `retain_for_incident=true` |
+| Missing grouping key | No session ID |
 
-Mỗi sự kiện có một ID thử để tìm lại và một nhãn phiên thử. Nhãn này dùng kiểm chứng trong lab, không nhất thiết thêm vào metric vận hành.
+Each event has a test ID for lookup and a test run label. This label is for lab verification and does not necessarily need to be added to operational metrics.
 
-### Bước 3: dự đoán trước khi thay đổi
+### Step 3: predict before changing
 
-Với từng loại sự kiện, viết:
+For each event type, write:
 
 ```text
-Index dự kiến
-Exclusion filter đầu tiên dự kiến
-Tỷ lệ giữ dự kiến
-Điều kiện quota liên quan
-Nơi khác có thể tìm nếu không còn trong index
+Expected index
+Expected first-matching exclusion filter
+Expected retention rate
+Relevant quota condition
+Where else to look if no longer in the index
 ```
 
-Nếu không dự đoán được, chưa nên dựa vào cấu hình đó để quản lý dữ liệu thật.
+If you cannot predict it, do not rely on that configuration to manage real data yet.
 
-### Bước 4: tạo sự kiện mới và kiểm tra
+### Step 4: generate new events and verify
 
-Kiểm tra lần lượt:
+Check sequentially:
 
-1. Log đã tới Datadog chưa?
-2. Nó có trường phân loại đúng không?
-3. Nó được định tuyến đúng index không?
-4. Filter nào có quyền quyết định theo thứ tự?
-5. Kết quả giữ có phù hợp với tỷ lệ và khóa không?
-6. Quota có còn dư không?
-7. Nếu kỳ vọng có archive hoặc metric, các đường đó có dữ liệu không?
+1. Did the log reach Datadog?
+2. Does it have the right classification fields?
+3. Was it routed to the right index?
+4. Which filter holds decision authority by order?
+5. Do retention outcomes align with the rate and key?
+6. Is quota headroom still available?
+7. If archives or metrics are expected, do those paths contain data?
 
-Tách kiểm tra định tuyến khỏi kiểm tra thống kê. Một bản ghi biến mất không đủ chứng minh tỷ lệ 90% hoạt động đúng; một bản ghi còn lại cũng không đủ chứng minh exclusion không hoạt động.
+Separate routing checks from statistical checks. One disappearing record does not prove a 90% rate works properly; one remaining record does not prove exclusions are inactive.
 
-### Bước 5: xem các trường hợp giao nhau
+### Step 5: inspect overlapping cases
 
-Đặc biệt kiểm tra:
+Specifically test:
 
-- Health check cũng có status debug.
-- HTTP 200 cũng có status debug.
-- Log có cờ giữ nhưng thuộc nhóm ồn.
-- Log important không có session ID.
-- Cùng session có log đi nhiều index.
-- Quy tắc đầu đang tắt rồi được bật lại.
+- Health check that also has status debug.
+- HTTP 200 that also has status debug.
+- Log with the retain flag that belongs to a noisy group.
+- Important log missing a session ID.
+- Same session having logs routed across multiple indexes.
+- A top rule that was disabled and then re-enabled.
 
-Đó là các trường hợp dễ bộc lộ sai thứ tự và sai giả định hơn một log chỉ khớp một điều kiện.
+These reveal ordering mistakes and false assumptions far more readily than a log matching only one condition.
 
-## 13. Điều tra khi không tìm thấy log
+## 13. Investigating missing logs
 
-| Dấu hiệu | Giả thuyết cần xem | Cách kiểm tra |
+| Symptom | Hypothesis to check | How to verify |
 |---|---|---|
-| Có trong Live Tail nhưng không thấy trong index | Exclusion hoặc quota, cũng có thể phạm vi truy vấn khác | Kiểm tra index đích, chính sách và sự kiện quota |
-| Important vào index thường | Index rộng đứng trước hoặc trường phân loại thiếu | Đọc thứ tự index và trường thực tế |
-| Debug vẫn còn dù có rule loại debug | Một filter đứng trước đã khớp | Lần theo filter đang bật đầu tiên |
-| Giữ nhiều hơn dự kiến | Đọc nhầm tỷ lệ, thiếu khóa sampling hoặc query không bao phủ | Kiểm tra rate, thuộc tính và tập log phù hợp |
-| Session chỉ còn một phần | Các log không cùng khóa hoặc không cùng đường chính sách | Đối chiếu ID, index, thứ tự, quota và thời gian |
-| Số log giảm đột ngột cùng một mốc | Quota cạn hoặc thay đổi cấu hình | Xem sự kiện và thời điểm thay đổi |
-| Tắt exclusion nhưng log cũ chưa xuất hiện | Thay đổi không phải yêu cầu phục hồi lịch sử | Kiểm tra đường archive và khả năng tìm dữ liệu lịch sử |
-| Metric vẫn tăng nhưng log dừng | Metric và index có đầu vào hoặc chính sách khác | Đối chiếu thời điểm quota và filter của hai nguồn |
+| Present in Live Tail but missing in index | Exclusion or quota, or possibly different query scope | Check target index, policies, and quota events |
+| Important routed to routine index | Broad index precedes it or classification field missing | Read index order and actual fields |
+| Debug still present despite drop-debug rule | An earlier filter matched first | Trace the first enabled matching filter |
+| More kept than expected | Misread rate, missing sampling key, or non-covering query | Verify rate, attribute, and matching log set |
+| Session only partially kept | Logs lack same key or take different policy paths | Check ID, index, order, quota, and timestamps |
+| Log count drops abruptly at one point | Quota exhausted or configuration changed | Check events and change timestamps |
+| Disabled exclusion but old logs do not appear | Change is not a historical restore request | Check archive path and historical lookup capability |
+| Metrics still rising while logs stopped | Metrics and index have different inputs or policies | Compare quota timing and filters of both sources |
 
-Tắt một filter ảnh hưởng cách xử lý log mới. Nó không tự dựng lại những log đã bị loại khỏi index trong quá khứ.
+Disabling a filter affects processing of new logs. It does not automatically reconstruct logs excluded from the index in the past.
 
-Để điều tra lịch sử, trước hết xác định dữ liệu có thực sự được lưu ở archive hay nơi khác không. Một chính sách “có thể archive” khác với bằng chứng đã ghi archive thành công.
+To investigate history, first determine whether the data was actually stored in an archive or elsewhere. A policy that “can archive” differs from evidence of successful archive writes.
 
-## 14. Dùng sampling như chính sách có người sở hữu
+## 14. Treat sampling as an owned policy
 
-Một thay đổi loại 90% log có thể hợp lý với dữ liệu lặp lại nhưng ảnh hưởng đáng kể tới đội đang dựa vào số đếm hoặc bằng chứng sự cố.
+A change excluding 90% of logs may be reasonable for repetitive data but significantly affect teams relying on counts or incident evidence.
 
-Mỗi nhóm chính sách nên có:
+Every policy group should record:
 
-| Thông tin | Ví dụ cần ghi |
+| Information | Example to record |
 |---|---|
-| Chủ sở hữu | Nhóm vận hành dịch vụ |
-| Mục tiêu | Giảm log health check, giữ ngữ cảnh điều tra |
-| Phạm vi | Môi trường, service, loại sự kiện |
-| Ngoại lệ | Sự kiện cần giữ nguyên |
-| Thứ tự | Index và exclusion có ưu tiên thế nào |
-| Tỷ lệ và khóa | Loại bao nhiêu, theo log hay thực thể |
-| Quota | Lượng, chu kỳ reset, mức cảnh báo |
-| Phụ thuộc | Dashboard, log monitor, quy trình điều tra |
-| Kiểm chứng | Số liệu và kết quả thử trước khi mở rộng |
-| Thời điểm xem lại | Sau đợt thay đổi hoặc một khoảng vận hành |
+| Owner | Service operations team |
+| Goal | Reduce health-check logs, preserve investigation context |
+| Scope | Environment, service, event types |
+| Exceptions | Events to retain completely |
+| Order | How index and exclusion priorities work |
+| Rate and key | How much excluded, per-log or per-entity |
+| Quota | Volume, reset cycle, warning level |
+| Dependencies | Dashboards, log monitors, investigation workflows |
+| Verification | Metrics and test results before expanding |
+| Review date | After a round of changes or an operating period |
 
-Trong sự cố, có thể cần tăng lượng dữ liệu được giữ tạm thời. Trước khi làm, tính lại tốc độ dùng quota. Tắt exclusion cho một nguồn ồn có thể giữ nhiều bằng chứng hơn nhưng cũng làm quota cạn sớm hơn.
+During an incident, it may be necessary to temporarily increase retained data. Before doing so, recalculate quota consumption rate. Disabling an exclusion for a noisy source may keep more evidence but also exhaust the quota sooner.
 
-Ghi thời hạn của thay đổi tạm và người khôi phục. Nếu không có bước này, cấu hình tạm có thể trở thành chính sách dài hạn mà không ai chủ động lựa chọn.
+Record an expiration for temporary changes and who will revert them. Without this step, temporary configurations can become long-term policies nobody actively chose.
 
-### Bài tập A — sửa thứ tự
+### Exercise A — fix the order
 
-Index có:
-
-```text
-1. env:lab → loại 90%
-2. status:debug → loại 100%
-```
-
-Yêu cầu là loại mọi debug trong lab, nhưng vẫn lấy mẫu 10% các log lab khác. Hãy viết lại thứ tự hoặc điều kiện để đạt mục tiêu.
-
-Hướng trả lời: đặt quy tắc debug phù hợp lên trước quy tắc rộng, hoặc loại debug khỏi phạm vi của quy tắc đầu. Kiểm tra phạm vi môi trường của cả hai để không ảnh hưởng ngoài lab.
-
-### Bài tập B — tính quota
-
-Sau sampling, index nhận 80 log/giây. Quota còn 288.000 log.
+An index has:
 
 ```text
-Thời gian còn ≈ 288.000 / 80 = 3.600 giây = 1 giờ
+1. env:lab → exclude 90%
+2. status:debug → exclude 100%
 ```
 
-Nếu còn ba giờ tới reset, cần điều tra lưu lượng và lựa chọn xử lý trước khi tới giới hạn. Không đợi hình log giảm về 0 mới bắt đầu tìm nguyên nhân.
+The requirement is to exclude all debug logs in lab while still sampling 10% of other lab logs. Rewrite the order or conditions to achieve the goal.
 
-### Bài tập C — bảo vệ nhóm quan trọng
+Guidance: place the appropriate debug rule before the broad rule, or exclude debug from the first rule's scope. Check the environment scope of both so nothing outside lab is affected.
 
-Một quy tắc giữ 100% log có cờ important nằm đầu exclusion của index thường. Có đủ để đảm bảo nhóm đó luôn được index cả ngày không?
+### Exercise B — calculate quota
 
-Chưa đủ. Nó chỉ tránh việc bị exclusion loại; vẫn cần xét quota, định tuyến và độ đầy đủ của đường thu thập. Một index riêng với ngân sách được quản lý có thể phù hợp hơn nếu cần giới hạn ảnh hưởng của log ồn.
+After sampling, an index receives 80 logs/second. Remaining quota is 288,000 logs.
 
-### Câu hỏi tự kiểm tra
+```text
+Time remaining ≈ 288,000 / 80 = 3,600 seconds = 1 hour
+```
 
-1. Index filter, exclusion filter, quota và retention khác nhau ở quyết định nào?
-2. Vì sao catch-all ở đầu danh sách có thể làm hỏng chiến lược tách index?
-3. Exclude 90% khác giữ 90% thế nào?
-4. Hai exclusion filter cùng khớp có được áp dụng liên tiếp không?
-5. Khi nào nên sampling theo session hoặc request thay vì chỉ quan tâm từng bản ghi?
-6. Log thiếu khóa sampling cần được kiểm tra riêng ra sao?
-7. Vì sao quota có thể làm mất khả năng quan sát ở phần cuối ngày?
-8. Cạn quota có tự chuyển log sang index tiếp theo không?
-9. Tại sao tỷ lệ lỗi từ indexed logs có thể tăng sau khi chỉ sampling log thành công?
-10. Cần bằng chứng nào trước khi nói log bị loại khỏi index vẫn có thể tìm ở archive?
+If three hours remain until reset, investigate the traffic and mitigation options before hitting the limit. Do not wait until the log graph drops to 0 to start finding the cause.
 
-Bạn đã nắm được chủ đề khi có thể lần theo một log qua các quyết định định tuyến, exclusion, sampling và quota; đồng thời giải thích được phần dữ liệu còn lại đủ hay chưa đủ cho mục tiêu theo dõi và điều tra của mình.
+### Exercise C — protect the important group
+
+A rule keeping 100% of logs with the `important` flag sits at the top of the routine index's exclusions. Is this enough to guarantee that group is always indexed all day?
+
+Not enough. It only prevents exclusion by exclusion filters; you still must consider quota, routing, and collection-path completeness. A dedicated index with a managed budget may be more suitable if isolating from noisy logs is needed.
+
+### Self-check questions
+
+1. Which decision does each of index filter, exclusion filter, quota, and retention govern?
+2. Why can a catch-all at the top of the list break an index-splitting strategy?
+3. How does excluding 90% differ from keeping 90%?
+4. Are two matching exclusion filters applied sequentially?
+5. When should you sample by session or request rather than per individual record?
+6. How should logs missing the sampling key be checked separately?
+7. Why can a quota cause loss of observability at the end of the day?
+8. Does exhausting quota automatically forward logs to the next index?
+9. Why can the error rate from indexed logs increase after sampling only successful logs?
+10. What evidence is needed before stating logs excluded from an index can still be found in an archive?
+
+You have mastered the topic when you can trace a log through routing, exclusion, sampling, and quota decisions, and explain whether the remaining data is sufficient for your monitoring and investigation goals.

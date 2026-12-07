@@ -1,43 +1,43 @@
-# Kiểm tra thay đổi tên, tag, đơn vị và dữ liệu công bố trước khi nâng cấp
+# Checking Changes in Names, Tags, Units, and Published Data Before Upgrading
 
-Metrics là một hợp đồng dữ liệu giữa ứng dụng, hệ thống thu thập và người sử dụng dữ liệu. Dashboard, alert, recording rule và báo cáo đều phụ thuộc vào tên meter, loại dữ liệu, tag, đơn vị và cách exporter công bố sample. Một thay đổi code có thể không làm hỏng ứng dụng nhưng vẫn khiến dashboard trống, alert không chạy hoặc hai phiên bản bị gộp thành một chuỗi dữ liệu sai nghĩa.
+Metrics form a data contract between the application, the collection system, and data consumers. Dashboards, alerts, recording rules, and reports all depend on meter names, data types, tags, units, and how the exporter publishes samples. A code change might not break the application yet still leave dashboards empty, prevent alerts from firing, or merge two versions into a semantically invalid time series.
 
-Trước khi nâng cấp Micrometer, Spring Boot, exporter hoặc instrumentation, hãy kiểm tra metric contract hiện tại và so sánh với contract sau nâng cấp. Mục tiêu là xác định thay đổi nào tương thích, thay đổi nào tạo series mới và cách chuyển dashboard/query mà không làm mất khả năng quan sát trong lúc rollout.
+Before upgrading Micrometer, Spring Boot, an exporter, or instrumentation, inspect the current metric contract and compare it against the post-upgrade contract. The goal is to identify which changes are compatible, which create new series, and how to transition dashboards and queries without losing observability during rollout.
 
-## 1. Metric contract gồm những gì?
+## 1. What Does a Metric Contract Include?
 
-Một meter không chỉ có tên. Khi đánh giá thay đổi, cần kiểm tra toàn bộ các thuộc tính ảnh hưởng đến identity và cách dữ liệu được diễn giải:
+A meter is more than just a name. When evaluating changes, examine every attribute that affects identity and how data is interpreted:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Attribute | Question to answer | Example |
 | --- | --- | --- |
-| Name | Tên canonical có đổi không? | business.checkout.duration |
-| Type | Counter, Gauge, Timer hay DistributionSummary? | Timer |
-| Tags | Key/value có đổi, bị bỏ hoặc thêm không? | outcome=success |
-| Base unit | Đại lượng được đo bằng đơn vị nào? | seconds, bytes |
-| Description | Ý nghĩa nghiệp vụ có còn đúng không? | Thời gian hoàn tất checkout |
-| Distribution | Histogram, percentile và SLO boundaries có đổi không? | 100 ms, 300 ms, 1 s |
-| Naming convention | Tên được exporter chuẩn hóa ra sao? | business_checkout_duration_seconds |
-| Temporality | Dữ liệu tích lũy hay delta? | cumulative counter |
-| Publication | Endpoint, protocol và resource attributes có đổi không? | /actuator/prometheus |
+| Name | Does the canonical name change? | business.checkout.duration |
+| Type | Counter, Gauge, Timer, or DistributionSummary? | Timer |
+| Tags | Do keys/values change, get removed, or get added? | outcome=success |
+| Base unit | What unit is the quantity measured in? | seconds, bytes |
+| Description | Does the business meaning remain accurate? | Time to complete checkout |
+| Distribution | Do histograms, percentiles, and SLO boundaries change? | 100 ms, 300 ms, 1 s |
+| Naming convention | How does the exporter normalize the name? | business_checkout_duration_seconds |
+| Temporality | Is the data cumulative or delta? | cumulative counter |
+| Publication | Do the endpoint, protocol, and resource attributes change? | /actuator/prometheus |
 
-Meter identity trong registry thường dựa trên tên và tập tags. Cùng một tên nhưng tag key hoặc tag value khác sẽ tạo series khác. Một meter có cùng identity nhưng đổi type hoặc semantics có thể gây xung đột hoặc làm dữ liệu không thể diễn giải nhất quán.
+Meter identity in a registry is typically based on the name and tag set. The same name with different tag keys or tag values creates a different series. A meter with the same identity whose type or semantics change can cause collisions or make data impossible to interpret consistently.
 
-Metric contract cần được quản lý như API contract: có chủ sở hữu, mô tả, thay đổi có kiểm soát và kiểm thử tương thích.
+The metric contract should be managed like an API contract: with an owner, documentation, controlled changes, and compatibility testing.
 
-## 2. Kiểm kê metric schema trước khi nâng cấp
+## 2. Inventory the Metric Schema Before Upgrading
 
-Trước khi thay dependency hoặc code instrumentation, lưu lại baseline của phiên bản hiện tại:
+Before modifying dependencies or instrumentation code, capture a baseline of the current version:
 
-1. Danh sách meter name.
-2. Meter type và base unit.
-3. Tag keys cùng các giá trị đại diện.
-4. Description và ý nghĩa nghiệp vụ.
-5. Histogram buckets, percentile và SLO boundaries.
-6. Tên metric sau NamingConvention của từng exporter.
-7. Endpoint hoặc giao thức công bố dữ liệu.
-8. Dashboard, alert, recording rule và query đang tham chiếu.
+1. List of meter names.
+2. Meter types and base units.
+3. Tag keys along with representative values.
+4. Descriptions and business meaning.
+5. Histogram buckets, percentiles, and SLO boundaries.
+6. Metric names after each exporter's NamingConvention.
+7. Publication endpoints or protocols.
+8. Dashboards, alerts, recording rules, and queries referencing them.
 
-Có thể lấy danh sách meter trong registry ở môi trường phát triển:
+You can list meters in the registry in a development environment:
 
 ~~~java
 registry.getMeters().stream()
@@ -48,7 +48,7 @@ registry.getMeters().stream()
     ));
 ~~~
 
-Đoạn code minh họa việc kiểm kê trong bộ nhớ. Với hệ thống đang chạy, Actuator Metrics hoặc endpoint exposition có thể cung cấp góc nhìn gần với dữ liệu người vận hành sử dụng hơn.
+This snippet illustrates an in-memory inventory. For running systems, Actuator Metrics or the exposition endpoint provides a view closer to the data operators actually consume.
 
 Prometheus endpoint:
 
@@ -63,177 +63,177 @@ GET /actuator/metrics
 GET /actuator/metrics/business.checkout.duration
 ~~~
 
-Hai endpoint phục vụ mục đích khác nhau. Metrics endpoint cho phép tra cứu meter theo tên canonical của Micrometer; Prometheus endpoint thể hiện tên và labels sau khi áp dụng Prometheus NamingConvention. Không lấy tên từ một endpoint rồi giả định tên ở endpoint kia giống hệt.
+These two endpoints serve different purposes. The Metrics endpoint lets you look up a meter by its canonical Micrometer name; the Prometheus endpoint shows names and labels after applying the Prometheus NamingConvention. Do not take a name from one endpoint and assume the name at the other endpoint is identical.
 
-## 3. Kiểm tra thay đổi tên meter
+## 3. Check Meter Name Changes
 
-Đổi tên meter làm thay đổi identity và thường tạo một time series mới ở backend. Ví dụ:
+Renaming a meter changes its identity and typically creates a new time series in the backend. For example:
 
-| Trước nâng cấp | Sau nâng cấp | Tác động |
+| Before upgrade | After upgrade | Impact |
 | --- | --- | --- |
-| orders.created | business.orders.created | Query cũ không còn thấy series mới |
-| http.client.requests | http.client.request | Dashboard có thể mất dữ liệu nếu chỉ truy vấn tên cũ |
-| checkout.duration | business.checkout.duration | Tên mới cần cập nhật alert và recording rule |
+| orders.created | business.orders.created | Old queries no longer see the new series |
+| http.client.requests | http.client.request | Dashboards may lose data if querying only the old name |
+| checkout.duration | business.checkout.duration | New name requires updating alerts and recording rules |
 
-Tên canonical của Micrometer và tên xuất ra backend có thể khác nhau do NamingConvention. Prometheus thường chuyển dấu chấm thành dấu gạch dưới và bổ sung hậu tố đơn vị hoặc type phù hợp. Vì vậy, khi nâng cấp registry/exporter, hãy kiểm tra cả hai lớp:
+Micrometer's canonical name and the name exported to the backend can differ because of NamingConvention. Prometheus typically converts dots to underscores and appends appropriate unit or type suffixes. Therefore, when upgrading a registry/exporter, check both layers:
 
-- Tên canonical được code đăng ký.
-- Tên thực tế trong exposition hoặc backend.
+- The canonical name registered in code.
+- The actual name in exposition or the backend.
 
-Không đổi tên chỉ để làm tên đẹp hơn nếu không có lợi ích rõ ràng. Nếu cần đổi, hãy xác định dashboard và consumer nào đang dùng tên cũ, rồi lên kế hoạch chuyển tiếp.
+Do not rename a metric merely to make it look nicer without a clear benefit. If a rename is necessary, identify which dashboards and consumers use the old name, and plan a transition.
 
-### Đổi tên có giữ nguyên semantics
+### Renaming While Preserving Semantics
 
-Nếu tên mới chỉ là cách gọi mới của cùng đại lượng, có thể công bố cả hai tên trong giai đoạn chuyển tiếp hoặc tạo recording rule tương thích ở backend. Không cộng dữ liệu cũ và mới với nhau nếu cả hai đang đo cùng một event; điều đó sẽ đếm đôi.
+If the new name is simply a new label for the same quantity, you can publish both names during a transition period or create a compatibility recording rule in the backend. Do not sum old and new data together if both measure the same event; doing so will double-count.
 
-Một cách chuyển tiếp an toàn:
+A safe transition approach:
 
-1. Xác định tên cũ và tên mới cùng đo một đại lượng.
-2. Kiểm tra hai meter không cùng ghi nhận một event vào cùng query tổng hợp.
-3. Cập nhật dashboard để ưu tiên tên mới và có fallback cho dữ liệu cũ nếu cần.
-4. Giữ query tương thích trong khoảng thời gian dữ liệu cũ còn được lưu.
-5. Loại bỏ tên cũ sau khi consumer đã chuyển và retention không còn cần series cũ.
+1. Confirm the old and new names measure the same quantity.
+2. Ensure the two meters are not both counting one event into the same aggregated query.
+3. Update dashboards to prefer the new name with a fallback to historical data if needed.
+4. Maintain compatibility queries while old data remains within retention.
+5. Remove the old name once consumers have migrated and retention no longer requires the old series.
 
-Nếu semantics thay đổi, ví dụ meter cũ đếm đơn được tạo còn meter mới đếm đơn được chấp nhận sau kiểm tra rủi ro, hãy dùng tên mới và mô tả mới. Không giả vờ hai chuỗi dữ liệu tương đương chỉ vì cùng đơn vị.
+If the semantics change—for example, the old meter counted created orders while the new meter counts orders accepted after a risk check—use a new name and a new description. Do not treat two series as equivalent merely because they share the same unit.
 
-## 4. Kiểm tra thay đổi tag key
+## 4. Check Tag Key Changes
 
-Tag key là một phần của schema. Đổi key có thể tạo series khác:
+Tag keys are part of the schema. Renaming a key can produce a different series:
 
-| Trước | Sau | Hệ quả |
+| Before | After | Consequence |
 | --- | --- | --- |
-| status=200 | http.status=200 | Query filter theo status không còn khớp |
-| env=production | environment=production | Dashboard có thể tách thành hai nhóm |
-| result=ok | outcome=success | Cần cập nhật group/filter và mapping |
+| status=200 | http.status=200 | Queries filtering on status no longer match |
+| env=production | environment=production | Dashboards may split into two groups |
+| result=ok | outcome=success | Grouping/filtering and mappings must be updated |
 
-Tag key mới không tự động thay thế key cũ trong dữ liệu đã lưu. Trong thời gian rollout, instance cũ có thể phát key cũ và instance mới phát key mới.
+A new tag key does not automatically replace an old key in stored data. During rollout, old instances may emit the old key while new instances emit the new key.
 
-Hãy kiểm tra:
+Verify:
 
-- Tag key có đúng chính tả và cùng casing không?
-- Tag value có giữ cùng vocabulary không?
-- Tag có bị chuyển từ low-cardinality sang high-cardinality không?
-- Có tag nào bị bỏ khiến các series trước đây tách biệt nay bị gộp không?
-- Có tag mới làm tăng số lượng series không?
-- Naming convention hoặc exporter có đổi tên tag không?
+- Are tag keys spelled accurately with consistent casing?
+- Do tag values keep the same vocabulary?
+- Did any tag shift from low-cardinality to high-cardinality?
+- Was any tag removed, causing previously separated series to collapse together?
+- Does a new tag increase the total number of series?
+- Does the naming convention or exporter rename tags?
 
-Nếu cần đổi key, nên dùng một giai đoạn tương thích. Có thể bổ sung key mới trong instrumentation hoặc chuẩn hóa ở collector/query, sau đó chuyển consumer và cuối cùng bỏ key cũ.
+If a key must be renamed, use a compatibility window. You can add the new key in instrumentation or normalize it in the collector/query, then migrate consumers, and finally remove the old key.
 
-Không giữ hai key chỉ để tương thích nếu chúng có thể mang giá trị mâu thuẫn. Ví dụ status=200 và outcome=error trong cùng một sample khiến người dùng dashboard khó biết chiều nào là nguồn chính. Hãy định nghĩa quy tắc mapping và nguồn authoritative.
+Do not keep two keys for compatibility if they can hold conflicting values. For instance, `status=200` and `outcome=error` on the same sample make it unclear to dashboard users which dimension is authoritative. Define mapping rules and an authoritative source.
 
-## 5. Kiểm tra thay đổi tag value
+## 5. Check Tag Value Changes
 
-Giữ nguyên tag key nhưng đổi vocabulary cũng là thay đổi contract:
+Keeping the same tag key while changing the vocabulary is also a contract change:
 
-| Giá trị cũ | Giá trị mới | Vấn đề cần xử lý |
+| Old value | New value | Issue to address |
 | --- | --- | --- |
-| ok | success | Query và dashboard đang filter ok |
-| fail | error | Cần mapping hoặc chuyển query |
-| prod | production | Có thể tạo hai nhóm môi trường |
-| GET | get | Backend phân biệt giá trị theo ký tự |
+| ok | success | Queries and dashboards filtering on ok |
+| fail | error | Requires mapping or query migration |
+| prod | production | May create two environment groups |
+| GET | get | Backends are case-sensitive on values |
 
-Tag value nên là tập hữu hạn, ổn định và có ý nghĩa rõ ràng. Không đổi chữ hoa/thường, dấu gạch hoặc cách viết tùy tiện giữa các release.
+Tag values should form a finite, stable, and unambiguous set. Do not casually change capitalization, hyphens, or spelling across releases.
 
-Nếu thay vocabulary, hãy thống kê các giá trị đang được phát, xác định mapping một-một hoặc nhiều-một và cập nhật query. Trường hợp nhiều giá trị cũ được gộp thành một giá trị mới có thể làm mất khả năng phân tích lịch sử ở mức chi tiết.
+If you change the vocabulary, inventory the values currently emitted, define a one-to-one or many-to-one mapping, and update queries. Merging several old values into a single new value can reduce historical granularity.
 
-Không đưa dữ liệu động như user ID, order ID, request ID, exception message hoặc URL đầy đủ vào tags. Một thay đổi tưởng như nhỏ, chẳng hạn chuyển uri template thành raw URL, có thể làm cardinality tăng theo số request.
+Do not place dynamic data such as user IDs, order IDs, request IDs, exception messages, or full URLs into tags. A seemingly small change, such as switching from a URI template to a raw URL, can cause cardinality to grow with request volume.
 
-## 6. Kiểm tra thêm hoặc bỏ tag và tác động cardinality
+## 6. Check Tag Additions/Removals and Cardinality Impact
 
-Mỗi tổ hợp tên meter và tag values có thể tạo một time series. Thêm tag có thể nhân số series; bỏ tag có thể gộp các series vốn được phân biệt.
+Each combination of meter name and tag values can produce a time series. Adding a tag can multiply the series count; removing a tag can merge series that were previously distinct.
 
-Ví dụ một meter có:
+Suppose a meter has:
 
-- 4 giá trị channel.
-- 5 giá trị outcome.
-- 3 vùng.
+- 4 channel values.
+- 5 outcome values.
+- 3 regions.
 
-Số tổ hợp tối đa là 4 × 5 × 3 = 60 series cho mỗi instance và meter name, chưa tính các tag định danh khác.
+The maximum number of combinations is 4 × 5 × 3 = 60 series per instance and meter name, excluding any other identifying tags.
 
-Trước khi thêm tag:
+Before adding a tag:
 
-1. Ước lượng số giá trị có thể xuất hiện.
-2. Tính tác động nhân với các tags hiện tại và số instance.
-3. Xác định tag có thực sự cần cho truy vấn hoặc alert không.
-4. Xác nhận tag không chứa định danh riêng của từng request.
-5. Đánh giá memory, scrape payload, ingestion và storage cost.
+1. Estimate the number of possible values.
+2. Calculate the multiplicative impact with existing tags and instance count.
+3. Confirm the tag is genuinely needed for queries or alerts.
+4. Confirm the tag does not contain per-request identifiers.
+5. Evaluate memory, scrape payload, ingestion, and storage costs.
 
-Khi bỏ tag, kiểm tra liệu các series có bị gộp với nhau và query có còn phân tích được theo chiều cũ không. Không coi bỏ tag là thay đổi vô hại chỉ vì cardinality giảm.
+When removing a tag, check whether series will merge and whether queries can still break down data along the former dimension. Do not assume removing a tag is harmless simply because cardinality decreases.
 
-## 7. Kiểm tra thay đổi đơn vị và base unit
+## 7. Check Unit and Base Unit Changes
 
-Đơn vị phải phản ánh đại lượng được đo. Micrometer Timer đo thời lượng và exporter có thể chuẩn hóa về đơn vị backend; DistributionSummary có thể mô tả số byte, số item hoặc kích thước payload.
+The unit must reflect the measured quantity. Micrometer Timers measure durations and exporters may normalize them to the backend's unit; DistributionSummary can describe bytes, items, or payload sizes.
 
-Ví dụ cùng một đại lượng thời gian:
+Example of the same duration quantity:
 
-| Biểu diễn | Giá trị tương đương |
+| Representation | Equivalent value |
 | --- | ---: |
 | 250 milliseconds | 250 ms |
 | 0.25 seconds | 0.25 s |
 | 250000 microseconds | 250000 µs |
 
-Giá trị tương đương về vật lý nhưng không thể so sánh trực tiếp nếu query không chuyển đổi đơn vị. Khi đổi từ millisecond sang second, phải kiểm tra:
+These values are physically equivalent but cannot be compared directly unless queries convert units. When changing from milliseconds to seconds, verify:
 
-- Code ghi nhận duration bằng API có đơn vị rõ ràng.
-- Base unit của meter và metadata mô tả.
-- Tên xuất ra backend, đặc biệt hậu tố _seconds hoặc _bytes.
-- Dashboard có chia/nhân hệ số đúng không.
-- Alert threshold có được chuyển đổi không.
-- Recording rule và SLO có cùng đơn vị không.
+- Code records durations using an API with explicit units.
+- Meter base unit and descriptive metadata.
+- Exported backend name, especially suffixes like `_seconds` or `_bytes`.
+- Dashboards divide/multiply by the proper factor.
+- Alert thresholds are converted accordingly.
+- Recording rules and SLOs use the same unit.
 
-Ví dụ khai báo Timer:
+Example Timer declaration:
 
 ~~~java
 Timer.builder("business.checkout.duration")
-    .description("Thời gian hoàn tất checkout")
+    .description("Time to complete checkout")
     .register(registry)
     .record(() -> checkoutService.execute(command));
 ~~~
 
-Timer nhận thời lượng theo API của Micrometer và registry xuất theo đơn vị mà backend quy định. Với Prometheus, Timer thường được biểu diễn bằng seconds. Không tự nhân/chia giá trị trước khi record nếu registry đã chuẩn hóa đơn vị.
+Timer accepts durations via Micrometer's API and the registry exports in the unit dictated by the backend. For Prometheus, Timers are typically represented in seconds. Do not manually multiply or divide values before recording if the registry already normalizes units.
 
-Ví dụ DistributionSummary có base unit:
+Example DistributionSummary with a base unit:
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary.builder(
         "http.request.payload.size"
     )
     .baseUnit("bytes")
-    .description("Kích thước payload request")
+    .description("Request payload size")
     .register(registry);
 
 payloadSize.record(payloadBytes);
 ~~~
 
-Khi đổi base unit hoặc đổi cách record từ bytes sang kilobytes, cần chuyển đổi giá trị đầu vào và cập nhật contract. Chỉ đổi metadata base unit mà không đổi giá trị ghi nhận sẽ làm dữ liệu sai hệ số.
+When changing the base unit or changing recording from bytes to kilobytes, convert the input values and update the contract. Changing only the base unit metadata without converting recorded values will scale the data incorrectly.
 
-## 8. Kiểm tra thay đổi meter type
+## 8. Check Meter Type Changes
 
-Đổi type thường nguy hiểm hơn đổi tên vì cùng một tên và tags có thể bị người dùng hiểu là cùng một đại lượng:
+Changing the type is often more dangerous than renaming because users may treat the same name and tags as representing the same quantity:
 
-| Trước | Sau | Rủi ro |
+| Before | After | Risk |
 | --- | --- | --- |
-| Counter | Gauge | Từ tổng tích lũy thành trạng thái hiện tại |
-| Timer | DistributionSummary | Mất semantics thời gian và cách chuẩn hóa unit |
-| Gauge | Counter | Không còn phản ánh trạng thái hiện tại |
-| Timer | Timer nhưng đổi ranh giới | Tên giữ nguyên nhưng ý nghĩa thời lượng đổi |
+| Counter | Gauge | Shifts from cumulative total to current state |
+| Timer | DistributionSummary | Loses time semantics and unit normalization |
+| Gauge | Counter | No longer reflects current state |
+| Timer | Timer with changed boundary | Name stays the same while duration meaning changes |
 
-Không thay type dưới cùng một metric contract mà không có kế hoạch. Nếu đại lượng thay đổi bản chất, hãy đặt tên mới và cập nhật mô tả, query, dashboard cùng alert.
+Do not change the type under the same metric contract without a plan. If the nature of the quantity changes, pick a new name and update descriptions, queries, dashboards, and alerts.
 
-Ví dụ:
+For example:
 
-- Counter phù hợp đếm số lần một sự kiện xảy ra.
-- Gauge phù hợp đọc trạng thái tại thời điểm quan sát.
-- Timer phù hợp đo thời lượng và cung cấp count/total time/distribution.
-- DistributionSummary phù hợp đo phân phối của các giá trị số như payload size.
+- Counter is suited for counting how many times an event occurs.
+- Gauge is suited for reading state at the time of observation.
+- Timer is suited for measuring duration and providing count/total time/distribution.
+- DistributionSummary is suited for measuring the distribution of numeric values such as payload size.
 
-Timer và DistributionSummary đều có thể tạo count, sum và histogram, nhưng semantics và đơn vị khác nhau. Không thay thế chúng cho nhau chỉ vì exposition có cấu trúc tương tự.
+Timer and DistributionSummary can both produce count, sum, and histograms, but their semantics and units differ. Do not substitute one for the other merely because their exposition structures look similar.
 
-## 9. Kiểm tra Histogram, Percentile và SLO boundaries
+## 9. Check Histograms, Percentiles, and SLO Boundaries
 
-Histogram là một phần quan trọng của metric schema. Thay đổi percentile histogram, bucket boundaries hoặc SLO boundaries có thể ảnh hưởng query p95/p99 và alert.
+Histograms are a critical part of the metric schema. Changing percentile histograms, bucket boundaries, or SLO boundaries can affect p95/p99 queries and alerts.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 Timer.builder("business.checkout.duration")
@@ -246,16 +246,16 @@ Timer.builder("business.checkout.duration")
     .register(registry);
 ~~~
 
-Trước khi nâng cấp, so sánh:
+Before upgrading, compare:
 
-- Histogram có được bật ở cả hai phiên bản không?
-- Bucket boundaries có giống nhau không?
-- SLO thresholds có giữ nguyên không?
-- Percentile client-side có thay đổi cấu hình hoặc window không?
-- Exporter có thay đổi loại histogram hoặc cách đặt tên bucket không?
-- Query có tổng hợp bucket trước khi tính quantile không?
+- Are histograms enabled in both versions?
+- Are bucket boundaries identical?
+- Are SLO thresholds preserved?
+- Did client-side percentile configuration or windows change?
+- Did the exporter change histogram type or bucket naming?
+- Do queries aggregate buckets before computing quantiles?
 
-Với Prometheus classic histogram, các bucket được biểu diễn bằng series có label le. Để tính quantile toàn service, cần tổng hợp bucket tương thích trước:
+With Prometheus classic histograms, buckets are represented as series with an `le` label. To compute a service-wide quantile, aggregate compatible buckets first:
 
 ~~~promql
 histogram_quantile(
@@ -266,29 +266,29 @@ histogram_quantile(
 )
 ~~~
 
-Không lấy trung bình p95 đã tính riêng trên từng instance để suy ra p95 toàn service.
+Do not average per-instance p95 values to infer a service-wide p95.
 
-### Khi bucket thay đổi giữa các phiên bản
+### When Buckets Change Between Versions
 
-Nếu instance cũ phát bucket 100 ms, 300 ms, 1 s và instance mới phát 200 ms, 500 ms, 2 s, query gộp có thể thiếu các bucket cần thiết hoặc cho phân phối không đồng nhất. Trong giai đoạn rollout:
+If old instances emit buckets at 100 ms, 300 ms, 1 s and new instances emit 200 ms, 500 ms, 2 s, aggregated queries may lack required buckets or produce an inconsistent distribution. During rollout:
 
-1. Giữ bucket chung nếu có thể.
-2. Nếu schema không tương thích, tách query theo version hoặc schema.
-3. Không gộp hai phân phối như thể cùng cấu hình.
-4. Chuyển dashboard sau khi toàn bộ instance dùng schema mới.
-5. Ghi nhận mốc cutover để so sánh lịch sử đúng cách.
+1. Keep common buckets if possible.
+2. If schemas are incompatible, separate queries by version or schema.
+3. Do not merge two distributions as if they shared the same configuration.
+4. Switch dashboards only after all instances use the new schema.
+5. Record the cutover timestamp for accurate historical comparison.
 
-## 10. Kiểm tra NamingConvention và dữ liệu exposition
+## 10. Check NamingConvention and Exposition Data
 
-Micrometer giữ tên canonical ở lớp API; từng registry áp dụng NamingConvention để xuất tên phù hợp backend. Vì vậy, một tên meter có thể có biểu diễn khác nhau ở Prometheus, Graphite hoặc hệ thống khác.
+Micrometer keeps canonical names at the API layer; each registry applies a NamingConvention to emit backend-appropriate names. As a result, one meter name may have different representations in Prometheus, Graphite, or another system.
 
-Ví dụ tên canonical:
+Example canonical name:
 
 ~~~text
 business.checkout.duration
 ~~~
 
-Ví dụ Prometheus exposition có thể chuẩn hóa tên và đơn vị:
+Example Prometheus exposition normalizing name and unit:
 
 ~~~text
 business_checkout_duration_seconds_count
@@ -296,116 +296,116 @@ business_checkout_duration_seconds_sum
 business_checkout_duration_seconds_bucket
 ~~~
 
-Tên chính xác phụ thuộc meter type, base unit, registry version và convention đang dùng. Hãy lấy exposition thực tế làm bằng chứng thay vì đoán hậu tố.
+The exact name depends on meter type, base unit, registry version, and the active convention. Capture actual exposition as evidence rather than guessing suffixes.
 
-Kiểm tra trước và sau nâng cấp:
+Verify before and after upgrading:
 
-- Tên metric đã chuẩn hóa.
-- Suffix của counter, timer và histogram.
-- Tag keys sau chuyển đổi.
-- Escaping hoặc chuẩn hóa ký tự đặc biệt.
-- Collision khi hai tên canonical trở thành cùng một tên backend.
-- Metadata HELP/TYPE/UNIT nếu backend hỗ trợ.
+- Normalized metric names.
+- Suffixes for counters, timers, and histograms.
+- Tag keys after conversion.
+- Escaping or normalization of special characters.
+- Collisions where two canonical names map to the same backend name.
+- HELP/TYPE/UNIT metadata if supported by the backend.
 
-Hai meter canonical khác nhau có thể bị chuẩn hóa thành tên giống nhau ở một backend. Đây là lý do cần kiểm tra exposition, không chỉ danh sách Meter.Id trong registry.
+Two distinct canonical meters can normalize to the same name in a backend. This is why inspecting exposition—not just `Meter.Id` entries in the registry—is essential.
 
-## 11. Kiểm tra dữ liệu công bố: endpoint, protocol và resource
+## 11. Check Publication Data: Endpoint, Protocol, and Resource
 
-Nâng cấp có thể thay đổi cách dữ liệu được công bố:
+An upgrade can alter how data is published:
 
-| Hình thức | Điều cần xác minh |
+| Mechanism | What to verify |
 | --- | --- |
-| Prometheus scrape | Endpoint, content type, metric names, labels và scrape target |
-| OTLP metrics | Endpoint, protocol HTTP/gRPC, resource attributes và temporality |
-| StatsD | Host/port, flavor, prefix và flush interval |
-| JMX | ObjectName, attribute names và exporter mapping |
-| Step registry | Step interval, scheduler và thời điểm publish |
+| Prometheus scrape | Endpoint, content type, metric names, labels, and scrape target |
+| OTLP metrics | Endpoint, HTTP/gRPC protocol, resource attributes, and temporality |
+| StatsD | Host/port, flavor, prefix, and flush interval |
+| JMX | ObjectName, attribute names, and exporter mapping |
+| Step registry | Step interval, scheduler, and publish timing |
 
-Không chỉ xác minh ứng dụng có meter. Cần xác nhận dữ liệu thực sự rời khỏi registry theo định dạng backend mong đợi.
+Do not merely verify that the application registers meters. Confirm that data actually leaves the registry in the format the backend expects.
 
-Với Prometheus, kiểm tra endpoint:
+For Prometheus, check the endpoint:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/prometheus
 ~~~
 
-Với OTLP, kiểm tra endpoint receiver, protocol, TLS/authentication và log export. HTTP endpoint và gRPC endpoint không thể thay thế nhau chỉ bằng cách đổi port.
+For OTLP, verify the receiver endpoint, protocol, TLS/authentication, and export logs. HTTP endpoints and gRPC endpoints cannot be swapped simply by changing the port.
 
-Với push/step registry, xác minh lịch flush và thời điểm publish. Dữ liệu có thể không xuất ngay khi Counter increment hoặc Timer stop nếu registry gom dữ liệu theo step.
+For push/step registries, verify the flush schedule and publish timing. Data may not appear immediately when a Counter increments or a Timer stops if the registry buffers data per step.
 
-## 12. Cumulative và delta temporality
+## 12. Cumulative vs. Delta Temporality
 
-Một số exporter/backend biểu diễn dữ liệu tích lũy, một số dùng delta theo khoảng thời gian. Đây là khác biệt về semantics, không chỉ là định dạng.
+Some exporters/backends represent data cumulatively, while others use deltas per interval. This is a semantic difference, not just a formatting difference.
 
-| Temporality | Ý nghĩa | Lưu ý |
+| Temporality | Meaning | Note |
 | --- | --- | --- |
-| Cumulative | Giá trị tích lũy kể từ điểm bắt đầu của series | Cần xử lý reset khi process restart |
-| Delta | Giá trị phát sinh trong một khoảng thời gian | Cần cộng các khoảng đúng cách, tránh cộng lặp |
+| Cumulative | Accumulated value since the series start | Requires handling resets on process restart |
+| Delta | Value produced during one time interval | Must sum intervals properly to avoid double-counting |
 
-Khi nâng cấp exporter hoặc collector, kiểm tra:
+When upgrading an exporter or collector, verify:
 
-- Temporality đầu ra có đổi không?
-- Collector có chuyển đổi delta/cumulative không?
-- Resource identity có giữ ổn định qua các lần export không?
-- Restart có tạo reset hoặc start timestamp mới không?
-- Backend có hiểu đúng loại dữ liệu và aggregation temporality không?
+- Does output temporality change?
+- Does the collector convert between delta and cumulative?
+- Does resource identity stay stable across exports?
+- Does a restart produce a reset or a new start timestamp?
+- Does the backend understand the data type and aggregation temporality?
 
-Không dùng query dành cho cumulative counter lên dữ liệu delta nếu backend chưa chuyển đổi phù hợp. Điều này có thể làm rate sai hoặc đếm trùng.
+Do not apply queries written for cumulative counters directly to delta data unless the backend performs appropriate conversion. Doing so can cause incorrect rates or double counting.
 
-## 13. Đánh giá tác động lên dashboard, alert và recording rules
+## 13. Assess Impact on Dashboards, Alerts, and Recording Rules
 
-Mọi consumer của metrics cần được kiểm kê trước khi đổi schema:
+Inventory every consumer of metrics before changing a schema:
 
-- Dashboard panels và template variables.
-- Alert rules và threshold.
+- Dashboard panels and template variables.
+- Alert rules and thresholds.
 - Recording rules.
 - SLO/error budget calculations.
-- Autoscaling rules dựa trên metrics.
-- Báo cáo vận hành hoặc pipeline dữ liệu bên ngoài.
+- Metrics-based autoscaling rules.
+- Operational reports or external data pipelines.
 
-Một thay đổi tag có thể làm query không còn match. Một thay đổi unit có thể khiến threshold sai theo hệ số 1000. Một thay đổi type có thể làm rate hoặc aggregation không còn đúng.
+A tag change can break query matching. A unit change can shift thresholds by a factor of 1000. A type change can invalidate rates or aggregations.
 
-Tạo bảng mapping:
+Create a mapping table:
 
-| Consumer hiện tại | Metric cũ | Metric mới | Hành động |
+| Current consumer | Old metric | New metric | Action |
 | --- | --- | --- | --- |
-| Dashboard checkout latency | checkout_duration_seconds | business_checkout_duration_seconds | Chuyển query và đơn vị |
-| Alert error rate | requests_total{status="5xx"} | http_requests_total{outcome="error"} | Mapping tag và xác minh semantics |
-| Recording rule throughput | orders_created_total | business_orders_created_total | Chuyển tên, giữ rate window |
+| Checkout latency dashboard | checkout_duration_seconds | business_checkout_duration_seconds | Update query and unit |
+| Error rate alert | requests_total{status="5xx"} | http_requests_total{outcome="error"} | Map tags and verify semantics |
+| Throughput recording rule | orders_created_total | business_orders_created_total | Update name, preserve rate window |
 
-Các tên trong bảng là ví dụ. Dùng tên thực tế của hệ thống để lập mapping. Không cập nhật query chỉ dựa trên phỏng đoán về naming convention.
+The names in this table are examples. Build the mapping using your system's real names. Do not update queries by guessing naming conventions.
 
-## 14. Chiến lược chuyển đổi an toàn
+## 14. Safe Transition Strategies
 
-Không phải mọi thay đổi đều cần dual-publish. Chọn chiến lược theo mức độ tương thích và khả năng cập nhật consumer.
+Not every change requires dual-publishing. Choose a strategy based on compatibility and how consumers can be updated.
 
-### Giữ nguyên contract
+### Keep the Contract Unchanged
 
-Nếu nâng cấp không thay đổi metric name, type, tags, unit, distribution hoặc exposition, chỉ cần kiểm tra contract và xác nhận dữ liệu sau nâng cấp tương đương.
+If an upgrade does not change metric names, types, tags, units, distributions, or exposition, simply verify the contract and confirm post-upgrade data matches.
 
-### Dual-publish có thời hạn
+### Time-Bounded Dual-Publish
 
-Nếu đổi tên hoặc tag nhưng semantics giữ nguyên, có thể phát cả schema cũ và mới trong một giai đoạn:
+If a name or tag changes while semantics stay the same, you can emit both old and new schemas for a period:
 
-1. Định nghĩa metric mới và giữ metric cũ.
-2. Đảm bảo hai meter không làm cùng một query tổng hợp đếm đôi.
-3. Chuyển dashboard, alert và consumer sang metric mới.
-4. Kiểm tra kết quả hai bên tương đương trong cửa sổ đủ dài.
-5. Dừng metric cũ sau khi consumer đã chuyển.
+1. Define the new metric while retaining the old metric.
+2. Ensure both meters do not cause an aggregated query to double-count.
+3. Migrate dashboards, alerts, and consumers to the new metric.
+4. Compare both sides over a sufficiently long window to verify equivalence.
+5. Stop the old metric once consumers have migrated.
 
-Dual-publish làm tăng số series và chi phí ingestion. Chỉ giữ trong thời gian cần thiết và đặt thời hạn loại bỏ.
+Dual-publishing increases series count and ingestion cost. Keep it only as long as necessary and set a sunset date.
 
-### Cutover theo version
+### Versioned Cutover
 
-Nếu không thể phát cả hai schema, gắn version vào dữ liệu và tách query theo version. Khi rollout hoàn tất, cập nhật dashboard để dùng schema mới và giữ query lịch sử cho dữ liệu cũ.
+If both schemas cannot be emitted simultaneously, attach a version to the data and split queries by version. Once rollout finishes, update dashboards to use the new schema and keep historical queries for older data.
 
-### Thay đổi semantics
+### Semantic Changes
 
-Nếu metric mới đo một đại lượng khác, tạo metric name mới, description mới và query mới. Không dual-publish như hai tên của cùng một đại lượng nếu chúng không tương đương.
+If the new metric measures a different quantity, create a new metric name, new description, and new queries. Do not dual-publish them as two names for the same quantity if they are not equivalent.
 
-## 15. Kiểm thử metric contract trước khi rollout
+## 15. Test the Metric Contract Before Rollout
 
-Có thể kiểm tra Meter.Id trong registry:
+You can assert `Meter.Id` in the registry:
 
 ~~~java
 Meter meter = registry.find("business.checkout.duration")
@@ -419,7 +419,7 @@ assertThat(meter.getId().getTag("outcome"))
     .isEqualTo("success");
 ~~~
 
-Kiểm tra Prometheus exposition:
+Check Prometheus exposition:
 
 ~~~java
 String exposition = prometheusRegistry.scrape();
@@ -429,87 +429,87 @@ assertThat(exposition)
     .contains("outcome=\"success\"");
 ~~~
 
-Đây là ví dụ kiểm tra contract của registry cụ thể. Test cần dùng cùng loại registry/exporter với production nếu muốn xác minh naming convention và exposition.
+This illustrates a contract check for a specific registry. Tests must use the same registry/exporter type as production to verify naming conventions and exposition.
 
-### So sánh baseline với candidate
+### Comparing Baseline with Candidate
 
-Trong pipeline nâng cấp, có thể lưu một snapshot metric schema từ bản hiện tại và so sánh với candidate:
+In an upgrade pipeline, you can save a metric schema snapshot from the current version and compare it against the candidate:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 | --- | --- |
-| Meter names | Không đổi ngoài danh sách migration đã duyệt |
-| Meter types | Không đổi ngoài thay đổi có chủ đích |
-| Tag keys | Không mất key hoặc thêm key ngoài dự kiến |
-| Tag values | Vocabulary được kiểm soát |
-| Units | Cùng đại lượng và scale |
-| Histogram | Boundaries và SLO đã được đối chiếu |
-| Exposition | Tên, suffix và labels đúng |
-| Endpoint | Scrape/export hoạt động |
-| Query | Dashboard/alert trả dữ liệu đúng |
+| Meter names | Unchanged outside the approved migration list |
+| Meter types | Unchanged outside intentional changes |
+| Tag keys | No missing keys or unexpected additions |
+| Tag values | Controlled vocabulary |
+| Units | Same quantity and scale |
+| Histogram | Boundaries and SLOs reconciled |
+| Exposition | Expected names, suffixes, and labels |
+| Endpoint | Scrape/export works |
+| Query | Dashboards/alerts return accurate data |
 
-Không nhất thiết snapshot toàn bộ meter động của một ứng dụng production. Tập trung vào metric contract quan trọng: request rate, error rate, latency, saturation và các business metrics dùng cho SLO.
+You do not necessarily need to snapshot every dynamic meter in a production application. Focus on critical metric contracts: request rate, error rate, latency, saturation, and business metrics used for SLOs.
 
-## 16. Quy trình nâng cấp theo từng bước
+## 16. Step-by-Step Upgrade Workflow
 
-1. Ghi nhận phiên bản Micrometer, Spring Boot, registry và exporter hiện tại.
-2. Thu thập metric schema từ registry và exposition.
-3. Kiểm kê dashboard, alerts, recording rules và consumer bên ngoài.
-4. So sánh dependency release notes và migration notes để xác định thay đổi có thể ảnh hưởng.
-5. Chạy ứng dụng candidate trong môi trường test với cùng cấu hình metrics.
-6. So sánh name, type, tags, unit, histogram và temporality.
-7. Kiểm tra endpoint hoặc protocol công bố dữ liệu.
-8. Chạy query/dashboard test với dữ liệu candidate.
-9. Triển khai canary hoặc một nhóm instance nhỏ.
-10. So sánh throughput, latency, error rate, cardinality và export failures.
-11. Chuyển consumer theo kế hoạch dual-publish hoặc versioned cutover.
-12. Theo dõi sau rollout và loại bỏ compatibility path khi hết thời hạn.
+1. Record the current Micrometer, Spring Boot, registry, and exporter versions.
+2. Collect the metric schema from both the registry and exposition.
+3. Inventory dashboards, alerts, recording rules, and external consumers.
+4. Review dependency release notes and migration notes to identify potentially impactful changes.
+5. Run the candidate application in a test environment with the same metrics configuration.
+6. Compare names, types, tags, units, histograms, and temporality.
+7. Verify the publication endpoint or protocol.
+8. Run query/dashboard tests against candidate data.
+9. Deploy a canary or small group of instances.
+10. Compare throughput, latency, error rate, cardinality, and export failures.
+11. Migrate consumers per the dual-publish or versioned cutover plan.
+12. Monitor post-rollout and remove compatibility paths at the end of the window.
 
-## 17. Rollback và xử lý khi dữ liệu sau nâng cấp sai
+## 17. Rollback and Handling Incorrect Post-Upgrade Data
 
-Nếu sau rollout phát hiện dashboard trống, label mất hoặc đơn vị sai:
+If empty dashboards, missing labels, or wrong units are discovered after rollout:
 
-- Xác định lỗi nằm ở instrumentation, registry, exporter, collector hay query.
-- So sánh exposition của instance cũ và mới.
-- Kiểm tra instance nào đang phát schema nào.
-- Kiểm tra unit conversion và histogram boundaries.
-- Khôi phục cấu hình exporter hoặc metric schema tương thích nếu có thể.
-- Rollback ứng dụng nếu semantics bị sai và không có cách sửa an toàn tại consumer.
-- Giữ dữ liệu cũ để đối chiếu; không xóa series hoặc dashboard lịch sử một cách vội vàng.
+- Determine whether the fault lies in instrumentation, registry, exporter, collector, or query.
+- Compare exposition from old and new instances.
+- Check which instances are emitting which schema.
+- Verify unit conversions and histogram boundaries.
+- Restore compatible exporter configuration or metric schema if possible.
+- Roll back the application if semantics are wrong and no safe consumer-side fix exists.
+- Preserve old data for comparison; do not hastily delete historical series or dashboards.
 
-Rollback code không tự xóa series mới đã được backend thu thập. Dashboard cần tiếp tục xử lý dữ liệu của cả hai version trong thời gian chúng cùng tồn tại.
+Rolling back code does not delete new series already ingested by the backend. Dashboards must continue handling data from both versions while they coexist.
 
-Nếu thay đổi chỉ là tên/tag và dữ liệu đã được lưu riêng, có thể duy trì query tương thích. Nếu đơn vị hoặc semantics sai, không nên ghép dữ liệu cũ và mới trong cùng một phép tính nếu chưa chuẩn hóa.
+If the change only affected names/tags and data is stored separately, compatibility queries can be maintained. If units or semantics were wrong, avoid combining old and new data in the same calculation without normalization.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra code compile | Dashboard có thể mất series sau deploy | Kiểm tra exposition thực tế |
-| Đổi tên meter mà không cập nhật query | Dashboard/alert không có dữ liệu | Lập mapping consumer trước migration |
-| Đổi tag key/value không có giai đoạn chuyển tiếp | Series bị tách hoặc query mất dữ liệu | Chuẩn hóa vocabulary và cutover |
-| Đổi unit nhưng giữ threshold cũ | Alert sai theo hệ số | Chuyển đổi unit và threshold cùng nhau |
-| Đổi Timer thành DistributionSummary | Mất semantics thời gian | Đánh giá type và dùng metric name mới |
-| Thay histogram buckets giữa rollout | Quantile tổng hợp không đáng tin | Giữ schema chung hoặc tách query theo version |
-| Dual-publish rồi cộng hai meter | Đếm đôi cùng một sự kiện | Chỉ chọn một nguồn trong mỗi query |
-| Chỉ test SimpleMeterRegistry | Bỏ sót NamingConvention/exporter | Test registry/exporter production dùng |
-| Bỏ qua temporality | Rate hoặc increase sai | Xác minh cumulative/delta end-to-end |
-| Xóa metric cũ ngay khi release mới | Mất khả năng so sánh và rollback | Giữ compatibility window có thời hạn |
+| Checking only that code compiles | Dashboards may lose series after deploy | Inspect actual exposition |
+| Renaming a meter without updating queries | Dashboards/alerts have no data | Map consumers before migration |
+| Changing tag keys/values without a transition period | Series split or queries drop data | Standardize vocabulary and cut over cleanly |
+| Changing unit while keeping old threshold | Alerts misfire by a scale factor | Convert units and thresholds together |
+| Changing Timer to DistributionSummary | Loses time semantics | Evaluate type and use a new metric name |
+| Changing histogram buckets mid-rollout | Aggregated quantiles become unreliable | Keep a common schema or split queries by version |
+| Dual-publishing and then summing both meters | Double-counts the same event | Select only one source per query |
+| Testing only with SimpleMeterRegistry | Misses NamingConvention/exporter differences | Test with the production registry/exporter |
+| Ignoring temporality | Incorrect rate or increase calculations | Verify cumulative/delta end-to-end |
+| Deleting old metrics immediately upon new release | Loses comparison and rollback capability | Keep a time-bounded compatibility window |
 
-## 19. Checklist trước khi nâng cấp
+## 19. Pre-Upgrade Checklist
 
-- [ ] Đã lưu baseline metric names, types, tags và units.
-- [ ] Đã kiểm tra cả canonical meter name và tên exposition.
-- [ ] Đã đối chiếu tag keys, tag values và cardinality.
-- [ ] Đã xác nhận type và semantics không đổi ngoài chủ đích.
-- [ ] Đã kiểm tra base unit, scale và threshold.
-- [ ] Đã so sánh histogram buckets, percentile và SLO boundaries.
-- [ ] Đã kiểm tra cumulative/delta temporality.
-- [ ] Đã xác minh endpoint, protocol, authentication và export receiver.
-- [ ] Đã lập mapping cho dashboard, alert, recording rule và consumer.
-- [ ] Đã chọn giữ contract, dual-publish hay versioned cutover.
-- [ ] Đã kiểm tra không có query đếm đôi trong giai đoạn chuyển tiếp.
-- [ ] Đã chạy metric contract tests và exposition tests.
-- [ ] Đã xác định canary signals và rollback criteria.
-- [ ] Đã đặt thời hạn loại bỏ metric/schema cũ.
+- [ ] Saved baseline of metric names, types, tags, and units.
+- [ ] Verified both canonical meter names and exposition names.
+- [ ] Reconciled tag keys, tag values, and cardinality.
+- [ ] Confirmed types and semantics did not change unintentionally.
+- [ ] Checked base units, scaling, and thresholds.
+- [ ] Compared histogram buckets, percentiles, and SLO boundaries.
+- [ ] Checked cumulative/delta temporality.
+- [ ] Verified endpoint, protocol, authentication, and export receiver.
+- [ ] Mapped dashboards, alerts, recording rules, and consumers.
+- [ ] Chose between keeping contract, dual-publishing, or versioned cutover.
+- [ ] Verified no queries double-count during the transition period.
+- [ ] Executed metric contract tests and exposition tests.
+- [ ] Defined canary signals and rollback criteria.
+- [ ] Set a sunset date for removing old metrics/schemas.
 
-Một lần nâng cấp chỉ an toàn với observability khi dữ liệu sau nâng cấp vẫn giữ đúng ý nghĩa và được công bố theo contract mà consumer hiểu. Hãy kiểm tra tên, type, tags, unit, histogram, temporality và exposition trước khi deploy; sau đó chuyển dashboard và alert theo kế hoạch có thời hạn. Việc so sánh baseline với candidate ở cả registry lẫn endpoint giúp phát hiện thay đổi schema trước khi nó trở thành sự cố vận hành.
+An upgrade is safe for observability only when post-upgrade data retains its meaning and is published under a contract that consumers understand. Check names, types, tags, units, histograms, temporality, and exposition before deploying; then migrate dashboards and alerts on a time-bounded schedule. Comparing the baseline with the candidate at both the registry and endpoint levels catches schema changes before they become operational incidents.

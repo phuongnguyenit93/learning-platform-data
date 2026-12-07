@@ -1,76 +1,76 @@
-# Chọn tên, đơn vị và tag cho bộ đếm
+# Choosing Names, Units, and Tags for a Counter
 
-Counter là meter dùng để đếm số lần một sự kiện xảy ra hoặc tổng lượng một đại lượng chỉ tăng. Một bộ đếm tốt phải có ngữ nghĩa rõ ràng: người đọc nhìn vào tên, mô tả, đơn vị và tag có thể hiểu chính xác điều gì đang được cộng thêm, khi nào việc cộng xảy ra và có thể phân tích theo những chiều nào.
+A Counter is a meter used to count how many times an event occurs or the total amount of a monotonically increasing quantity. A good counter must have clear semantics: a reader looking at its name, description, unit, and tags can understand exactly what is being accumulated, when the accumulation happens, and along which dimensions it can be analyzed.
 
-Thiết kế Counter không bắt đầu từ việc đặt một cái tên nghe có vẻ hợp lý. Trước hết cần xác định sự kiện được tính, điểm ghi nhận sự kiện, câu hỏi vận hành cần trả lời và các chiều phân nhóm có tập giá trị được kiểm soát. Sau đó mới chọn tên meter, đơn vị và tag để dữ liệu nhất quán giữa mã ứng dụng, backend và dashboard.
+Counter design does not start by coming up with a plausible-sounding name. First, identify the event being counted, the point where the event is recorded, the operational questions to answer, and the grouping dimensions with controlled value sets. Only then should you choose the meter name, unit, and tags so data remains consistent across application code, backends, and dashboards.
 
-## 1. Xác định chính xác điều Counter đếm
+## 1. Defining Exactly What the Counter Counts
 
-Counter trong Micrometer biểu diễn một giá trị tích lũy chỉ tăng. Mỗi lần gọi increment, giá trị tăng thêm một; có thể tăng một lượng dương nếu mỗi lần ghi nhận đại diện cho nhiều đơn vị.
+A Counter in Micrometer represents a monotonically increasing cumulative value. Each call to increment increases the value by one; it can increase by a positive amount if each recording represents multiple units.
 
-Các ví dụ phù hợp:
+Suitable examples:
 
-- Số đơn hàng được tạo thành công.
-- Số lần thanh toán được thử.
-- Số request bị từ chối.
-- Tổng số byte đã gửi.
-- Số thông điệp đã xử lý.
+- Number of orders successfully created.
+- Number of payment attempts.
+- Number of rejected requests.
+- Total number of bytes sent.
+- Number of messages processed.
 
-Counter phù hợp khi câu hỏi là “đã xảy ra bao nhiêu lần?” hoặc “tổng lượng đã tích lũy là bao nhiêu?”. Nó không phù hợp để biểu diễn trạng thái hiện tại có thể tăng và giảm, chẳng hạn số request đang chạy, số kết nối đang mở hoặc độ dài hàng đợi. Những giá trị đó thường cần Gauge.
+A Counter is appropriate when the question is "how many times has it occurred?" or "what is the total accumulated amount?". It is not suitable for representing current state that can increase and decrease, such as in-flight requests, open connections, or queue length. Those values usually require a Gauge.
 
-### Chọn đúng điểm tăng bộ đếm
+### Choosing the Right Increment Point
 
-Tên metric chỉ có ý nghĩa nếu thời điểm tăng được định nghĩa nhất quán:
+A metric name is only meaningful if the increment timing is defined consistently:
 
-| Sự kiện cần đếm | Thời điểm tăng phù hợp | Điều cần phân biệt |
+| Event to count | Appropriate increment point | What to distinguish |
 | --- | --- | --- |
-| Đơn hàng được tạo | Sau khi thao tác tạo đơn được xác nhận thành công | Không tăng chỉ vì request đã đến controller nếu giao dịch còn có thể rollback. |
-| Lần thử thanh toán | Khi một lần gọi cổng thanh toán thực sự được gửi đi | Retry là một lần thử mới và có thể được tính riêng. |
-| Thanh toán hoàn tất | Khi hệ thống xác nhận thanh toán thành công | Không đồng nhất với số lần thử thanh toán. |
-| Request bị từ chối | Tại điểm quyết định từ chối request | Cần thống nhất có tính cả lỗi xác thực, giới hạn tốc độ và lỗi nghiệp vụ hay không. |
-| Message được xử lý | Khi xử lý đạt trạng thái được định nghĩa là hoàn tất | Cần phân biệt message nhận được, bắt đầu xử lý và xử lý thành công. |
+| Order created | After the order creation operation is confirmed successful | Do not increment merely because the request reached the controller if the transaction can still roll back. |
+| Payment attempt | When a call to the payment gateway is actually dispatched | A retry is a new attempt and can be counted separately. |
+| Payment completed | When the system confirms the payment succeeded | Do not equate with the number of payment attempts. |
+| Request rejected | At the decision point where the request is rejected | Agree on whether this includes authentication errors, rate limits, and business validation errors. |
+| Message processed | When processing reaches the state defined as complete | Distinguish between message received, processing started, and processing succeeded. |
 
-Một request có thể tạo ra nhiều sự kiện khác nhau. Ví dụ, một khách hàng thanh toán một lần nhưng hệ thống thử gọi cổng thanh toán ba lần do timeout. Nếu metric là payment attempts, kết quả cần tăng ba; nếu metric là payments completed, chỉ tăng khi thanh toán hoàn tất theo định nghĩa nghiệp vụ. Không nên dùng một tên metric chung khiến hai khái niệm này bị trộn lẫn.
+One request can produce multiple distinct events. For example, a customer pays once, but the system calls the payment gateway three times due to timeouts. If the metric is payment attempts, the count should increase by three; if the metric is payments completed, increment only when the payment completes according to the business definition. Do not use a single generic metric name that blurs these two concepts together.
 
-Counter thường được lưu trong bộ nhớ của tiến trình và có thể bắt đầu lại khi ứng dụng khởi động lại. Backend như Prometheus xử lý việc counter reset khi tính rate hoặc increase. Vì vậy, không dùng giá trị Counter thô làm số lượng tích lũy vĩnh viễn của nghiệp vụ; dữ liệu giao dịch chuẩn vẫn phải nằm trong hệ thống lưu trữ nghiệp vụ.
+Counters are typically stored in process memory and can restart when the application restarts. Backends like Prometheus handle counter resets when calculating rate or increase. Therefore, do not use raw Counter values as permanent business cumulative totals; authoritative transaction data must still reside in the business storage system.
 
-## 2. Đặt tên Counter theo sự kiện và đại lượng
+## 2. Naming Counters After Events and Quantities
 
-Tên meter nên mô tả đại lượng hoặc sự kiện được đếm, ổn định theo thời gian và không chứa giá trị tag. Với Micrometer, nên dùng tên chữ thường, phân tách các phần bằng dấu chấm. Registry sẽ chuyển tên sang quy ước của backend đích.
+A meter name should describe the quantity or event being counted, remain stable over time, and not contain tag values. With Micrometer, use lowercase names with segments separated by dots. The registry translates names to the target backend's convention.
 
-Ví dụ:
+Examples:
 
-| Tên Micrometer | Ý nghĩa |
+| Micrometer Name | Meaning |
 | --- | --- |
-| orders.created | Số đơn hàng được tạo thành công. |
-| payments.attempted | Số lần thử thanh toán. |
-| payments.completed | Số thanh toán hoàn tất. |
-| messages.processed | Số message được xử lý theo định nghĩa đã thống nhất. |
-| http.server.rejected | Số request bị từ chối. |
-| bytes.transmitted | Tổng số byte đã truyền. |
+| orders.created | Number of orders successfully created. |
+| payments.attempted | Number of payment attempts. |
+| payments.completed | Number of completed payments. |
+| messages.processed | Number of messages processed according to the agreed definition. |
+| http.server.rejected | Number of rejected requests. |
+| bytes.transmitted | Total number of bytes transmitted. |
 
-Tên nên trả lời được “đang đếm cái gì?” mà không cần mở mã nguồn. Phần mô tả bổ sung điều kiện cụ thể để tránh cách hiểu khác nhau.
+The name should answer "what is being counted?" without opening the source code. The description adds specific conditions to prevent differing interpretations.
 
-### Các cách đặt tên nên tránh
+### Naming Patterns to Avoid
 
-| Tên không rõ hoặc dễ gây nhầm | Vấn đề | Cách đặt rõ hơn |
+| Unclear or misleading name | Issue | Clearer alternative |
 | --- | --- | --- |
-| counter1 | Không thể hiện sự kiện. | orders.created |
-| total | Không cho biết tổng của đại lượng nào. | payments.completed |
-| order_counter | Nhấn mạnh cách cài đặt thay vì ý nghĩa. | orders.created |
-| orders.created.web | Nhúng một giá trị phân nhóm vào tên, làm phát sinh nhiều tên metric. | orders.created với tag channel=web |
-| orders.success và orders.failure | Có thể tạo hai metric cho cùng một khái niệm kết quả. | orders.processed với tag outcome=success/failure, nếu hai kết quả cần so sánh cùng nhau. |
-| requests.per.second | Rate là phép tính từ counter theo thời gian, không phải giá trị tích lũy được đếm. | http.server.requests và truy vấn rate() ở Prometheus. |
+| counter1 | Does not express the event. | orders.created |
+| total | Does not indicate the total of which quantity. | payments.completed |
+| order_counter | Emphasizes implementation rather than meaning. | orders.created |
+| orders.created.web | Embeds a grouping value into the name, proliferating metric names. | orders.created with tag channel=web |
+| orders.success and orders.failure | Can create two metrics for the same outcome concept. | orders.processed with tag outcome=success/failure, if both outcomes need to be compared together. |
+| requests.per.second | Rate is a calculation from a counter over time, not a counted cumulative value. | http.server.requests and query rate() in Prometheus. |
 
-Không đưa tên môi trường, tên pod, ID người dùng hoặc ID đơn hàng vào tên meter. Những chiều cần phân tích nên được biểu diễn bằng tag có miền giá trị kiểm soát.
+Do not include environment names, pod names, user IDs, or order IDs in meter names. Dimensions needed for analysis should be represented as tags with a controlled value domain.
 
-## 3. Chọn đơn vị phù hợp
+## 3. Choosing the Appropriate Unit
 
-Đơn vị trả lời câu hỏi “mỗi lần tăng đại diện cho bao nhiêu?”. Với Counter đếm sự kiện, đơn vị tự nhiên thường là thực thể hoặc sự kiện được đếm, chẳng hạn orders, requests, messages hoặc attempts. Với Counter cộng dồn đại lượng, đơn vị có thể là bytes hoặc records.
+The unit answers the question "what does each increment represent?". For event-counting Counters, the natural unit is typically the entity or event being counted, such as orders, requests, messages, or attempts. For quantity-accumulating Counters, the unit might be bytes or records.
 
-Micrometer cho phép khai báo base unit khi tạo meter. Base unit giúp mô tả đại lượng mà meter ghi nhận; đây là thông tin ngữ nghĩa, không phải tốc độ theo thời gian.
+Micrometer allows declaring a base unit when creating a meter. The base unit helps describe the quantity the meter records; it is semantic metadata, not a rate over time.
 
-Ví dụ:
+Examples:
 
 ~~~java
 Counter.builder("orders.created")
@@ -86,66 +86,66 @@ Counter.builder("bytes.transmitted")
         .register(registry);
 ~~~
 
-Đối với bộ đếm sự kiện, việc khai báo base unit có thể giúp người đọc hiểu đại lượng đang được đếm; nếu quy ước dự án không khai báo đơn vị cho số lần xảy ra, hãy mô tả rõ trong description. Không gắn đơn vị thời gian như seconds hoặc requests_per_second cho một Counter chỉ đếm số sự kiện. Tốc độ sự kiện được tính bằng cách lấy độ thay đổi của counter chia cho thời gian.
+For event counters, declaring a base unit can help readers understand the quantity being counted; if project conventions omit units for occurrence counts, describe it clearly in the description. Do not attach time units such as seconds or requests_per_second to a Counter that only counts events. Event rates are computed by dividing the change in the counter by time.
 
-### Đơn vị và phép tính rate
+### Units and Rate Calculations
 
-Giả sử Counter orders.created đếm số đơn hàng. Giá trị tích lũy là số đơn hàng được tạo kể từ khi tiến trình bắt đầu. Khi dùng Prometheus:
+Suppose the Counter orders.created counts the number of orders. Its cumulative value is the number of orders created since the process started. When using Prometheus:
 
-- rate(orders_created_total[5m]) biểu diễn tốc độ đơn hàng mỗi giây trong cửa sổ năm phút.
-- increase(orders_created_total[1h]) ước lượng số đơn hàng được tạo trong một giờ.
+- rate(orders_created_total[5m]) represents the rate of orders per second over a five-minute window.
+- increase(orders_created_total[1h]) estimates the number of orders created in one hour.
 
-Rate có đơn vị “orders mỗi giây” dù base unit của Counter là orders. Không cần tạo một Counter khác có tên orders.per.second để lưu rate. Cũng không nên đổi base unit của Counter thành orders/second vì như vậy sẽ mô tả sai dữ liệu được ghi.
+The rate has the unit "orders per second" even though the Counter's base unit is orders. There is no need to create another Counter named orders.per.second to store the rate. Nor should you change the Counter's base unit to orders/second, because that would misdescribe the recorded data.
 
-Với byte, nếu mỗi lần gọi increment(bytesSent) cộng số byte vừa gửi, Counter bytes.transmitted biểu diễn tổng byte. Có thể tính byte/giây từ rate ở backend. Nếu cần phân bố kích thước của từng payload hoặc từng lần gửi, DistributionSummary thường phù hợp hơn vì nó giữ thông tin phân bố, không chỉ tổng lượng.
+For bytes, if each call to increment(bytesSent) adds the bytes just sent, the Counter bytes.transmitted represents total bytes. Bytes per second can be calculated from rate in the backend. If you need the size distribution of individual payloads or transmissions, DistributionSummary is usually more suitable because it preserves distribution information, not just the total amount.
 
-## 4. Chọn tag theo câu hỏi cần phân tích
+## 4. Choosing Tags Based on Analytical Questions
 
-Tag tạo các chiều lọc và nhóm cho Counter. Chỉ thêm tag khi có câu hỏi vận hành hoặc nghiệp vụ cụ thể cần trả lời.
+Tags create filtering and grouping dimensions for a Counter. Only add a tag when there is a specific operational or business question to answer.
 
-Ví dụ với orders.created:
+Example for orders.created:
 
-| Tag | Giá trị mẫu | Câu hỏi có thể trả lời |
+| Tag | Sample values | Question it can answer |
 | --- | --- | --- |
-| channel | web, mobile, partner | Kênh nào tạo ra đơn hàng? |
-| region | ap-southeast-1, ap-northeast-1 | Số đơn hàng theo khu vực triển khai thay đổi ra sao? |
-| outcome | success, failure | Kết quả xử lý được phân bố thế nào? |
+| channel | web, mobile, partner | Which channel generates the orders? |
+| region | ap-southeast-1, ap-northeast-1 | How does order volume vary by deployment region? |
+| outcome | success, failure | How are processing outcomes distributed? |
 
-Không cần thêm tất cả các tag này nếu dashboard không dùng chúng. Mỗi tag bổ sung làm tăng số tổ hợp series. Chọn số chiều nhỏ nhất vẫn trả lời được câu hỏi.
+Do not add all of these tags if dashboards do not use them. Each additional tag increases the number of series combinations. Choose the smallest set of dimensions that still answers the questions.
 
-### Ưu tiên miền giá trị hữu hạn
+### Prefer Bounded Value Domains
 
-Tag phù hợp thường lấy từ enum, danh mục cấu hình được quản lý hoặc route template:
+Suitable tags usually come from enums, managed configuration catalogs, or route templates:
 
 - channel: web, mobile, partner.
 - outcome: success, failure, rejected.
 - payment_method: card, bank_transfer, wallet.
 - method: GET, POST, PUT, DELETE.
-- status: nhóm mã trạng thái đã chuẩn hóa.
+- status: normalized status code groups.
 
-Tránh dùng các giá trị biến thiên cao như user_id, order_id, request_id, session_id, email, token, exception message hoặc URL đầy đủ có UUID. Các giá trị này có thể tạo ra một series mới cho gần như mỗi request hoặc thực thể, làm cardinality tăng mạnh và có thể làm lộ dữ liệu nhạy cảm.
+Avoid high-variance values such as user_id, order_id, request_id, session_id, email, token, exception message, or full URLs containing UUIDs. These values can create a new series for nearly every request or entity, sharply increasing cardinality and potentially exposing sensitive data.
 
-Nếu cần tra cứu một giao dịch hoặc request cụ thể, hãy dùng log hoặc trace với chính sách truy cập phù hợp. Metrics nên giữ các nhóm tổng hợp.
+If you need to look up a specific transaction or request, use logs or traces with appropriate access policies. Metrics should remain aggregated groupings.
 
-### Ước lượng cardinality
+### Estimating Cardinality
 
-Giả sử Counter có ba tag:
+Suppose a Counter has three tags:
 
-- channel có 3 giá trị;
-- outcome có 2 giá trị;
-- region có 4 giá trị.
+- channel has 3 values;
+- outcome has 2 values;
+- region has 4 values.
 
-Số tổ hợp tối đa của các tag là:
+The maximum number of tag combinations is:
 
 \[
 3 \times 2 \times 4 = 24
 \]
 
-Đây là mức tối đa cho một metric trước khi tính các label do hạ tầng hoặc backend thêm vào. Nếu một tag có 100.000 user ID, mức tổ hợp sẽ tăng từ 24 lên đến 2.400.000. Vì vậy, không dùng định danh cá nhân làm tag cho Counter.
+This is the maximum per metric before accounting for labels added by infrastructure or the backend. If one tag has 100,000 user IDs, the combination count jumps from 24 to 2,400,000. Therefore, do not use personal identifiers as tags for a Counter.
 
-## 5. Ví dụ thiết kế Counter hoàn chỉnh
+## 5. Complete Counter Design Example
 
-Giả sử nhóm đơn hàng cần biết số đơn được tạo thành công theo kênh. Sự kiện được tính là đơn hàng đã được chấp nhận và lưu thành công. Miền giá trị channel được giới hạn bằng enum.
+Suppose the orders team needs to know the number of successfully created orders by channel. The counted event is an order that has been accepted and saved successfully. The channel domain is constrained using an enum.
 
 ~~~java
 public enum OrderChannel {
@@ -165,7 +165,7 @@ public enum OrderChannel {
 }
 ~~~
 
-Đăng ký Counter một lần cho mỗi channel:
+Register the Counter once per channel:
 
 ~~~java
 import java.util.Collections;
@@ -200,21 +200,21 @@ public class OrderMetrics {
 }
 ~~~
 
-Mã ứng dụng chỉ cần gọi recordCreated sau khi đơn hàng được tạo thành công theo định nghĩa nghiệp vụ. Counter đã được đăng ký khi bean được khởi tạo; mỗi lần ghi nhận chỉ tra cứu meter tương ứng và tăng giá trị. Số series do tag channel tạo ra được giới hạn ở ba giá trị enum.
+Application code simply calls recordCreated after an order is created successfully according to the business definition. The Counters are already registered when the bean initializes; each recording only looks up the corresponding meter and increments it. The number of series produced by the channel tag is bounded to the three enum values.
 
-Nếu một thao tác tạo nhiều đơn hàng cùng lúc và mỗi đơn đều được tính là một sự kiện, có thể tăng theo số lượng dương:
+If an operation creates multiple orders at once and each order counts as an event, you can increment by a positive amount:
 
 ~~~java
 counter.increment(numberOfOrders);
 ~~~
 
-Chỉ làm như vậy khi numberOfOrders là số đơn hàng đã thực sự được tạo thành công. Không truyền giá trị âm để giảm Counter. Nếu cần cập nhật một số lượng hiện tại có thể tăng hoặc giảm, hãy dùng Gauge.
+Only do this when numberOfOrders is the number of orders actually created successfully. Do not pass negative values to decrement the Counter. If you need to update a current count that can rise and fall, use a Gauge.
 
-## 6. Phân biệt attempts, successes và failures
+## 6. Distinguishing Attempts, Successes, and Failures
 
-Một tên Counter phải thể hiện chính xác sự kiện được đếm. Đối với một quy trình có nhiều trạng thái, có thể chọn một trong hai cách thiết kế:
+A Counter name must accurately express the event being counted. For a workflow with multiple states, you can choose one of two design approaches:
 
-**Cách 1: một metric chung với tag outcome**
+**Approach 1: one shared metric with an outcome tag**
 
 ~~~java
 Counter.builder("payments.processed")
@@ -223,25 +223,25 @@ Counter.builder("payments.processed")
         .register(registry);
 ~~~
 
-Đăng ký meter cho các giá trị outcome được phép, chẳng hạn success, failure và rejected. Cách này thuận tiện khi cần so sánh kết quả trong cùng một nhóm metric.
+Register meters for the allowed outcome values, such as success, failure, and rejected. This approach is convenient when you need to compare outcomes within the same metric group.
 
-**Cách 2: metric riêng cho các sự kiện có ngữ nghĩa khác nhau**
+**Approach 2: separate metrics for events with different semantics**
 
-- payments.attempted: mỗi lần gửi yêu cầu thanh toán đến cổng thanh toán.
-- payments.completed: mỗi lần hệ thống xác nhận thanh toán hoàn tất.
-- payments.failed: mỗi lần một lần xử lý kết thúc với lỗi theo định nghĩa nghiệp vụ.
+- payments.attempted: each time a payment request is sent to the payment gateway.
+- payments.completed: each time the system confirms a payment is complete.
+- payments.failed: each time processing ends with an error according to the business definition.
 
-Không có một cách duy nhất phù hợp cho mọi hệ thống. Hãy chọn cách làm cho truy vấn và dashboard dễ hiểu. Nếu hai metric là các sự kiện khác nhau về thời điểm và ngữ nghĩa, tên riêng có thể rõ hơn. Nếu chúng là các kết quả loại trừ nhau của cùng một thao tác và cần so sánh, tag outcome có thể phù hợp.
+There is no single approach that fits every system. Choose the one that makes queries and dashboards easy to understand. If two metrics represent events that differ in timing and semantics, separate names can be clearer. If they are mutually exclusive outcomes of the same operation and need comparison, an outcome tag may be appropriate.
 
-Đặc biệt, đừng dùng success/failure để phân loại cả lỗi kỹ thuật, lỗi nghiệp vụ và timeout nếu nhóm vận hành cần phân biệt các loại này. Có thể dùng một tag error_type với danh mục nhỏ đã chuẩn hóa, nhưng chỉ khi chiều đó có câu hỏi phân tích rõ ràng và cardinality được kiểm soát.
+In particular, do not use success/failure to lump together technical errors, business errors, and timeouts if operations teams need to distinguish them. You can use an error_type tag with a small standardized list, but only when that dimension answers a clear analytical question and cardinality is controlled.
 
-## 7. Kiểm tra tên và tag trong Prometheus
+## 7. Verifying Names and Tags in Prometheus
 
-Micrometer dùng tên meter độc lập với quy ước đặt tên của từng backend. Khi xuất sang Prometheus, tên thường được chuyển từ dạng phân tách bằng dấu chấm sang dấu gạch dưới và Counter được biểu diễn theo quy ước hậu tố _total. Ví dụ orders.created có thể xuất thành orders_created_total.
+Micrometer uses meter names independent of individual backend naming conventions. When exported to Prometheus, names are usually converted from dot-separated to underscore-separated, and Counters follow the _total suffix convention. For example, orders.created may be exported as orders_created_total.
 
-Luôn kiểm tra endpoint exposition thực tế của ứng dụng vì cách chuẩn hóa có thể phụ thuộc phiên bản registry và cấu hình.
+Always check the application's actual exposition endpoint because normalization can depend on the registry version and configuration.
 
-Ví dụ PromQL:
+PromQL example:
 
 ~~~promql
 sum by (channel) (
@@ -249,9 +249,9 @@ sum by (channel) (
 )
 ~~~
 
-Truy vấn này tính tốc độ tạo đơn hàng mỗi giây trong cửa sổ năm phút và nhóm theo channel.
+This query calculates the per-second order creation rate over a five-minute window and groups by channel.
 
-Để xem số đơn hàng được tạo trong một giờ:
+To view the number of orders created in one hour:
 
 ~~~promql
 sum by (channel) (
@@ -259,11 +259,11 @@ sum by (channel) (
 )
 ~~~
 
-rate và increase được thiết kế cho counter và xử lý việc counter reset tốt hơn so với tự lấy hiệu hai mẫu. Tránh dùng phép trừ thủ công giữa hai giá trị khi tiến trình có thể khởi động lại.
+rate and increase are designed for counters and handle counter resets better than manually subtracting two samples. Avoid manual subtraction between two values when processes can restart.
 
-## 8. Kiểm thử Counter
+## 8. Testing a Counter
 
-Có thể dùng SimpleMeterRegistry để kiểm tra ngữ nghĩa Counter mà không cần kết nối Prometheus:
+You can use SimpleMeterRegistry to verify Counter semantics without connecting to Prometheus:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -295,41 +295,41 @@ class OrderMetricsTest {
 }
 ~~~
 
-Ngoài việc kiểm tra số đếm, nên kiểm tra:
+In addition to checking the count, verify:
 
-1. Tên meter và description diễn đạt đúng sự kiện.
-2. Tag chỉ nhận giá trị thuộc danh mục được phép.
-3. Một sự kiện chỉ làm tăng counter đúng một lần theo điểm ghi nhận đã chọn.
-4. Retry được tính đúng theo định nghĩa attempts hoặc completed.
-5. Meter không tạo tag mới từ ID, URL hoặc dữ liệu đầu vào tự do.
-6. Counter không bị dùng để biểu diễn trạng thái có thể giảm.
+1. The meter name and description accurately convey the event.
+2. Tags only accept values from the allowed catalog.
+3. An event increments the counter exactly once at the chosen recording point.
+4. Retries are counted correctly according to the definition of attempts or completed operations.
+5. Meters do not create new tags from IDs, URLs, or free-form input data.
+6. Counters are not used to represent state that can decrease.
 
-Kiểm thử đơn vị xác minh hành vi của mã instrumentation. Kiểm thử tích hợp có thể xác minh registry thực tế xuất đúng tên metric và label mà Prometheus sẽ scrape.
+Unit tests verify instrumentation code behavior. Integration tests can verify that the actual registry exports the exact metric names and labels that Prometheus will scrape.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tên metric không mô tả sự kiện | Người đọc không biết số liệu đang đếm gì. | Dùng tên ổn định như orders.created hoặc payments.attempted. |
-| Tăng counter trước khi giao dịch thành công | Số liệu cao hơn số sự kiện nghiệp vụ thực tế. | Tăng tại điểm sự kiện được xác nhận theo định nghĩa. |
-| Gộp attempt và success vào một Counter | Không phân biệt được retry và kết quả cuối cùng. | Tạo metric riêng hoặc dùng outcome tag với ngữ nghĩa rõ ràng. |
-| Đặt đơn vị là per-second | Nhầm đại lượng tích lũy với tốc độ. | Counter lưu tổng; dùng rate() để tính tốc độ. |
-| Dùng ID làm tag | Cardinality tăng theo số thực thể. | Dùng nhóm giá trị hữu hạn; tra cứu chi tiết qua log/trace. |
-| Đưa channel vào tên metric | Phát sinh nhiều metric name và khó tổng hợp. | Giữ một tên, dùng tag channel. |
-| Dùng Counter cho số kết nối đang mở | Giá trị không thể giảm đúng theo trạng thái. | Dùng Gauge hoặc meter phù hợp với trạng thái hiện tại. |
-| Tạo meter với tag-value tự do ở mỗi request | Có thể tạo lượng series không kiểm soát. | Chuẩn hóa enum và đăng ký meter cho tập giá trị hợp lệ. |
+| Metric name does not describe the event | Readers do not know what the metric is counting. | Use stable names like orders.created or payments.attempted. |
+| Incrementing the counter before the transaction succeeds | Counts are higher than actual business events. | Increment at the point the event is confirmed per its definition. |
+| Merging attempts and successes into one Counter | Cannot distinguish retries from final outcomes. | Create separate metrics or use an outcome tag with clear semantics. |
+| Setting the unit to per-second | Confuses a cumulative quantity with a rate. | Counters store totals; use rate() to compute speed. |
+| Using IDs as tags | Cardinality grows with the number of entities. | Use bounded value groups; look up details via logs/traces. |
+| Putting channel into the metric name | Proliferates metric names and complicates aggregation. | Keep one name and use a channel tag. |
+| Using a Counter for open connections | Value cannot decrease accurately with state. | Use a Gauge or a meter suited for current state. |
+| Creating meters with free-form tag values per request | Can generate an uncontrolled number of series. | Normalize via an enum and register meters for valid values. |
 
-## 10. Checklist trước khi phát hành Counter
+## 10. Pre-Release Counter Checklist
 
-- [ ] Sự kiện hoặc đại lượng được đếm có định nghĩa rõ ràng.
-- [ ] Thời điểm tăng Counter khớp với định nghĩa nghiệp vụ.
-- [ ] Tên meter mô tả sự kiện, ổn định và không chứa tag-value.
-- [ ] Description giải thích điều kiện ghi nhận.
-- [ ] Base unit mô tả đúng đại lượng; không ghi tốc độ vào đơn vị của Counter.
-- [ ] Tag có câu hỏi phân tích cụ thể và tập giá trị hữu hạn.
-- [ ] Không có ID, dữ liệu cá nhân, token hoặc chuỗi tự do trong tag.
-- [ ] Cardinality được ước lượng theo số chiều và số target.
-- [ ] Dashboard dùng rate hoặc increase khi cần phân tích theo thời gian.
-- [ ] Kiểm thử xác nhận Counter tăng đúng số lần và đúng tag.
+- [ ] The event or quantity being counted has a clear definition.
+- [ ] The Counter increment timing matches the business definition.
+- [ ] The meter name describes the event, is stable, and contains no tag values.
+- [ ] The description explains the recording conditions.
+- [ ] The base unit accurately describes the quantity; no rate is placed in the Counter's unit.
+- [ ] Tags correspond to specific analytical questions and have a bounded value set.
+- [ ] No IDs, personal data, tokens, or free-form strings appear in tags.
+- [ ] Cardinality is estimated based on dimensions and target count.
+- [ ] Dashboards use rate or increase when analyzing over time.
+- [ ] Tests verify that the Counter increments the right number of times with the right tags.
 
-Một Counter hữu ích khi tên, đơn vị và tag cùng mô tả một hợp đồng đo lường rõ ràng. Tên cho biết sự kiện nào được đếm, đơn vị cho biết đại lượng tích lũy, còn tag cung cấp những chiều phân tích có giới hạn và có chủ đích.
+A Counter is useful when its name, unit, and tags together describe a clear measurement contract. The name states which event is counted, the unit states the accumulated quantity, and the tags provide bounded, intentional dimensions for analysis.

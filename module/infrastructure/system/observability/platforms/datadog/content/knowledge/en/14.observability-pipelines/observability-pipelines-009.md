@@ -1,137 +1,137 @@
-# Triển khai, nâng cấp và giám sát sức khỏe pipeline
+# Deploying, Upgrading, and Monitoring Pipeline Health
 
-Một Observability Pipelines Worker đang chạy chưa đủ để kết luận pipeline khỏe. Nguồn có thể không gửi dữ liệu, cấu hình mới chưa có hiệu lực, processor có thể loại sai sự kiện hoặc destination đang từ chối. Trong một lần nâng cấp, những vấn đề này có thể xuất hiện dù công cụ triển khai báo thành công.
+A running Observability Pipelines Worker is not enough to conclude a pipeline is healthy. Sources might not be sending data, a new configuration might not be active yet, a processor might be dropping the wrong events, or a destination might be rejecting payloads. During an upgrade, these issues can occur even when the deployment tool reports success.
 
-Vận hành pipeline cần nối ba lớp bằng chứng: runtime đúng phiên bản và cấu hình; các thành phần nhận, xử lý, gửi hoạt động đúng; dữ liệu mới đến destination với nội dung cùng ngữ cảnh mong muốn. Đây là cơ sở để triển khai có kiểm soát, nâng cấp theo từng nhóm và phát hiện suy giảm trước khi mất khả năng điều tra hệ thống.
+Operating a pipeline requires linking three layers of evidence: the runtime has the right version and configuration; components receive, process, and send properly; and fresh data arrives at the destination with the intended content and context. This is the basis for controlled rollouts, grouped upgrades, and detecting degradation before losing system investigation capability.
 
-Bài học tập trung vào tuyến logs sử dụng Datadog Observability Pipelines. Các khả năng triển khai, cấu hình từ xa, buffer, health endpoint và telemetry cụ thể phụ thuộc phiên bản Worker, connector và môi trường. Những cấu trúc YAML trong bài mô tả ý định quản lý, không phải schema để nạp trực tiếp vào Worker.
+This lesson focuses on a logs path using Datadog Observability Pipelines. Specific deployment, remote configuration, buffering, health endpoint, and telemetry capabilities depend on Worker version, connectors, and environment. YAML structures in this lesson describe management intent, not schemas to load directly into the Worker.
 
-## 1. Xác định đơn vị triển khai
+## 1. Defining the deployment unit
 
-Trước khi cài hoặc đổi phiên bản, ghi rõ pipeline gồm những gì:
+Before installing or changing versions, document what the pipeline consists of:
 
 ```text
-Nguồn logs
-  → giao thức và source connector
-  → Worker hoặc nhóm Workers
-  → processors và các nhánh
+Log sources
+  → protocol and source connector
+  → Worker or Worker group
+  → processors and branches
   → destination connector
-  → nơi dữ liệu có thể được sử dụng
+  → where data can be consumed
 ```
 
-Control plane quản lý ý định và thông tin vận hành theo khả năng hỗ trợ. Worker thực thi data plane trong môi trường được triển khai. Hai phần có quan hệ nhưng không thay bằng chứng cho nhau.
+The control plane manages intent and operational metadata per supported capabilities. The Worker executes the data plane in its deployed environment. The two are related, but neither replaces evidence from the other.
 
-| Thành phần | Thông tin cần quản lý |
+| Component | Information to manage |
 | --- | --- |
-| Runtime Worker | Phiên bản/build, gói hoặc image, OS/kiến trúc liên quan |
-| Cấu hình pipeline | Nguồn chuẩn, revision, components và thứ tự xử lý |
-| Phạm vi triển khai | Môi trường, region, nhóm tài nguyên và chủ sở hữu |
-| Sources/destinations | Endpoint, giao thức, quyền và phạm vi dữ liệu |
-| Bí mật | Tham chiếu, nơi cấp và quy trình luân chuyển |
-| Trạng thái cần giữ | Buffer/checkpoint hoặc dữ liệu runtime theo khả năng |
-| Quan sát | Telemetry, kiểm tra tại chỗ và phép thử đầu cuối |
+| Worker runtime | Version/build, package or image, relevant OS/architecture |
+| Pipeline configuration | Canonical source, revision, components, and processing order |
+| Deployment scope | Environment, region, resource group, and owners |
+| Sources/destinations | Endpoints, protocols, permissions, and data scope |
+| Secrets | References, provisioning source, and rotation process |
+| Persistent state | Buffers/checkpoints or runtime data per capabilities |
+| Observability | Telemetry, local checks, and end-to-end probes |
 
-Một hệ thống có nhiều Worker cần biết mỗi instance xử lý phần nguồn nào. Không chỉ ghi tổng số replica mà bỏ qua cách phân phối dữ liệu.
+A multi-Worker setup needs to know which subset of sources each instance handles. Do not track only total replica count while ignoring how data is distributed.
 
-## 2. Trạng thái mong muốn và trạng thái thực tế
+## 2. Desired state vs. actual state
 
-### 2.1. Trạng thái mong muốn
+### 2.1. Desired state
 
-Là điều được khai báo trong nguồn cấu hình hoặc hệ thống quản lý: artifact nào, pipeline nào, số instance và các tham số triển khai.
+What is declared in the configuration source or management system: which artifact, which pipeline, instance count, and deployment parameters.
 
-Ví dụ một repository có image phiên bản mới và cấu hình revision B. Điều đó chưa chứng minh các tiến trình đang dùng cả hai thay đổi.
+For example, a repository has a new image version and configuration revision B. That alone does not prove running processes are using both changes.
 
-### 2.2. Trạng thái thực tế
+### 2.2. Actual state
 
-Cần xác nhận ở runtime bằng thông tin mà triển khai cung cấp:
+Must be verified at runtime using information provided by the deployment:
 
-- Tiến trình/container nào đang chạy.
-- Phiên bản/build thực sự được thực thi.
-- Cấu hình nào đã nạp và có lỗi áp dụng không.
-- Sources, processors, destinations nào đang hoạt động.
-- Dữ liệu mới có đi hết tuyến không.
+- Which processes/containers are running.
+- Which version/build is actually executing.
+- Which configuration is loaded and whether apply errors exist.
+- Which sources, processors, and destinations are active.
+- Whether new data traverses the entire path.
 
-Trong rollout, một nhóm có thể còn bản cũ còn nhóm khác đã đổi. Một trạng thái tổng hợp màu xanh không nên thay cho việc đối chiếu từng nhóm quan trọng.
+During a rollout, one group may still run the old version while another has switched. An aggregate green status should not replace verifying each critical group.
 
-### 2.3. Nguồn quản lý chuẩn
+### 2.3. Canonical management source
 
-Package manager, image máy, container definition, chart, operator hoặc GitOps có thể quản lý runtime theo cách khác nhau. Chọn nguồn thay đổi bền vững phù hợp với triển khai.
+Package managers, machine images, container definitions, charts, operators, or GitOps can manage the runtime differently. Pick a durable source of change appropriate to your deployment.
 
-Sửa trực tiếp một tài nguyên do bộ điều khiển khác quản lý có thể bị ghi đè. Sửa nguồn chuẩn nhưng chưa áp dụng cũng chưa thay đổi Worker đang chạy.
+Editing a resource managed by another controller directly may be overwritten. Editing the canonical source without applying it also does not change running Workers.
 
-## 3. Điều kiện trước khi triển khai
+## 3. Prerequisites before deployment
 
-### 3.1. Xác nhận tương thích theo toàn tuyến
+### 3.1. Verify end-to-end compatibility
 
-Kiểm tra phiên bản Worker hỗ trợ đúng source, processor, destination và tùy chọn cấu hình dự kiến. Không chỉ xác nhận một source nhận được HTTP mà bỏ qua schema payload và ngữ nghĩa output.
+Check that the Worker version supports the exact planned sources, processors, destinations, and configuration options. Do not verify only that a source accepts HTTP while ignoring payload schemas and output semantics.
 
-Nếu pipeline có metrics hoặc tạo metrics từ logs, kiểm tra khả năng đó riêng. Telemetry của Worker không chứng minh nó xử lý được mọi metric ứng dụng.
+If the pipeline carries metrics or generates metrics from logs, verify that capability separately. Worker telemetry does not prove it handles every application metric.
 
-### 3.2. Quyền và kết nối
+### 3.2. Permissions and connectivity
 
-Phân biệt các quan hệ:
+Separate the relationships:
 
-1. Nguồn được phép gửi đến Worker hoặc Worker được phép đọc nguồn.
-2. Worker có thể trao đổi thông tin quản lý theo cơ chế triển khai.
-3. Worker có quyền gửi tới từng destination.
-4. Hệ thống triển khai tải được artifact và cấp được bí mật.
+1. Sources are permitted to send to the Worker, or the Worker is permitted to read sources.
+2. The Worker can exchange management information per deployment mechanism.
+3. The Worker has permission to send to each destination.
+4. The deployment system can pull artifacts and supply secrets.
 
-DNS, proxy, TLS và chính sách mạng cần được kiểm tra từ môi trường Worker. Trình duyệt trên máy người vận hành mở được Datadog không chứng minh mọi endpoint cần thiết đều truy cập được.
+DNS, proxies, TLS, and network policies must be tested from the Worker environment. A browser on an operator's laptop opening Datadog does not prove every required endpoint is reachable.
 
-### 3.3. Tài nguyên
+### 3.3. Resources
 
-Ước lượng theo lượng dữ liệu, kích thước bản ghi, công việc processors và khả năng đầu ra. Regex, parse nhiều lớp, lookup hoặc sao chép payload có chi phí khác nhau.
+Estimate based on data volume, record size, processor work, and output capacity. Regexes, multi-layer parsing, lookups, and payload copying have different costs.
 
-Tài nguyên cần gồm CPU/RAM, mạng và đĩa nếu dùng chức năng cần đĩa. Dung lượng disk buffer không thay cho I/O đủ nhanh, và giới hạn buffer không đồng nghĩa giới hạn toàn bộ bộ nhớ tiến trình.
+Required resources include CPU/RAM, network, and disk if disk-backed features are used. Disk buffer capacity does not substitute for fast enough I/O, and buffer limits do not equal total process memory limits.
 
-### 3.4. Nhận diện dữ liệu
+### 3.4. Data identity
 
-Thống nhất service, env, version và định danh nguồn khi có nghĩa. Một collector/Worker không nên làm mọi log mang service hoặc host của chính nó nếu đó không phải nguồn sự kiện.
+Standardize `service`, `env`, `version`, and source identifiers where meaningful. A collector or Worker should not stamp its own service or host onto every log if it is not the event's origin.
 
-Chọn fixture không nhạy cảm để kiểm tra. Không cần khóa, token hay payload khách hàng thật để chứng minh pipeline hoạt động.
+Use non-sensitive fixtures for testing. You do not need real keys, tokens, or customer payloads to prove a pipeline works.
 
-## 4. Thiết kế nguồn và độ sẵn sàng
+## 4. Source design and availability
 
-### 4.1. Một Worker là một phạm vi lỗi
+### 4.1. A single Worker is a single failure domain
 
-Nếu mọi nguồn chỉ gửi tới một Worker, việc dừng Worker có thể làm gián đoạn tuyến. Khả năng buffer/retry ở phía trước quyết định một phần ảnh hưởng.
+If every source sends to only one Worker, stopping that Worker can disrupt the path. Upstream buffering and retry capabilities determine part of the impact.
 
-Nhiều Workers có thể tăng khả năng phục vụ khi được thiết kế với cơ chế phân phối nguồn phù hợp. Không mặc định chỉ tăng replica là đã có failover hoặc phân chia công việc đúng.
+Multiple Workers can improve availability when designed with an appropriate source distribution mechanism. Do not assume merely increasing replicas provides failover or proper work splitting.
 
-### 4.2. Connector quyết định cách chia nguồn
+### 4.2. The connector dictates how sources split
 
-Một nguồn chủ động push qua load balancer có đặc điểm khác một nguồn được nhiều consumers đọc. Một file/checkpoint cũng có vòng đời khác với message stream.
+An active push source behind a load balancer behaves differently from a source read by multiple consumers. A file/checkpoint also has a different lifecycle than a message stream.
 
-Cần xác định:
+Determine:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Một bản ghi được giao cho instance nào? | Biết phạm vi xử lý và cân bằng tải |
-| Có nhiều instance cùng đọc không? | Tránh bản sao ngoài ý định |
-| Khi một instance dừng, nguồn chuyển ra sao? | Hiểu gián đoạn và retry |
-| Trạng thái đọc/buffer nằm ở đâu? | Biết dữ liệu nào theo instance |
-| Dữ liệu có yêu cầu thứ tự không? | Tránh suy thứ tự toàn cục từ xử lý song song |
+| Which instance receives a given record? | Understand processing scope and load balancing |
+| Do multiple instances read concurrently? | Avoid unintended duplicates |
+| When one instance stops, how do sources shift? | Understand disruption and retries |
+| Where do read state and buffers live? | Know which data belongs to each instance |
+| Does the data require ordering? | Avoid assuming global order from parallel processing |
 
-### 4.3. Failover phải giữ chính sách xử lý
+### 4.3. Failover must preserve processing policy
 
-Một đường bypass trực tiếp có thể bỏ qua bước che hoặc lọc bắt buộc. Nếu cần tuyến dự phòng, thiết kế nó cùng hợp đồng dữ liệu, không chỉ cùng endpoint cuối.
+A direct bypass path can skip mandatory masking or filtering steps. If a backup path is needed, design it with the same data contract, not just the same final endpoint.
 
-Không dùng việc gửi tiếp được làm tiêu chí duy nhất nếu đầu ra đã thay đổi nội dung ngoài yêu cầu.
+Do not use "still able to forward" as the sole criterion if output content changed outside requirements.
 
-## 5. Chuẩn bị bộ fixture đầu cuối
+## 5. Preparing an end-to-end fixture suite
 
-Một bộ nhỏ có thể gồm:
+A small suite can include:
 
-| Mẫu | Ý nghĩa | Kỳ vọng |
+| Sample | Meaning | Expectation |
 | --- | --- | --- |
-| A | Sự kiện ứng dụng hợp lệ | Parse và giữ ngữ cảnh đúng |
-| B | Lỗi tổng hợp | Giữ bằng chứng lỗi theo hợp đồng |
-| C | Sự kiện được xác định là nhiễu | Bị lọc đúng nhánh theo ý định |
-| D | Trường cần che bằng giá trị giả | Đầu ra không còn giá trị fixture gốc ở những vị trí liên quan |
-| E | Dữ liệu sai schema | Hành vi lỗi/fallback được thiết kế rõ |
-| F | Sự kiện sau khi nguồn hoặc đích phục hồi | Dữ liệu mới đi qua và trạng thái khỏe trở lại |
+| A | Valid application event | Parsed and context kept accurately |
+| B | Synthetic error | Error evidence retained per contract |
+| C | Event identified as noise | Filtered out on the intended branch |
+| D | Field requiring masking with fake value | Output no longer contains original fixture value in relevant locations |
+| E | Schema-invalid data | Explicitly designed error/fallback behavior |
+| F | Event after source or destination recovers | New data passes through and healthy state resumes |
 
-Ví dụ một nội dung thử:
+Example test payload:
 
 ```json
 {
@@ -144,243 +144,243 @@ Ví dụ một nội dung thử:
 }
 ```
 
-Nguồn cần phát timestamp hợp lệ theo schema. Sequence là thuộc tính chi tiết của lượt thử, không cần trở thành metric tag mới ở mọi bản ghi.
+Sources must emit valid timestamps per schema. `sequence` is a detail attribute for the test run and does not need to become a new metric tag on every record.
 
-Định nghĩa số bản ghi logic kỳ vọng theo từng nhánh. Nếu pipeline có fan-out hoặc tách một bản ghi thành nhiều, tổng output không tự bằng tổng input.
+Define expected logical record counts per branch. If a pipeline fans out or splits one record into many, total output does not equal total input.
 
-## 6. Triển khai lần đầu theo phạm vi nhỏ
+## 6. Small-scope initial deployment
 
 ```mermaid
 flowchart LR
-    P[Chuẩn bị runtime và cấu hình] --> V[Thử fixture với công cụ hỗ trợ]
-    V --> C[Triển khai một phạm vi lab nhỏ]
-    C --> R[Xác nhận phiên bản và cấu hình đã nạp]
-    R --> E[Kiểm chứng dữ liệu tại destination]
-    E --> O[Đánh giá sức khỏe và sử dụng]
-    O --> W[Mở rộng khi đạt tiêu chí]
+    P[Prepare runtime and configuration] --> V[Test fixtures with supported tools]
+    V --> C[Deploy to a small lab scope]
+    C --> R[Verify loaded version and configuration]
+    R --> E[Verify data at destination]
+    E --> O[Assess health and usage]
+    O --> W[Expand when criteria pass]
 ```
 
-### Bước 1: kiểm tra logic trước khi nối nguồn thật
+### Step 1: test logic before connecting real sources
 
-Dùng preview/test nếu được sản phẩm hỗ trợ, với fixture có cả trường hợp khớp và không khớp. Kết quả preview đúng chưa kiểm tra mạng, bí mật hoặc source/output connector thật.
+Use preview/test if supported by the product, with fixtures covering both matching and non-matching cases. A passing preview does not test networking, secrets, or real source/output connectors.
 
-### Bước 2: triển khai runtime
+### Step 2: deploy the runtime
 
-Cấp artifact, cấu hình, secret reference, network và storage cần thiết qua nguồn quản lý chuẩn. Xác nhận runtime hoạt động, không restart lặp và đã nạp cấu hình dự kiến.
+Provision artifacts, configuration, secret references, networking, and storage through the canonical management source. Confirm the runtime is active without crash loops and has loaded the expected configuration.
 
-### Bước 3: nối một nguồn có phạm vi rõ
+### Step 3: connect one clearly scoped source
 
-Giữ tuyến cũ hoặc kế hoạch phục hồi theo thiết kế chuyển đổi được phép. Nếu chạy chồng để so sánh, giới hạn nguồn và thời gian, ghi bản sao có thể xuất hiện.
+Keep the old path or rollback plan per an approved cutover design. If running both in parallel for comparison, limit sources and duration, and account for duplicates that may appear.
 
-Không vô tình để hai tuyến cùng được tính như traffic thật trong báo cáo hoặc metric từ logs.
+Do not accidentally let both paths count as real traffic in reports or log-based metrics.
 
-### Bước 4: kiểm chứng đầu cuối
+### Step 4: verify end-to-end
 
-Gửi fixture qua source thật. Kiểm tra kết quả ở destination, gồm service/env, timestamp, fields, masking và nhánh được chọn.
+Send fixtures through the real source. Inspect results at the destination, including `service`/`env`, timestamp, fields, masking, and chosen branch.
 
-Dữ liệu tới Datadog nhưng không thấy ở một query còn có thể do indexing/dataset, thời gian, quyền hoặc parsing. Phân biệt lỗi vận chuyển với lỗi khả năng sử dụng.
+Data reaching Datadog yet missing from a query can also stem from indexing/datasets, time range, permissions, or parsing. Separate transport failures from usability issues.
 
-### Bước 5: mở rộng có tiêu chí
+### Step 5: expand based on criteria
 
-Dựa trên sức khỏe, tài nguyên, buffer, độ trễ và nội dung đầu ra, mở sang nhóm tiếp theo. Không chỉ dựa vào công cụ triển khai báo thành công.
+Based on health, resources, buffers, latency, and output content, roll out to the next group. Do not rely solely on a deployment tool reporting success.
 
-## 7. Phân lớp giám sát sức khỏe
+## 7. Layering health monitoring
 
-| Lớp | Bằng chứng | Điều nó chưa chứng minh |
+| Layer | Evidence | What it does not prove |
 | --- | --- | --- |
-| Liveness | Tiến trình còn hoạt động, không crash lặp | Sources/destinations đúng hoặc dữ liệu có nghĩa |
-| Cấu hình | Runtime nạp đúng revision theo thông tin hỗ trợ | Processor cho kết quả nghiệp vụ đúng |
-| Sẵn sàng nhận | Connector có thể nhận theo phép kiểm tra phù hợp | Dữ liệu đã tới và được giữ ở đích |
-| Dòng dữ liệu | Có input, output, lỗi, buffer theo chặng | Nội dung đã parse/che đúng mọi trường hợp |
-| Đầu cuối | Fixture đến đúng đích với hợp đồng mong muốn | Bao phủ mọi nguồn hoặc mọi điều kiện tải |
+| Liveness | Process is alive, not crash-looping | Sources/destinations are valid or data makes sense |
+| Configuration | Runtime loaded expected revision per available info | Processors produce right business results |
+| Readiness | Connector can accept per appropriate check | Data reached and was persisted at destination |
+| Data flow | Input, output, errors, buffers exist per stage | Content was parsed/masked properly in all cases |
+| End-to-end | Fixtures arrive at right destination matching contract | Coverage of all sources or all load conditions |
 
-Không dùng một health endpoint thay thế tất cả các lớp. Nếu triển khai cung cấp endpoint kiểm tra, cần hiểu chính xác status của nó phản ánh điều kiện nào.
+Do not let a single health endpoint replace all layers. If a deployment exposes a check endpoint, understand exactly which conditions its status reflects.
 
-Trong hệ thống điều phối, một probe quá nghiêm có thể làm restart Worker đang xử lý backlog; probe quá lỏng có thể giữ instance không nhận được dữ liệu trong tuyến. Thiết kế theo semantics thật và vòng đời trạng thái.
+In orchestrators, too strict a probe can restart a Worker draining backlog; too lenient a probe can keep an instance unable to receive pipeline data. Design around real semantics and state lifecycles.
 
-## 8. Những tín hiệu cần quan sát theo component
+## 8. Signals to observe per component
 
 ### Sources
 
-- Tốc độ nhận và biến động theo workload.
-- Kết nối hoặc quyền đọc thất bại.
-- Nguồn im lặng ngoài dự kiến.
-- Dữ liệu bị từ chối theo giao thức hoặc schema ở đầu nhận.
+- Receive rate and workload variations.
+- Connection or read-permission failures.
+- Unexpectedly silent sources.
+- Data rejected by protocol or schema at ingress.
 
-Không có input có thể vì không có hoạt động, mất nguồn hoặc đường gửi lỗi. Cần tín hiệu bổ sung để phân biệt.
+Zero input can reflect inactivity, lost sources, or broken send paths. Additional signals are needed to tell them apart.
 
 ### Processors
 
-- Lỗi parse hoặc validate.
-- Lookup không khớp hoặc field bắt buộc thiếu.
-- Số lượng lọc theo loại sự kiện khi thông tin đó có sẵn.
-- Thời gian/chi phí xử lý và kích thước dữ liệu thay đổi.
+- Parse or validation errors.
+- Unmatched lookups or missing required fields.
+- Filtered counts by event type when available.
+- Processing time/cost and changing payload sizes.
 
-Một filter loại nhiều có thể là chủ đích; cần so với quy tắc và baseline. Processor chạy không lỗi kỹ thuật vẫn có thể gán sai service hoặc đổi đơn vị hai lần.
+A filter dropping heavily may be intentional; compare against rules and baseline. A processor running without technical errors can still assign the wrong service or convert units twice.
 
 ### Buffer
 
-- Độ đầy cùng giới hạn thực tế.
-- Xu hướng tăng/giảm và tuổi dữ liệu đang chờ.
-- Dữ liệu bị bỏ hoặc backpressure theo cấu hình.
-- Tài nguyên bộ nhớ/đĩa liên quan.
+- Fill level and actual limits.
+- Growth/drain trend and age of queued data.
+- Dropped data or backpressure per configuration.
+- Related memory/disk resources.
 
-Hàng đợi nhỏ nhưng tăng đều có thể đáng chú ý hơn hàng đợi lớn đang giảm sau một đợt tải.
+A small queue growing steadily can be more concerning than a large queue draining after a load spike.
 
 ### Destinations
 
-- Tốc độ gửi thành công theo cách connector định nghĩa.
-- Lỗi xác thực, từ chối, giới hạn và lỗi tạm thời.
-- Retry và kết quả không rõ.
-- Mỗi nhánh có hoạt động đúng không.
+- Successful send rate as defined by the connector.
+- Auth errors, rejections, throttling, and transient errors.
+- Retries and ambiguous outcomes.
+- Whether each branch works properly.
 
-Một output khỏe không chứng minh các output còn lại khỏe. Phạm vi ảnh hưởng chéo giữa các nhánh cần được kiểm tra theo kiến trúc thực tế.
+One healthy output does not prove the remaining outputs are healthy. Cross-branch impact must be checked against actual architecture.
 
 ### Runtime
 
-CPU, RAM, I/O, dung lượng đĩa, restart và tình trạng tài nguyên. Cần gắn với throughput, kích thước bản ghi và loại công việc, không chỉ xem mức tuyệt đối.
+CPU, RAM, I/O, disk space, restarts, and resource conditions. Correlate with throughput, record size, and workload type rather than looking at absolute values alone.
 
-Tên metrics cụ thể phụ thuộc bản triển khai. Không bịa tên metric rồi coi query rỗng là tín hiệu không có lỗi.
+Specific metric names depend on the deployment. Do not invent metric names and treat an empty query as a no-errors signal.
 
-## 9. Buffer và thời gian phục hồi
+## 9. Buffers and recovery time
 
-Có thể dùng mô hình ổn định đơn giản:
-
-```text
-Tốc độ tăng backlog = tốc độ vào - tốc độ ra
-```
-
-Khi tốc độ vào lớn hơn tốc độ ra, thời gian gần đúng tới đầy:
+A simple steady-state model can be used:
 
 ```text
-Thời gian tới đầy =
-    dung lượng buffer còn sử dụng được / tốc độ tăng backlog
+Backlog growth rate = ingress rate - egress rate
 ```
 
-Ví dụ cùng cơ sở đo: input 8 MiB/giây, output 5 MiB/giây, buffer trống dùng được 3 GiB. Backlog tăng 3 MiB/giây; 3 GiB bằng 3072 MiB nên thời gian lý thuyết tới đầy là 1024 giây, khoảng 17 phút 4 giây.
-
-Mô hình chưa tính overhead, nén, giới hạn thực, dao động hoặc dữ liệu đang xử lý. Dùng nó để đặt câu hỏi và xác nhận bằng số đo.
-
-Sau khi đích phục hồi, output phải lớn hơn input để backlog giảm:
+When ingress exceeds egress, approximate time to full:
 
 ```text
-Thời gian xả gần đúng =
-    backlog / (tốc độ ra - tốc độ vào)
+Time to full =
+    remaining usable buffer capacity / backlog growth rate
 ```
 
-Chỉ phục hồi output bằng input giữ backlog không tăng thêm nhưng chưa xả dữ liệu cũ. Vì vậy, cần công suất dư cho phục hồi, không chỉ cho trạng thái bình thường.
+Consistent-unit example: input 8 MiB/s, output 5 MiB/s, free usable buffer 3 GiB. Backlog grows at 3 MiB/s; 3 GiB equals 3072 MiB, so theoretical time to full is 1024 seconds, about 17 minutes 4 seconds.
 
-## 10. Thiết kế cảnh báo có khả năng hành động
+This model omits overhead, compression, actual limits, jitter, and in-flight data. Use it to ask questions and confirm with measurements.
 
-| Điều kiện | Hướng xử lý cần gợi ra |
+After the destination recovers, output must exceed input for backlog to shrink:
+
+```text
+Approximate drain time =
+    backlog / (egress rate - ingress rate)
+```
+
+Recovering output merely equal to input stops backlog growth without draining old data. Thus, surplus capacity is required for recovery, not just steady-state operation.
+
+## 10. Designing actionable alerts
+
+| Condition | Action it should prompt |
 | --- | --- |
-| Worker không hoạt động ổn định | Kiểm tra runtime, cấu hình, tài nguyên và rollout |
-| Source quan trọng im lặng | Kiểm tra nguồn, mạng, quyền và nhịp hoạt động |
-| Lỗi parse tăng sau deploy | Kiểm tra schema và processor liên quan |
-| Buffer tăng liên tục | Tìm bottleneck source/processor/output và công suất phục hồi |
-| Dữ liệu bị bỏ | Xác định phạm vi, chính sách đầy và khả năng lấy lại |
-| Destination từ chối kéo dài | Kiểm tra auth, endpoint, giới hạn và phản hồi lỗi |
-| Fixture đầu cuối không đạt | Lần theo ranh giới cuối có bằng chứng |
+| Worker unstable | Check runtime, configuration, resources, and rollout |
+| Critical source silent | Check source, networking, permissions, and heartbeat |
+| Parse errors spike after deploy | Check schema and related processors |
+| Buffer growing continuously | Find source/processor/output bottleneck and recovery capacity |
+| Data being dropped | Determine scope, full policy, and recoverability |
+| Destination rejecting persistently | Check auth, endpoint, limits, and error responses |
+| End-to-end fixture failing | Trace back to the last boundary with evidence |
 
-Ngưỡng cần theo baseline và mức ảnh hưởng. Một buffer 70% không có cùng ý nghĩa khi đang giảm nhanh và khi tăng đều không có đầu ra.
+Thresholds should reflect baselines and impact. A buffer at 70% means something very different when draining fast versus growing steadily with zero output.
 
-Thông báo nên có pipeline, môi trường, nhánh/component, khoảng thời gian và nơi bắt đầu kiểm tra. Chủ sở hữu cần rõ để lỗi nguồn không chỉ được gửi vòng quanh các nhóm.
+Notifications should include pipeline, environment, branch/component, time window, and where to start checking. Ownership must be clear so source errors are not bounced between teams.
 
-Dữ liệu sức khỏe gửi qua cùng output đang lỗi cũng có thể mất. Giữ khả năng kiểm tra tại chỗ hoặc một cơ chế quan sát bổ sung phù hợp.
+Health data sent through the same failing output can also be lost. Keep local inspection capability or a suitable complementary observation mechanism.
 
-## 11. Chuẩn bị nâng cấp
+## 11. Preparing for upgrades
 
-### Lập baseline
+### Establish a baseline
 
-Ghi phiên bản, cấu hình, throughput, lỗi, buffer, độ trễ đầu cuối và tài nguyên theo một khoảng có hoạt động đại diện.
+Record version, configuration, throughput, errors, buffers, end-to-end latency, and resources over a window with representative activity.
 
-Một Worker không có input lúc thử không đủ để kiểm tra khả năng xử lý của phiên bản mới.
+A Worker with zero input during testing is insufficient to test the new version's processing behavior.
 
-### Chọn artifact đích
+### Select the target artifact
 
-Chọn phiên bản/build xác định sau khi kiểm tra thông tin phát hành và tương thích với những components đang dùng. Với container hoặc package, ghi artifact có thể tái tạo theo cơ chế của tổ chức.
+Pick a specific version/build after reviewing release notes and compatibility with components in use. For containers or packages, record a reproducible artifact per organizational mechanisms.
 
-Không để mỗi instance tự lấy một bản khác nhau theo thời điểm khởi động rồi gọi đó là cùng đợt nâng cấp.
+Do not let each instance pull a different build depending on start time and call it the same upgrade wave.
 
-### Kiểm tra cấu hình và trạng thái
+### Verify configuration and state
 
-Nguồn cấu hình có thể khôi phục được; bí mật được tham chiếu đúng; cách di chuyển/giữ buffer hoặc checkpoint được xác nhận theo hỗ trợ.
+Configuration sources are recoverable; secrets are referenced accurately; buffer or checkpoint migration/retention is verified per support.
 
-Disk buffer không tự tồn tại sau mọi kiểu tạo lại container hoặc mất node. Vị trí lưu, quyền và vòng đời storage quyết định một phần khả năng đó.
+Disk buffers do not automatically survive every kind of container recreation or node loss. Storage location, permissions, and lifecycle partly determine that capability.
 
-### Đặt tiêu chí dừng
+### Set stop criteria
 
-Ví dụ: crash lặp, dữ liệu quan trọng mất ngoài khoảng dự kiến, output sai metadata, masking không đạt, parse lỗi mới hoặc mức sử dụng tài nguyên tăng không giải thích được.
+Examples: crash loops, critical data loss beyond expected windows, wrong output metadata, failing masking, new parse errors, or unexplained resource spikes.
 
-Đặt tiêu chí trước khi mở rộng để quyết định không phụ thuộc cảm giác sau thay đổi.
+Define criteria before expanding so decisions do not depend on gut feeling after changes.
 
-## 12. Nâng cấp theo từng nhóm
+## 12. Upgrading in groups
 
-### Nhóm lab
+### Lab group
 
-Chạy bộ fixture qua phiên bản đích, kiểm tra cả dữ liệu giữ, lọc và lỗi. Thử những components tương ứng production, ghi phần chưa đại diện.
+Run the fixture suite through the target version, checking kept, filtered, and error records. Test components matching production, and document anything not yet representative.
 
-### Canary đại diện
+### Representative canary
 
-Chọn một nhóm nhỏ có đúng loại source/processor/destination và hoạt động thực tế. Nếu fleet có nhiều kiểu runtime hoặc connector, có thể cần canary cho mỗi nhóm khác biệt quan trọng.
+Pick a small group with the right source/processor/destination types and real activity. If the fleet spans multiple runtime or connector types, a canary may be needed for each significant variation.
 
-### Quan sát đủ chu kỳ
+### Observe across sufficient cycles
 
-Khoảng quan sát cần đủ cho nguồn theo batch, check/telemetry cập nhật và dữ liệu mới đến đích. Không có một số phút cố định cho mọi pipeline.
+Observation windows must cover batched sources, check/telemetry updates, and fresh data reaching destinations. There is no fixed number of minutes for all pipelines.
 
-### Mở rộng có giới hạn
+### Expand with limits
 
-Xác nhận runtime/cấu hình, sức khỏe theo component và fixture đầu cuối trước đợt tiếp. Ghi nhóm đã đạt, chưa đổi và ngoại lệ có chủ sở hữu.
+Verify runtime/configuration, per-component health, and end-to-end fixtures before the next wave. Document completed groups, unchanged groups, and exceptions with owners.
 
-Nếu dừng rollout, không mặc định những instance đã đổi tự quay về bản trước. Trạng thái thực tế cần được kiểm kê lại.
+If halting a rollout, do not assume upgraded instances automatically revert to the prior version. Re-inventory actual state.
 
-## 13. Shutdown, drain và rollback
+## 13. Shutdown, drain, and rollback
 
-Trước khi dừng Worker, cần hiểu nguồn có thể tạm ngừng hoặc chuyển traffic thế nào, buffer có thể xả theo cơ chế nào và hệ thống triển khai cho phép bao nhiêu thời gian kết thúc.
+Before stopping a Worker, understand how sources can pause or shift traffic, how buffers can drain per supported mechanisms, and how much termination time the deployment system grants.
 
-Không giả định một tín hiệu dừng luôn bảo đảm gửi hết dữ liệu. Một destination chậm có thể khiến drain không hoàn thành trong giới hạn; quyết định cần theo yêu cầu và khả năng runtime.
+Do not assume a stop signal always guarantees flushing all data. A slow destination can prevent draining within the limit; decisions must match requirements and runtime capabilities.
 
-Rollback cần xác nhận:
+Rollback must verify:
 
-- Artifact/cấu hình trước còn khả dụng.
-- Phiên bản trước có tương thích với trạng thái đang có không.
-- Storage/buffer/checkpoint có thể được dùng theo cách được hỗ trợ.
-- Source/destination và quyền vẫn phù hợp.
-- Đường xử lý dữ liệu bắt buộc vẫn được giữ.
+- Prior artifact/configuration is still available.
+- Prior version is compatible with existing state.
+- Storage/buffers/checkpoints can be used in a supported way.
+- Sources/destinations and permissions still match.
+- Mandatory data processing paths remain intact.
 
-Không xóa trạng thái runtime như bước mặc định để chữa mọi lỗi. Nó có thể làm mất dữ liệu đang chờ hoặc thay tiến độ đọc.
+Do not wipe runtime state as a default fix for every error. Doing so can lose queued data or alter read offsets.
 
-Sau rollback, kiểm tra phiên bản/cấu hình cùng dữ liệu mới. Quay lại một số phiên bản chưa đủ nếu cấu hình hoặc trạng thái khác trước.
+After rollback, verify version/configuration alongside new data. Reverting a version number is not enough if configuration or state differs from before.
 
-## 14. Kiểm tra mất, lặp và đến muộn
+## 14. Checking for loss, duplicates, and late arrivals
 
-Một lần gửi thành công ở source có thể chỉ xác nhận một chặng. Retry sau phản hồi không rõ có thể gửi lại; dữ liệu cũ xả sau backlog có thể tới muộn.
+A successful send at a source may confirm only one hop. Retries after ambiguous responses can re-send; old data draining after a backlog can arrive late.
 
-Với phép thử hữu hạn, có thể giữ event_name và sequence trong log để đối chiếu. Đừng đưa sequence duy nhất vào mọi metric tag để đếm bằng cardinality.
+For bounded tests, you can keep `event_name` and `sequence` in logs for reconciliation. Never put unique sequence values into every metric tag to count via high cardinality.
 
-Cần tách:
+Separate:
 
-| Hiện tượng | Câu hỏi |
+| Phenomenon | Questions |
 | --- | --- |
-| Bản ghi thiếu | Bị filter chủ đích, còn ở buffer, bị bỏ hay không được source tạo? |
-| Bản ghi lặp | Retry, hai tuyến thu hoặc nhiều instance cùng đọc? |
-| Bản ghi đến muộn | Buffer, nguồn batch, retry hay timestamp nguồn sai? |
-| Output nhiều hơn input | Fan-out/tách record hợp lệ hay bản sao ngoài ý định? |
+| Missing record | Intentionally filtered, still buffered, dropped, or never generated by source? |
+| Duplicate record | Retries, two collection paths, or multiple instances reading together? |
+| Late record | Buffer, batched source, retries, or wrong source timestamp? |
+| Output exceeds input | Valid fan-out/record split or unintended duplication? |
 
-Các counter mạng không nhất thiết cùng đơn vị với số bản ghi logic. Một batch chứa nhiều logs; retry làm số lần gửi tăng mà số sự kiện nguồn không đổi.
+Network counters do not necessarily share units with logical record counts. One batch holds multiple logs; retries increase send counts while source event counts stay unchanged.
 
-## 15. Hồ sơ triển khai có thể bàn giao
+## 15. Handover deployment record
 
-Ví dụ ý định quản lý:
+Example management intent:
 
 ```yaml
 deployment_record:
   pipeline: learning-checkout-logs
   env: lab
   owner: observability-team
-  worker_artifact: "<ARTIFACT_DA_XAC_NHAN>"
+  worker_artifact: "<VERIFIED_ARTIFACT>"
   configuration_revision: "<REVISION>"
-  scope: "<NHOM_WORKER>"
+  scope: "<WORKER_GROUP>"
   verification:
     - runtime_matches_target
     - configuration_loaded
@@ -389,42 +389,42 @@ deployment_record:
     - synthetic_records_match_output_contract
     - buffer_and_resource_trends_acceptable
   recovery:
-    artifact: "<ARTIFACT_DA_KIEM_CHUNG>"
-    configuration: "<CAU_HINH_KHOI_PHUC>"
-    state_compatibility: "<DIEU_KIEN_DA_XAC_NHAN>"
+    artifact: "<VERIFIED_ARTIFACT>"
+    configuration: "<RECOVERY_CONFIGURATION>"
+    state_compatibility: "<VERIFIED_CONDITIONS>"
 ```
 
-Không ghi giá trị bí mật vào hồ sơ. Bổ sung query, mốc thời gian, bằng chứng fixture và những khoảng dữ liệu có thể gián đoạn trong thay đổi.
+Do not put secret values in the record. Add queries, timestamps, fixture evidence, and any windows where data could be disrupted during changes.
 
-Một báo cáo hoàn tất cần nói cả phần ngoại lệ. “Phần lớn Workers đã nâng” chưa đủ nếu nhóm còn lại phụ trách một nguồn quan trọng.
+A complete report must include exceptions. "Most Workers upgraded" is not enough if the remaining group handles a critical source.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ kiểm tra tiến trình sống | Bỏ qua nguồn/output và dữ liệu sai nghĩa | Giám sát nhiều lớp và fixture đầu cuối |
-| Cấu hình lưu được coi là đã triển khai | Runtime tiếp tục chạy bản khác | Đối chiếu trạng thái thực |
-| Canary không có traffic đại diện | Lỗi chỉ lộ sau mở rộng | Chọn theo connector và workload |
-| Tăng replica được coi là tự có HA | Đọc trùng hoặc nguồn không chuyển được | Thiết kế phân phối cùng trạng thái |
-| Buffer còn chỗ nên không theo dõi | Backlog tăng tới giới hạn | Xem tốc độ tăng và tuổi dữ liệu |
-| Output bằng input được coi là đã phục hồi | Dữ liệu cũ chưa được xả | Theo dõi công suất dư và backlog |
-| Rollback bằng cách xóa state | Mất hoặc đọc lại dữ liệu | Hiểu tương thích/vòng đời trạng thái |
-| Khôi phục bằng bypass bỏ xử lý | Vi phạm hợp đồng đầu ra | Giữ chính sách dữ liệu trong đường dự phòng |
-| Không thấy trong query được coi là mất gửi | Bỏ qua thời gian/dataset/quyền | Kiểm tra ranh giới cuối có bằng chứng |
+| Checking only process liveness | Misses source/output failures and wrong semantics | Multi-layer monitoring and end-to-end fixtures |
+| Treating saved config as deployed | Runtime keeps running another version | Reconcile actual state |
+| Canary lacks representative traffic | Bugs surface only after expansion | Select by connector and workload |
+| Treating more replicas as automatic HA | Duplicate reads or unshifted sources | Design distribution alongside state |
+| Ignoring buffers because space remains | Backlog grows until hitting limit | Track growth rate and data age |
+| Treating output equal to input as recovered | Old queued data has not drained | Monitor surplus capacity and backlog |
+| Rolling back by deleting state | Data loss or duplicate reads | Understand state compatibility/lifecycle |
+| Recovering via a processing-bypass path | Violates output contract | Preserve data policies on backup paths |
+| Missing in query assumed as delivery loss | Overlooks time range, dataset, or permissions | Check final boundary with evidence |
 
-## 17. Bài thực hành triển khai và giám sát
+## 17. Lab exercise: deployment and monitoring
 
-Trong môi trường được phép hoặc bằng thiết kế nếu chưa có runtime:
+In an approved environment, or by design if no runtime is available yet:
 
-1. Vẽ source–Worker–destination cùng đường quản lý cấu hình.
-2. Ghi artifact, revision, bí mật tham chiếu và chủ sở hữu.
-3. Kiểm tra tương thích của mọi component quan trọng.
-4. Tạo fixture gồm giữ, lọc, che và lỗi schema.
-5. Thiết kế các lớp kiểm tra runtime, cấu hình, dòng dữ liệu và đầu cuối.
-6. Thực hiện hoặc mô tả một triển khai nhỏ, ghi bằng chứng tại destination.
-7. Xây baseline và tiêu chí dừng cho nâng cấp canary.
-8. Tính thời gian buffer đầy/xả từ các tốc độ giả định có cùng đơn vị.
-9. Mô tả shutdown/drain, rollback và tương thích trạng thái.
-10. Viết báo cáo phần hoàn tất, ngoại lệ cùng những giới hạn dữ liệu còn chưa xác nhận.
+1. Diagram source–Worker–destination along with the configuration management path.
+2. Record artifacts, revisions, secret references, and owners.
+3. Verify compatibility for every critical component.
+4. Create fixtures covering keep, filter, mask, and schema errors.
+5. Design verification layers for runtime, configuration, data flow, and end-to-end.
+6. Perform or describe a small rollout, recording evidence at the destination.
+7. Build a baseline and stop criteria for a canary upgrade.
+8. Calculate buffer time-to-full and drain time from hypothetical rates in matching units.
+9. Describe shutdown/drain, rollback, and state compatibility.
+10. Write a report covering completed scope, exceptions, and unverified data limits.
 
-Bài học hoàn tất khi người học chứng minh được pipeline đang chạy đúng cấu hình và dữ liệu mới đáp ứng hợp đồng tại đích. Triển khai, nâng cấp và giám sát sức khỏe Observability Pipelines cần đi cùng nhau để đường quan sát Datadog vẫn là nguồn bằng chứng đáng tin khi hệ thống thay đổi hoặc gặp sự cố.
+This lesson is complete when you can prove a pipeline runs the right configuration and new data meets its contract at destinations. Deploying, upgrading, and monitoring Observability Pipelines health must work together so Datadog observability remains a trustworthy source of evidence as systems change or encounter incidents.

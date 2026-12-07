@@ -1,46 +1,46 @@
-# Lọc meter theo tên, tiền tố hoặc điều kiện định danh
+# Filtering Meters by Name, Prefix, or Identifier Conditions
 
-Một ứng dụng có thể đăng ký hàng trăm hoặc hàng nghìn meter từ mã nghiệp vụ, Spring Boot Actuator và các thư viện bên thứ ba. Không phải meter nào cũng cần được xuất đến mọi hệ thống giám sát. `MeterFilter` cho phép áp dụng chính sách khi meter được đăng ký vào `MeterRegistry`: chấp nhận, từ chối hoặc biến đổi meter dựa trên tên và thông tin định danh của nó.
+An application can register hundreds or thousands of meters from business code, Spring Boot Actuator, and third-party libraries. Not every meter needs to be exported to every monitoring system. `MeterFilter` lets you apply policies when a meter is registered into a `MeterRegistry`: accepting, denying, or transforming meters based on their names and identity metadata.
 
-Có thể lọc theo tên chính xác, tiền tố tên, loại meter hoặc tag. Ví dụ, ứng dụng có thể bỏ các metric debug, chỉ cho phép nhóm metric thuộc một miền nghiệp vụ, hoặc từ chối một meter HTTP cụ thể theo tag `uri`. Bộ lọc cũng có thể giới hạn số meter và số giá trị tag để kiểm soát cardinality.
+You can filter by exact name, name prefix, meter type, or tags. For example, an application can drop debug metrics, allow only metrics belonging to a business domain, or deny a specific HTTP meter by its `uri` tag. Filters can also cap the number of meters and tag values to control cardinality.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `MeterFilter` là một lớp bảo vệ ở ranh giới đăng ký meter. Nó giúp kiểm soát dữ liệu trước khi registry xuất sang Prometheus hoặc backend khác. Filter không thay thế việc đặt tên và tag tốt ngay trong instrumentation; chính sách lọc cần được thiết kế cùng với các meter của ứng dụng.
+Within the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `MeterFilter` serves as a protective layer at the meter registration boundary. It helps control data before the registry exports it to Prometheus or another backend. Filters do not replace good naming and tagging directly in instrumentation; filtering policies should be designed alongside the application's meters.
 
-## 1. MeterFilter hoạt động ở thời điểm đăng ký
+## 1. MeterFilter Operates at Registration Time
 
-`MeterFilter` được gắn vào cấu hình của registry:
+`MeterFilter` is attached to the registry configuration:
 
 ```java
 registry.config().meterFilter(MeterFilter.denyNameStartsWith("internal.debug."));
 ```
 
-Khi ứng dụng đăng ký meter, registry đưa `Meter.Id` qua các filter đã cấu hình. Filter quyết định meter được chấp nhận, bị từ chối hay cần biến đổi ID trước khi đăng ký.
+When the application registers a meter, the registry passes `Meter.Id` through the configured filters. Filters decide whether the meter is accepted, denied, or needs an ID transformation before registration.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-- Filter tác động đến quá trình đăng ký meter trong Micrometer, trước bước export của registry.
-- Filter không phải bộ lọc truy vấn ở Prometheus, Grafana hoặc backend; nó không xóa dữ liệu đã được backend thu thập trước đó.
-- Filter không tự động loại bỏ meter đã đăng ký trước khi chính sách được cấu hình. Hãy thiết lập filter sớm, trước khi các component tạo meter.
+- Filters affect meter registration inside Micrometer, prior to the registry's export step.
+- Filters are not query filters in Prometheus, Grafana, or the backend; they do not delete data already collected earlier by the backend.
+- Filters do not automatically remove meters registered before the policy was configured. Set up filters early, before components create meters.
 
-Một meter bị từ chối sẽ không được registry quản lý như một meter hoạt động bình thường. API đăng ký vẫn có thể trả về đối tượng meter không hoạt động (no-op) để mã instrumentation tiếp tục chạy mà không cần kiểm tra từng lần ghi nhận. Vì vậy, cần kiểm tra registry hoặc output export để xác nhận chính sách lọc có hiệu lực.
+A denied meter is not managed by the registry as a normal active meter. The registration API may still return an inactive (no-op) meter object so instrumentation code keeps running without checking each recording call. Therefore, inspect the registry or export output to verify that filtering policies are in effect.
 
-## 2. Định danh Meter.Id dùng để lọc
+## 2. Meter.Id Identity Used for Filtering
 
-Filter nhận một `Meter.Id`, chứa các thông tin định danh và metadata của meter:
+A filter receives a `Meter.Id`, which holds the meter's identity and metadata:
 
-| Thành phần | Cách dùng trong filter |
+| Component | How it is used in filters |
 | --- | --- |
-| `getName()` | So sánh tên canonical của meter |
-| `getTags()` / `getTag(key)` | Kiểm tra key/value tag |
-| `getType()` | Phân biệt `COUNTER`, `GAUGE`, `TIMER`, `DISTRIBUTION_SUMMARY`... |
-| `getBaseUnit()` | Kiểm tra đơn vị nếu chính sách cần phân biệt |
-| `getDescription()` | Kiểm tra mô tả khi thực sự cần thiết |
+| `getName()` | Compare the canonical meter name |
+| `getTags()` / `getTag(key)` | Inspect tag keys/values |
+| `getType()` | Distinguish `COUNTER`, `GAUGE`, `TIMER`, `DISTRIBUTION_SUMMARY`, etc. |
+| `getBaseUnit()` | Check units when policy needs to distinguish them |
+| `getDescription()` | Check description when truly needed |
 
-Tên trong `Meter.Id` là tên meter ở phía Micrometer, ví dụ `http.server.requests`. Nó có thể khác tên đã chuẩn hóa khi registry xuất ra backend, chẳng hạn `http_server_requests_seconds_count` ở Prometheus. Vì vậy, filter nên dùng tên canonical mà instrumentation đăng ký, không dùng tên export để đoán cách đặt tên của registry.
+The name in `Meter.Id` is the Micrometer-side meter name, such as `http.server.requests`. It can differ from the normalized name when the registry exports to a backend, such as `http_server_requests_seconds_count` in Prometheus. Thus, filters should use the canonical name registered by instrumentation, not the exported name derived from a registry's naming convention.
 
-## 3. Từ chối meter theo tên chính xác
+## 3. Denying Meters by Exact Name
 
-Khi chỉ cần loại bỏ một meter cụ thể, có thể dùng predicate trên `Meter.Id`:
+When you only need to exclude one specific meter, you can use a predicate on `Meter.Id`:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -52,9 +52,9 @@ MeterFilter denyDebugSnapshot = MeterFilter.deny(
 registry.config().meterFilter(denyDebugSnapshot);
 ```
 
-Predicate trả về `true` với meter có tên chính xác `worker.snapshot.debug`; filter từ chối meter đó. Các meter khác tiếp tục đi qua chuỗi filter.
+The predicate returns `true` for meters whose exact name is `worker.snapshot.debug`; the filter denies that meter. Other meters continue through the filter chain.
 
-Có thể kết hợp tên và type để chỉ từ chối một loại meter trong cùng tên:
+You can combine name and type to deny only one meter type under the same name:
 
 ```java
 MeterFilter denyDebugGauge = MeterFilter.deny(id ->
@@ -64,26 +64,26 @@ MeterFilter denyDebugGauge = MeterFilter.deny(id ->
 registry.config().meterFilter(denyDebugGauge);
 ```
 
-Điều kiện trên chỉ từ chối `worker.snapshot` khi type là `GAUGE`. Nếu có một meter khác cùng tên nhưng type khác, predicate không từ chối meter đó. Tuy nhiên, việc dùng cùng tên cho nhiều type thường gây nhầm lẫn và có thể xung đột ở backend; nên thiết kế tên metric sao cho ngữ nghĩa và type nhất quán.
+The condition above denies `worker.snapshot` only when its type is `GAUGE`. If another meter has the same name but a different type, the predicate does not deny it. However, reusing the same name across multiple types often causes confusion and can conflict in the backend; metric names should be designed with consistent semantics and types.
 
-## 4. Lọc theo tiền tố tên
+## 4. Filtering by Name Prefix
 
-Khi muốn loại bỏ cả một nhóm meter, dùng các factory method có sẵn:
+When you want to exclude an entire group of meters, use the built-in factory methods:
 
 ```java
 registry.config().meterFilter(
         MeterFilter.denyNameStartsWith("internal.debug."));
 ```
 
-Ví dụ, các tên sau sẽ bị từ chối:
+For example, the following names will be denied:
 
 - `internal.debug.cache`
 - `internal.debug.queue.depth`
 - `internal.debug.worker.active`
 
-Các tên như `orders.created` hoặc `http.server.requests` không khớp tiền tố nên tiếp tục được xử lý bởi các filter tiếp theo.
+Names such as `orders.created` or `http.server.requests` do not match the prefix, so they continue to be processed by subsequent filters.
 
-Micrometer cũng cung cấp `acceptNameStartsWith(...)`. Method này chấp nhận các meter khớp tiền tố. Tuy nhiên, nó không tự động từ chối các meter không khớp; chúng có thể tiếp tục qua các filter sau. Nếu mục tiêu là chỉ cho phép một nhóm tên và từ chối mọi nhóm còn lại, hãy dùng predicate phủ định rõ ràng:
+Micrometer also provides `acceptNameStartsWith(...)`. This method accepts meters matching the prefix. However, it does not automatically deny non-matching meters; they can continue through subsequent filters. If the goal is to allow only one group of names and deny all others, use an explicit negated predicate:
 
 ```java
 MeterFilter onlyOrdersMeters = MeterFilter.deny(
@@ -92,13 +92,13 @@ MeterFilter onlyOrdersMeters = MeterFilter.deny(
 registry.config().meterFilter(onlyOrdersMeters);
 ```
 
-Với cấu hình này, meter không bắt đầu bằng `orders.` bị từ chối. Hãy cẩn thận khi dùng allowlist ở cấp registry dùng chung: nó có thể loại bỏ metrics do Actuator, JVM hoặc thư viện bên thứ ba tạo ra nếu các tên đó không thuộc tiền tố được cho phép.
+With this configuration, meters not starting with `orders.` are denied. Be careful when using an allowlist at a shared registry level: it can drop metrics produced by Actuator, the JVM, or third-party libraries if those names do not fall under the allowed prefix.
 
-## 5. Lọc theo điều kiện tag
+## 5. Filtering by Tag Conditions
 
-Khi tên meter giống nhau nhưng cần loại bỏ một nhóm theo chiều phân loại, hãy kiểm tra tag trong `Meter.Id`.
+When meter names are identical but a subset needs to be excluded along a classification dimension, inspect tags in `Meter.Id`.
 
-Ví dụ, không xuất timer HTTP dành cho health check:
+For example, do not export HTTP timers for health checks:
 
 ```java
 MeterFilter denyHealthRequests = MeterFilter.deny(id ->
@@ -108,9 +108,9 @@ MeterFilter denyHealthRequests = MeterFilter.deny(id ->
 registry.config().meterFilter(denyHealthRequests);
 ```
 
-Filter chỉ từ chối meter `http.server.requests` có tag `uri=health`. Những URI khác vẫn được giữ. Tên và tag thực tế phụ thuộc instrumentation; hãy kiểm tra `Meter.Id` hoặc endpoint Actuator metrics để biết các key/value đang được dùng.
+The filter only denies `http.server.requests` meters that have the tag `uri=health`. Other URIs are retained. Actual names and tags depend on instrumentation; inspect `Meter.Id` or the Actuator metrics endpoint to see which keys/values are in use.
 
-Có thể kết hợp nhiều điều kiện:
+You can combine multiple conditions:
 
 ```java
 MeterFilter denyInternalFailures = MeterFilter.deny(id ->
@@ -119,25 +119,25 @@ MeterFilter denyInternalFailures = MeterFilter.deny(id ->
                 && "debug".equals(id.getTag("outcome")));
 ```
 
-Điều kiện predicate có thể kiểm tra tên, type và tag cùng lúc. Nên viết điều kiện rõ ràng, kiểm thử các trường hợp khớp và không khớp, đồng thời giữ số lượng filter vừa đủ để chính sách dễ đọc.
+Predicate conditions can inspect name, type, and tags simultaneously. Write clear conditions, test both matching and non-matching cases, and keep the number of filters moderate so the policy stays readable.
 
-## 6. Chấp nhận và từ chối trong chuỗi filter
+## 6. Acceptance and Denial in the Filter Chain
 
-Một `MeterFilter` có thể trả về ba quyết định:
+A `MeterFilter` can return three decisions:
 
-| Quyết định | Ý nghĩa |
+| Decision | Meaning |
 | --- | --- |
-| `ACCEPT` | Chấp nhận meter và kết thúc việc xét các filter tiếp theo |
-| `DENY` | Từ chối meter và kết thúc việc xét các filter tiếp theo |
-| `NEUTRAL` | Không đưa ra quyết định cuối; tiếp tục xét filter kế tiếp |
+| `ACCEPT` | Accept the meter and stop evaluating subsequent filters |
+| `DENY` | Deny the meter and stop evaluating subsequent filters |
+| `NEUTRAL` | Make no final decision; continue checking the next filter |
 
-Các filter được áp dụng theo thứ tự đăng ký. Điều này quan trọng khi kết hợp allowlist, denylist và filter biến đổi. Một filter trả `ACCEPT` sớm có thể khiến filter từ chối ở phía sau không được áp dụng; một filter trả `DENY` sẽ chặn meter ngay tại đó.
+Filters are applied in registration order. This matters when combining allowlists, denylists, and transforming filters. A filter returning `ACCEPT` early can prevent a downstream deny filter from being applied; a filter returning `DENY` blocks the meter immediately.
 
-Ví dụ, nếu có chính sách chấp nhận sớm một nhóm meter và sau đó có chính sách từ chối một meter cụ thể trong nhóm đó, cần sắp xếp thứ tự hoặc kết hợp predicate để bảo đảm quy tắc từ chối được thực thi. Với các chính sách bảo vệ, thường nên đặt các điều kiện từ chối quan trọng trước các điều kiện chấp nhận rộng.
+For instance, if a policy accepts a group of meters early and a later policy denies a specific meter in that group, you must adjust the order or combine predicates to ensure the deny rule runs. For protective policies, it is generally best to place critical deny conditions before broad accept conditions.
 
-## 7. Cấu hình filter trong Spring Boot
+## 7. Configuring Filters in Spring Boot
 
-Với Spring Boot Actuator, có thể đăng ký filter bằng `MeterRegistryCustomizer`. Spring Boot áp dụng customizer lên registry được auto-configure:
+With Spring Boot Actuator, you can register filters using `MeterRegistryCustomizer`. Spring Boot applies customizers to the auto-configured registry:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -159,22 +159,22 @@ public class MetricsFilterConfiguration {
 }
 ```
 
-Ví dụ loại bỏ nhóm metric debug và timer request health check. Các meter khác vẫn được đăng ký bình thường. Nếu ứng dụng có nhiều registry hoặc nhiều customizer, hãy kiểm tra thứ tự cấu hình và bảo đảm filter được thêm trước khi các meter liên quan được tạo.
+The example drops the debug metric group and health-check request timers. Other meters are still registered normally. If the application has multiple registries or multiple customizers, check configuration ordering and ensure filters are added before the relevant meters are created.
 
-Không tạo `MeterRegistry` mới bên trong customizer. Hãy cấu hình registry mà Spring Boot cung cấp để toàn bộ component dùng chung chính sách.
+Do not create a new `MeterRegistry` inside the customizer. Configure the registry provided by Spring Boot so all components share the same policy.
 
-## 8. Kết hợp MeterFilter với giới hạn cardinality
+## 8. Combining MeterFilter with Cardinality Limits
 
-Filter còn có thể giới hạn số meter và số giá trị tag. Đây là lớp bảo vệ bổ sung khi một instrumentation vô tình tạo quá nhiều series.
+Filters can also cap meter counts and tag value counts. This serves as an extra guardrail when instrumentation accidentally generates too many series.
 
-Giới hạn tổng số meter được đăng ký:
+Limit the total number of registered meters:
 
 ```java
 registry.config().meterFilter(
         MeterFilter.maximumAllowableMetrics(2_000));
 ```
 
-Giới hạn số giá trị tag `uri` cho nhóm meter HTTP:
+Limit the number of `uri` tag values for the HTTP meter group:
 
 ```java
 registry.config().meterFilter(
@@ -185,13 +185,13 @@ registry.config().meterFilter(
                 MeterFilter.deny()));
 ```
 
-Trong ví dụ thứ hai, tối đa 100 giá trị khác nhau của tag `uri` được chấp nhận cho meter có tên bắt đầu bằng `http.server.requests`. Khi vượt giới hạn, filter được truyền ở tham số cuối (`MeterFilter.deny()`) quyết định cách xử lý meter mới. Có thể chọn một filter khác nếu muốn áp dụng chính sách thay thế phù hợp.
+In the second example, at most 100 distinct values of the `uri` tag are accepted for meters whose names start with `http.server.requests`. When the limit is exceeded, the filter passed as the final argument (`MeterFilter.deny()`) decides how to handle new meters. You can choose another filter if you want a different fallback policy.
 
-Các giới hạn này không thay thế thiết kế tag có cardinality thấp. Nếu tag chứa user ID hoặc URL thô, giới hạn chỉ chặn bớt hậu quả sau khi vấn đề đã xuất hiện; hãy chuẩn hóa tag về route template hoặc nhóm hữu hạn ngay trong instrumentation.
+These limits do not replace low-cardinality tag design. If a tag contains user IDs or raw URLs, limits only curb the fallout after the problem appears; normalize tags to route templates or finite sets right inside instrumentation.
 
-## 9. Kiểm thử filter với SimpleMeterRegistry
+## 9. Testing Filters with SimpleMeterRegistry
 
-Có thể kiểm tra filter bằng `SimpleMeterRegistry` mà không cần backend bên ngoài. Test nên xác nhận cả meter bị từ chối và meter vẫn được chấp nhận:
+You can test filters using `SimpleMeterRegistry` without an external backend. Tests should verify both denied meters and meters that remain accepted:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -227,36 +227,36 @@ class MeterFilterTest {
 }
 ```
 
-Test này kiểm tra filter được áp dụng khi đăng ký meter: meter debug không xuất hiện trong registry, còn counter nghiệp vụ vẫn tồn tại và ghi nhận đúng một lần.
+This test verifies that filters are applied at meter registration: the debug meter does not appear in the registry, while the business counter still exists and records one increment.
 
-Với predicate tag, hãy tạo hai meter cùng tên nhưng có tag khác nhau, sau đó xác nhận chỉ meter khớp điều kiện bị từ chối. Với giới hạn cardinality, đăng ký nhiều giá trị tag khác nhau và xác nhận các giá trị vượt ngưỡng không tạo meter hoạt động.
+For tag predicates, create two meters with the same name but different tags, then confirm only the meter matching the condition is denied. For cardinality limits, register many distinct tag values and confirm values past the threshold do not create active meters.
 
-Unit test với Simple registry xác minh chính sách ở lớp Micrometer. Nếu cần xác nhận output Prometheus, thêm integration test bằng `PrometheusMeterRegistry` hoặc endpoint `/actuator/prometheus` để bảo đảm meter bị lọc không xuất hiện trong exposition.
+Unit tests with the simple registry verify policies at the Micrometer layer. If you need to verify Prometheus output, add an integration test using `PrometheusMeterRegistry` or the `/actuator/prometheus` endpoint to ensure filtered meters do not appear in exposition.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ filter loại bỏ dữ liệu đã có ở backend | Dữ liệu lịch sử vẫn còn trong Prometheus hoặc hệ thống nhận | Filter chỉ chặn đăng ký/export trong tương lai; xử lý retention ở backend nếu cần |
-| Dùng `acceptNameStartsWith` như allowlist hoàn chỉnh | Meter không khớp vẫn có thể đi qua các filter khác | Dùng predicate deny phủ định nếu muốn từ chối mọi tên ngoài prefix |
-| Thêm filter sau khi meter đã đăng ký | Meter cũ vẫn tồn tại trong registry | Cấu hình filter trước khi component tạo meter |
-| Đặt filter ACCEPT quá sớm | Các filter DENY phía sau có thể không được chạy | Sắp xếp thứ tự hoặc hợp nhất điều kiện |
-| Lọc theo tên export của Prometheus | Không khớp tên canonical trong `Meter.Id` | Dùng tên Micrometer trước naming convention |
-| Dùng allowlist ở registry dùng chung | Có thể mất metric Actuator, JVM hoặc thư viện | Liệt kê phạm vi được phép có chủ đích và test các meter cần giữ |
-| Dùng giới hạn tag thay cho thiết kế tag | Cardinality vẫn có thể cao đến khi chạm giới hạn | Chuẩn hóa giá trị tag từ đầu và đặt giới hạn phòng vệ |
+| Thinking filters remove existing data in the backend | Historical data remains in Prometheus or the receiving system | Filters only block future registration/export; manage retention in the backend if needed |
+| Using `acceptNameStartsWith` as a complete allowlist | Non-matching meters can still pass through other filters | Use a negated deny predicate if you want to reject every name outside the prefix |
+| Adding filters after meters are already registered | Old meters remain in the registry | Configure filters before components create meters |
+| Placing an ACCEPT filter too early | Downstream DENY filters may not execute | Order filters or merge conditions |
+| Filtering by Prometheus exported name | Does not match the canonical name in `Meter.Id` | Use the Micrometer name prior to naming convention |
+| Using an allowlist on a shared registry | Can lose Actuator, JVM, or library metrics | Deliberately enumerate allowed scopes and test meters that must be kept |
+| Using tag limits instead of tag design | Cardinality can still climb up to the limit | Normalize tag values from the start and set defensive limits |
 
-## 11. Quy trình thiết kế và áp dụng filter
+## 11. Workflow for Designing and Applying Filters
 
-Khi cần lọc meter, hãy thực hiện theo trình tự:
+When you need to filter meters, follow this sequence:
 
-1. Xác định nhóm meter không cần xuất hoặc cần giới hạn.
-2. Lấy tên canonical, type và tag thực tế từ instrumentation hoặc registry.
-3. Chọn cách lọc: tên chính xác, prefix hoặc predicate trên `Meter.Id`.
-4. Xác định rõ chính sách là deny một nhóm hay chỉ accept một nhóm; không nhầm `acceptNameStartsWith` với allowlist.
-5. Đăng ký filter sớm và kiểm tra thứ tự nếu có nhiều filter.
-6. Bổ sung giới hạn tổng meter hoặc số giá trị tag khi phù hợp.
-7. Viết unit test cho cả trường hợp bị từ chối và được chấp nhận.
-8. Kiểm tra endpoint export hoặc payload của registry đích.
-9. Theo dõi cardinality và log đăng ký để phát hiện chính sách lọc quá rộng hoặc xung đột.
+1. Identify the group of meters that should not be exported or should be limited.
+2. Obtain the actual canonical name, type, and tags from instrumentation or the registry.
+3. Choose the filtering method: exact name, prefix, or predicate on `Meter.Id`.
+4. Clarify whether the policy denies one group or accepts only one group; do not confuse `acceptNameStartsWith` with an allowlist.
+5. Register filters early and check order if multiple filters exist.
+6. Add total meter or tag value limits where appropriate.
+7. Write unit tests for both denied and accepted cases.
+8. Inspect the export endpoint or target registry payload.
+9. Monitor cardinality and registration logs to catch overly broad or conflicting filtering policies.
 
-`MeterFilter` giúp kiểm soát meter tại thời điểm đăng ký, dựa trên tên và định danh của meter. Khi dùng đúng tên canonical, predicate rõ ràng và thứ tự filter có chủ đích, ứng dụng có thể giảm dữ liệu không cần thiết, giới hạn cardinality và giữ lại những metrics quan trọng cho vận hành.
+`MeterFilter` helps govern meters at registration time based on meter name and identity. By using canonical names, clear predicates, and deliberate filter ordering, an application can reduce unnecessary data, constrain cardinality, and retain operationally critical metrics.

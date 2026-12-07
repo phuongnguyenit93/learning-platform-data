@@ -1,12 +1,12 @@
-# TestObservationRegistry để xác minh vòng đời và dữ liệu quan sát
+# TestObservationRegistry for Verifying Observation Lifecycle and Data
 
-Micrometer Observation là lớp instrumentation chung cho các hoạt động như xử lý request, gọi dịch vụ phụ thuộc hoặc thực hiện use case. Khi kiểm thử, chỉ xác nhận phương thức nghiệp vụ trả về đúng kết quả là chưa đủ: cần biết Observation có được tạo đúng tên, bắt đầu và kết thúc đúng lúc, nhận lỗi khi có exception và mang đúng key-values hay không.
+Micrometer Observation is the common instrumentation layer for operations such as handling requests, calling dependent services, or executing use cases. When testing, verifying only that a business method returns the expected result is insufficient: you need to know whether the Observation was created with the right name, started and stopped at the right moments, recorded an error on exceptions, and carried the expected key-values.
 
-TestObservationRegistry thuộc module kiểm thử của Micrometer Observation. Nó cung cấp một registry dành cho test cùng các assertion giúp kiểm tra những Observation đã được phát ra. Nhờ vậy, có thể xác minh instrumentation mà không cần gửi metrics đến Prometheus, xuất span đến Zipkin hoặc khởi chạy một tracing backend.
+`TestObservationRegistry` belongs to Micrometer Observation's testing module. It provides a test registry alongside assertions for inspecting emitted Observations. As a result, you can verify instrumentation without sending metrics to Prometheus, exporting spans to Zipkin, or starting a tracing backend.
 
-## 1. TestObservationRegistry giải quyết vấn đề gì?
+## 1. What Problem Does TestObservationRegistry Solve?
 
-Một service có thể dùng Observation để đo một thao tác:
+A service may use Observation to instrument an operation:
 
 ~~~java
 Observation.createNotStarted("business.checkout", observationRegistry)
@@ -14,32 +14,32 @@ Observation.createNotStarted("business.checkout", observationRegistry)
     .observe(() -> checkoutService.execute(command));
 ~~~
 
-Đoạn code này có thể chạy đúng về nghiệp vụ nhưng instrumentation vẫn có lỗi:
+This code can run properly from a business perspective while still having instrumentation bugs:
 
-- Tên Observation bị đổi ngoài ý muốn.
-- Thiếu low-cardinality key-value dùng để phân nhóm metrics.
-- Observation không được stop khi có exception.
-- Lỗi không được báo bằng observation.error(...).
-- Code chỉ tạo Observation nhưng không đi qua lifecycle như dự kiến.
-- Một refactor làm mất Observation hoặc tạo thêm Observation trùng.
+- The Observation name was changed unintentionally.
+- A low-cardinality key-value used to group metrics is missing.
+- The Observation was not stopped when an exception occurred.
+- Errors were not reported via `observation.error(...)`.
+- Code created an Observation but did not go through the expected lifecycle.
+- A refactor dropped the Observation or created duplicate Observations.
 
-TestObservationRegistry giúp kiểm tra các hành vi đó ở cấp Observation. Nó ghi nhận những Observation đã được tạo và cho phép assertion về tên, trạng thái lifecycle và dữ liệu context.
+`TestObservationRegistry` enables checking these behaviors at the Observation level. It records created Observations and provides assertions on names, lifecycle states, and context data.
 
 ~~~mermaid
 flowchart TD
     A["Unit test"] --> B["Service / instrumentation"]
     B --> C["ObservationRegistry"]
     C --> D["TestObservationRegistry"]
-    D --> E["Ghi lại Observation và lifecycle"]
+    D --> E["Records Observations and lifecycle"]
     E --> F["TestObservationRegistryAssert"]
-    F --> G["Kiểm tra tên, trạng thái, key-values"]
+    F --> G["Verify name, state, key-values"]
 ~~~
 
-Đây là test ở lớp Observation API. Nó không chứng minh Prometheus scrape endpoint hoạt động, exporter gửi span thành công hoặc backend đã lưu telemetry.
+This tests at the Observation API layer. It does not prove that a Prometheus scrape endpoint works, an exporter delivers spans successfully, or a backend has stored telemetry.
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding the Testing Dependency
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 dependencies {
@@ -48,7 +48,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -62,9 +62,9 @@ Với Maven:
 </dependency>
 ~~~
 
-Trong ứng dụng Spring Boot, dependency management của Spring Boot BOM nên quản lý phiên bản Micrometer. Không tự đặt một phiên bản riêng cho observation-test khác với observation đang dùng trong ứng dụng.
+In a Spring Boot application, Spring Boot BOM dependency management should govern Micrometer versions. Do not set a separate version for `observation-test` that differs from `observation` used in the application.
 
-Các lớp thường dùng trong bài:
+Classes commonly used in this article:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -73,22 +73,22 @@ import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
 ~~~
 
-Artifact test chỉ cần ở test scope. Không đóng gói TestObservationRegistry vào runtime artifact của ứng dụng.
+The test artifact only needs `test` scope. Do not package `TestObservationRegistry` into the application's runtime artifact.
 
-## 3. Tạo TestObservationRegistry
+## 3. Creating TestObservationRegistry
 
-Tạo registry trong mỗi test để các Observation được ghi nhận độc lập:
+Create a registry per test so recorded Observations remain isolated:
 
 ~~~java
 TestObservationRegistry observationRegistry =
     TestObservationRegistry.create();
 ~~~
 
-Sau đó truyền registry vào service hoặc instrumentation đang kiểm thử. Nếu service nhận ObservationRegistry qua constructor, có thể inject TestObservationRegistry trực tiếp vì nó triển khai abstraction ObservationRegistry.
+Then pass the registry into the service or instrumentation under test. If the service accepts `ObservationRegistry` via its constructor, you can inject `TestObservationRegistry` directly since it implements the `ObservationRegistry` abstraction.
 
-Không dùng một TestObservationRegistry static chung cho nhiều test. Registry dùng chung có thể giữ lại Observation từ test trước và làm assertion phụ thuộc thứ tự chạy.
+Do not use a shared static `TestObservationRegistry` across multiple tests. A shared registry can retain Observations from earlier tests and make assertions depend on execution order.
 
-Ví dụ một service nhỏ:
+Example of a small service:
 
 ~~~java
 public class CheckoutService {
@@ -109,17 +109,17 @@ public class CheckoutService {
     }
 
     private CheckoutResult performCheckout(CheckoutCommand command) {
-        // Thực hiện validation, tính phí và lưu đơn hàng.
+        // Perform validation, calculate fees, and save the order.
         return new CheckoutResult();
     }
 }
 ~~~
 
-Service chỉ phụ thuộc ObservationRegistry. Nhờ đó, test có thể truyền TestObservationRegistry, còn ứng dụng thật dùng registry được Spring Boot cấu hình.
+The service depends only on `ObservationRegistry`. Thus, tests can pass `TestObservationRegistry`, while the real application uses the registry configured by Spring Boot.
 
-## 4. Xác minh Observation được tạo, start và stop
+## 4. Verifying That an Observation Was Created, Started, and Stopped
 
-Test cơ bản:
+Basic test:
 
 ~~~java
 import io.micrometer.observation.tck.TestObservationRegistry;
@@ -146,25 +146,25 @@ class CheckoutServiceTest {
 }
 ~~~
 
-Assertion xác nhận:
+The assertion verifies:
 
-- Có Observation mang tên business.checkout.
-- Observation đã bắt đầu.
-- Observation đã kết thúc.
-- Context chứa low-cardinality key-value channel=web.
+- There is an Observation named `business.checkout`.
+- The Observation was started.
+- The Observation was stopped.
+- The context contains low-cardinality key-value `channel=web`.
 
-Đây là kiểm tra trực tiếp instrumentation tại ranh giới service. Nếu code vô tình bỏ lời gọi Observation hoặc thay đổi tên, test sẽ thất bại dù kết quả nghiệp vụ vẫn đúng.
+This directly tests instrumentation at the service boundary. If code accidentally drops the Observation call or changes its name, the test fails even though business logic still returns the right result.
 
-## 5. Kiểm tra low-cardinality và high-cardinality key-values
+## 5. Checking Low-Cardinality and High-Cardinality Key-Values
 
-Observation có thể mang hai nhóm key-values:
+An Observation can carry two groups of key-values:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Examples |
 | --- | --- | --- |
-| Low-cardinality | Dùng cho metrics dimensions, số lượng giá trị hữu hạn | channel=web, outcome=success |
-| High-cardinality | Dùng cho tracing hoặc chẩn đoán từng operation | order.id, request.id |
+| Low-cardinality | Used for metrics dimensions; bounded number of values | `channel=web`, `outcome=success` |
+| High-cardinality | Used for tracing or per-operation diagnostics | `order.id`, `request.id` |
 
-Ví dụ instrumentation:
+Instrumentation example:
 
 ~~~java
 Observation.createNotStarted("business.checkout", registry)
@@ -174,7 +174,7 @@ Observation.createNotStarted("business.checkout", registry)
     .observe(() -> checkout());
 ~~~
 
-Test có thể xác minh các key-values đã được gắn đúng:
+Tests can verify that key-values were attached properly:
 
 ~~~java
 TestObservationRegistryAssert.assertThat(registry)
@@ -185,15 +185,15 @@ TestObservationRegistryAssert.assertThat(registry)
     .hasHighCardinalityKeyValue("order.id", "order-123");
 ~~~
 
-Không biến order ID hoặc request ID thành low-cardinality key-value. Test có thể kiểm tra phân loại key-value để ngăn một thay đổi instrumentation vô tình đưa dữ liệu định danh vào metrics labels.
+Do not turn order IDs or request IDs into low-cardinality key-values. Tests can assert key-value classification to prevent an instrumentation change from accidentally putting identifiers into metrics labels.
 
-Với dữ liệu nhạy cảm, cần kiểm tra cả việc có đưa giá trị đó vào Observation hay không. High-cardinality không đồng nghĩa với an toàn; giá trị vẫn có thể được ghi vào span hoặc telemetry backend.
+For sensitive data, also check whether the value is placed into the Observation at all. High-cardinality does not mean safe; values may still be recorded into spans or telemetry backends.
 
-## 6. Xác minh đường thành công và đường lỗi
+## 6. Verifying Success and Error Paths
 
-Khi thao tác thất bại, instrumentation cần báo lỗi vào Observation rồi kết thúc lifecycle. API observe(...) thường quản lý lifecycle cho đoạn code đồng bộ, bao gồm báo lỗi và stop khi exception thoát khỏi callback.
+When an operation fails, instrumentation must report the error to the Observation and then complete the lifecycle. The `observe(...)` API generally manages the lifecycle for synchronous code, including reporting the error and stopping when an exception escapes the callback.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 public Receipt pay(PaymentCommand command) {
@@ -206,7 +206,7 @@ public Receipt pay(PaymentCommand command) {
 }
 ~~~
 
-Test đường lỗi:
+Error-path test:
 
 ~~~java
 @Test
@@ -230,15 +230,15 @@ void recordsPaymentFailure() {
 }
 ~~~
 
-Test xác minh exception vẫn được truyền về caller và Observation nhận trạng thái lỗi trước khi kết thúc. Nếu phiên bản Micrometer đang dùng có assertion DSL khác cho trạng thái lỗi, có thể dùng một ObservationHandler ghi nhận callback onError và onStop để kiểm tra cùng hành vi.
+The test verifies that the exception still propagates to the caller and that the Observation enters an errored state before stopping. If your Micrometer version uses a different assertion DSL for error states, you can use an `ObservationHandler` recording `onError` and `onStop` callbacks to check the same behavior.
 
-Không chỉ assert rằng exception được ném. Một service có thể truyền exception đúng nhưng quên báo lỗi cho Observation khi tự quản lý lifecycle thủ công.
+Do not only assert that the exception is thrown. A service can propagate the exception correctly yet forget to notify the Observation when managing the lifecycle manually.
 
-## 7. Kiểm tra Observation.event(...)
+## 7. Testing Observation.event(...)
 
-Event đánh dấu một mốc xảy ra bên trong operation, ví dụ đã reserve inventory hoặc đã gọi payment provider. Event không kết thúc Observation.
+Events mark milestones occurring inside an operation, such as reserving inventory or calling a payment provider. An event does not stop the Observation.
 
-Ví dụ:
+For example:
 
 ~~~java
 Observation observation = Observation.createNotStarted(
@@ -255,7 +255,7 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ~~~
 
-TestObservationRegistry có thể được dùng để xác minh Observation đã được tạo và kết thúc. Khi cần assert chính xác danh sách event hoặc thứ tự event, thêm một ObservationHandler nhỏ trong test để thu thập callback onEvent.
+`TestObservationRegistry` can verify that the Observation was created and stopped. When you need to assert the exact list or order of events, add a small `ObservationHandler` in the test to collect `onEvent` callbacks.
 
 ~~~java
 List<String> events = new ArrayList<>();
@@ -279,7 +279,7 @@ ObservationHandler<Observation.Context> eventRecorder =
 registry.observationConfig().observationHandler(eventRecorder);
 ~~~
 
-Sau khi thực hiện operation:
+After executing the operation:
 
 ~~~java
 assertThat(events).containsExactly(
@@ -288,13 +288,13 @@ assertThat(events).containsExactly(
 );
 ~~~
 
-Handler này bổ sung cho TestObservationRegistry. Nó không thay thế registry test; registry test vẫn ghi nhận Observation và assertion lifecycle, còn recorder xác minh event cụ thể.
+This handler complements `TestObservationRegistry`. It does not replace the test registry; the test registry still records Observations and lifecycle assertions, while the recorder verifies specific events.
 
-## 8. Kiểm tra Scope được mở và đóng
+## 8. Verifying Scope Opening and Closing
 
-Scope làm Observation thành context hiện hành trong đoạn code đang chạy. Nếu instrumentation cần Scope để tạo quan hệ parent-child hoặc truy cập current observation, test nên xác minh cả mở và đóng.
+A `Scope` makes an Observation the current context for the running code block. If instrumentation relies on `Scope` to establish parent-child relationships or access the current observation, tests should verify both opening and closing.
 
-TestObservationRegistryAssert tập trung vào Observation lifecycle và context. Để kiểm tra callback Scope, dùng handler thu thập sự kiện:
+`TestObservationRegistryAssert` focuses on Observation lifecycle and context. To verify `Scope` callbacks, use a handler collecting events:
 
 ~~~java
 List<String> scopeEvents = new ArrayList<>();
@@ -320,7 +320,7 @@ ObservationHandler<Observation.Context> scopeRecorder =
 registry.observationConfig().observationHandler(scopeRecorder);
 ~~~
 
-Sau khi chạy code mở scope:
+After running code that opens a scope:
 
 ~~~java
 assertThat(scopeEvents).containsExactly(
@@ -329,13 +329,13 @@ assertThat(scopeEvents).containsExactly(
 );
 ~~~
 
-Điều này giúp phát hiện lỗi quên close Scope. Nếu Scope bị bỏ quên, callback đóng không xuất hiện và context có thể bị rò rỉ sang phần xử lý tiếp theo trên cùng thread.
+This catches bugs where `Scope` is left unclosed. If a `Scope` is forgotten, the close callback does not appear and the context can leak into subsequent work on the same thread.
 
-Với scope lồng nhau, test thứ tự mở/đóng theo LIFO. Scope được mở sau phải đóng trước; khi child đóng, parent phải trở lại current context.
+For nested scopes, test LIFO opening/closing order. The scope opened later must close first; when a child closes, the parent must become the current context again.
 
-## 9. Kiểm tra custom Observation.Context và ObservationHandler
+## 9. Testing Custom Observation.Context and ObservationHandler
 
-Ứng dụng có thể tạo context riêng để mang dữ liệu đặc thù cho một loại operation:
+Applications can define custom contexts to carry domain-specific data for an operation type:
 
 ~~~java
 public final class PaymentContext extends Observation.Context {
@@ -352,7 +352,7 @@ public final class PaymentContext extends Observation.Context {
 }
 ~~~
 
-Handler chuyên biệt:
+Specialized handler:
 
 ~~~java
 public final class PaymentHandler
@@ -386,7 +386,7 @@ public final class PaymentHandler
 }
 ~~~
 
-Trong test, đăng ký handler với registry:
+In the test, register the handler with the registry:
 
 ~~~java
 List<String> callbacks = new ArrayList<>();
@@ -394,7 +394,7 @@ registry.observationConfig()
     .observationHandler(new PaymentHandler(callbacks));
 ~~~
 
-Tạo Observation dùng supplier để cung cấp context chuyên biệt:
+Create the Observation using a supplier to provide the specialized context:
 
 ~~~java
 Observation.createNotStarted(
@@ -405,7 +405,7 @@ Observation.createNotStarted(
     .observe(() -> paymentGateway.authorize(command));
 ~~~
 
-Sau đó kiểm tra callback:
+Then check callbacks:
 
 ~~~java
 assertThat(callbacks).containsExactly(
@@ -414,26 +414,26 @@ assertThat(callbacks).containsExactly(
 );
 ~~~
 
-Test đường lỗi cần xác nhận callback error xuất hiện giữa start và stop. Handler chuyên biệt cũng cần test supportsContext để bảo đảm nó không xử lý HTTP hoặc Observation không thuộc loại payment.
+Error-path tests should verify the error callback appears between start and stop. Specialized handlers should also test `supportsContext` to ensure they do not process HTTP or non-payment Observations.
 
-## 10. Kiểm tra nhiều handler cùng nhận một Observation
+## 10. Testing Multiple Handlers Receiving One Observation
 
-Một ứng dụng có thể dùng đồng thời metrics handler, tracing handler và handler tùy chỉnh. Test nên xác minh composite được cấu hình theo đúng semantics.
+An application may simultaneously use a metrics handler, tracing handler, and custom handler. Tests should verify that composite handlers are configured with the intended semantics.
 
-Với chiến lược all-matching, mọi handler hỗ trợ context đều được gọi. Với first-matching, chỉ handler đầu tiên phù hợp được gọi. Hai chiến lược có mục đích khác nhau:
+With an all-matching strategy, every handler supporting the context is invoked. With first-matching, only the first matching handler is invoked. The two strategies serve different purposes:
 
-| Chiến lược | Trường hợp sử dụng |
+| Strategy | Use case |
 | --- | --- |
-| All-matching | Metrics và tracing cần cùng xử lý một Observation |
-| First-matching | Các handler là lựa chọn thay thế cho cùng một context |
+| All-matching | Metrics and tracing must both process the same Observation |
+| First-matching | Handlers are mutually exclusive alternatives for the same context |
 
-Test có thể đăng ký hai recorder độc lập, chạy một Observation rồi kiểm tra cả hai đều nhận start/stop. Nếu chỉ một recorder nhận callback, kiểm tra composite handler và thứ tự đăng ký.
+Tests can register two independent recorders, run one Observation, and verify both receive start/stop. If only one recorder receives callbacks, inspect the composite handler and registration order.
 
-Trong Spring Boot, các handler metrics/tracing mặc định có thể đã được auto-configure. Trước khi đăng ký thêm handler, hãy xác minh registry hiện có gì để tránh tạo Timer hoặc span trùng.
+In Spring Boot, default metrics/tracing handlers may already be auto-configured. Before registering additional handlers, check what is already in the registry to avoid creating duplicate Timers or spans.
 
-## 11. Kiểm tra Observation lồng nhau
+## 11. Testing Nested Observations
 
-Một use case có thể tạo Observation cha và các Observation con:
+A use case may create a parent Observation and child Observations:
 
 ~~~java
 Observation.createNotStarted("business.checkout", registry)
@@ -446,15 +446,15 @@ Observation.createNotStarted("business.checkout", registry)
     });
 ~~~
 
-Test có thể kiểm tra từng tên Observation đã được tạo và hoàn tất. Khi cần xác minh parent-child relationship ở tracing layer, phải kiểm tra span/trace context với tracing test exporter hoặc tracer test phù hợp. Chỉ thấy hai Observation trong TestObservationRegistry chưa chứng minh span con có đúng parent span.
+Tests can verify that each Observation name was created and completed. When you need to verify the parent-child relationship at the tracing layer, inspect spans/trace context using a tracing test exporter or appropriate test tracer. Merely seeing two Observations in `TestObservationRegistry` does not prove the child span has the right parent span.
 
-Observation lồng nhau cũng cần kiểm tra scope được đóng đúng thứ tự. Nếu code tự quản lý scope, dùng try-with-resources và kiểm tra callback scope recorder.
+Nested Observations also need verification that scopes close in order. If code manages scopes manually, use try-with-resources and verify with a scope recorder callback.
 
-## 12. Kiểm tra xử lý bất đồng bộ
+## 12. Testing Asynchronous Handling
 
-Không dùng observe(...) quanh một lời gọi chỉ trả về CompletableFuture nếu muốn đo đến khi future hoàn tất. observe(...) quản lý lifecycle đồng bộ quanh việc gọi callback; nếu callback trả về future ngay, Observation có thể stop trước khi công việc nền kết thúc.
+Do not wrap `observe(...)` around a call that simply returns a `CompletableFuture` if you want to measure until the future completes. `observe(...)` manages a synchronous lifecycle around the callback; if the callback returns a future immediately, the Observation stops before background work finishes.
 
-Với operation bất đồng bộ, giữ Observation đến terminal completion và chỉ mở Scope quanh đoạn submit nếu cần:
+For asynchronous operations, keep the Observation open until terminal completion and only open a `Scope` around submission if needed:
 
 ~~~java
 public CompletableFuture<Report> generate(ReportCommand command) {
@@ -481,7 +481,7 @@ public CompletableFuture<Report> generate(ReportCommand command) {
 }
 ~~~
 
-Test dùng future hoàn tất rồi join trước khi assert:
+Tests complete the future and join before asserting:
 
 ~~~java
 TestObservationRegistry registry = TestObservationRegistry.create();
@@ -499,22 +499,22 @@ TestObservationRegistryAssert.assertThat(registry)
     .hasBeenStopped();
 ~~~
 
-Với future chạy trên executor khác, test phải chờ completion bằng future/join hoặc latch phù hợp trước khi đọc kết quả. Không dùng Thread.sleep làm cơ chế đồng bộ vì dễ tạo test chập chờn.
+For futures running on another executor, tests must wait for completion via `future`/`join` or an appropriate latch before reading results. Do not use `Thread.sleep` for synchronization because it creates flaky tests.
 
-Nếu cần kiểm tra context propagation sang thread khác, TestObservationRegistry chỉ xác minh lifecycle Observation. Hãy bổ sung test cho Context Propagation hoặc tracing integration trên executor thực tế.
+If you need to test context propagation across threads, `TestObservationRegistry` only verifies Observation lifecycle. Add Context Propagation or tracing integration tests on a real executor.
 
-## 13. Dùng TestObservationRegistry trong Spring Boot
+## 13. Using TestObservationRegistry in Spring Boot
 
-Ở unit test, cách đơn giản nhất là truyền TestObservationRegistry trực tiếp vào service. Ở SpringBootTest, ứng dụng thường đã có ObservationRegistry do auto-configuration tạo.
+In unit tests, the simplest approach is passing `TestObservationRegistry` directly into the service. In `@SpringBootTest`, the application typically already has an `ObservationRegistry` created by auto-configuration.
 
-Có hai chiến lược:
+There are two strategies:
 
-1. Kiểm tra hành vi của service bằng TestObservationRegistry trong test độc lập.
-2. Kiểm tra cấu hình Spring Boot bằng ObservationRegistry thật của ApplicationContext và quan sát handler/endpoint tương ứng.
+1. Test service behavior using `TestObservationRegistry` in standalone unit tests.
+2. Test Spring Boot configuration using the real `ObservationRegistry` from the `ApplicationContext` and inspect the corresponding handlers/endpoints.
 
-Không thay ObservationRegistry mặc định bằng TestObservationRegistry trong toàn bộ context một cách tùy tiện, vì việc thay bean có thể làm mất các handler metrics hoặc tracing do auto-configuration cung cấp. Nếu cần test customizer hoặc auto-configuration, dùng context test có cấu hình rõ ràng và kiểm tra các handler đang được đăng ký.
+Do not arbitrarily replace the default `ObservationRegistry` with `TestObservationRegistry` across the entire context, because replacing the bean can remove auto-configured metrics or tracing handlers. If you need to test customizers or auto-configuration, use a context test with explicit configuration and inspect the registered handlers.
 
-Ví dụ test Spring Boot xác minh bean registry tồn tại:
+Example Spring Boot test verifying the registry bean exists:
 
 ~~~java
 @SpringBootTest
@@ -530,66 +530,66 @@ class ObservationConfigurationTest {
 }
 ~~~
 
-Test này chỉ xác nhận Spring tạo registry. Để xác minh một operation cụ thể, gọi service và kiểm tra handler, meter hoặc span tương ứng.
+This test only confirms Spring creates the registry. To verify a specific operation, invoke the service and inspect the corresponding handler, meter, or span.
 
-## 14. Phân biệt Observation test với metrics test và tracing test
+## 14. Distinguishing Observation Tests from Metrics Tests and Tracing Tests
 
-Các test này xác minh các lớp khác nhau:
+These tests verify different layers:
 
-| Công cụ | Điều xác minh | Không chứng minh |
+| Tool | What it verifies | What it does not prove |
 | --- | --- | --- |
-| TestObservationRegistry | Tên Observation, lifecycle, context và key-values | Timer đã được export hoặc span đến backend |
-| SimpleMeterRegistry | Counter, Gauge, Timer và measurement trong bộ nhớ | Prometheus naming hoặc HTTP export |
-| PrometheusMeterRegistry | Prometheus exposition và tên metric đã chuẩn hóa | Prometheus server đã scrape thành công |
-| Tracing test exporter/reporter | Span, attributes, parent-child và export payload ở test | Backend production đã lưu trace |
-| End-to-end test với collector/backend | Đường telemetry qua receiver và backend test | Hành vi ở mọi môi trường production |
+| `TestObservationRegistry` | Observation name, lifecycle, context, and key-values | Timer was exported or span reached backend |
+| `SimpleMeterRegistry` | Counter, Gauge, Timer, and in-memory measurements | Prometheus naming or HTTP export |
+| `PrometheusMeterRegistry` | Prometheus exposition and normalized metric names | Prometheus server scraped successfully |
+| Tracing test exporter/reporter | Spans, attributes, parent-child, and test export payload | Production backend stored trace |
+| End-to-end test with collector/backend | Telemetry path through receiver and test backend | Behavior across all production environments |
 
-TestObservationRegistry không thay thế các registry test khác. Nó kiểm tra hợp đồng Observation mà instrumentation phát ra. Nếu code tạo Observation đúng nhưng meter handler không được cấu hình, TestObservationRegistry vẫn có thể pass trong khi không có Timer.
+`TestObservationRegistry` does not replace other registry tests. It verifies the Observation contract emitted by instrumentation. If code creates the Observation properly but the meter handler is not configured, `TestObservationRegistry` can still pass while no Timer exists.
 
-## 15. Các lỗi kiểm thử thường gặp
+## 15. Common Testing Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Không tìm thấy Observation | Tên sai, code không tạo Observation hoặc test chưa gọi service | Kiểm tra tên và thực hiện đúng operation |
-| Observation đã start nhưng chưa stop | Lifecycle thủ công thiếu finally hoặc terminal callback | Bảo đảm stop ở mọi đường kết thúc |
-| Không có error state | Code không gọi observation.error(error) | Báo lỗi trước khi stop |
-| Thiếu low-cardinality key-value | Gắn key-value ở nhánh không chạy hoặc sai tên key | Assert key và value cụ thể |
-| Test pass nhưng không có Timer | Chưa đăng ký meter handler hoặc test chỉ dùng Observation registry | Bổ sung test MeterRegistry riêng |
-| Event bị thiếu | Event không được phát hoặc recorder không hỗ trợ context | Kiểm tra event call và supportsContext |
-| Scope không được đóng | Thiếu try-with-resources hoặc close ở nhánh lỗi | Dùng try-with-resources |
-| Test async đọc registry quá sớm | Future chưa hoàn tất | join hoặc await terminal signal |
-| Test phụ thuộc thứ tự | Dùng chung registry mutable giữa test | Tạo TestObservationRegistry mới cho mỗi test |
-| Test context không thấy parent | Scope/context propagation không được thiết lập | Kiểm tra scope và tracing/context integration |
+| Observation not found | Wrong name, code did not create Observation, or test did not call service | Check name and invoke the operation |
+| Observation started but not stopped | Manual lifecycle missing `finally` or terminal callback | Ensure `stop` on all exit paths |
+| Missing error state | Code did not call `observation.error(error)` | Report error before stopping |
+| Missing low-cardinality key-value | Key-value attached on unexecuted branch or wrong key name | Assert exact key and value |
+| Test passes yet no Timer exists | Meter handler not registered or test only used Observation registry | Add separate `MeterRegistry` test |
+| Missing event | Event not emitted or recorder does not support context | Check `event` call and `supportsContext` |
+| Scope not closed | Missing try-with-resources or close on error path | Use try-with-resources |
+| Async test reads registry too early | Future has not completed yet | `join` or await terminal signal |
+| Order-dependent tests | Mutable registry shared across tests | Create a fresh `TestObservationRegistry` per test |
+| Context lacks parent | Scope/context propagation not set up | Verify scope and tracing/context integration |
 
-## 16. Quy trình viết test cho Observation
+## 16. Workflow for Writing Observation Tests
 
-Với mỗi instrumentation quan trọng:
+For each critical instrumentation point:
 
-1. Tạo TestObservationRegistry mới.
-2. Truyền registry vào service hoặc component cần kiểm thử.
-3. Thực hiện đúng thao tác nghiệp vụ.
-4. Assert tên Observation.
-5. Assert trạng thái started và stopped.
-6. Assert error state cho đường thất bại.
-7. Assert low-cardinality và high-cardinality key-values theo hợp đồng.
-8. Dùng recorder handler nếu cần kiểm tra event hoặc Scope callbacks.
-9. Với async, đợi terminal completion trước khi assert.
-10. Dùng test riêng cho MeterRegistry, tracing exporter và endpoint export.
+1. Create a new `TestObservationRegistry`.
+2. Pass the registry into the service or component under test.
+3. Execute the business operation.
+4. Assert the Observation name.
+5. Assert started and stopped states.
+6. Assert error state on failure paths.
+7. Assert low-cardinality and high-cardinality key-values per contract.
+8. Use recorder handlers if verifying events or Scope callbacks.
+9. For async operations, wait for terminal completion before asserting.
+10. Write separate tests for `MeterRegistry`, tracing exporters, and export endpoints.
 
-Nên kiểm thử ít nhất các nhánh thành công, lỗi, timeout, cancellation và thao tác bất đồng bộ nếu service hỗ trợ các đường này. Không cần kiểm tra mọi chi tiết implementation nội bộ; hãy tập trung vào hợp đồng quan sát mà dashboard, alert và tracing dựa vào.
+Test at least the success, error, timeout, cancellation, and async branches if the service supports them. You do not need to test every internal implementation detail; focus on the observability contract relied on by dashboards, alerts, and tracing.
 
 ## 17. Checklist
 
-- [ ] Có micrometer-observation-test ở test scope.
-- [ ] Phiên bản observation-test tương thích với Micrometer Observation trong ứng dụng.
-- [ ] Mỗi test tạo TestObservationRegistry riêng.
-- [ ] Service nhận ObservationRegistry qua constructor hoặc abstraction phù hợp.
-- [ ] Tên Observation được kiểm tra chính xác.
-- [ ] Lifecycle start/stop được xác minh.
-- [ ] Đường lỗi được kiểm tra và exception vẫn truyền về caller.
-- [ ] Low-cardinality và high-cardinality key-values đúng mục đích.
-- [ ] Event và Scope callbacks được kiểm tra khi instrumentation sử dụng chúng.
-- [ ] Async test chờ future/publisher hoàn tất trước khi assert.
-- [ ] Metrics và tracing export có test riêng phù hợp.
+- [ ] `micrometer-observation-test` is on test scope.
+- [ ] `observation-test` version matches Micrometer Observation in the app.
+- [ ] Each test creates its own `TestObservationRegistry`.
+- [ ] Service accepts `ObservationRegistry` via constructor or suitable abstraction.
+- [ ] Observation name is verified accurately.
+- [ ] Start/stop lifecycle is verified.
+- [ ] Error paths are tested and exceptions still propagate to the caller.
+- [ ] Low-cardinality and high-cardinality key-values match their intended roles.
+- [ ] Event and Scope callbacks are tested when instrumentation uses them.
+- [ ] Async tests await future/publisher completion before asserting.
+- [ ] Metrics and tracing exports have appropriate separate tests.
 
-TestObservationRegistry giúp kiểm tra Observation mà ứng dụng phát ra trước khi dữ liệu được chuyển thành metrics hoặc tracing. Nó xác minh tên, lifecycle và context một cách trực tiếp, đồng thời giúp phát hiện lỗi thiếu stop, thiếu error hoặc key-values sai. Kết hợp nó với recorder handler cho event/scope và các test registry/export riêng sẽ tạo ra bộ kiểm thử rõ ràng cho toàn bộ instrumentation mà không nhầm lẫn giữa Observation lifecycle với việc lưu telemetry ở backend.
+`TestObservationRegistry` allows verifying Observations emitted by the application before data is turned into metrics or traces. It checks names, lifecycles, and contexts directly while catching missing stops, missing errors, or wrong key-values. Combining it with recorder handlers for events/scopes and separate registry/export tests forms a clear test suite across all instrumentation without confusing Observation lifecycles with backend telemetry storage.

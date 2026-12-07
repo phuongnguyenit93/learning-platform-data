@@ -1,154 +1,154 @@
-# Trạng thái OK, WARN, ALERT và NO DATA
+# OK, WARN, ALERT, and NO DATA States
 
-Trạng thái monitor cho biết kết quả của một quy tắc quan sát trong một phạm vi cụ thể. Nó không phải một nhãn sức khỏe tuyệt đối cho toàn bộ hệ thống. Một monitor OK có thể chỉ đang theo dõi CPU, trong khi người dùng gặp lỗi ở một dependency khác. Một monitor NO DATA có thể phản ánh đường thu thập bị gián đoạn, dù ứng dụng vẫn xử lý request.
+A monitor state reports the outcome of an observation rule within a specific scope. It is not an absolute health label for the entire system. An OK monitor might only be tracking CPU while users face errors in another dependency. A NO DATA monitor might reflect an interrupted collection pipeline even while the application still serves requests.
 
-Trong Datadog, hiểu đúng trạng thái giúp người trực quyết định cần xử lý mức tải, điều tra lỗi hay khôi phục tín hiệu quan sát. Bài học này tập trung vào OK, WARN, ALERT và NO DATA, cùng các chuyển trạng thái thường gặp ở threshold monitor. Một số loại monitor còn có trạng thái hoặc kết quả đánh giá khác; bốn tên trong bài không phải toàn bộ mô hình của mọi sản phẩm Datadog.
+In Datadog, understanding states accurately helps the on-call engineer decide whether to address load, investigate errors, or restore observability signals. This lesson focuses on OK, WARN, ALERT, and NO DATA along with common transitions in threshold monitors. Some monitor types have additional states or evaluation outcomes; these four names do not represent the complete model of every Datadog product.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bốn trạng thái theo query, nhóm và chính sách dữ liệu.
-- Phân biệt ngưỡng cảnh báo với ngưỡng phục hồi.
-- Nhận biết NO DATA, giá trị 0 và một lần đánh giá bị bỏ qua.
-- Đọc trạng thái của từng nhóm thay vì chỉ nhìn nhãn tổng quan.
-- Phân biệt trạng thái, việc gửi thông báo, mute và thao tác Resolve.
-- Xây dựng phản ứng phù hợp khi dữ liệu ngừng đến hoặc quay lại.
+- Explain the four states by query, group, and data policy.
+- Distinguish alert thresholds from recovery thresholds.
+- Tell apart NO DATA, a value of 0, and a skipped evaluation.
+- Read per-group states instead of looking only at an overall summary badge.
+- Separate state, notification delivery, muting, and manual Resolve actions.
+- Build an appropriate response when data stops arriving or resumes.
 
-Các metric, ngưỡng và số liệu trong ví dụ là giả định để học cách đọc trạng thái; cần thay bằng dữ liệu và yêu cầu thực tế trước khi áp dụng.
+All metrics, thresholds, and figures in the examples are hypothetical for learning how to read states; replace them with real data and requirements before applying.
 
-## 1. Trạng thái cần được đọc cùng phạm vi và thời điểm
+## 1. States Must Be Read Together with Scope and Timestamp
 
-Một câu như “Datadog đang xanh” thiếu nhiều thông tin. Cần xác định:
+A statement like "Datadog is green" leaves out crucial information. You must clarify:
 
-| Thông tin | Ví dụ cần làm rõ |
+| Information | Example to clarify |
 | --- | --- |
-| Monitor nào? | Tuổi job cũ nhất trong queue |
-| Theo dõi nguồn nào? | Gauge do bộ thu queue gửi |
-| Scope nào? | Prod, dịch vụ export, queue báo cáo |
-| Đánh giá điều gì? | Average trong năm phút |
-| Trạng thái của nhóm nào? | Queue báo cáo, không phải mọi queue |
-| Thời điểm nào? | Trạng thái hiện tại hay sự kiện lúc 09:10 |
-| Dữ liệu có mới không? | Lần đánh giá gần nhất có dữ liệu hợp lệ không? |
+| Which monitor? | Oldest job age in queue |
+| Tracking which source? | Gauge sent by the queue collector |
+| Which scope? | Prod, export service, `reports` queue |
+| Evaluating what? | Average over five minutes |
+| Which group's state? | `reports` queue, not all queues |
+| Which time? | Current state or event at 09:10 |
+| Is data fresh? | Did the latest evaluation have valid data? |
 
-Nếu bỏ những thông tin này, người trực dễ coi OK là bằng chứng mọi thứ bình thường hoặc coi NO DATA là bằng chứng ứng dụng đã dừng.
+Leaving out these details makes it easy for responders to treat OK as proof everything is healthy, or NO DATA as proof the application crashed.
 
-Một cách ghi ngắn nhưng rõ:
+A brief yet clear note:
 
 ```text
-Monitor tuổi job của export-service:
-queue reports ở prod đang WARN.
-Giá trị đánh giá 140 giây trong cửa sổ gần nhất.
-Dữ liệu nguồn vẫn đến đều.
+Job-age monitor for export-service:
+queue reports in prod is WARN.
+Evaluated value 140 seconds in the latest window.
+Source data continues arriving steadily.
 ```
 
-Câu này cho phép người khác tiếp tục điều tra. Nó cũng phân biệt điều kiện nghiệp vụ với độ tin cậy của đường quan sát.
+This statement lets someone else continue investigating immediately. It also separates business condition from observability pipeline reliability.
 
-## 2. Ý nghĩa của bốn trạng thái
+## 2. Meaning of the Four States
 
-| Trạng thái | Cách hiểu thực dụng | Điều không nên tự suy ra |
+| State | Practical interpretation | What should not be inferred automatically |
 | --- | --- | --- |
-| OK | Theo quy tắc và trạng thái đang áp dụng, nhóm không ở mức cảnh báo tương ứng | Toàn bộ dịch vụ không có lỗi |
-| WARN | Điều kiện cảnh báo sớm hoặc mức warning đã được cấu hình đạt tới | Chắc chắn sắp chuyển ALERT |
-| ALERT | Điều kiện mức alert/critical của monitor đã được kích hoạt hoặc còn được giữ theo quy tắc trạng thái | Đã xác định được nguyên nhân gốc |
-| NO DATA | Monitor đang biểu diễn tình trạng thiếu dữ liệu theo chính sách của nó | Đại lượng bằng 0 hoặc ứng dụng chắc chắn đã chết |
+| OK | Under the active rules and state, the group is not at the alert tiers | Entire service has zero errors |
+| WARN | Configured early-warning or warning-tier condition was reached | Definitely about to turn ALERT |
+| ALERT | Alert/critical condition triggered or remains held per state rules | Root cause has been identified |
+| NO DATA | Monitor represents a missing-data condition per its policy | Quantity is 0 or application is definitely dead |
 
-Các trạng thái có ý nghĩa trong loại monitor cụ thể. Với threshold monitor, warning và alert gắn với ngưỡng đã định. Với các phương pháp phát hiện khác, điều kiện có thể dựa trên sự thay đổi, baseline hoặc kết quả kiểm tra.
+States carry meaning within a specific monitor type. In threshold monitors, warning and alert tie to defined thresholds. In other detection methods, conditions may be based on change, baselines, or check outcomes.
 
-Đừng thiết kế quy trình chỉ theo màu. Cần đọc tên trạng thái, nhóm, query và giá trị đánh giá vì giao diện hoặc kênh thông báo có thể thể hiện màu khác nhau.
+Do not design workflows solely around colors. Read the state name, group, query, and evaluated value, because UI views or notification channels may render colors differently.
 
-### 2.1. OK: điều kiện đang được coi là bình thường trong phạm vi monitor
+### 2.1. OK: condition is treated as normal within monitor scope
 
-OK hữu ích khi đi kèm một quan sát hợp lệ gần hiện tại. Tuy nhiên, trạng thái có thể còn chịu ảnh hưởng của chính sách missing data, lần đánh giá bị bỏ qua hoặc thao tác thủ công.
+OK is informative when paired with a valid recent observation. However, state can also be influenced by missing-data policies, skipped evaluations, or manual actions.
 
-Ví dụ, một monitor chỉ kiểm tra tỷ lệ lỗi HTTP không chứng minh job nền đang hoàn thành đúng hạn. Một monitor chỉ kiểm tra prod của region A không đại diện region B.
+For instance, a monitor checking only HTTP error rate does not prove background jobs finish on time. A monitor checking only prod in region A does not represent region B.
 
-Khi dùng OK làm tín hiệu phục hồi sự cố, cần xác nhận metric đã trở lại mức phù hợp, dữ liệu đang đến và tác động người dùng đã được kiểm tra.
+When using OK as an incident recovery signal, verify the metric returned to an acceptable level, data is arriving, and user impact has been checked.
 
-### 2.2. WARN: mức cần có hành động rõ
+### 2.2. WARN: tier requiring clear action
 
-Warning threshold không bắt buộc xuất hiện trong mọi monitor. Nếu có, nhóm cần định nghĩa hành động tương ứng:
+A warning threshold is not mandatory in every monitor. If present, the team must define its corresponding action:
 
-- Theo dõi xu hướng và kiểm tra khả năng xử lý.
-- Tạo công việc xử lý trong giờ làm việc.
-- Điều tra trước khi vượt giới hạn quan trọng.
-- Thông báo cho người sở hữu qua một kênh phù hợp.
+- Watch trends and inspect processing capacity.
+- Create remediation work during business hours.
+- Investigate before crossing critical limits.
+- Notify owners via an appropriate channel.
 
-WARN không nên chỉ là một mức số được thêm vào vì giao diện có chỗ nhập. Nếu mọi WARN đều bị bỏ qua, cần xem lại ý nghĩa và routing của nó.
+WARN should not just be a number filled in because the UI has an input box. If every WARN gets ignored, review its meaning and routing.
 
-Một điều kiện có thể đi thẳng từ OK sang ALERT khi giá trị thay đổi lớn. Không bắt buộc phải ở WARN trước một khoảng thời gian.
+A condition can jump straight from OK to ALERT when values shift sharply. It does not have to spend time in WARN first.
 
-### 2.3. ALERT: điều kiện cần phản ứng theo quy trình đã định
+### 2.3. ALERT: condition requiring response per defined procedure
 
-Alert threshold thể hiện điều kiện nghiêm trọng hơn theo thiết kế monitor. Trong API và một số cấu hình, ngưỡng này mang tên critical.
+The alert threshold represents the more severe condition in monitor design. In the API and some configs, this threshold is named `critical`.
 
-ALERT là điểm bắt đầu kiểm tra ảnh hưởng và nguyên nhân. Nó không tự khẳng định CPU, database, mạng hay deployment nào là nguyên nhân gốc, kể cả khi thông báo chứa một biểu đồ liên quan.
+ALERT is the starting point for checking impact and causes. It does not by itself confirm whether CPU, database, network, or a deployment is the root cause, even when the notification includes a related chart.
 
-Ví dụ, tuổi job tăng có thể do thiếu worker, job chạy lâu, dependency chậm hoặc luồng tạo job tăng. Cùng một trạng thái cần nhiều bằng chứng để chọn biện pháp.
+For example, rising job age can stem from too few workers, slow jobs, a slow dependency, or a spike in enqueued work. The same state requires more evidence to pick the right remediation.
 
-### 2.4. NO DATA: mất hoặc thiếu cơ sở để đánh giá theo chính sách
+### 2.4. NO DATA: lost or insufficient basis to evaluate per policy
 
-NO DATA phản ánh một vấn đề về dữ liệu quan sát hoặc khả năng truy vấn trong phạm vi monitor. Nó có thể do:
+NO DATA reflects an issue with observable data or queryability within the monitor's scope. It can happen because:
 
-- Thành phần ngừng gửi.
-- Dữ liệu đến muộn.
-- Metric hoặc tag đã đổi.
-- Query chọn sai scope.
-- Nguồn dữ liệu không có kết quả trong cửa sổ.
-- Một công thức không tạo được giá trị hợp lệ.
+- A component stopped emitting.
+- Data arrived late.
+- Metric name or tags changed.
+- Query selects the wrong scope.
+- Data source had no results in the window.
+- A formula failed to produce a valid value.
 
-Danh sách này là hướng điều tra. Không phải mọi nguyên nhân trên luôn tạo NO DATA ở mọi loại query, vì cách xử lý kết quả rỗng và missing data khác nhau theo cấu hình.
+This list is an investigation guide. Not every cause above always triggers NO DATA for every query type, since empty-result and missing-data handling vary by configuration.
 
-## 3. Từ giá trị đánh giá tới trạng thái
+## 3. From Evaluated Value to State
 
-### 3.1. Dùng giá trị đã đánh giá, không chỉ điểm mới nhất
+### 3.1. Use the evaluated value, not just the latest raw point
 
-Giả sử gauge `lab.export.oldest_job_age` có đơn vị giây. Một query minh họa:
+Suppose gauge `lab.export.oldest_job_age` has units of seconds. Illustrative query:
 
 ```text
 avg(last_5m):max:lab.export.oldest_job_age{env:prod,service:export-service} by {queue} > 180
 ```
 
-Ứng dụng hoặc bộ thu phải gửi metric theo định nghĩa thống nhất; max ở lớp query cần phù hợp với cách nguồn biểu diễn queue hoặc partition.
+The application or collector must emit the metric under an agreed definition; `max` at the query layer must match how the source represents queues or partitions.
 
-Monitor này so giá trị trung bình trong cửa sổ với ngưỡng alert 180 giây. Một điểm nguồn mới nhất ở 200 giây chưa đủ để suy ra average của cửa sổ cũng vượt 180.
+This monitor compares the window average against the 180-second alert threshold. A latest raw source point of 200 seconds is not enough to infer the window average also exceeds 180.
 
-Trong các ví dụ chuyển trạng thái dưới đây, số được ghi là **giá trị đánh giá của cả cửa sổ**, không phải một mẫu thô vừa đến.
+In the state-transition examples below, the numbers listed are **window-evaluated values**, not a single raw sample that just arrived.
 
-### 3.2. Hai ngưỡng đơn giản khi chưa xét hysteresis
+### 3.2. Two simple thresholds before hysteresis
 
-Giả sử cùng chiều “lớn hơn”:
+Assume the same "greater than" direction:
 
 ```text
-Warning threshold: 120 giây
-Alert threshold:   180 giây
+Warning threshold: 120 seconds
+Alert threshold:   180 seconds
 ```
 
-Với dữ liệu hợp lệ, không có recovery threshold riêng và không có cấu hình trạng thái đặc biệt, cách đọc cơ bản là:
+With valid data, no separate recovery threshold, and no special state settings, the basic reading is:
 
-| Giá trị đánh giá | Cách phân loại minh họa |
+| Evaluated value | Illustrative classification |
 | --- | --- |
-| 60 giây | OK |
-| 140 giây | WARN |
-| 210 giây | ALERT |
+| 60 seconds | OK |
+| 140 seconds | WARN |
+| 210 seconds | ALERT |
 
-Datadog cho phép cấu hình alert, warning và các recovery threshold bổ sung. [Configure Monitors — Thresholds](https://docs.datadoghq.com/monitors/configuration/#thresholds)
+Datadog allows configuring alert, warning, and additional recovery thresholds. [Configure Monitors — Thresholds](https://docs.datadoghq.com/monitors/configuration/#thresholds)
 
-Điều kiện có thể dùng >, >=, < hoặc <= tùy loại monitor. Đừng coi giá trị đúng bằng threshold là giống nhau cho mọi cấu hình. Khi kiểm tra, ghi cả toán tử lẫn con số.
+Conditions can use `>`, `>=`, `<`, or `<=` depending on monitor type. Do not treat values exactly equal to a threshold as identical across all configs. When checking, record both the operator and the number.
 
-### 3.3. WARN và ALERT cần cùng thang đo
+### 3.3. WARN and ALERT must share the same scale
 
-Nếu metric có đơn vị giây, warning 120 và alert 180 phải được đọc theo thang phù hợp. Nếu một widget tự hiển thị 2 phút hoặc 180.000 ms, điều đó không làm ngưỡng của monitor tự chuyển sang số đang nhìn thấy ở widget.
+If the metric is in seconds, warning 120 and alert 180 must be read on the matching scale. If a widget auto-formats to 2 minutes or 180,000 ms, that does not change the monitor's threshold to the number shown on that widget.
 
-Tương tự, tỷ lệ 0,02 và 2% là cùng mức nhưng khác biểu diễn. Việc dùng threshold 2 cho công thức chưa nhân 100 sẽ tạo điều kiện khác threshold 0.02.
+Similarly, a ratio of 0.02 and 2% are the same level in different representations. Entering threshold `2` for a formula not multiplied by 100 creates a very different condition from `0.02`.
 
-## 4. Recovery threshold và trạng thái có nhớ
+## 4. Recovery Thresholds and Stateful Behavior
 
-### 4.1. Vì sao dưới alert threshold vẫn có thể ALERT?
+### 4.1. Why can a monitor stay ALERT below the alert threshold?
 
-Nếu một giá trị dao động quanh ngưỡng, trạng thái có thể đổi liên tục. Recovery threshold tạo một mốc riêng để phục hồi, giúp tránh chuyển qua lại quá nhạy.
+If a value oscillates around a threshold, state can flip continuously. A recovery threshold sets a separate mark to recover, avoiding overly sensitive flapping.
 
-Datadog áp dụng điều kiện phục hồi theo chiều so sánh. Ví dụ, với alert dùng >, điều kiện recovery dùng <= recovery threshold; với >=, recovery dùng <. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
+Datadog applies the recovery condition according to comparison direction. For example, if alert uses `>`, recovery uses `<= recovery threshold`; if `>=`, recovery uses `<`. [Recovery Thresholds](https://docs.datadoghq.com/monitors/guide/recovery-thresholds/)
 
-Chọn ví dụ:
+Illustrative choice:
 
 ```text
 Warning:          > 120
@@ -156,527 +156,527 @@ Alert:            > 180
 Warning recovery:    90
 Alert recovery:     150
 
-Đơn vị: giây
+Unit: seconds
 ```
 
-Các con số minh họa tạo hai khoảng phục hồi. Chúng không phải khuyến nghị cho mọi queue.
+These illustrative numbers create two recovery zones. They are not recommendations for every queue.
 
-### 4.2. Một chuỗi chuyển trạng thái
+### 4.2. A state-transition sequence
 
-Giả sử bắt đầu OK, dữ liệu hợp lệ đều đặn và không có chính sách missing data tác động:
+Assume starting at OK, steady valid data, and no missing-data policy intervening:
 
-| Lần | Giá trị đánh giá | Trạng thái trước | Trạng thái sau | Giải thích |
+| Run | Evaluated value | Prior state | Post state | Explanation |
 | --- | --- | --- | --- | --- |
-| 1 | 60 | OK | OK | Chưa đạt warning |
-| 2 | 140 | OK | WARN | Đã vượt 120 |
-| 3 | 210 | WARN | ALERT | Đã vượt 180 |
-| 4 | 160 | ALERT | ALERT | Chưa đạt alert recovery 150 |
-| 5 | 140 | ALERT | WARN | Đã qua recovery của alert nhưng vẫn vượt warning |
-| 6 | 100 | WARN | WARN | Chưa đạt warning recovery 90 |
-| 7 | 80 | WARN | OK | Đã qua recovery của warning |
+| 1 | 60 | OK | OK | Below warning |
+| 2 | 140 | OK | WARN | Exceeded 120 |
+| 3 | 210 | WARN | ALERT | Exceeded 180 |
+| 4 | 160 | ALERT | ALERT | Has not reached alert recovery 150 |
+| 5 | 140 | ALERT | WARN | Passed alert recovery yet still above warning |
+| 6 | 100 | WARN | WARN | Has not reached warning recovery 90 |
+| 7 | 80 | WARN | OK | Passed warning recovery |
 
-Giá trị 140 có thể đi vào WARN từ OK hoặc trở về WARN từ ALERT. Giá trị 160 sau ALERT không nên được đọc như “không còn > 180 nên đã OK”, vì còn ngưỡng recovery.
+The value 140 can enter WARN from OK or step down to WARN from ALERT. A value of 160 after ALERT should not be read as "no longer > 180 so it is OK," because the recovery threshold applies.
 
-### 4.3. Phục hồi mức alert không luôn là trở về OK
+### 4.3. Alert recovery does not always mean returning to OK
 
-ALERT → WARN cho thấy mức nghiêm trọng đã giảm nhưng điều kiện warning còn tồn tại. Thông báo cần diễn đạt đúng ý nghĩa này.
+`ALERT → WARN` shows severity eased while the warning condition remains active. Notification wording must express this accurately.
 
-Một nội dung “Đã hết sự cố hoàn toàn” cho chuyển ALERT → WARN sẽ gây hiểu nhầm. Nên ghi rõ “Đã thoát mức alert, vẫn ở mức warning” và giữ đường điều tra phù hợp.
+A message reading "Incident completely resolved" for `ALERT → WARN` is misleading. Write clearly "Exited alert tier, still in warning" and keep appropriate follow-up investigation.
 
-Nếu giá trị giảm thẳng xuống thấp hơn cả hai recovery threshold, trạng thái có thể đi về OK mà không phải qua một khoảng WARN riêng.
+If the value drops straight below both recovery thresholds, state can return to OK without spending time in a separate WARN interval.
 
-### 4.4. Dấu bằng cũng có ý nghĩa
+### 4.4. Exact equality matters too
 
-Khi kiểm thử threshold, dùng thêm trường hợp sát biên và đúng biên. Ví dụ, alert > 180 khác alert >= 180.
+When testing thresholds, include values near and exactly on the boundaries. For example, `alert > 180` differs from `alert >= 180`.
 
-Quy tắc phục hồi cũng có dấu so sánh riêng. Cần đọc cấu hình thực tế và dùng preview để xác nhận, đặc biệt nếu giá trị là số nguyên hoặc một tỷ lệ có ít giá trị khả dĩ.
+Recovery rules also have their own comparison operators. Read the actual config and use preview to confirm, especially for integer metrics or ratios with few discrete values.
 
-## 5. NO DATA khác giá trị 0
+## 5. NO DATA Differs from a Value of 0
 
-### 5.1. Ba tình huống nhìn gần giống nhau
+### 5.1. Three similar-looking situations
 
-| Tình huống | Bằng chứng quan sát được | Cách hiểu cần có |
+| Situation | Observed evidence | Required interpretation |
 | --- | --- | --- |
-| Queue báo tuổi job = 0 | Có điểm dữ liệu mới với giá trị 0 | Có thể queue rỗng, nếu đó là hợp đồng đo |
-| Không có log lỗi | Query count không có sự kiện lỗi khớp | Có thể không phát sinh lỗi hoặc đường log có vấn đề |
-| Không có metric queue | Không nhận điểm phù hợp | Chưa biết queue rỗng hay nguồn quan sát hỏng |
+| Queue reports job age = 0 | New data point exists with value 0 | Queue may be empty, if that is the measurement contract |
+| No error logs | Count query finds zero matching error events | Either no errors occurred or the log pipeline has an issue |
+| No queue metric | No matching points received | Unknown whether queue is empty or observation source failed |
 
-Một hệ thống cần định nghĩa rõ khi không có job thì gửi 0, không gửi hay phát một chỉ số trạng thái khác. Không có định nghĩa đó, cùng một khoảng trống có thể bị diễn giải khác nhau bởi người phát triển và người vận hành.
+A system needs a clear contract for whether idle queues send 0, emit nothing, or emit another status signal. Without that contract, the same gap can be interpreted differently by developers and operators.
 
-### 5.2. Xử lý missing data là một phần cấu hình
+### 5.2. Missing-data handling is part of configuration
 
-Tùy loại monitor và query, giao diện có những lựa chọn như đánh giá thành zero, giữ trạng thái trước, hiển thị NO DATA, hiển thị NO DATA và thông báo, hoặc chuyển OK. Cần xem đúng lựa chọn khả dụng của monitor đang dùng. [Configure Monitors — No Data](https://docs.datadoghq.com/monitors/configuration/#no-data)
+Depending on monitor type and query, the UI offers choices such as evaluate as zero, keep last known status, show NO DATA, show NO DATA and notify, or resolve as OK. Inspect the exact options available on your monitor. [Configure Monitors — No Data](https://docs.datadoghq.com/monitors/configuration/#no-data)
 
-| Hành vi được chọn | Điều cần hiểu |
+| Selected behavior | What to understand |
 | --- | --- |
-| Evaluate as zero | Zero được đem so với threshold; zero vẫn có thể làm điều kiện thấp hơn ngưỡng bị kích hoạt |
-| Show last known status | Giữ trạng thái cũ không có nghĩa có một phép đo mới xác nhận |
-| Show NO DATA | Thể hiện tình trạng thiếu dữ liệu |
-| Show NO DATA and notify | Cần cả trạng thái và đường thông báo tương ứng |
-| Show OK | OK có thể đến từ chính sách xử lý dữ liệu rỗng |
+| Evaluate as zero | Zero is compared against thresholds; zero can still trigger below-threshold conditions |
+| Show last known status | Keeping prior state does not mean a fresh measurement confirmed it |
+| Show NO DATA | Surfaces missing-data status |
+| Show NO DATA and notify | Requires both the state and corresponding notification path |
+| Show OK | OK can come from an empty-data policy |
 
-Không chọn Show OK chỉ để giảm màu xấu trên danh sách monitor. Nếu người trực tin rằng OK nghĩa là có dữ liệu mới tốt, chính sách đó cần được giải thích rõ.
+Do not pick `Show OK` just to reduce bad colors in the monitor list. If responders assume OK means fresh healthy data, that policy must be explained clearly.
 
-### 5.3. Count không có sự kiện cần một cách đọc riêng
+### 5.3. Counts with zero events need separate reading
 
-Ví dụ log monitor đếm lỗi có thể đánh giá kết quả rỗng thành 0 theo loại query và cấu hình. Với điều kiện “số lỗi > 10”, zero không kích hoạt điều kiện đó. Với điều kiện “số sự kiện thành công < 1”, zero lại có thể là tín hiệu cần phản ứng.
+For instance, a log monitor counting errors may evaluate empty results as 0 depending on query type and configuration. With "errors > 10," zero does not trigger it. With "success events < 1," zero can be an actionable signal.
 
-Do đó, câu “không có dữ liệu thì monitor sẽ NO DATA” không đúng cho mọi query. Hãy kiểm tra kết quả truy vấn, kiểu phép đếm và chính sách missing data.
+Therefore, "no data means the monitor goes NO DATA" is false for some queries. Check query results, count type, and missing-data policy.
 
-Một monitor đếm log lỗi cũng không tự chứng minh pipeline log đang hoạt động khi không thấy lỗi. Nếu mất pipeline làm mọi log biến mất, query lỗi có thể không phân biệt được trường hợp đó với một giai đoạn không phát sinh lỗi.
+An error-log count monitor also cannot by itself prove the log pipeline is healthy when zero errors appear. If a pipeline outage drops all logs, the error query cannot tell that apart from an error-free period.
 
-### 5.4. NO DATA có thể nghiêm trọng về vận hành
+### 5.4. NO DATA can be operationally severe
 
-Mất dữ liệu của một tín hiệu quan trọng làm giảm khả năng phát hiện sự cố. Nó có thể cần phản ứng sớm, kể cả khi không có bằng chứng hệ thống đang hỏng.
+Losing data for a critical signal degrades incident detection. It may require early attention even without proof the system is down.
 
-Ví dụ, metric backup completion ngừng gửi trước hạn kiểm tra cần được điều tra theo lịch và kỳ vọng của job. Metric CPU của một máy đã được hủy theo kế hoạch có thể không cần đánh thức người trực.
+For example, a backup completion metric stopping before its check deadline needs investigation per job schedule and expectation. A CPU metric from a planned-terminated host may not need to wake on-call.
 
-Mức ưu tiên của NO DATA phụ thuộc vai trò tín hiệu và vòng đời tài nguyên. Không xếp nó thấp hơn ALERT một cách máy móc chỉ vì tên khác nhau.
+The priority of NO DATA depends on the signal's role and resource lifecycle. Never rank it mechanically below ALERT solely because the state name differs.
 
-## 6. NO DATA, skipped evaluation và nhóm không báo cáo
+## 6. NO DATA, Skipped Evaluations, and Non-Reporting Groups
 
-### 6.1. Một lần đánh giá bị bỏ qua không phải trạng thái thứ năm tương đương
+### 6.1. A skipped evaluation is not a fifth equivalent state
 
-Dữ liệu thưa, công thức không hợp lệ hoặc điều kiện dữ liệu không đủ có thể khiến một lần đánh giá bị bỏ qua. Khi đó, trạng thái trước có thể được giữ: OK vẫn OK, ALERT vẫn ALERT. [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+Sparse data, invalid formulas, or unmet data conditions can cause an evaluation to be skipped. When that happens, the prior state can remain: OK stays OK, ALERT stays ALERT. [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-Vì vậy:
+Thus:
 
 ```text
-Đang thấy OK
-≠ luôn có một lần đánh giá mới thành công với giá trị tốt
+Currently showing OK
+≠ always had a recent successful evaluation with healthy values
 ```
 
-Muốn kết luận, xem lần đánh giá gần nhất có thực hiện được không và dữ liệu của nhóm có mới không.
+To be sure, check whether the most recent evaluation ran and whether the group's data is fresh.
 
-### 6.2. Nhóm mới chưa từng được thấy
+### 6.2. New groups never seen yet
 
-Một multi alert monitor cần có các nhóm dữ liệu để đánh giá. “No groups found” có thể xuất hiện khi chưa từng có nhóm nào gửi, hoặc nhóm cũ đã ngừng báo cáo và bị loại khỏi trạng thái theo thời gian lưu giữ. Tình trạng đó khác NO DATA của query theo chính sách missing data. [Troubleshooting No Data — No Groups Found](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#understanding-no-groups-found-vs-no-data)
+A multi alert monitor needs data groups to evaluate. "No groups found" can appear when no group has ever emitted, or when old groups stopped reporting and were evicted from state after retention expired. That situation differs from query NO DATA under missing-data policy. [Troubleshooting No Data — No Groups Found](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#understanding-no-groups-found-vs-no-data)
 
-Ví dụ, bạn tạo monitor cho `service:export-service` nhưng ứng dụng thực tế dùng tag `service:exporter`. Chờ NO DATA không phải cách tốt để xác nhận monitor đã nhận diện được dịch vụ.
+For example, you create a monitor for `service:export-service` while the app actually emits `service:exporter`. Waiting for NO DATA is not a good way to verify the monitor sees the service.
 
-Ngay khi tạo hoặc đổi scope, cần xác minh monitor nhìn thấy đúng nhóm kỳ vọng.
+Right after creating or changing scope, verify the monitor sees the expected groups.
 
-### 6.3. Non-reporting trên biểu đồ chuyển trạng thái
+### 6.3. Non-reporting on status transition graphs
 
-Một nhóm ngừng báo cáo hoặc chưa được đánh giá có thể được biểu diễn bằng đoạn non-reporting. Tài liệu Datadog phân biệt non-reporting với NO DATA. [Status Graphs — Non-reporting](https://docs.datadoghq.com/monitors/status/graphs/#non-reporting)
+A group that stopped reporting or was not evaluated can be shown as a non-reporting segment. Datadog documentation distinguishes non-reporting from NO DATA. [Status Graphs — Non-reporting](https://docs.datadoghq.com/monitors/status/graphs/#non-reporting)
 
-Đừng xem một đoạn nét đứt là trạng thái NO DATA chắc chắn. Hãy đọc chú giải, nhóm, khoảng thời gian và chính sách giữ nhóm.
+Do not assume a dashed segment definitely means NO DATA state. Read the legend, group, time range, and group-retention policy.
 
-### 6.4. Các nguyên nhân cần kiểm tra khi dữ liệu thiếu
+### 6.4. Causes to check when data is missing
 
-| Nhóm nguyên nhân | Câu hỏi kiểm tra |
+| Cause category | Verification question |
 | --- | --- |
-| Thu thập | Agent, collector hoặc ứng dụng có gửi không? |
-| Phạm vi | Tag, tên metric và bộ lọc có khớp không? |
-| Thời gian | Dữ liệu có đến muộn hoặc timestamp lệch không? |
-| Cửa sổ | Có đủ điểm trong khoảng được đánh giá không? |
-| Công thức | Tử số và mẫu số có hợp lệ cùng lúc không? |
-| Vòng đời | Tài nguyên bị hủy hợp lệ hay biến mất bất thường? |
-| Quyền và nguồn | Đang xem đúng site, nguồn và phạm vi truy vấn không? |
+| Collection | Are the Agent, collector, or app emitting? |
+| Scope | Do tags, metric name, and filters still match? |
+| Timing | Is data arriving late or with skewed timestamps? |
+| Window | Are there enough points in the evaluated span? |
+| Formula | Are numerator and denominator valid at the same time? |
+| Lifecycle | Was the resource legitimately terminated or vanished abnormally? |
+| Permissions and source | Are you viewing the right site, source, and query scope? |
 
-Không sửa mọi trường hợp bằng cách kéo dài thời gian chờ. Cần xác định mình đang chờ dữ liệu đến muộn, hay dữ liệu sẽ không bao giờ đến vì query sai.
+Do not fix every case by extending wait times. Determine whether you are waiting for late data or data will never arrive because the query is wrong.
 
-## 7. Chính sách dữ liệu cần gắn với loại tín hiệu
+## 7. Data Policies Must Tie to Signal Type
 
-### 7.1. Tín hiệu gửi đều
+### 7.1. Regularly emitted signals
 
-Heartbeat, metric runtime hoặc một phép đo định kỳ thường có kỳ vọng về nhịp gửi. Khi ngừng nhận, cần kiểm tra:
+Heartbeats, runtime metrics, or periodic measurements usually carry cadence expectations. When they stop arriving, check:
 
-- Thành phần có còn tồn tại và được kỳ vọng chạy không?
-- Nguồn có đang khởi động hoặc trong bảo trì không?
-- Đường mạng và cấu hình gửi có thay đổi không?
-- Những tín hiệu khác từ cùng nguồn có cùng biến mất không?
+- Does the component still exist and is it expected to run?
+- Is the emitter starting up or in maintenance?
+- Did network paths or emission configs change?
+- Did other signals from the same source disappear together?
 
-Nếu nhiều nguồn cùng mất ở cùng thời điểm, ưu tiên kiểm tra tầng thu thập hoặc tích hợp chung. Nếu chỉ một metric mất sau deployment, kiểm tra tên metric, tag và mã instrumentation.
+If multiple sources drop simultaneously, check shared collection or integration layers first. If only one metric vanishes after a deployment, inspect metric name, tags, and instrumentation code.
 
-### 7.2. Tín hiệu chỉ gửi khi có sự kiện
+### 7.2. Event-only signals
 
-Một count lỗi có thể chỉ phát sinh khi có lỗi. Không có điểm mới có thể là hành vi bình thường theo cách triển khai đó.
+An error count might emit only when errors happen. Having no new points can be normal under that implementation.
 
-Thiết kế cần làm rõ cách hệ thống phân biệt:
+The design must clarify how the system distinguishes:
 
 ```text
-Không có lỗi
-và
-Không còn nhận được tín hiệu lỗi vì nguồn đã mất
+No errors occurred
+vs.
+Error signals stopped arriving because the emitter is lost
 ```
 
-Có thể cần một metric tổng lưu lượng, heartbeat hoặc tín hiệu sức khỏe đường thu thập riêng. Không yêu cầu một query count lỗi đơn lẻ giải quyết mọi câu hỏi.
+You may need a total traffic metric, heartbeat, or separate pipeline health signal. Do not ask a single error-count query to answer every question.
 
-### 7.3. Nguồn dữ liệu đến muộn
+### 7.3. Late-arriving data sources
 
-Metric gửi bù có thể xuất hiện trên lịch sử sau khi một lần đánh giá đã thiếu dữ liệu. Evaluation delay dịch cửa sổ về quá khứ để chờ dữ liệu; full window cũng cần phù hợp với nguồn thưa hoặc gửi bù. [Adjusting No Data Alerts for Metric Monitors](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
+Backfilled metrics can show up in history after an evaluation already lacked data. Evaluation delay shifts the window back to wait for data; full window must also suit sparse or backfilled sources. [Adjusting No Data Alerts for Metric Monitors](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/)
 
-Cần đo độ trễ thực tế và kiểm tra lại hành vi. Không tự đặt delay lớn cho mọi metric, vì điều đó cũng làm phản ứng với sự cố mới chậm hơn.
+Measure actual latency and re-verify behavior. Do not blindly set large delays on every metric, as that slows reaction to new incidents too.
 
-### 7.4. Tài nguyên có vòng đời ngắn
+### 7.4. Ephemeral resources
 
-Pod hoặc worker tạm thời biến mất có thể là vòng đời bình thường. Monitor theo từng định danh ngắn hạn dễ tích lũy nhiều nhóm không còn báo cáo.
+Short-lived pods or workers disappearing can be normal lifecycle behavior. Monitoring per ephemeral identifier easily accumulates non-reporting groups.
 
-Hãy chọn đơn vị theo dõi gắn với yêu cầu vận hành: một deployment, queue, service hoặc một worker cụ thể khi thật sự cần. Vòng đời nhóm và việc giữ nhóm cần được thiết kế cùng chính sách NO DATA.
+Pick tracking units aligned with operational needs: a deployment, queue, service, or a specific worker when genuinely needed. Group lifecycle and retention must be designed alongside NO DATA policy.
 
-## 8. Trạng thái được theo dõi theo từng nhóm
+## 8. State Is Tracked Per Group
 
-### 8.1. Một monitor có thể chứa nhiều tình trạng cùng lúc
+### 8.1. One monitor can hold multiple states simultaneously
 
-Giả sử monitor group by queue:
+Suppose a monitor groups by `queue`:
 
-| Queue | Giá trị đánh giá | Tình trạng dữ liệu | Trạng thái nhóm |
+| Queue | Evaluated value | Data status | Group state |
 | --- | --- | --- | --- |
-| reports | 210 giây | Có dữ liệu mới | ALERT |
-| invoices | 140 giây | Có dữ liệu mới | WARN |
-| exports | 60 giây | Có dữ liệu mới | OK |
-| archive | Không có giá trị | Đạt điều kiện missing data đã chọn | NO DATA |
+| reports | 210 seconds | Fresh data | ALERT |
+| invoices | 140 seconds | Fresh data | WARN |
+| exports | 60 seconds | Fresh data | OK |
+| archive | No value | Met chosen missing-data condition | NO DATA |
 
-Một nhãn tổng quan không thể thay thế việc đọc bốn nhóm này. Khi xử lý reports, cần giữ đúng scope reports; khi xử lý archive, cần điều tra tín hiệu mất thay vì mặc định nó cũng có tuổi job cao.
+One summary badge cannot replace reading these four groups. When handling `reports`, stay scoped to `reports`; when handling `archive`, investigate lost signal instead of assuming it also has high job age.
 
-Trạng thái và kết quả đánh giá được Datadog theo dõi theo nhóm. [Troubleshooting Monitor Alerts — Status by Group](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#how-status-is-tracked)
+State and evaluation results are tracked by Datadog per group. [Troubleshooting Monitor Alerts — Status by Group](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/#how-status-is-tracked)
 
-### 8.2. Phân biệt trạng thái hiện tại và sự kiện quá khứ
+### 8.2. Distinguish current state from historical events
 
-Bạn có thể đang xem cảnh báo lúc 09:00 trong khi nhóm hiện tại đã OK. Trên giao diện trạng thái, chấm màu hoặc nhãn cạnh nhóm có thể biểu thị trạng thái hiện tại, còn điểm hoặc sự kiện đang chọn thuộc quá khứ.
+You may be looking at a 09:00 alert while the group is now OK. On the status UI, colored dots or badges next to a group can indicate current state while the selected point or event belongs to the past.
 
-Khi bàn giao, ghi rõ:
+When handing off, specify:
 
 ```text
-Sự kiện lúc 09:00: queue reports chuyển WARN → ALERT.
-Hiện tại lúc 09:20: queue reports đã OK.
+Event at 09:00: queue reports transitioned WARN → ALERT.
+Now at 09:20: queue reports is OK.
 ```
 
-Một ảnh chụp màn hình không ghi thời gian dễ làm hai người thảo luận về hai trạng thái khác nhau.
+A screenshot without timestamps easily leads two engineers to debate two different states.
 
-### 8.3. Group by thay đổi đơn vị đánh giá
+### 8.3. Group by changes the unit of evaluation
 
-Monitor theo region có thể phát hiện một region xấu mà giá trị toàn dịch vụ che mất. Monitor theo host có thể tạo cảnh báo cho từng host. Nhưng càng nhiều dimension không luôn càng tốt.
+A monitor by `region` can catch a bad region masked by a service-wide value. A monitor by `host` can alert per host. Still, more dimensions are not always better.
 
-Chọn group by dựa trên đơn vị có thể sở hữu và xử lý. Nếu thêm một tag không ổn định hoặc không có mặt trên dữ liệu, phạm vi đánh giá có thể không giống điều bạn mong đợi.
+Pick `group by` based on ownable, actionable units. Adding an unstable tag or one absent from data can make evaluation scope differ from expectations.
 
-Một trường hợp đáng kiểm tra là dashboard hiển thị series thiếu tag dưới dạng N/A, trong khi metric monitor không đánh giá chúng như các nhóm hợp lệ thông thường. [Troubleshooting No Data — Tags](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#tags-contain-n-a-values)
+One worth checking is dashboards displaying tagless series as `N/A`, whereas metric monitors do not evaluate them like normal valid groups. [Troubleshooting No Data — Tags](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/#tags-contain-n-a-values)
 
-### 8.4. Nhóm thông báo có thể khác mức chi tiết của query
+### 8.4. Notification groups can differ from query granularity
 
-Không suy số lượng nhóm chỉ từ số tin nhận được. Monitor có thể truy vấn nhiều nhóm nhưng cấu hình thông báo ở mức gộp phù hợp.
+Do not infer group count solely from message count. A monitor can query many groups while configuring notifications at an aggregated level.
 
-Khi nhận một thông báo tổng hợp, người trực cần mở trang trạng thái để biết những nhóm cụ thể đang WARN, ALERT hoặc NO DATA. Tránh xử lý toàn bộ tài nguyên khi chỉ một nhóm bị ảnh hưởng.
+When receiving a consolidated notification, the on-call engineer must open the status page to see which specific groups are WARN, ALERT, or NO DATA. Avoid touching all resources when only one group is affected.
 
-## 9. Trạng thái, thông báo, mute và Resolve
+## 9. State, Notification, Mute, and Resolve
 
-### 9.1. Có trạng thái xấu chưa chắc bạn đã nhận tin
+### 9.1. A bad state does not guarantee you received a message
 
-Một monitor ALERT nhưng không có tin ở kênh mong muốn cần được kiểm tra theo hai nhánh:
+An ALERT monitor with no message in the expected channel must be checked along two paths:
 
-1. Trạng thái và sự kiện có đúng như dự kiến không?
-2. Routing, người nhận, điều kiện nội dung và tích hợp có gửi được không?
+1. Are the state and event as expected?
+2. Are routing, recipients, message conditionals, and integrations able to deliver?
 
-Nếu trạng thái đúng, giảm threshold không sửa được lỗi gửi. Nếu trạng thái chưa được kích hoạt, kiểm tra tích hợp trước cũng chưa giải thích được logic điều kiện.
+If the state is right, lowering thresholds will not fix delivery failures. If the state never triggered, checking integrations first will not explain condition logic either.
 
-Một tin thử chủ yếu giúp kiểm tra đường gửi và nội dung. Nó không tự chứng minh query sẽ tạo chuyển trạng thái đúng khi dữ liệu thật thay đổi.
+A test message mainly checks the delivery path and message content. It does not prove the query will produce the right state transitions when real data changes.
 
-### 9.2. Mute không làm đại lượng trở lại bình thường
+### 9.2. Muting does not return the metric to normal
 
-Downtime trong Datadog im lặng thông báo nhưng không ngăn monitor chuyển trạng thái. [Downtimes](https://docs.datadoghq.com/monitors/downtimes/)
+Downtime in Datadog silences alerts/notifications without stopping the monitor from transitioning state. [Downtimes](https://docs.datadoghq.com/monitors/downtimes/)
 
-Do đó, một nhóm vẫn có thể ALERT trong thời gian bảo trì đã mute. Sau bảo trì, cần kiểm tra trạng thái thực và dữ liệu thay vì cho rằng hết mute đồng nghĩa hết lỗi.
+Hence, a group can still be ALERT during a muted maintenance window. After maintenance, check actual state and data instead of assuming mute ending means errors ended.
 
-Bản bàn giao nên phân biệt:
+Handover notes should separate:
 
-| Nội dung | Ví dụ |
+| Item | Example |
 | --- | --- |
-| Trạng thái dữ liệu | Queue reports đang ALERT |
-| Trạng thái thông báo | Đang được mute trong cửa sổ bảo trì |
-| Tình trạng xử lý | Đội vận hành đang kiểm tra worker |
-| Kết quả cần xác nhận | Job tiếp tục xử lý, tuổi job giảm, dữ liệu đến đều |
+| Data state | Queue `reports` is ALERT |
+| Notification state | Muted during maintenance window |
+| Remediation status | Operations team inspecting workers |
+| Outcome to confirm | Jobs draining, job age dropping, data arriving steadily |
 
-### 9.3. Resolve thủ công là thay đổi tạm thời
+### 9.3. Manual Resolve is a temporary override
 
-Datadog cho phép Resolve để tạm đặt trạng thái OK tới lần đánh giá tiếp theo. Nếu dữ liệu vẫn phù hợp ALERT, monitor có thể chuyển lại ALERT. Thao tác từ sự kiện tác động nhóm liên quan; thao tác từ header có phạm vi toàn bộ nhóm của monitor. [Status Events — Resolve](https://docs.datadoghq.com/monitors/status/events/#resolve)
+Datadog lets you Resolve to temporarily set state to OK until the next evaluation. If data still satisfies ALERT, the monitor can return to ALERT. Resolving from an event affects the related group; resolving from the header applies across all groups of the monitor. [Status Events — Resolve](https://docs.datadoghq.com/monitors/status/events/#resolve)
 
-Resolve không phải nút “đã nhận việc” hay lệnh làm monitor bỏ qua điều kiện. Nó cũng không sửa ứng dụng hoặc đường thu thập.
+Resolve is neither an "acknowledge" button nor a command telling the monitor to ignore the condition. Nor does it fix the application or collection pipeline.
 
-Nếu vừa Resolve rồi thấy ALERT trở lại, trước tiên kiểm tra điều kiện còn đúng không. Không nên lặp lại Resolve để làm danh sách có vẻ sạch.
+If you Resolve and immediately see ALERT return, first check whether the condition still holds. Do not repeatedly click Resolve just to make the list look clean.
 
-### 9.4. Auto-resolve không chứng minh phục hồi dữ liệu
+### 9.4. Auto-resolve does not prove data recovery
 
-Một số cấu hình có thể tự resolve sau thời gian không còn dữ liệu. Đây là quyết định vận hành cho tín hiệu hoặc vòng đời phù hợp, không phải bằng chứng đã có phép đo mới dưới ngưỡng.
+Some configurations can auto-resolve after data stops arriving for a period. That is an operational decision for suitable signals or lifecycles, not proof of a new measurement below threshold.
 
-Khi một sự kiện được đóng bởi auto-resolve, bản ghi nên nói rõ nguyên nhân đóng. Nếu nhóm cần chứng minh dịch vụ đã phục hồi, kiểm tra tín hiệu tác động và dữ liệu mới riêng.
+When an event closes via auto-resolve, records should state the closure reason. If the team needs proof the service recovered, verify impact signals and fresh data separately.
 
-### 9.5. Nhắc lại không phải sự cố mới
+### 9.5. Reminders are not new incidents
 
-Renotify phục vụ việc nhắc về tình trạng đang tồn tại theo cấu hình. Một lần nhắc lại ALERT không tự là một lần tái phát sau phục hồi.
+Renotify reminds responders about an ongoing unresolved condition as configured. An ALERT reminder is not itself a recurrence after recovery.
 
-Khi đếm sự cố hoặc bàn giao, phân biệt chuyển trạng thái mới, tin nhắc lại và việc nhiều nhóm cùng đạt điều kiện.
+When counting incidents or handing off, distinguish new state transitions, reminder messages, and multiple groups meeting the condition simultaneously.
 
-## 10. Viết thông báo đúng với trạng thái
+## 10. Writing Notifications Accurate to State
 
-### 10.1. Nội dung cần nói được điều gì?
+### 10.1. What should the content communicate?
 
-Một thông báo có ích thường cho biết:
+A useful notification typically states:
 
-- Nhóm và phạm vi chịu ảnh hưởng.
-- Trạng thái hiện tại hoặc chuyển trạng thái.
-- Đại lượng, giá trị và điều kiện liên quan.
-- Dữ liệu còn mới hay đang thiếu.
-- Việc đầu tiên người nhận cần kiểm tra.
-- Liên kết tới monitor, dashboard và runbook đúng phạm vi.
+- Affected group and scope.
+- Current state or state transition.
+- Relevant quantity, value, and condition.
+- Whether data is fresh or missing.
+- The first check the recipient should perform.
+- Links to the right-scoped monitor, dashboard, and runbook.
 
-NO DATA nên dẫn tới kiểm tra đường quan sát. ALERT do tuổi job cao nên dẫn tới kiểm tra xử lý và ảnh hưởng. Hai nội dung không nên giống nhau chỉ khác màu.
+NO DATA should guide toward checking the observability path. ALERT from high job age should guide toward checking processing and impact. The two messages should not be identical save for color.
 
-### 10.2. Dùng conditional variables theo trạng thái
+### 10.2. Use conditional variables per state
 
-Datadog hỗ trợ các khối như is_alert, is_warning, is_no_data, is_recovery và is_alert_to_warning. Các khối trạng thái nên tách riêng và có cặp đóng tương ứng. [Notification Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
+Datadog supports blocks like `is_alert`, `is_warning`, `is_no_data`, `is_recovery`, and `is_alert_to_warning`. State blocks should be separated with matching closing tags. [Notification Variables](https://docs.datadoghq.com/monitors/notify/variables/#conditional-variables)
 
-Ví dụ nội dung để điều chỉnh trong môi trường học:
+Example content to adapt in a learning environment:
 
 ```text
 {{#is_alert}}
-ALERT: Tuổi job của queue {{queue.name}} đang ở mức cần xử lý.
-Kiểm tra backlog, worker và dependency trong cùng khoảng thời gian.
+ALERT: Job age for queue {{queue.name}} is at an actionable level.
+Check backlog, workers, and dependencies within the same timeframe.
 {{/is_alert}}
 
 {{#is_warning}}
-WARN: Tuổi job của queue {{queue.name}} đang tăng.
-Kiểm tra tiến độ xử lý và xu hướng trước khi vượt mức alert.
+WARN: Job age for queue {{queue.name}} is rising.
+Check processing progress and trend before crossing the alert mark.
 {{/is_warning}}
 
 {{#is_no_data}}
-NO DATA: Không có dữ liệu phù hợp cho queue {{queue.name}} theo chính sách monitor.
-Kiểm tra nguồn gửi, tag, timestamp và vòng đời queue.
-Chưa thể kết luận queue rỗng hay hoạt động bình thường.
+NO DATA: No matching data for queue {{queue.name}} per monitor policy.
+Check emitter, tags, timestamps, and queue lifecycle.
+Cannot yet conclude the queue is empty or operating normally.
 {{/is_no_data}}
 
 {{#is_alert_to_warning}}
-Đã thoát mức ALERT nhưng queue {{queue.name}} vẫn ở WARN.
-Tiếp tục theo dõi và kiểm tra điều kiện warning recovery.
+Exited ALERT tier, yet queue {{queue.name}} remains in WARN.
+Continue monitoring and check the warning recovery condition.
 {{/is_alert_to_warning}}
 
 {{#is_recovery}}
-Monitor ghi nhận một chuyển trạng thái phục hồi.
-Đối chiếu trạng thái nhóm, dữ liệu mới và tác động thực tế.
+Monitor recorded a recovery state transition.
+Reconcile group state, fresh data, and actual impact.
 {{/is_recovery}}
 ```
 
-Ví dụ giả định query có group by queue, nên biến nhóm tương ứng có thể được dùng. Cần preview với đúng loại monitor và dữ liệu trước khi áp dụng. Thêm người nhận hoặc routing đã được tổ chức cho phép; đoạn trên chưa cấu hình một đích gửi cụ thể.
+This example assumes the query groups by `queue`, so the corresponding group variable can be used. Preview with the exact monitor type and data before applying. Add organization-approved recipients or routing; the snippet above does not configure a specific destination.
 
-### 10.3. Phục hồi NO DATA là phục hồi khả năng quan sát
+### 10.3. Recovering from NO DATA is recovering observability
 
-Tín hiệu quay lại sau NO DATA không luôn có nghĩa đại lượng đã tốt. Dữ liệu mới có thể đang vượt ngưỡng.
+A signal returning after NO DATA does not always mean the quantity is healthy. Fresh data may already exceed the threshold.
 
-Vì vậy, nội dung phục hồi dữ liệu nên tránh câu “Dịch vụ đã bình thường” khi chưa kiểm tra. Có thể viết “Đã nhận lại dữ liệu; xem trạng thái và giá trị hiện tại của nhóm”.
+Therefore, data-recovery wording should avoid "Service is back to normal" before checking. You can write "Data resumed; check current group state and value."
 
-Các biến recovery riêng giúp phân biệt loại chuyển trạng thái. Khi dùng điều kiện nội dung, cần kiểm tra mọi nhánh để không bỏ sót tin NO DATA hoặc ALERT → WARN.
+Dedicated recovery variables help distinguish transition types. When using conditional content, test every branch so NO DATA or `ALERT → WARN` messages are not dropped.
 
-### 10.4. Chỉ có khối ALERT có thể bỏ trống nhánh khác
+### 10.4. Putting everything inside ALERT leaves other branches blank
 
-Nếu toàn bộ nội dung và người nhận chỉ nằm trong is_alert, một sự kiện WARN hoặc NO DATA có thể không có nội dung hay đích nhận như mong muốn.
+If all message text and recipients sit inside `is_alert`, a WARN or NO DATA event may lack the intended message or destination.
 
-Khi thiết kế thông báo, lập bảng nhánh cần kiểm tra:
+When designing notifications, make a checklist table of branches:
 
-| Chuyển trạng thái hoặc sự kiện | Nội dung dự kiến | Người chịu trách nhiệm |
+| Transition or event | Expected content | Accountable owner |
 | --- | --- | --- |
-| OK → WARN | Cảnh báo sớm, hướng kiểm tra | Đội sở hữu dịch vụ |
-| WARN hoặc OK → ALERT | Ảnh hưởng và phản ứng ưu tiên | Người trực phù hợp |
-| ALERT → WARN | Đã giảm mức, còn cần theo dõi | Đội đang xử lý |
-| WARN hoặc ALERT → OK | Kiểm tra phục hồi | Người đang theo dõi sự cố |
-| Có dữ liệu → NO DATA | Điều tra tín hiệu mất | Chủ sở hữu nguồn và thu thập |
-| Nhận lại dữ liệu | Xác nhận quan sát và trạng thái mới | Người đang xử lý |
+| OK → WARN | Early warning, check steps | Service owning team |
+| WARN or OK → ALERT | Impact and priority response | Appropriate on-call |
+| ALERT → WARN | Severity eased, still needs watch | Active responder team |
+| WARN or ALERT → OK | Verify recovery | Incident watcher |
+| Data → NO DATA | Investigate lost signal | Source and collection owner |
+| Data resumes | Confirm visibility and new state | Active responder |
 
-Bảng là thiết kế quy trình. Hành vi gửi thực tế cần được kiểm tra theo loại monitor, lịch và routing đã cấu hình.
+This table is a workflow design. Actual delivery behavior must be tested for the configured monitor type, schedule, and routing.
 
-## 11. Đọc trang trạng thái trong Datadog
+## 11. Reading the Status Page in Datadog
 
-Trang monitor status là điểm bắt đầu để xem đồ thị, sự kiện và ngữ cảnh cảnh báo. Có thể chọn nhóm để thu hẹp điều tra. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/)
+The monitor status page is the starting point for viewing graphs, events, and alert context. You can filter by group to narrow the investigation. [Monitor Status Page](https://docs.datadoghq.com/monitors/status/)
 
-### 11.1. Bắt đầu từ nhóm và thời điểm
+### 11.1. Start from the group and timestamp
 
-Khi nhận tin:
+When receiving a message:
 
-1. Mở monitor từ thông báo.
-2. Xác nhận monitor type và query.
-3. Chọn nhóm đã kích hoạt.
-4. Chọn khoảng quanh thời điểm sự kiện.
-5. Ghi trạng thái hiện tại và trạng thái tại sự kiện.
+1. Open the monitor from the notification.
+2. Confirm monitor type and query.
+3. Select the triggering group.
+4. Pick a window around the event timestamp.
+5. Record current state and state at event time.
 
-Đừng để một nhóm khác đang ALERT làm bạn hiểu nhầm rằng nhóm trong thông báo chưa phục hồi.
+Do not let another group currently in ALERT mislead you into thinking the notified group has not recovered.
 
-### 11.2. Xem ba góc nhìn dữ liệu
+### 11.2. Inspect three data views
 
-| Góc nhìn | Mục đích |
+| View | Purpose |
 | --- | --- |
-| Source Data | Kiểm tra dữ liệu query trả về |
-| Evaluated Data | Xem giá trị sau cấu hình đánh giá |
-| Transitions | Xem các chuyển trạng thái theo thời gian và nhóm |
+| Source Data | Inspect data returned by the query |
+| Evaluated Data | See values after applying evaluation configuration |
+| Transitions | View state changes over time and by group |
 
-Ví dụ source có một đỉnh cao, nhưng evaluated average vẫn thấp hơn alert threshold. Trong trường hợp khác, source mới đã giảm nhưng evaluated max còn giữ đỉnh cũ.
+For instance, Source may show a spike while Evaluated average stays below alert threshold. In another case, latest Source dropped while Evaluated max still holds the old peak.
 
-Giao diện và tên tab có thể khác theo loại monitor hoặc trang trạng thái đang dùng. Hãy tìm vai trò tương ứng thay vì chỉ nhớ vị trí nút.
+UI labels and tab names can differ between current and legacy experiences; look for the corresponding role rather than memorizing button locations.
 
-### 11.3. Xem sự kiện chuyển trạng thái
+### 11.3. Review state-transition events
 
-Đọc các sự kiện liên quan:
+Read related events:
 
-- Khi nào từ OK sang WARN?
-- Khi nào tăng lên ALERT?
-- Có đổi query hoặc threshold gần đó không?
-- Có downtime hoặc Resolve thủ công không?
-- NO DATA bắt đầu trước hay sau tác động?
-- Những nhóm nào cùng thay đổi?
+- When did it move from OK to WARN?
+- When did it escalate to ALERT?
+- Did the query or threshold change nearby?
+- Was there a downtime or manual Resolve?
+- Did NO DATA begin before or after the impact?
+- Which groups changed together?
 
-Mốc deployment hoặc thay đổi cấu hình là manh mối để kiểm tra. Sự gần nhau về thời gian chưa đủ chứng minh nguyên nhân.
+Deployment markers or config edits are clues to check. Proximity in time alone does not prove causality.
 
-### 11.4. Ghi kết luận ở mức bằng chứng cho phép
+### 11.4. State conclusions at the level evidence allows
 
-Các kết luận có độ chắc khác nhau:
-
-```text
-Đã quan sát:
-Queue reports chuyển ALERT lúc 09:10.
-Giá trị đánh giá vượt 180 giây.
-Worker vẫn gửi heartbeat.
-
-Giả thuyết:
-Tốc độ xử lý giảm do dependency.
-
-Chưa xác minh:
-Dependency nào và vì sao chậm.
-```
-
-Một trạng thái monitor không thay thế các bước xác minh cuối cùng này.
-
-## 12. Tình huống xuyên suốt: queue báo cáo vừa chậm vừa mất tín hiệu
-
-### 12.1. Cấu hình giả định
-
-Nhóm vận hành có:
-
-- Một monitor tuổi job theo queue.
-- Warning > 120 giây.
-- Alert > 180 giây.
-- Alert recovery 150 giây.
-- Warning recovery 90 giây.
-- Một chính sách thiếu dữ liệu đã được chọn và kiểm thử để hiển thị, thông báo NO DATA.
-- Tín hiệu heartbeat riêng từ bộ thu queue.
-
-Các số dưới đây là giá trị đánh giá trong các lần có dữ liệu hợp lệ. Không suy chúng trực tiếp từ một điểm gauge thô.
-
-### 12.2. Giai đoạn tăng tuổi job
-
-| Thời điểm minh họa | Quan sát | Trạng thái |
-| --- | --- | --- |
-| 09:00 | Tuổi job 60 giây | OK |
-| 09:05 | Tuổi job 140 giây | WARN |
-| 09:10 | Tuổi job 210 giây | ALERT |
-| 09:15 | Tuổi job 160 giây | ALERT |
-
-Ở 09:15, người trực thấy giá trị đã thấp hơn 180 nhưng vẫn ALERT. Điều này phù hợp với alert recovery 150.
-
-Hành động cần làm là kiểm tra xu hướng xử lý và điều kiện phục hồi, không Resolve chỉ vì đã xuống dưới ngưỡng alert.
-
-### 12.3. Giai đoạn mất tín hiệu
-
-Sau 09:15, cả metric tuổi job và heartbeat của bộ thu ngừng đến. Khi các điều kiện missing data của cấu hình được đáp ứng, monitor thể hiện NO DATA.
-
-Khoảng chờ cụ thể không được suy từ bảng này; nó phụ thuộc monitor type, cửa sổ, delay và chính sách dữ liệu đã chọn.
-
-Việc chuyển ALERT → NO DATA không phải bằng chứng queue đã hết chậm. Hai điều được biết là:
-
-1. Trước khi mất tín hiệu, queue còn ở tình trạng cần xử lý.
-2. Hiện không đủ dữ liệu để tiếp tục quan sát theo quy tắc.
-
-Người trực cần giữ cả bối cảnh sự cố trước đó và nhánh điều tra đường thu thập.
-
-### 12.4. Chọn ưu tiên điều tra
-
-Kiểm tra nguồn độc lập cho thấy ứng dụng vẫn đang nhận yêu cầu xuất báo cáo. Không có dữ liệu queue không thể được coi là queue rỗng.
-
-Nhóm kiểm tra bộ thu và phát hiện cấu hình kết nối đã thay đổi. Đây là một nguyên nhân của mất quan sát; nó chưa giải quyết nguyên nhân queue chậm trước đó.
-
-Một sự cố có thể có hai phần:
-
-- Xử lý báo cáo chậm.
-- Đường quan sát queue bị gián đoạn.
-
-Đóng phần thứ hai không tự đóng phần thứ nhất.
-
-### 12.5. Dữ liệu quay lại
-
-Bộ thu gửi lại, và giá trị đánh giá phù hợp cho biết tuổi job đang ở 220 giây. Monitor cần được đọc theo dữ liệu và quy tắc trạng thái hiện tại; không kết luận OK chỉ vì vừa có tín hiệu trở lại.
-
-Sau khi khắc phục năng lực xử lý:
+Conclusions carry different confidence levels:
 
 ```text
-Giá trị đánh giá giảm qua vùng recovery.
-Dữ liệu tiếp tục đến đều.
-Tuổi job và backlog giảm.
-Kết quả xuất báo cáo được xác nhận.
+Observed:
+Queue reports transitioned to ALERT at 09:10.
+Evaluated value exceeded 180 seconds.
+Workers still emit heartbeats.
+
+Hypothesis:
+Processing throughput dropped due to a dependency.
+
+Unverified:
+Which dependency and why it slowed down.
 ```
 
-Lúc này mới có bằng chứng mạnh hơn để xác nhận dịch vụ đã phục hồi. Thông báo phục hồi dữ liệu và thông báo phục hồi tác động cần diễn đạt khác nhau.
+A monitor state does not replace these final verification steps.
 
-## 13. Quy trình phản ứng theo trạng thái
+## 12. End-to-End Scenario: Report Queue Both Slows Down and Loses Signal
 
-### 13.1. Khi OK
+### 12.1. Hypothetical configuration
 
-- Nếu đang điều tra sự cố, kiểm tra nhóm có dữ liệu mới và điều kiện đã thực sự tốt chưa.
-- Nếu trạng thái vừa đổi bởi Resolve hoặc auto-resolve, ghi rõ điều đó.
-- Đối chiếu tín hiệu tác động người dùng nếu cần xác nhận phục hồi.
-- Kiểm tra scope để bảo đảm đang nhìn đúng thành phần.
+The operations team has:
 
-OK là điểm dữ liệu trong quá trình đánh giá, không phải lý do bỏ qua bằng chứng lỗi từ nguồn khác.
+- A job-age monitor per queue.
+- Warning `> 120` seconds.
+- Alert `> 180` seconds.
+- Alert recovery `150` seconds.
+- Warning recovery `90` seconds.
+- A missing-data policy selected and tested to display and notify NO DATA.
+- A separate heartbeat signal from the queue collector.
 
-### 13.2. Khi WARN
+The numbers below are evaluated values during valid-data runs. Do not infer them directly from a single raw gauge point.
 
-- Kiểm tra xu hướng và mức ảnh hưởng.
-- Xác định có hành động sớm nào đã được thống nhất.
-- Xem cảnh báo có tập trung ở một nhóm hay xuất hiện rộng.
-- Ghi nhận nếu cảnh báo không có giá trị để người sở hữu cải thiện sau.
+### 12.2. Rising job age phase
 
-Không biến mọi WARN thành mức khẩn cấp tương đương ALERT. Cũng không bỏ qua tất cả WARN nếu chúng đã được thiết kế để ngăn tác động lớn hơn.
-
-### 13.3. Khi ALERT
-
-- Xác nhận nhóm, thời điểm và giá trị đánh giá.
-- Đánh giá tác động và ưu tiên phản ứng.
-- Mở bằng chứng liên quan trong đúng scope.
-- Kiểm tra các thay đổi và dependency theo giả thuyết.
-- Theo dõi cả điều kiện alert lẫn recovery khi xử lý.
-
-Tránh điều chỉnh ngưỡng chỉ để làm mất trạng thái trong lúc chưa hiểu điều kiện. Nếu monitor sai cấu hình, ghi lại bằng chứng và quyết định thay đổi rõ ràng.
-
-### 13.4. Khi NO DATA
-
-- Xác định nguồn có được kỳ vọng gửi ở thời điểm đó không.
-- Kiểm tra nguồn độc lập: heartbeat, request, logs hoặc inventory tài nguyên.
-- So scope và tag hiện tại với cấu hình monitor.
-- Kiểm tra thời điểm gửi, đến và cửa sổ đánh giá.
-- Xem nhóm chưa từng xuất hiện, đã bị loại hay vừa ngừng báo cáo.
-- Khôi phục khả năng quan sát rồi đánh giá lại tình trạng dịch vụ.
-
-Không chèn default_zero hoặc đổi sang Show OK chỉ để hết NO DATA khi chưa có một lý do dữ liệu rõ ràng.
-
-## 14. Các lỗi diễn giải thường gặp
-
-| Diễn giải sai | Vì sao dễ sai | Cách kiểm tra |
+| Illustrative time | Observation | State |
 | --- | --- | --- |
-| OK nghĩa là mọi chức năng đều tốt | Monitor chỉ có một phạm vi và điều kiện | Đọc query, group và tín hiệu tác động |
-| WARN luôn phải có trước ALERT | Giá trị có thể nhảy trực tiếp qua ngưỡng | Xem evaluated value và timeline |
-| Dưới alert threshold là đã OK | Còn recovery threshold và warning | Đọc toàn bộ ngưỡng |
-| ALERT chỉ ra nguyên nhân gốc | Nó chỉ ra điều kiện đạt | Kiểm tra traces, logs và dependency |
-| NO DATA bằng 0 | Không có quan sát khác giá trị đo bằng 0 | Xác nhận hợp đồng nguồn |
-| Không có log lỗi chứng minh pipeline khỏe | Cùng query có thể không thấy sự kiện khi pipeline mất | Dùng tín hiệu quan sát bổ sung |
-| OK hiện tại chứng minh mọi lần đều đánh giá tốt | Trạng thái có thể được giữ khi skipped | Xem lần đánh giá và dữ liệu mới |
-| No groups found là NO DATA bình thường | Có thể monitor chưa từng thấy nhóm kỳ vọng | Kiểm tra khởi tạo, tag và vòng đời nhóm |
-| Một nhóm OK nghĩa là monitor đã hết vấn đề | Nhóm khác có thể còn WARN, ALERT hoặc NO DATA | Xem danh sách nhóm |
-| Mute làm monitor OK | Mute tác động thông báo | Xem trạng thái dữ liệu riêng |
-| Resolve nghĩa là đã xác nhận phục hồi | Có thể chỉ đổi trạng thái tới lần đánh giá tiếp theo | Kiểm tra điều kiện còn đúng không |
-| Hết NO DATA nghĩa là hết sự cố | Dữ liệu quay lại có thể đang xấu | Đọc giá trị và trạng thái mới |
-| Tin nhắc lại là sự cố mới | Có thể là renotify của cùng trạng thái | Xem chuyển trạng thái và event |
+| 09:00 | Job age 60 seconds | OK |
+| 09:05 | Job age 140 seconds | WARN |
+| 09:10 | Job age 210 seconds | ALERT |
+| 09:15 | Job age 160 seconds | ALERT |
 
-## 15. Bài thực hành
+At 09:15, the on-call engineer sees the value below 180 yet still ALERT. This matches alert recovery 150.
 
-### Phần A: Đọc chuỗi có recovery threshold
+The right action is to check processing trend and recovery condition, not Resolve just because it dropped under the alert threshold.
 
-Cấu hình:
+### 12.3. Signal loss phase
+
+After 09:15, both the job-age metric and collector heartbeat stop arriving. Once the config's missing-data conditions are met, the monitor shows NO DATA.
+
+The exact wait duration cannot be inferred from this table; it depends on monitor type, window, delay, and chosen data policy.
+
+The `ALERT → NO DATA` transition is not proof the queue stopped being slow. Two facts are known:
+
+1. Before losing signal, the queue was in an actionable state.
+2. Currently there is insufficient data to keep observing under the rules.
+
+The on-call engineer must retain both prior incident context and the collection-pipeline investigation branch.
+
+### 12.4. Prioritizing investigation
+
+Checking an independent source shows the application still receives report export requests. Missing queue data cannot be treated as an empty queue.
+
+The team inspects the collector and finds its connection config changed. That explains lost visibility; it has not fixed why the queue slowed down earlier.
+
+An incident can have two parts:
+
+- Slow report processing.
+- Interrupted queue observability path.
+
+Closing the second part does not automatically close the first.
+
+### 12.5. Data returns
+
+The collector resumes sending, and the relevant evaluated value shows job age at 220 seconds. The monitor must be read under current data and state rules; do not conclude OK just because signal came back.
+
+After restoring processing capacity:
+
+```text
+Evaluated value drops past the recovery zone.
+Data continues arriving steadily.
+Job age and backlog fall.
+Report export outcomes are confirmed.
+```
+
+Only then is there stronger evidence to confirm the service recovered. Data-recovery notifications and impact-recovery notifications must be phrased differently.
+
+## 13. Response Workflows by State
+
+### 13.1. When OK
+
+- If investigating an incident, verify the group has fresh data and conditions truly improved.
+- If state changed via Resolve or auto-resolve, note that explicitly.
+- Cross-check user-impact signals if confirming recovery.
+- Verify scope to ensure you are looking at the right component.
+
+OK is a data point in evaluation, not a reason to ignore failure evidence from another source.
+
+### 13.2. When WARN
+
+- Check trend and impact scope.
+- Identify any agreed early action.
+- Check whether the alert is isolated to one group or widespread.
+- Note if the warning brings no value so owners can refine it later.
+
+Do not treat every WARN with ALERT-level urgency. Nor ignore all WARNs if they were designed to prevent larger impact.
+
+### 13.3. When ALERT
+
+- Confirm group, timestamp, and evaluated value.
+- Assess impact and response priority.
+- Open related evidence in the exact scope.
+- Check changes and dependencies per hypothesis.
+- Track both alert and recovery conditions while remediating.
+
+Avoid tweaking thresholds just to clear the state before understanding the condition. If a monitor is misconfigured, document evidence and an explicit change decision.
+
+### 13.4. When NO DATA
+
+- Determine whether the source was expected to emit at that time.
+- Check independent sources: heartbeats, requests, logs, or resource inventory.
+- Compare current scope and tags against monitor configuration.
+- Check emission time, arrival time, and evaluation window.
+- Check whether the group was never seen, evicted, or just stopped reporting.
+- Restore visibility and then re-assess service health.
+
+Do not insert `default_zero` or switch to `Show OK` just to clear NO DATA without a clear data rationale.
+
+## 14. Common Interpretation Mistakes
+
+| Misinterpretation | Why it is prone to error | How to check |
+| --- | --- | --- |
+| OK means every function is healthy | A monitor has only one scope and condition | Read query, group, and impact signals |
+| WARN must always precede ALERT | Values can jump straight across thresholds | Check evaluated value and timeline |
+| Below alert threshold means OK | Recovery threshold and warning may remain | Read all thresholds |
+| ALERT points to root cause | It only shows a condition was met | Check traces, logs, and dependencies |
+| NO DATA equals 0 | Having no observation differs from measuring 0 | Confirm source contract |
+| Zero error logs proves pipeline is healthy | Same query sees nothing when pipeline drops | Use auxiliary observability signals |
+| Current OK proves all runs evaluated fine | State can be preserved when skipped | Inspect evaluation runs and fresh data |
+| No groups found is normal NO DATA | Monitor may have never seen expected groups | Check onboarding, tags, and group lifecycle |
+| One group OK means monitor has no issues | Other groups may stay WARN, ALERT, or NO DATA | Check the group list |
+| Mute makes monitor OK | Mute affects notifications | Check data state separately |
+| Resolve means recovery is verified | May only reset state until next evaluation | Check if condition still holds |
+| NO DATA ending means incident ended | Returning data may be unhealthy | Read new value and state |
+| Reminder message is a new incident | May be renotify of the same state | Inspect state transitions and events |
+
+## 15. Practice Exercises
+
+### Part A: Reading a sequence with recovery thresholds
+
+Configuration:
 
 ```text
 Warning > 100
@@ -685,84 +685,84 @@ Warning recovery = 80
 Alert recovery = 130
 ```
 
-Bắt đầu OK, có dữ liệu hợp lệ đều, không có chính sách đặc biệt khác. Xác định trạng thái sau mỗi giá trị:
+Starting at OK with steady valid data and no other special policy. Determine the state after each value:
 
 ```text
 50 → 120 → 180 → 145 → 120 → 90 → 70
 ```
 
-Kết quả đối chiếu:
+Reference result:
 
 ```text
 OK → WARN → ALERT → ALERT → WARN → WARN → OK
 ```
 
-Giải thích vì sao 145 vẫn ALERT và 90 vẫn WARN. Nêu một giá trị có thể làm ALERT chuyển thẳng về OK trong cấu hình này.
+Explain why 145 stays ALERT and 90 stays WARN. Give one value that can transition ALERT straight to OK in this configuration.
 
-### Phần B: Thiếu dữ liệu theo ba cách khác nhau
+### Part B: Missing data in three different ways
 
-Một queue đang có 20 job. Viết cách phân biệt:
+A queue currently has 20 jobs. Write how to distinguish:
 
-1. Nguồn gửi queue depth = 0 sau khi xử lý xong.
-2. Nguồn không gửi thêm điểm.
-3. Query không khớp vì đổi tag queue.
+1. Source sends `queue_depth = 0` after finishing processing.
+2. Source stops sending points.
+3. Query stops matching because the `queue` tag changed.
 
-Đối với mỗi trường hợp, ghi bằng chứng cần xem và trạng thái có thể xuất hiện tùy chính sách. Không gán một trạng thái cố định khi chưa biết loại query và cấu hình missing data.
+For each case, state what evidence to inspect and which states can appear depending on policy. Do not assign one fixed state without knowing query type and missing-data config.
 
-### Phần C: Nhiều nhóm
+### Part C: Multiple groups
 
-Monitor có:
+A monitor has:
 
 ```text
-queue-a: OK, có dữ liệu mới
-queue-b: ALERT, có dữ liệu mới
-queue-c: NO DATA theo chính sách
+queue-a: OK, fresh data
+queue-b: ALERT, fresh data
+queue-c: NO DATA per policy
 ```
 
-Viết ba câu bàn giao, mỗi câu nói rõ trạng thái và hành động tiếp theo của một queue. Tránh câu “monitor hỏng” hoặc “toàn bộ queue lỗi” khi dữ liệu không cho phép kết luận như vậy.
+Write three handover sentences, each stating clearly the status and next action for one queue. Avoid "monitor is broken" or "all queues are failing" when data does not support those claims.
 
-### Phần D: Kiểm tra thông báo theo nhánh
+### Part D: Checking branch-specific notifications
 
-Trong môi trường học, chuẩn bị nội dung cho:
+In a learning environment, prepare message content for:
 
 - OK → WARN.
 - WARN → ALERT.
 - ALERT → WARN.
 - WARN → OK.
 - NO DATA.
-- Nhận lại dữ liệu sau NO DATA.
+- Data resuming after NO DATA.
 
-Kiểm tra cặp mở/đóng conditional variables và người nhận của từng nhánh. Không dùng một câu phục hồi chung để khẳng định dịch vụ khỏe cho mọi chuyển trạng thái.
+Check opening/closing pairs of conditional variables and recipients for each branch. Do not use one generic recovery sentence claiming the service is healthy across every transition.
 
-### Phần E: Thử một vòng đời dữ liệu có kiểm soát
+### Part E: Testing a controlled data lifecycle
 
-Với metric thử nghiệm trong sandbox:
+With a test metric in a sandbox:
 
-1. Gửi giá trị bình thường và xác nhận query nhìn thấy nhóm.
-2. Tạo điều kiện warning trong phạm vi an toàn.
-3. Tạo điều kiện alert.
-4. Đưa giá trị về vùng chưa đạt recovery rồi quan sát.
-5. Đưa giá trị xuống dưới recovery.
-6. Ngừng tín hiệu thử theo kế hoạch, quan sát chính sách missing data.
-7. Khôi phục tín hiệu và xem giá trị, trạng thái mới.
+1. Send normal values and confirm the query sees the group.
+2. Create a warning condition within safe bounds.
+3. Create an alert condition.
+4. Bring values into the zone short of recovery and observe.
+5. Bring values below recovery.
+6. Stop the test signal as planned and observe missing-data policy.
+7. Restore the signal and check new values and state.
 
-Chỉ sử dụng đích thông báo được phép trong môi trường học. Không tạo gián đoạn nguồn sản xuất để thử NO DATA.
+Only use notification destinations permitted in the learning environment. Do not disrupt production sources to test NO DATA.
 
-Sản phẩm của bài thực hành là một bảng có thời điểm, giá trị đánh giá, dữ liệu có/không, trạng thái trước, trạng thái sau và thông báo quan sát được.
+The deliverable is a table containing timestamp, evaluated value, data present/absent, prior state, post state, and observed notification.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. OK của một monitor chứng minh được điều gì trong phạm vi của nó?
-2. Khi nào một nhóm có thể chuyển trực tiếp từ OK sang ALERT?
-3. Vì sao giá trị dưới alert threshold vẫn có thể giữ ALERT?
-4. ALERT → WARN khác ALERT → OK về ý nghĩa vận hành ra sao?
-5. Giá trị 0 khác kết quả không có dữ liệu như thế nào?
-6. Vì sao monitor count lỗi cần được đọc khác một metric heartbeat?
-7. Skipped evaluation ảnh hưởng thế nào tới trạng thái trước đó?
-8. No groups found khác NO DATA ở đâu?
-9. Vì sao cần xem trạng thái từng nhóm và thời điểm cụ thể?
-10. Mute và Resolve tác động lên những phần nào?
-11. Khi dữ liệu quay lại sau NO DATA, cần xác nhận gì trước khi nói dịch vụ đã phục hồi?
-12. Nội dung nào cần có trong thông báo NO DATA để hỗ trợ người trực?
+1. What does a monitor's OK prove within its scope?
+2. When can a group transition directly from OK to ALERT?
+3. Why can a value below the alert threshold still keep ALERT?
+4. How does `ALERT → WARN` differ operationally from `ALERT → OK`?
+5. How does a value of 0 differ from having no data?
+6. Why must an error-count monitor be read differently from a heartbeat metric?
+7. How does a skipped evaluation affect prior state?
+8. How does `No groups found` differ from `NO DATA`?
+9. Why must you check per-group state and specific timestamps?
+10. Which parts do Mute and Resolve affect?
+11. When data returns after NO DATA, what must be verified before saying the service recovered?
+12. What content should a NO DATA notification include to assist the on-call engineer?
 
-Bạn hiểu đúng bốn trạng thái khi có thể giải thích chúng bằng phạm vi, giá trị đánh giá, lịch sử chuyển trạng thái và tình trạng dữ liệu. Cách đọc đó giúp phản ứng vào đúng vấn đề: điều kiện vận hành xấu, khả năng quan sát bị mất hoặc chính sách trạng thái cần được điều chỉnh.
+You understand the four states properly when you can explain them via scope, evaluated values, transition history, and data status. Reading them this way focuses your response on the real issue: degraded operational conditions, lost visibility, or state policies needing adjustment.

@@ -1,45 +1,45 @@
-# Thu thập Prometheus/OpenMetrics bằng integration tương ứng
+# Collecting Prometheus/OpenMetrics with the Corresponding Integration
 
-Nhiều ứng dụng và exporter công bố metrics qua một HTTP endpoint theo định dạng Prometheus hoặc OpenMetrics. Datadog Agent có thể đọc endpoint bằng integration phù hợp, chuyển các mẫu thành dữ liệu Datadog rồi gửi về organization đã cấu hình.
+Many applications and exporters expose metrics over an HTTP endpoint in Prometheus or OpenMetrics format. The Datadog Agent can read the endpoint using the appropriate integration, convert samples into Datadog data, and send them to the configured organization.
 
-Đường này giúp tận dụng instrumentation hiện có mà không phải viết lại mọi phép đo. Tuy nhiên, cần chọn đúng metric, hiểu cách chuyển loại dữ liệu và quản lý labels. Một endpoint trả được văn bản chưa chứng minh dữ liệu đã được chuyển đúng tên, kiểu và ngữ cảnh.
+This path lets you leverage existing instrumentation without rewriting every measurement. However, you must select the right metrics, understand data type conversion, and manage labels. An endpoint returning text does not prove data has been converted with the right names, types, and context.
 
-Bài học dùng một endpoint tổng hợp có hai gauge để thực hành từ nguồn đến truy vấn. Sau đó xem các điểm cần lưu ý khi nguồn có counter, histogram và nhiều labels.
+This lesson uses a synthetic endpoint with two gauges to practice from source to query. Afterward, it reviews considerations when the source has counters, histograms, and many labels.
 
-## 1. Mô hình scrape trực tiếp
+## 1. Direct scrape model
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng hoặc exporter] -->|HTTP metrics endpoint| G[OpenMetrics hoặc integration chuyên biệt của Agent]
-    G --> T[Ánh xạ tên, loại và labels]
+    A[Application or exporter] -->|HTTP metrics endpoint| G[OpenMetrics or dedicated Agent integration]
+    G --> T[Map names, types, and labels]
     T --> D[Datadog]
-    D --> Q[Truy vấn metrics và dashboard]
+    D --> Q[Query metrics and dashboards]
 ```
 
-Agent là bên chủ động đọc endpoint theo lịch của check. Nguồn cần lắng nghe và trả dữ liệu khi được yêu cầu.
+The Agent actively reads the endpoint on the check's schedule. The source needs to listen and return data when requested.
 
-Trong mô hình này, không bắt buộc phải có một Prometheus server đứng giữa chỉ để Agent đọc endpoint được hỗ trợ. Nếu hệ thống đã có Prometheus server, cần xác định Agent đang đọc exporter trực tiếp, một endpoint trung gian hay một tuyến khác. Những đường này không nên bị trộn thành một giả định chung.
+In this model, a Prometheus server sitting in the middle is not mandatory just for the Agent to read a supported endpoint. If the system already has a Prometheus server, you must determine whether the Agent is reading the exporter directly, an intermediate endpoint, or another path. These paths should not be conflated into a single assumption.
 
-### 1.1. Định dạng xuất khác với ngôn ngữ truy vấn
+### 1.1. Exposition format differs from query language
 
-Prometheus/OpenMetrics mô tả cách xuất các mẫu dữ liệu. PromQL là ngôn ngữ truy vấn của hệ sinh thái Prometheus. Danh sách metric trong cấu hình Agent không phải nơi đặt một biểu thức PromQL tùy ý.
+Prometheus/OpenMetrics describes how data samples are exported. PromQL is the query language of the Prometheus ecosystem. The `metrics` list in Agent configuration is not a place to put arbitrary PromQL expressions.
 
-Sau khi dữ liệu vào Datadog, truy vấn dùng cơ chế và cú pháp của Datadog phù hợp với loại dữ liệu. Không mặc định một biểu thức `rate()` hoặc `histogram_quantile()` của PromQL có thể được dán nguyên vào truy vấn metrics Datadog.
+Once data enters Datadog, querying uses Datadog mechanisms and syntax appropriate to the data type. Do not assume a PromQL `rate()` or `histogram_quantile()` expression can be pasted as-is into Datadog metric queries.
 
-### 1.2. Chọn integration chuyên biệt hay OpenMetrics tổng quát?
+### 1.2. Dedicated integration or generic OpenMetrics?
 
-| Tình huống | Hướng lựa chọn |
+| Scenario | Direction to choose |
 | --- | --- |
-| Datadog có integration chuyên biệt hỗ trợ nguồn và kiểu endpoint đang dùng | Xem khả năng, mapping và dữ liệu được integration đó cung cấp |
-| Ứng dụng có endpoint Prometheus/OpenMetrics tùy chỉnh | Có thể dùng integration OpenMetrics tổng quát nếu định dạng và loại dữ liệu được hỗ trợ |
-| Exporter có nhiều metric nhưng chỉ cần một phần | Chọn danh sách có mục đích, kiểm tra mapping và cardinality |
-| Endpoint có định dạng hoặc tính năng đặc biệt | Xác nhận mức hỗ trợ trước khi dùng cấu hình tổng quát |
+| Datadog has a dedicated integration supporting the source and endpoint type used | Review capabilities, mappings, and data provided by that integration |
+| Application has a custom Prometheus/OpenMetrics endpoint | Generic OpenMetrics integration can be used if format and data types are supported |
+| Exporter has many metrics but only a subset is needed | Select a purposeful list; check mappings and cardinality |
+| Endpoint has special formatting or features | Confirm support level before using generic configuration |
 
-Một số integration chuyên biệt cũng dùng cơ chế OpenMetrics bên trong. Dù vậy, chúng có schema, mapping và phạm vi riêng; không dùng cấu hình của một integration khác chỉ vì đều đọc HTTP.
+Some dedicated integrations also use the OpenMetrics mechanism internally. Even so, they have their own schemas, mappings, and scopes; do not reuse configuration from another integration just because both read HTTP.
 
-## 2. Đọc một endpoint metrics
+## 2. Reading a metrics endpoint
 
-Một payload mẫu:
+Sample payload:
 
 ```text
 # HELP lab_queue_depth Number of synthetic jobs waiting.
@@ -51,35 +51,35 @@ lab_queue_depth{queue="email"} 2
 lab_worker_busy 3
 ```
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `# HELP` | Mô tả metric |
-| `# TYPE ... gauge` | Khai báo loại metric |
-| `lab_queue_depth` | Tên metric nguồn |
-| `{queue="payment"}` | Labels của mẫu |
-| `7` | Giá trị mẫu |
+| `# HELP` | Metric description |
+| `# TYPE ... gauge` | Metric type declaration |
+| `lab_queue_depth` | Source metric name |
+| `{queue="payment"}` | Sample labels |
+| `7` | Sample value |
 
-Hai dòng `lab_queue_depth` là hai ngữ cảnh label khác nhau. Đây không phải hai giá trị cần tự động cộng vào nhau trong mọi truy vấn; phép gộp phụ thuộc câu hỏi cần trả lời.
+The two `lab_queue_depth` lines represent two different label contexts. They are not two values to be automatically summed in every query; aggregation depends on the question to answer.
 
-Payload trên minh họa định dạng exposition Prometheus dạng văn bản. OpenMetrics có những quy tắc định dạng và content type tương ứng. Endpoint phải trả một định dạng mà integration hỗ trợ, không chỉ một đoạn văn bản có tên metric.
+The payload above illustrates the Prometheus text exposition format. OpenMetrics has its own formatting rules and content type. The endpoint must return a format supported by the integration, not just any text snippet containing metric names.
 
-### 2.1. Labels nguồn và tags đích
+### 2.1. Source labels and destination tags
 
-Label `queue="payment"` có thể trở thành tag tương ứng trên metric được thu theo cấu hình và khả năng integration. Tên metric có thể được thêm prefix hoặc đổi tên.
+The label `queue="payment"` can become a corresponding tag on the collected metric depending on configuration and integration capabilities. Metric names may have a prefix added or be renamed.
 
-Cần kiểm tra kết quả cuối cùng. Một label bị đổi tên, loại bỏ hoặc không được hỗ trợ theo đường xử lý sẽ ảnh hưởng truy vấn ở Datadog.
+Verify the final result. A label that gets renamed, dropped, or is unsupported along the processing path will affect queries in Datadog.
 
-### 2.2. Nhịp scrape khác nhịp thay đổi dữ liệu
+### 2.2. Scrape cadence differs from data change cadence
 
-Nguồn có thể cập nhật mỗi giây nhưng Agent đọc theo khoảng dài hơn. Gauge thường chỉ phản ánh giá trị ở những lần đọc; các đỉnh rất ngắn giữa hai lần scrape có thể không được thấy.
+A source may update every second while the Agent reads at a longer interval. Gauges typically reflect only the values at read times; very brief spikes between two scrapes may not be seen.
 
-Tăng tần suất có thể tăng độ chi tiết nhưng cũng tăng tải lên endpoint, Agent và đường dữ liệu. Chọn theo yêu cầu quan sát cùng khả năng của nguồn.
+Increasing frequency can increase detail but also increases load on the endpoint, Agent, and data pipeline. Choose according to observability requirements and source capacity.
 
-## 3. Chuẩn bị một endpoint tổng hợp
+## 3. Preparing a synthetic endpoint
 
-Có thể dùng một ứng dụng đã có endpoint được phép quan sát. Nếu chưa có, ví dụ Node.js dưới đây tạo endpoint cục bộ với dữ liệu cố định, không chứa thông tin người dùng.
+You can use an existing application that has an endpoint permitted for observation. If none is available, the Node.js example below creates a local endpoint with static data containing no user information.
 
-Lưu thành `metrics-demo.mjs` trong thư mục thực hành:
+Save as `metrics-demo.mjs` in your practice directory:
 
 ```javascript
 import http from 'node:http';
@@ -113,43 +113,43 @@ server.listen(9105, '127.0.0.1', () => {
 });
 ```
 
-Khởi động trong môi trường có Node.js hỗ trợ các API dùng trong ví dụ:
+Start in an environment with Node.js supporting the APIs used in the example:
 
 ```powershell
 node .\metrics-demo.mjs
 ```
 
-Endpoint chỉ phục vụ dữ liệu tổng hợp trên loopback. Các số 7, 2 và 3 không được đọc từ một hàng đợi thật. Mục đích là kiểm tra cơ chế thu thập và mapping trước khi thay bằng một nguồn thực.
+The endpoint serves only synthetic data on loopback. The numbers 7, 2, and 3 are not read from a real queue. The goal is to test collection and mapping mechanics before replacing with a real source.
 
-### 3.1. Kiểm tra từ vị trí có ý nghĩa
+### 3.1. Test from a meaningful location
 
-Từ môi trường có thể truy cập endpoint, kiểm tra:
+From an environment that can access the endpoint, test:
 
 ```powershell
 Invoke-WebRequest -Uri 'http://127.0.0.1:9105/metrics'
 ```
 
-Hoặc với curl:
+Or with curl:
 
 ```bash
 curl --fail --max-time 5 http://127.0.0.1:9105/metrics
 ```
 
-Kết quả cần có HTTP status phù hợp và payload exposition như đã thiết kế. Một trang HTML đăng nhập hoặc trang lỗi reverse proxy không phải endpoint metrics hợp lệ dù request trả được nội dung.
+Results must have an appropriate HTTP status and the exposition payload as designed. An HTML login page or reverse proxy error page is not a valid metrics endpoint even if the request returns content.
 
-Nếu Agent ở container, `127.0.0.1` trong container Agent không tự trỏ đến ứng dụng chạy trên host hoặc container khác. Cần dùng địa chỉ và cách công bố endpoint phù hợp với mạng được phép.
+If the Agent is in a container, `127.0.0.1` inside the Agent container does not automatically point to an application running on the host or another container. Use an address and endpoint exposure method fitting the permitted network.
 
-## 4. Cấu hình OpenMetrics integration
+## 4. Configuring the OpenMetrics integration
 
-Với Agent cài trực tiếp trên Linux theo cấu trúc thông dụng, file cấu hình thường được tổ chức dưới:
+For an Agent installed directly on Linux in the standard layout, the config file is typically organized under:
 
 ```text
 /etc/datadog-agent/conf.d/openmetrics.d/conf.yaml
 ```
 
-Đường dẫn thực tế phụ thuộc hệ điều hành và cách đóng gói Agent. Với Helm, operator hoặc quản lý cấu hình tập trung, cần đặt nội dung ở nguồn chuẩn của công cụ đó thay vì sửa một file sẽ bị ghi đè.
+The actual path depends on OS and Agent packaging. With Helm, operators, or centralized configuration management, place contents in that tool's canonical source rather than editing a file that will be overwritten.
 
-Ví dụ sử dụng schema có `openmetrics_endpoint`:
+Example using a schema with `openmetrics_endpoint`:
 
 ```yaml
 init_config: {}
@@ -165,47 +165,47 @@ instances:
       - service:learning-checkout-api
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Khóa | Vai trò trong ví dụ |
+| Key | Role in example |
 | --- | --- |
-| `openmetrics_endpoint` | Địa chỉ Agent đọc dữ liệu |
-| `namespace` | Prefix cho tên metric Datadog theo cơ chế integration |
-| `metrics` | Những metric nguồn được chọn và tên ánh xạ |
-| `tags` | Ngữ cảnh bổ sung cho instance |
+| `openmetrics_endpoint` | Address the Agent reads data from |
+| `namespace` | Prefix for Datadog metric names per integration mechanism |
+| `metrics` | Selected source metrics and mapped names |
+| `tags` | Additional context for the instance |
 
-Ví dụ dùng gauge nên tên đích kỳ vọng theo mapping là:
+The example uses gauges, so expected destination names per mapping are:
 
 ```text
 lab_queue_depth → learning.queue.depth
 lab_worker_busy → learning.worker.busy
 ```
 
-Kiểm chứng tên thực tế bằng kết quả check và dữ liệu nhận được. Không suy tên mọi loại metric từ quy tắc đơn giản này, nhất là counter và histogram có hậu tố hoặc chuyển đổi theo loại.
+Verify actual names via check output and received data. Do not infer names for every metric type from this simple rule, especially counters and histograms which have suffixes or type-based conversions.
 
-### 4.1. Namespace ở đây không phải Kubernetes namespace
+### 4.1. Namespace here is not a Kubernetes namespace
 
-`namespace: learning` trong cấu hình OpenMetrics phục vụ tổ chức tên metric. Nó không khai báo namespace của Kubernetes và không tự gắn workload vào một namespace triển khai.
+`namespace: learning` in OpenMetrics configuration serves metric naming organization. It does not declare a Kubernetes namespace and does not automatically attach the workload to a deployment namespace.
 
-Nếu cần `kube_namespace` hoặc metadata Kubernetes khác, phải có quan hệ nguồn và cơ chế làm giàu phù hợp. Hai khái niệm cùng dùng từ namespace nhưng có vai trò khác nhau.
+If `kube_namespace` or other Kubernetes metadata is needed, there must be a source relationship and appropriate enrichment mechanism. The two concepts share the word namespace yet serve different roles.
 
-### 4.2. Không trộn schema giữa các thế hệ hoặc integration
+### 4.2. Do not mix schemas across generations or integrations
 
-Cấu hình OpenMetrics có thể khác với cơ chế Prometheus/OpenMetrics cũ hoặc integration chuyên biệt. Những khóa như URL nguồn và tùy chọn thu thập phải được dùng theo schema thực sự được bản triển khai hỗ trợ.
+OpenMetrics configuration may differ from older Prometheus/OpenMetrics mechanisms or dedicated integrations. Keys such as source URL and collection options must follow the schema actually supported by the deployed version.
 
-Ví dụ trong bài chọn đường cấu hình `openmetrics_endpoint`; không thêm một khóa của cơ chế khác chỉ vì thấy trong một file mẫu cũ. Trước khi chuyển cấu hình, xác định integration và khả năng tương ứng.
+The lesson example picks the `openmetrics_endpoint` configuration path; do not add a key from another mechanism just because you saw it in an old sample file. Before transferring configuration, verify the integration and corresponding capabilities.
 
-### 4.3. Bắt đầu bằng danh sách nhỏ
+### 4.3. Start with a small list
 
-Hai metric nguồn là đủ để xác nhận đường đi và mapping. Chọn toàn bộ endpoint ngay từ đầu có thể thu hàng nghìn tổ hợp không cần thiết hoặc chạm giới hạn.
+Two source metrics are enough to confirm the path and mapping. Selecting the entire endpoint upfront can collect thousands of unnecessary combinations or hit limits.
 
-Sau khi có dữ liệu đúng, mở rộng theo câu hỏi: cần quan sát throughput, queue, lỗi hay tài nguyên nào. Mỗi metric được thêm nên có người dùng và ý nghĩa rõ.
+Once accurate data arrives, expand by question: do you need throughput, queues, errors, or resources? Every added metric should have a clear consumer and meaning.
 
-## 5. Áp dụng và kiểm tra tại Agent
+## 5. Applying and verifying at the Agent
 
-Sau khi đưa cấu hình vào đúng nguồn quản lý, áp dụng theo phương thức triển khai Agent. Một số thay đổi cần nạp lại hoặc khởi động lại theo khả năng được hỗ trợ; không giả định sửa file là đã có hiệu lực.
+After placing configuration in the right management source, apply it per the Agent deployment method. Some changes require a reload or restart depending on supported capabilities; do not assume editing a file takes effect automatically.
 
-Với cách cài Linux thông dụng, các lệnh chẩn đoán thường dùng:
+For typical Linux installations, common diagnostic commands are:
 
 ```bash
 sudo datadog-agent configcheck
@@ -213,195 +213,195 @@ sudo datadog-agent check openmetrics
 sudo datadog-agent status
 ```
 
-Cách gọi có thể khác ở Windows hoặc trong container. Lệnh chạy check thực sự đọc các mục tiêu của integration, nên dùng trong phạm vi được phép và biết instance nào sẽ được kiểm tra.
+Invocation may differ on Windows or in containers. The `check` command actively reads integration targets, so use it within authorized scope and know which instances will be checked.
 
-### 5.1. Kiểm tra cấu hình được nạp
+### 5.1. Check loaded configuration
 
-Tìm instance có endpoint `http://127.0.0.1:9105/metrics`, namespace và danh sách metrics đúng. Nếu không thấy, kiểm tra đường dẫn, nguồn sinh cấu hình, YAML và việc áp dụng.
+Look for the instance with endpoint `http://127.0.0.1:9105/metrics`, the right namespace, and metric list. If missing, check file path, config generation source, YAML, and application step.
 
-Cấu hình được nhận diện chưa chứng minh endpoint truy cập được hoặc payload parse được.
+Configuration being recognized does not prove the endpoint is reachable or the payload can be parsed.
 
-### 5.2. Kiểm tra lần chạy check
+### 5.2. Check the check run
 
-Kỳ vọng thấy check đọc được endpoint và phát các metric gauge đã chọn. Nếu lỗi, phân loại:
+Expect to see the check read the endpoint and emit the selected gauge metrics. If errors occur, categorize them:
 
-- Không kết nối được: địa chỉ, port, network namespace hoặc nguồn chưa chạy.
-- HTTP không phù hợp: route, xác thực, reverse proxy hoặc trạng thái nguồn.
-- TLS thất bại: hostname, CA, chứng thư, thời gian hoặc tuyến proxy.
-- Parse thất bại: định dạng exposition hoặc nội dung không như kỳ vọng.
-- Không có metric được chọn: tên nguồn và cấu hình chọn/mapping.
+- Unable to connect: address, port, network namespace, or source not running.
+- Unexpected HTTP response: route, authentication, reverse proxy, or source status.
+- TLS failure: hostname, CA, certificate, clock, or proxy path.
+- Parse failure: exposition format or content not as expected.
+- No selected metrics emitted: source names and selection/mapping config.
 
-Một lần chạy thủ công thành công vẫn cần được đối chiếu với lịch chạy thực và đường gửi Agent đến Datadog.
+A successful manual run must still be reconciled against the live schedule and Agent-to-Datadog delivery path.
 
-### 5.3. Kiểm tra trạng thái dài hơn một lần
+### 5.3. Check status over more than one cycle
 
-Đảm bảo check tiếp tục chạy, không lỗi lặp và Agent gửi được dữ liệu. Nếu endpoint thỉnh thoảng chậm, cần quan sát timeout và tài nguyên của nguồn, không chỉ một lần gọi nhanh ở terminal.
+Ensure the check continues running without recurring errors and the Agent can ship data. If the endpoint is occasionally slow, observe timeouts and source resources rather than a single quick terminal call.
 
-Đầu ra chẩn đoán có thể chứa địa chỉ, cấu hình hoặc thông tin hạ tầng. Chỉ chia sẻ phần cần thiết và không đưa giá trị bí mật vào báo cáo.
+Diagnostic output may contain addresses, configurations, or infrastructure details. Share only what is necessary and never put secret values into reports.
 
-## 6. Truy vấn metric trong Datadog
+## 6. Querying metrics in Datadog
 
-Mở chức năng khám phá hoặc truy vấn metrics trong đúng organization, chọn khoảng thời gian sau khi check hoạt động.
+Open metric exploration or querying in the right organization, choosing a time range after the check became active.
 
-Tìm hai tên đích của ví dụ:
+Find the two destination names from the example:
 
 ```text
 learning.queue.depth
 learning.worker.busy
 ```
 
-Truy vấn minh họa:
+Illustrative query:
 
 ```text
 avg:learning.queue.depth{env:lab,service:learning-checkout-api} by {queue}
 ```
 
-Với một nguồn lab duy nhất, kỳ vọng có nhóm `payment` gần 7 và `email` gần 2 theo mức tổng hợp đang xem.
+With a single lab source, expect the `payment` group near 7 and `email` near 2 at the viewed aggregation level.
 
-Truy vấn cho worker:
+Query for workers:
 
 ```text
 avg:learning.worker.busy{env:lab,service:learning-checkout-api}
 ```
 
-Kỳ vọng giá trị gần 3 trong khoảng nguồn hoạt động. Dữ liệu cố định nên biểu đồ không có biến động nghiệp vụ; điều này giúp kiểm tra tên, tag và tuyến trước.
+Expect a value near 3 while the source is active. Because data is static, the chart has no business fluctuation; this helps verify names, tags, and the path first.
 
-### 6.1. Xác nhận label đã thành tag đúng nghĩa
+### 6.1. Confirm labels became meaningful tags
 
-Kiểm tra `queue` có mặt trên queue metric, trong khi worker metric không cần có label đó. Cần phân biệt thiếu tag do lỗi với việc nguồn không có chiều đó theo thiết kế.
+Check that `queue` is present on the queue metric, while the worker metric does not need that label. Distinguish missing tags caused by errors from the source lacking that dimension by design.
 
-Các tag chung của Agent và ngữ cảnh nguồn có thể được bổ sung. Nếu thấy service/env mâu thuẫn, tìm nơi gán giá trị thay vì sửa truy vấn để chấp nhận cả hai.
+Common Agent tags and source context may be added. If conflicting `service`/`env` values appear, find where values are assigned rather than adjusting queries to accept both.
 
-### 6.2. Chọn tổng hợp phù hợp
+### 6.2. Choose appropriate aggregation
 
-Nếu hai queue là độc lập, tổng có thể mô tả tổng backlog. Nếu nhiều exporter cùng đo một queue dùng chung, cộng mọi chuỗi có thể đếm lặp.
+If two queues are independent, summing can describe total backlog. If multiple exporters measure a shared queue, summing all series can double-count.
 
-Cần biết mỗi mẫu đại diện tài nguyên nào, rồi chọn lọc/phân nhóm/tổng hợp. Một metric gauge không tự chỉ định phải dùng `sum` hay `avg` cho mọi câu hỏi.
+Know which resource each sample represents, then choose filtering, grouping, and aggregation. A gauge metric does not dictate whether `sum` or `avg` must be used for every question.
 
-## 7. Khi nguồn có counter
+## 7. When the source has counters
 
-Counter thường biểu diễn một tổng tăng dần và có thể reset khi tiến trình hoặc nguồn khởi động lại. Một metric đếm request nguồn có thể mang hậu tố `_total` theo quy ước exposition.
+Counters usually represent an increasing total and can reset when the process or source restarts. A source request-count metric may carry a `_total` suffix per exposition conventions.
 
-Integration cần chuyển nó theo ngữ nghĩa được hỗ trợ, thay vì xem tổng tích lũy như số request mới ở mỗi lần đọc. Tên lựa chọn và tên đích có thể có quy tắc xử lý hậu tố theo loại cùng phiên bản integration.
+The integration must convert it according to supported semantics rather than treating cumulative totals as new requests on each read. Selection rules and destination names may have suffix-handling rules depending on integration type and version.
 
-Khi thêm counter:
+When adding a counter:
 
-1. Đọc phần `TYPE` và ý nghĩa nguồn.
-2. Xác nhận quy tắc chọn tên, đặc biệt với hậu tố như `_total`.
-3. Xem check thực sự phát metric nào và kiểu gì.
-4. Tạo một số sự kiện hữu hạn để quan sát sự thay đổi.
-5. Kiểm tra hành vi khi nguồn reset trong lab nếu đó là yêu cầu quan trọng.
-6. Dùng phép biểu diễn count/rate phù hợp trong truy vấn.
+1. Read its `TYPE` and source meaning.
+2. Confirm name-selection rules, especially with suffixes like `_total`.
+3. Inspect what metric and type the check actually emits.
+4. Generate a finite number of events to observe the change.
+5. Test behavior on source reset in a lab if that is an important requirement.
+6. Use appropriate count/rate representation in queries.
 
-Không sửa counter thành gauge chỉ để tránh một tên hậu tố chưa hiểu. Việc đó thay ý nghĩa và có thể tạo biểu đồ sai về throughput.
+Do not change a counter into a gauge just to avoid an unfamiliar suffix rule. Doing so alters semantics and can produce misleading throughput charts.
 
-## 8. Khi nguồn có histogram hoặc summary
+## 8. When the source has histograms or summaries
 
-### 8.1. Histogram tạo nhiều chuỗi nguồn
+### 8.1. Histograms generate many source series
 
-Một histogram cổ điển có thể xuất các bucket cùng tổng giá trị và số quan sát. Nếu một nhóm label có `b` bucket, riêng các bucket cộng với `_sum` và `_count` đã tạo nhiều chuỗi nguồn.
+A classic histogram can export buckets along with sum and observation count. If one label set has `b` buckets, the buckets plus `_sum` and `_count` alone create many source series.
 
-Nhân thêm các tổ hợp route, status hoặc nhóm khác, số mẫu có thể tăng nhanh. Đây là mô hình số liệu nguồn, không phải công thức tính phí trực tiếp trong Datadog.
+Multiplying by combinations of route, status, or other groups causes sample count to grow rapidly. This is a source metric model, not a direct Datadog billing formula.
 
-### 8.2. Xác định cách chuyển trước khi thu rộng
+### 8.2. Determine conversion before collecting broadly
 
-Các lựa chọn thu bucket, chuyển thành dạng dữ liệu phù hợp hoặc giữ các phần thống kê phụ thuộc integration, phiên bản và cấu hình. Cần biết kết quả đích hỗ trợ câu hỏi nào, chẳng hạn percentile gộp hay trung bình từ tổng/số lượng.
+Options for collecting buckets, converting into an appropriate data type, or keeping statistical parts depend on integration, version, and configuration. Know which questions the output supports, such as aggregated percentiles versus averages from sum/count.
 
-Không mặc định các bucket tự trở thành một distribution có thể truy vấn mọi percentile theo đúng ý định. Xác nhận cấu hình chuyển đổi và truy vấn thực tế.
+Do not assume buckets automatically become a distribution queryable for any percentile as intended. Confirm conversion configuration and actual queries.
 
-### 8.3. Summary và percentile không cộng gộp đơn giản
+### 8.3. Summaries and percentiles cannot be naively aggregated
 
-Một summary có thể xuất quantile được tính ở nguồn. Trung bình p95 của nhiều instance không tạo ra p95 toàn hệ thống.
+A summary may export quantiles computed at the source. Averaging p95 across multiple instances does not yield the system-wide p95.
 
-Nếu mục tiêu là phân vị của tập request gộp, cần dữ liệu và cơ chế tổng hợp phù hợp. Thu một giá trị tên p95 dưới dạng gauge chỉ giữ giá trị đó, không khôi phục được toàn bộ phân bố đã tạo nên nó.
+If the goal is percentiles across the combined request set, you need appropriate data and aggregation mechanisms. Collecting a metric named `p95` as a gauge only preserves that number and cannot reconstruct the underlying distribution that produced it.
 
-## 9. Kiểm soát labels và cardinality
+## 9. Controlling labels and cardinality
 
-Một endpoint có thể có ít tên metric nhưng rất nhiều tổ hợp labels. Ví dụ:
+An endpoint can have few metric names yet very many label combinations. For example:
 
 ```text
 route × status × region × customer_id
 ```
 
-Nếu `customer_id` hoặc request ID có nhiều giá trị, số chuỗi có thể tăng mạnh. Các labels chứa URL đầy đủ hoặc mã riêng cũng dễ tạo nhóm liên tục mới.
+If `customer_id` or request ID has many values, series count can surge. Labels containing full URLs or unique codes also continually spawn new series.
 
-### 9.1. Chọn các chiều có giá trị quan sát
+### 9.1. Choose dimensions with observability value
 
-| Label | Lợi ích | Điều cần cân nhắc |
+| Label | Benefit | What to consider |
 | --- | --- | --- |
-| Route chuẩn hóa | Nhóm hành vi endpoint | Dùng `/orders/{id}` thay vì mỗi URL riêng khi mục tiêu là route |
-| Kết quả/status | Phân biệt thành công và lỗi | Hiểu mức nhóm cùng ý nghĩa của mã |
-| Queue hoặc component ổn định | Định vị thành phần | Tập giá trị có được quản lý không |
-| Request/customer ID | Điều tra chi tiết | Thường phù hợp hơn ở logs/traces, tránh đưa vào mọi metric |
-| Token, email hoặc nội dung nhạy cảm | Hiếm khi cần cho metric | Không thu chỉ để tiện lọc |
+| Normalized route | Groups endpoint behavior | Use `/orders/{id}` instead of every unique URL when the goal is route |
+| Result/status | Distinguishes success and failure | Understand grouping level and code semantics |
+| Stable queue or component | Pinpoints components | Is the value set bounded/managed? |
+| Request/customer ID | Detailed investigation | Usually better suited to logs/traces; avoid putting on every metric |
+| Token, email, or sensitive content | Rarely needed for metrics | Do not collect merely for convenient filtering |
 
-### 9.2. Bỏ label có thể làm mất khả năng phân biệt nguồn
+### 9.2. Dropping labels can lose the ability to distinguish sources
 
-Không xóa label chỉ vì nó nhiều giá trị mà chưa hiểu mỗi chuỗi đang đại diện cái gì. Nếu hai nguồn khác nhau bị gộp thành cùng một ngữ cảnh, có thể mất nghĩa hoặc có hành vi tổng hợp không mong muốn.
+Do not drop a label simply because it has many values without understanding what each series represents. If two distinct sources collapse into the same context, meaning can be lost or undesired aggregation behavior can occur.
 
-Chọn cách giảm tại nguồn, chuẩn hóa route hoặc dùng tùy chọn xử lý được hỗ trợ. Sau thay đổi, kiểm tra kết quả và phép tổng hợp, không chỉ số chuỗi giảm.
+Prefer reducing at the source, normalizing routes, or using supported processing options. After changes, inspect results and aggregations, not just the reduction in series count.
 
-### 9.3. Không mặc định có các labels của Prometheus server
+### 9.3. Do not assume Prometheus server labels exist
 
-Khi Agent đọc exporter trực tiếp, một số labels từng được thêm bởi cấu hình target hoặc relabeling trong Prometheus server có thể không tự xuất hiện. Cần xác định nguồn của từng label và bổ sung ngữ cảnh bằng cơ chế phù hợp.
+When the Agent reads an exporter directly, labels previously added by target config or relabeling in a Prometheus server may not appear automatically. Identify the source of each label and add context via an appropriate mechanism.
 
-Việc payload exporter có các metric giống nhau không bảo đảm toàn bộ ngữ cảnh truy vấn trước đó được giữ nguyên khi đổi tuyến thu thập.
+Having the same metric names in an exporter payload does not guarantee all previous query context is preserved when switching collection paths.
 
-## 10. Mạng, xác thực và bảo vệ endpoint
+## 10. Networking, authentication, and protecting endpoints
 
-Endpoint metrics có thể chứa thông tin nội bộ về service, tài nguyên hoặc cấu trúc triển khai. Chỉ công bố phạm vi cần để thành phần thu thập được phép truy cập.
+Metrics endpoints can expose internal details about services, resources, or deployment structure. Expose only the scope required for the collection component to access.
 
-Nếu nguồn cần HTTPS hoặc xác thực, cấu hình theo khả năng integration và cơ chế quản lý bí mật của môi trường. Không ghi mật khẩu/token thật vào ví dụ hoặc dùng tùy chọn bỏ xác thực TLS làm giải pháp mặc định.
+If the source needs HTTPS or authentication, configure per integration capabilities and environment secret management. Never write real passwords/tokens into examples or use TLS-verification bypass as a default solution.
 
-Kiểm tra từ nơi Agent chạy. Laptop gọi được endpoint không chứng minh Agent ở một network namespace khác có cùng đường truy cập.
+Test from where the Agent runs. A laptop calling the endpoint does not prove an Agent in another network namespace shares the same access path.
 
-Với Kubernetes hoặc container, có thể dùng tự động phát hiện theo cơ chế được hỗ trợ. Nếu đồng thời giữ một cấu hình tĩnh trỏ cùng mục tiêu, cần kiểm tra nguy cơ scrape lặp.
+With Kubernetes or containers, automatic discovery can be used per supported mechanisms. If you simultaneously keep a static configuration pointing to the same target, check for duplicate scraping risks.
 
-## 11. Những lỗi thường gặp
+## 11. Common errors
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xác minh |
+| Symptom | Possibility to check | How to verify |
 | --- | --- | --- |
-| HTTP trả 200 nhưng check parse lỗi | Payload không phải exposition hợp lệ | Xem content type và nội dung thực, tránh trang HTML trung gian |
-| Check không kết nối được loopback | Agent và exporter khác phạm vi mạng | Địa chỉ từ môi trường Agent và cách công bố endpoint |
-| Check chạy nhưng không có metric đã chọn | Tên nguồn hoặc mapping không khớp | Payload thực, quy tắc loại/hậu tố, đầu ra check |
-| Metric có prefix khác mong đợi | Namespace hoặc mapping | Cấu hình hiệu lực và tên metric đích |
-| Gauge có giá trị khác số nguồn vừa nhìn | Nhiều nguồn, thời điểm hoặc tổng hợp | Tách theo tag, cùng cửa sổ và phép tổng hợp |
-| Counter tăng không đúng tốc độ | Hiểu sai tổng tích lũy/count/rate/reset | Hợp đồng nguồn và kiểu metric đích |
-| Số nhóm tăng mạnh | Labels động hoặc chọn quá nhiều metric | Số tổ hợp thực tế và thay đổi nguồn |
-| Dữ liệu lặp | Scrape tĩnh và discovery cùng mục tiêu | Danh sách instance hiệu lực và địa chỉ nguồn |
-| Có log nhưng không có metrics endpoint | Hai tuyến cấu hình độc lập | Kiểm tra integration OpenMetrics riêng |
-| Check khỏe nhưng Datadog không thấy | Đường gửi, site/organization hoặc truy vấn | Trạng thái Agent và dữ liệu mới theo tag/thời gian |
+| HTTP returns 200 but check parse fails | Payload is not valid exposition | Inspect content type and actual body; watch out for intermediate HTML pages |
+| Check cannot connect to loopback | Agent and exporter in different network scopes | Address from Agent's environment and endpoint exposure |
+| Check runs but selected metrics missing | Source name or mapping mismatch | Actual payload, type/suffix rules, check output |
+| Metric has unexpected prefix | Namespace or mapping | Effective configuration and destination metric name |
+| Gauge shows different value from source just observed | Multiple sources, timing, or aggregation | Split by tags, match window and aggregation |
+| Counter increases at wrong rate | Misunderstood cumulative/count/rate/reset | Source contract and destination metric type |
+| Group count spikes | Dynamic labels or too many selected metrics | Actual combinations and source changes |
+| Duplicate data | Static scrape and discovery hitting same target | Effective instance list and source addresses |
+| Logs present but no endpoint metrics | Two independent configuration paths | Inspect OpenMetrics integration separately |
+| Check healthy but invisible in Datadog | Delivery path, site/organization, or query | Agent status and fresh data by tags/time |
 
-## 12. Mở rộng từ lab sang nguồn thật
+## 12. Scaling from lab to real sources
 
-Sau khi hai gauge mẫu đã hoạt động:
+Once the two sample gauges work:
 
-1. Chọn một endpoint thật được phép quan sát.
-2. Lấy một tập metric nhỏ gắn với câu hỏi vận hành.
-3. Ghi tên nguồn, loại, đơn vị, labels và tên đích mong đợi.
-4. Kiểm tra counter/histogram theo quy tắc của integration, không suy từ gauge mẫu.
-5. Đánh giá cardinality trước và sau thu thập.
-6. Xác nhận không có tuyến khác đang thu trùng ngoài ý muốn.
-7. Kiểm tra dashboard hoặc monitor quan trọng bằng dữ liệu mới.
-8. Ghi chủ sở hữu, nhịp scrape và cách xử lý khi endpoint lỗi.
+1. Pick a real endpoint authorized for observation.
+2. Take a small set of metrics tied to operational questions.
+3. Record source name, type, unit, labels, and expected destination name.
+4. Verify counters/histograms per integration rules rather than inferring from sample gauges.
+5. Evaluate cardinality before and after collection.
+6. Confirm no other path is unintentionally double-collecting.
+7. Validate key dashboards or monitors with fresh data.
+8. Record owner, scrape cadence, and handling when the endpoint fails.
 
-Thu qua OpenMetrics tổng quát có thể tạo dữ liệu thuộc phạm vi custom metrics theo sản phẩm và cấu hình sử dụng. Cần xem thông tin sử dụng thực tế của tài khoản, không ước lượng chi phí chỉ từ số tên xuất hiện trong file nguồn.
+Collecting via generic OpenMetrics may generate data falling under custom metrics depending on product and usage configuration. Inspect actual account usage rather than estimating cost solely from the number of names appearing in a source file.
 
-Khi không còn dùng nguồn lab, dừng ứng dụng và cập nhật cấu hình check theo vòng đời bài học. Một check tiếp tục gọi endpoint đã dừng sẽ tạo lỗi không có giá trị vận hành.
+When no longer using the lab source, stop the application and update check configuration per the lesson lifecycle. A check continuing to call a stopped endpoint creates errors with no operational value.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice exercise and completion criteria
 
-Thực hiện trên nguồn tổng hợp hoặc môi trường được phép:
+Perform on the synthetic source or an authorized environment:
 
-1. Đọc endpoint và chỉ ra tên, loại, labels cùng giá trị của từng mẫu.
-2. Cấu hình OpenMetrics integration với hai gauge được chọn.
-3. Áp dụng thay đổi ở nguồn cấu hình Agent chuẩn.
-4. Kiểm tra instance và lần chạy check.
-5. Tìm tên metric đích trong Datadog.
-6. Phân nhóm `learning.queue.depth` theo `queue`, giải thích hai giá trị nguồn.
-7. Xác nhận tag môi trường/service và ngữ cảnh nguồn phù hợp.
-8. Giải thích khác biệt giữa namespace metric và Kubernetes namespace.
-9. Mô tả điều phải kiểm tra trước khi thêm một counter hoặc histogram.
-10. Chỉ ra một label có thể làm cardinality tăng và cách xử lý có giữ ngữ nghĩa.
+1. Read the endpoint and identify the name, type, labels, and value of each sample.
+2. Configure the OpenMetrics integration with the two selected gauges.
+3. Apply the change in the canonical Agent configuration source.
+4. Check the instance and check execution.
+5. Find destination metric names in Datadog.
+6. Group `learning.queue.depth` by `queue` and explain the two source values.
+7. Confirm appropriate `env`/`service` tags and source context.
+8. Explain the difference between a metric namespace and a Kubernetes namespace.
+9. Describe what must be verified before adding a counter or histogram.
+10. Point out a label that could increase cardinality and a handling approach that preserves semantics.
 
-Báo cáo kết quả cần có endpoint nguồn, metric được chọn, mapping, bằng chứng check hoạt động và truy vấn thấy dữ liệu mới. Khi nối được những phần này, người học đã có một đường thu Prometheus/OpenMetrics có thể giải thích, kiểm chứng và mở rộng theo nhu cầu quan sát thực tế.
+Result reports should include the source endpoint, selected metrics, mapping, evidence of check execution, and queries showing fresh data. When these parts connect, you have a Prometheus/OpenMetrics collection path that can be explained, verified, and scaled to real observability needs.

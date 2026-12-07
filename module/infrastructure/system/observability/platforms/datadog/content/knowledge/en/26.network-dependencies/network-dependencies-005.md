@@ -1,184 +1,184 @@
-# Điều tra latency, retransmission và kết nối thất bại
+# Investigating Latency, Retransmissions, and Connection Failures
 
-Một request timeout có thể do phân giải tên, chưa mở được TCP, TLS handshake hoặc server đã nhận request nhưng chưa trả lời kịp. Retransmits tăng có thể làm trải nghiệm xấu đi, nhưng số lần truyền lại riêng lẻ chưa chỉ ra thiết bị gây lỗi. Điều tra hiệu quả cần xác định đúng giai đoạn, cặp endpoint và mức ảnh hưởng trước khi chọn hành động.
+A request timeout can stem from name resolution, an unestablished TCP connection, TLS handshake, or a server that received the request yet has not replied in time. Rising retransmissions can degrade user experience, yet retransmit counts alone do not point to a faulty device. Effective investigation requires identifying the exact stage, endpoint pair, and impact scope before choosing an action.
 
-Bài này dùng Datadog Cloud Network Monitoring (CNM), logs, APM và phép thử từ client để xây dựng chuỗi bằng chứng. Bạn sẽ thực hành tạo một số tình huống HTTP lab có kiểm soát, đồng thời phân tích một bộ số liệu retransmission tổng hợp. Mục tiêu là phân biệt sự kiện đã quan sát, giả thuyết nguyên nhân và bước kiểm chứng tiếp theo.
+This lesson uses Datadog Cloud Network Monitoring (CNM), logs, APM, and client-side probes to build a chain of evidence. You will practice creating controlled HTTP lab scenarios while also analyzing a synthetic retransmission dataset. The goal is to separate observed events, causal hypotheses, and next verification steps.
 
-## 1. Chốt phạm vi của một lần điều tra
+## 1. Lock the scope of an investigation
 
-Trước khi mở nhiều chart, ghi lại điều đang được báo:
+Before opening multiple charts, record what is being reported:
 
 ```text
-Triệu chứng: request tới inventory có p95 cao hoặc bị timeout.
-Thời gian: bắt đầu, kết thúc và múi giờ.
-Client: service/version/pod hoặc host đang bị ảnh hưởng.
-Đích logic: hostname, port và protocol.
-Đích thực tế: IP/proxy mà client kết nối khi lỗi.
-Phạm vi: mọi client hay một zone, mọi endpoint hay một nhóm cụ thể.
-Thay đổi gần nhất: deploy, DNS, routing, proxy, policy hoặc capacity.
+Symptom: requests to inventory have high p95 or are timing out.
+Time: start, end, and timezone.
+Client: affected service/version/pod or host.
+Logical destination: hostname, port, and protocol.
+Actual destination: IP/proxy the client connects to when failing.
+Scope: all clients or one zone, all endpoints or a specific group.
+Recent changes: deploy, DNS, routing, proxy, policy, or capacity.
 ```
 
-Đừng chỉ ghi “mạng chậm”. Hai client dùng cùng URL có thể tới IP khác nhau, đi qua proxy khác hoặc dùng connection đã được tái sử dụng. Một probe thành công từ laptop cũng không chứng minh workload trong subnet khác có cùng đường đi.
+Do not just write "slow network." Two clients using the same URL may reach different IPs, traverse different proxies, or reuse existing connections. A successful probe from a laptop also does not prove workloads in another subnet share the same path.
 
-Trong Datadog, bắt đầu với cửa sổ thời gian ngắn bao phủ sự cố, cùng một environment. So sánh với khoảng ổn định có tải tương tự. Sau đó mới mở rộng sang các service hoặc khu vực liên quan.
+In Datadog, start with a narrow time window covering the incident and a single environment. Compare against a stable period with similar load. Only then expand to related services or regions.
 
-Một trạng thái thiếu dữ liệu phải được giữ riêng với giá trị 0. Nếu client chưa tạo được connection, có thể chưa có RTT mẫu cho chặng đích. Không diễn giải RTT trống là “latency mạng bằng 0”.
+A missing-data state must be kept distinct from the value 0. If the client has not established a connection, there may be no RTT sample for the target hop. Do not interpret blank RTT as "zero network latency."
 
-## 2. Phân chia request thành các giai đoạn
+## 2. Break a request down into stages
 
-Với một lượt HTTPS mới, mô hình đơn giản là:
+For a fresh HTTPS exchange, a simple model is:
 
 ```mermaid
 flowchart LR
-    A[Bắt đầu thao tác] --> D[DNS nếu cần]
+    A[Start operation] --> D[DNS if needed]
     D --> C[TCP connect]
     C --> T[TLS handshake]
-    T --> S[Gửi request]
-    S --> W[Chờ byte đầu]
-    W --> B[Nhận response body]
+    T --> S[Send request]
+    S --> W[Wait for first byte]
+    W --> B[Receive response body]
 ```
 
-Connection reuse, cache, proxy và protocol cụ thể có thể thay đổi các bước. Request trên connection đang mở không cần thực hiện lại toàn bộ connect/TLS. Một thao tác nghiệp vụ có retry còn có thể đi qua chuỗi này nhiều lần.
+Connection reuse, caching, proxies, and specific protocols can alter these steps. Requests on an open connection skip repeating full connect/TLS. A business operation with retries may also traverse this chain multiple times.
 
-| Quan sát | Giai đoạn ưu tiên xem | Chưa thể kết luận |
+| Observation | Stage to inspect first | Cannot conclude yet |
 |---|---|---|
-| Hostname không phân giải | DNS/resolver | Firewall của application server đang chặn |
-| Connect thất bại | Socket đích, route hoặc thành phần trên đường | Code handler có lỗi |
-| TLS lỗi | Certificate, tên đích, trust và handshake | TCP chưa từng thành công |
-| Connect xong, chưa có byte đầu | Request delivery, proxy hoặc xử lý downstream | Chắc chắn thiếu băng thông |
-| Có headers, nhận body chậm | Payload, truyền dữ liệu hoặc hành vi server/client | Toàn bộ thời gian do RTT |
-| HTTP 500/503 | Phản hồi lớp ứng dụng hoặc proxy | TCP connection thất bại |
+| Hostname fails to resolve | DNS/resolver | Application server firewall is blocking |
+| Connect fails | Target socket, route, or component on path | Handler code has a bug |
+| TLS error | Certificate, target name, trust, and handshake | TCP never succeeded |
+| Connect succeeds, no first byte | Request delivery, proxy, or downstream processing | Bandwidth is definitely insufficient |
+| Headers received, body slow | Payload, data transfer, or server/client behavior | Entire duration is due to RTT |
+| HTTP 500/503 | Application-layer or proxy response | TCP connection failed |
 
-Thông báo từ thư viện chỉ có ích khi đọc cùng giai đoạn. Ví dụ `deadline exceeded` có thể là ngân sách tổng đã hết sau khi chờ connection pool, nhiều lần retry hoặc xử lý server. Tìm điểm deadline bắt đầu và phạm vi nó bao phủ.
+Library error messages are only helpful when read alongside the stage. For instance, `deadline exceeded` can mean the overall budget expired after waiting on a connection pool, multiple retries, or server processing. Find where the deadline starts and what scope it covers.
 
-Nếu ứng dụng có pool, thời gian chờ lấy connection có thể xảy ra trước database/HTTP client span tùy instrumentation. Cần xem tín hiệu pool hoặc span bao thao tác, không yêu cầu dữ liệu TCP giải thích phần thời gian chưa hề đi ra socket.
+If the application uses a pool, wait time to acquire a connection may occur before the database/HTTP client span depending on instrumentation. Inspect pool signals or spans wrapping the operation rather than asking TCP data to explain time spent before anything reached a socket.
 
-## 3. Latency ở CNM và latency ứng dụng không phải cùng phép đo
+## 3. CNM latency and application latency are not the same measurement
 
-TCP RTT mô tả vòng gửi–ACK ở transport. CNM dùng smoothed RTT cho chỉ số TCP latency; đọc định nghĩa và phía đo của metric trong phiên bản đang dùng. [CNM TCP metrics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#tcp).
+TCP RTT describes the send–ACK round trip at the transport layer. CNM uses smoothed RTT for TCP latency metrics; check the metric definition and measurement side in your version. [CNM TCP metrics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#tcp).
 
-Một server có thể nhận và ACK request rồi chờ database 700 ms trước khi trả HTTP response. RTT của connection vẫn thấp, trong khi thời gian người dùng chờ cao.
+A server can receive and ACK a request, then wait 700 ms on a database before sending the HTTP response. Connection RTT remains low while user wait time is high.
 
-Ví dụ tổng hợp:
+Synthetic example:
 
 ```text
-TCP RTT trước/sau:            2 ms / 3 ms
-HTTP thời gian tới byte đầu: 40 ms / 740 ms
-Server dependency span:      8 ms / 690 ms
+TCP RTT before/after:         2 ms / 3 ms
+HTTP time to first byte:      40 ms / 740 ms
+Server dependency span:       8 ms / 690 ms
 ```
 
-Bằng chứng này phù hợp với giả thuyết thời gian tăng nằm trong xử lý downstream. Nó chưa chứng minh database luôn là nguyên nhân cho mọi request; cần kiểm tra trace và khoảng thời gian đang điều tra.
+This evidence supports the hypothesis that added time sits in downstream processing. It does not prove the database always causes every request slowdown; inspect traces and the investigated timeframe.
 
-Nếu RTT tăng từ 3 lên 80 ms cùng với retransmits và latency request, transport trở thành hướng điều tra mạnh hơn. Vẫn phải thu hẹp theo host, zone, protocol và endpoint: một trung bình service có thể trộn đường ổn với đường lỗi.
+If RTT jumps from 3 to 80 ms alongside retransmits and request latency, transport becomes a stronger investigation lead. Still narrow by host, zone, protocol, and endpoint: a service average can blend healthy paths with faulty ones.
 
-Không lấy thời gian request trừ RTT rồi đặt tên phần còn lại là “CPU server”. Phần đó có thể gồm chờ queue, nhiều lượt trao đổi, dependency, payload hoặc xử lý ở client/proxy. Phép trừ chỉ có ý nghĩa khi ranh giới đo đã được chứng minh phù hợp.
+Do not subtract RTT from request duration and label the remainder "server CPU." That remainder may include queue waits, multiple round trips, dependencies, payload transfer, or client/proxy work. Subtraction is only meaningful when measurement boundaries are proven compatible.
 
-## 4. Hiểu retransmission trước khi đọc chart
+## 4. Understand retransmissions before reading charts
 
-TCP truyền lại dữ liệu khi cơ chế transport xác định cần khôi phục phần chưa được xác nhận. Điều tra cần phân biệt đường dữ liệu đi, đường ACK về và các điều kiện gây cách diễn giải sai về thời điểm nhận.
+TCP retransmits data when the transport mechanism determines unacknowledged segments need recovery. Investigations must distinguish the forward data path, the return ACK path, and conditions causing misinterpretation of receipt timing.
 
-Một cơ chế là retransmission timeout (RTO). TCP tính timer dựa trên ước lượng RTT và độ biến thiên; khi hết timer có hành vi truyền lại và backoff. Không coi mọi kết nối có cùng một thời gian RTO cố định. [RFC 6298: TCP retransmission timer](https://www.rfc-editor.org/rfc/rfc6298.html).
+One mechanism is the retransmission timeout (RTO). TCP computes a timer based on RTT estimates and variance; upon timer expiration it retransmits and backs off. Do not assume all connections share a single fixed RTO duration. [RFC 6298: TCP retransmission timer](https://www.rfc-editor.org/rfc/rfc6298.html).
 
-TCP còn có cơ chế fast retransmit/fast recovery liên quan phản hồi ACK và điều khiển congestion. Vì vậy không phải lần truyền lại nào cũng phải chờ một RTO đầy đủ. [RFC 5681: TCP congestion control](https://www.rfc-editor.org/rfc/rfc5681.html).
+TCP also has fast retransmit/fast recovery tied to ACK feedback and congestion control. Therefore, not every retransmission waits for a full RTO. [RFC 5681: TCP congestion control](https://www.rfc-editor.org/rfc/rfc5681.html).
 
-Về mặt vận hành, retransmits cao có thể đi cùng loss, congestion, điều kiện host hoặc các hiện tượng khác cần kiểm chứng. Nó không tự định vị router, firewall hay service làm mất packet. Không gán trách nhiệm phía server chỉ vì metric đang được lọc theo tên server.
+Operationally, high retransmits can accompany loss, congestion, host conditions, or other phenomena needing verification. It does not pinpoint the specific router, firewall, or service dropping packets. Do not blame the server side merely because the metric is filtered by server name.
 
-### Đặt retransmits cạnh lưu lượng
+### Place retransmits beside traffic volume
 
-Hai cửa sổ giả định có cùng nguồn đo và cùng cách đếm:
+Two hypothetical windows with the same measurement source and counting method:
 
-| Cửa sổ | Packets sent | Retransmits | Tỷ số retransmits/packets sent |
+| Window | Packets sent | Retransmits | Retransmits/packets sent ratio |
 |---|---:|---:|---:|
-| A | 100.000 | 100 | 0,1% |
-| B | 1.000.000 | 1.000 | 0,1% |
+| A | 100,000 | 100 | 0.1% |
+| B | 1,000,000 | 1,000 | 0.1% |
 
-Số retransmits tăng mười lần trong B nhưng traffic cũng tăng mười lần. Trước khi báo sự cố, cần xem latency và lỗi ứng dụng có đổi không. Tỷ số minh họa này không được gọi là tỷ lệ packet loss chính xác: tử số và mẫu số phải theo định nghĩa thực tế, có thể gồm các cách tính transmission khác nhau.
+Retransmits rose tenfold in B, yet traffic also rose tenfold. Before declaring an incident, check whether application latency and errors changed. This illustrative ratio should not be called an exact packet loss rate: numerator and denominator must follow actual definitions, which may count transmissions differently.
 
-Khi mẫu số rất nhỏ, một vài retransmits có thể làm tỷ số dao động lớn. Khi traffic rất lớn, tỷ số thấp vẫn có thể ảnh hưởng nhiều request. Xem cả số tuyệt đối, tỷ lệ phù hợp, mức traffic và tác động người dùng.
+When the denominator is very small, a few retransmits can swing the ratio wildly. When traffic is huge, a low ratio can still impact many requests. Review absolute counts, an appropriate rate/ratio, traffic levels, and user impact together.
 
-Retransmission ở TCP cũng khác retry của ứng dụng. Một HTTP request có thể vẫn chỉ được gửi một lần ở lớp ứng dụng dù TCP truyền lại dữ liệu. Ngược lại, client retry tạo thêm requests/connections và có thể khuếch đại tải lên dependency.
+TCP retransmission also differs from application retries. One HTTP request can still be sent once at the application layer even while TCP retransmits segments. Conversely, client retries generate extra requests/connections and can amplify load on a dependency.
 
-## 5. Phân biệt các dạng kết nối thất bại
+## 5. Distinguish types of connection failures
 
-| Dạng dấu hiệu | Cách hiểu ban đầu | Probe cần thêm |
+| Symptom type | Initial interpretation | Follow-up probe |
 |---|---|---|
-| Refusal | Kết nối bị từ chối thay vì hoàn tất bình thường | Listener, IP/port và thành phần trung gian |
-| Connect timeout | Chưa hoàn tất giai đoạn kết nối trong ngân sách | Đường đi, policy, tình trạng host và tải |
-| Reset | Connection bị kết thúc đột ngột bằng cơ chế reset | Phía phát tín hiệu, proxy timeout và logs |
-| Host/network unreachable | Có tín hiệu không tới được host/network | Route, gateway và nơi phát lỗi |
-| TLS failure | Không hoàn tất/xác minh được lớp TLS | Tên/certificate/trust/protocol |
-| Timeout chờ response | Ứng dụng chưa nhận đủ phản hồi đúng hạn | Server đã nhận request chưa, xử lý và dependency |
+| Refusal | Connection actively rejected rather than completing normally | Listener, IP/port, and intermediary components |
+| Connect timeout | Connection phase did not finish within budget | Path, policy, host state, and load |
+| Reset | Connection terminated abruptly via reset mechanism | Which side signaled, proxy timeouts, and logs |
+| Host/network unreachable | Explicit signal that host/network is unreachable | Routing, gateway, and error originator |
+| TLS failure | Could not complete/verify the TLS layer | Hostname/certificate/trust/protocol |
+| Response timeout | Application did not receive full response in time | Whether server received request, processing, and dependencies |
 
-Đây là bảng định hướng, không phải ánh xạ một lỗi tới duy nhất một nguyên nhân. Một refusal có thể liên quan listener không tồn tại, nhưng cũng có thành phần trên đường chủ động từ chối. Một timeout không cho biết ngay packet bị bỏ ở đâu.
+This is a triage guide, not a one-to-one mapping from one error to a single cause. A refusal can indicate a missing listener, or an intermediary actively rejecting. A timeout does not immediately reveal where packets were dropped.
 
-Kiểm tra proxy và load balancer: client kết nối proxy thành công nhưng proxy không tới backend là hai chặng khác nhau. HTTP 502/504 từ gateway có thể là tín hiệu upstream của gateway, không phải thất bại TCP client–gateway.
+Check proxies and load balancers: a client connecting to a proxy and the proxy failing to reach a backend are two distinct hops. HTTP 502/504 from a gateway can be a gateway-upstream signal, not a client–gateway TCP failure.
 
-Tăng timeout có thể thay đổi biểu hiện mà chưa cải thiện hệ thống. Trước khi làm vậy, xác định ngân sách latency, concurrency đang chờ và khả năng retry/side effects. Với một thao tác chưa rõ kết quả như ghi dữ liệu, timeout ở client không chứng minh server chưa thực hiện thao tác.
+Raising timeouts can alter symptoms without fixing the system. Before doing so, determine latency budgets, pending concurrency, and retry/side-effect risks. For operations with uncertain outcomes like writes, a client timeout does not prove the server did not execute the work.
 
-## 6. Quy trình thu hẹp trong Datadog
+## 6. Narrowing-down workflow in Datadog
 
-Bắt đầu với service bị ảnh hưởng rồi chuyển từ góc nhìn tổng hợp tới endpoint cụ thể. Ví dụ truy vấn CNM khi đã có tags tương ứng:
+Start with the affected service and move from an aggregated view to specific endpoints. Illustrative CNM query when matching tags exist:
 
 ```text
 client_env:prod client_service:orders-api server_service:inventory-api
 ```
 
-Dùng facet thực tế của môi trường để group theo host/pod, availability zone, IP hoặc port. Không bắt buộc mọi endpoint phải có service tag mới bắt đầu điều tra; nhóm chưa phân giải có thể giữ dependency đang gặp lỗi.
+Use your environment's actual facets to group by host/pod, availability zone, IP, or port. Every endpoint does not need a service tag before starting an investigation; unresolved groups may hold the failing dependency.
 
-Thực hiện các bước sau:
+Follow these steps:
 
-1. Chọn cửa sổ sự cố và baseline so sánh.
-2. Xác nhận client, server, protocol, port và đích có proxy/NAT hay không.
-3. Đặt RTT, retransmits, connection failures và traffic cạnh nhau theo cùng scope.
-4. Tách theo zone hoặc host để tìm nhóm tập trung bất thường.
-5. Mở chi tiết dependency, đối chiếu processes, host metrics, logs và traces đã có.
-6. Ghi giả thuyết, bằng chứng phản bác và một probe tiếp theo.
+1. Pick the incident window and a comparison baseline.
+2. Confirm client, server, protocol, port, and whether proxy/NAT is present.
+3. Place RTT, retransmits, connection failures, and traffic side by side under the same scope.
+4. Break down by zone or host to locate concentrated anomalies.
+5. Open dependency details and cross-check available processes, host metrics, logs, and traces.
+6. Record the hypothesis, falsifying evidence, and one next probe.
 
-CNM tổng hợp connections theo các tags đã chọn; một hàng không phải một request cụ thể. Cách phân tích service rồi hạ xuống host/zone giúp tìm phạm vi cần kiểm chứng. [Detecting Application Availability using Network Insights](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/detecting_application_availability/).
+CNM aggregates connections by selected tags; one row is not a specific request. Analyzing by service and then drilling down to host/zone narrows the scope needing verification. [Detecting Application Availability using Network Insights](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/detecting_application_availability/).
 
-Nếu chỉ một zone lỗi, so sánh client ở zone đó tới cùng một server với client zone khác. Nếu một server lỗi cho mọi client, so server đó với backend khác có cùng vai trò. Nếu mọi dependency của một client cùng xấu, kiểm tra cả host/network phía client.
+If only one zone fails, compare clients in that zone calling the same server against clients in other zones. If one server fails for all clients, compare it against sibling backends with the same role. If every dependency of one client degrades together, check host/network on the client side as well.
 
-Datadog khuyến khích đọc network data cùng tài nguyên process, traces và logs để tránh đoán nguyên nhân từ một chỉ số. [Detecting a Network Outage](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/detecting_a_network_outage/).
+Datadog recommends reading network data alongside process resources, traces, and logs to avoid guessing causes from a single metric. [Detecting a Network Outage](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/detecting_a_network_outage/).
 
-Một CPU chart toàn cluster thấp không loại trừ pod bị throttling hoặc một process nghẽn. Một trung bình service bình thường cũng có thể che một backend lỗi. Luôn giữ độ chi tiết đủ để kiểm tra nhóm đang báo sự cố.
+A low cluster-wide CPU chart does not rule out a throttled pod or a stalled process. A normal service average can also mask one broken backend. Always retain enough granularity to inspect the group reporting trouble.
 
-## 7. Đo từ client bằng một probe có giới hạn
+## 7. Measuring from the client with a bounded probe
 
-Chạy probe từ cùng workload hoặc môi trường có đường mạng tương đương, tới một endpoint GET lab hoặc health endpoint được phép kiểm tra. Không bật retry trong lượt đo đầu để giữ nguyên một lần thử.
+Run a probe from the same workload or an environment with an equivalent network path to an authorized lab GET endpoint or health endpoint. Disable retries on the first measurement pass to preserve a single attempt.
 
-Ví dụ shell Linux cho một HTTPS endpoint lab:
+Linux shell example for a lab HTTPS endpoint:
 
 ```sh
 curl --connect-timeout 2 --max-time 5 --silent --show-error --output /dev/null --write-out 'remote=%{remote_ip}:%{remote_port} code=%{http_code} new=%{num_connects} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer} total=%{time_total}\n' 'https://<LAB_HOSTNAME>/<LAB_GET_PATH>'
 ```
 
-Với PowerShell, có thể dùng `curl.exe` và thay `/dev/null` bằng `NUL`. Không đặt token hoặc credentials trong URL đo mẫu. Nếu cần authentication cho endpoint thật, dùng cơ chế cấp credentials phù hợp và loại bỏ chúng khỏi output chia sẻ.
+With PowerShell, you can use `curl.exe` and replace `/dev/null` with `NUL`. Never place tokens or credentials in sample measurement URLs. If a real endpoint requires authentication, use an appropriate credential mechanism and strip secrets from shared output.
 
-Các thời gian curl là mốc tính từ lúc bắt đầu. Trên một lượt mới, không redirect và không có proxy phức tạp, có thể dùng chênh lệch mốc để định hướng giai đoạn; không cộng tất cả mốc với nhau. `time_starttransfer` bao gồm phần chuẩn bị và thời gian chờ server tạo phản hồi. [curl write-out timing](https://curl.se/docs/manpage.html#-w).
+Curl timings are cumulative timestamps from start. On a fresh connection without redirects or complex proxies, differences between milestones can orient stage inspection; do not sum all milestones together. `time_starttransfer` includes request setup and waiting for the server to generate a response. [curl write-out timing](https://curl.se/docs/manpage.html#-w).
 
-Ví dụ giả định, đơn vị giây:
+Hypothetical example, in seconds:
 
 ```text
 dns=0.010 connect=0.030 tls=0.070 first_byte=0.770 total=0.790
 ```
 
-Bằng chứng này cho thấy byte đầu xuất hiện muộn hơn mốc TLS khoảng 0,7 giây. Nó định hướng xem request delivery, proxy và xử lý server; không tự gán toàn bộ khoảng đó cho CPU hoặc database.
+This evidence shows the first byte arrived roughly 0.7 seconds after the TLS milestone. It points toward examining request delivery, proxies, and server processing; do not automatically attribute that entire gap to CPU or database.
 
-Với connection reuse, các bước connect/TLS có thể không được thực hiện mới. Với proxy, `remote_ip` có thể là proxy thay vì origin. Ghi kết quả thực tế trước khi so thời gian với một flow trong Datadog.
+With connection reuse, connect/TLS steps may not run fresh. With proxies, `remote_ip` may be the proxy rather than the origin. Record actual observations before comparing timings against a flow in Datadog.
 
-### Đọc cả exit result và HTTP status
+### Read both exit result and HTTP status
 
-Một transfer có thể nhận HTTP 503 nhưng curl vẫn hoàn tất truyền thông bình thường nếu không dùng chế độ coi HTTP errors là lỗi. Ngược lại, `http_code=000` không phải một mã HTTP do server trả; đọc lỗi và exit result để biết chưa nhận được response HTTP như mong đợi.
+A transfer may receive HTTP 503 while `curl` still completes communication normally unless configured to treat HTTP errors as failures. Conversely, `http_code=000` is not an HTTP status returned by the server; inspect the error message and exit result to see why no expected HTTP response arrived.
 
-Các mã như không resolve được host, không connect được, timeout hoặc lỗi xác minh certificate là các nhóm khác nhau. Dùng mô tả lỗi của tool cùng thời gian và endpoint, không chỉ giữ một số chung. [libcurl error codes](https://curl.se/libcurl/c/libcurl-errors.html).
+Codes for host resolution failure, connect failure, timeout, or certificate verification errors belong to distinct categories. Record the tool's error description with timestamp and endpoint rather than keeping only a generic number. [libcurl error codes](https://curl.se/libcurl/c/libcurl-errors.html).
 
-Không dùng `--insecure` như cách sửa mặc định cho TLS failure. Kiểm tra hostname, CA, certificate, thời gian hệ thống và bên kết thúc TLS; thành công sau khi bỏ xác minh chỉ cho thấy bạn đã bỏ một bước kiểm tra.
+Do not use `--insecure` as the default fix for TLS failures. Inspect hostname, CA, certificate, system clock, and TLS terminator; succeeding after disabling verification only proves you bypassed a check.
 
-## 8. Lab phân biệt server chậm, HTTP lỗi và client timeout
+## 8. Lab distinguishing slow server, HTTP error, and client timeout
 
-Chuẩn bị Node.js và một môi trường lab. Khi muốn xem luồng giữa hai máy trong CNM, dùng client/server lab đã có coverage phù hợp, cho phép riêng nguồn lab tới port 18080. Nếu dùng loopback, ghi rõ phạm vi chỉ là đường local.
+Prepare Node.js and a lab environment. When observing flows between two machines in CNM, use a lab client/server with proper coverage, permitting only the lab source to port 18080. If using loopback, note explicitly that scope is local path only.
 
-Server sau chỉ tạo response tổng hợp:
+The server below generates only synthetic responses:
 
 ```javascript
 // network-investigation-lab.js
@@ -225,138 +225,138 @@ const server = http.createServer((req, res) => {
 server.listen(18080, process.env.LAB_BIND_IP || '127.0.0.1');
 ```
 
-Nếu client khác máy, cấp `LAB_BIND_IP` là private interface server trong môi trường lab. Không public endpoint thử lỗi. Đây là HTTP không có TLS để tách bài kiểm tra transport và phản hồi; không suy ra kết quả này đã kiểm chứng certificate của endpoint HTTPS khác.
+If the client is on another machine, set `LAB_BIND_IP` to the server's private interface within the lab environment. Never expose fault-testing endpoints publicly. This uses plain HTTP without TLS to isolate transport and response checks; do not assume this validates certificates for another HTTPS endpoint.
 
-Đo với cùng lệnh curl nhưng đổi URL thành `http://<LAB_SERVER>:18080/ok`, `/slow` và `/error`. Trước mỗi lượt, ghi thời gian và chỉ tạo lượng request nhỏ.
+Measure with the same `curl` command, changing the URL to `http://<LAB_SERVER>:18080/ok`, `/slow`, and `/error`. Before each run, record the timestamp and generate only a small request count.
 
-| Lượt | Cấu hình probe | Kỳ vọng cần kiểm chứng |
+| Run | Probe configuration | Expectation to verify |
 |---|---|---|
-| `/ok` | Total timeout 2 giây | Connect và response hoàn tất |
-| `/slow` | Total timeout 2 giây | Byte đầu muộn hơn; RTT không bắt buộc tăng tương ứng |
-| `/error` | Total timeout 2 giây | HTTP 503 có thể về nhanh trên connection hoạt động |
-| `/slow` | `--max-time 0.1`, connect timeout vẫn có giới hạn | Client hết ngân sách trước phản hồi; server có thể đã nhận request |
+| `/ok` | Total timeout 2 seconds | Connect and response complete |
+| `/slow` | Total timeout 2 seconds | First byte arrives later; RTT does not necessarily rise proportionally |
+| `/error` | Total timeout 2 seconds | HTTP 503 can return rapidly over an active connection |
+| `/slow` | `--max-time 0.1`, connect timeout still bounded | Client exhausts budget before response; server may already have received the request |
 
-Ở lượt timeout ngắn, đối chiếu `request_received` và trạng thái response trong server log. Không mong CNM TCP timeout nhất thiết tăng giống số timeout ứng dụng: deadline client có thể hết trước timeout của OS. Server cũng có thể hủy công việc khi nhận biết connection đóng; kết quả phụ thuộc hành vi ứng dụng.
+In the short-timeout run, cross-check `request_received` and response status in server logs. Do not expect CNM TCP timeouts to increase matching application timeouts: client deadlines can expire before OS TCP timeouts. The server may also abort work upon detecting connection close; results depend on application behavior.
 
-Để thử kết nối không có listener, dừng đúng server lab rồi gọi lại chính IP/port vừa dùng, trong lúc không có process khác nhận port đó. Bạn có thể thấy refusal hoặc biểu hiện khác tùy policy và đường mạng. Không gọi nhiều port hoặc tắt firewall dùng chung để ép ra một kết quả.
+To test connecting with no listener, stop the lab server cleanly and call the exact same IP/port while no other process listens there. You may observe a refusal or other behavior depending on policies and network path. Do not probe multiple ports or disable shared firewalls to force a specific result.
 
-Không cần chèn loss vào mạng thật để học retransmission. Phần tiếp theo dùng bộ số liệu tổng hợp; nếu tổ chức có môi trường fault injection riêng, việc chèn lỗi cần có phạm vi, baseline và kế hoạch khôi phục riêng.
+There is no need to inject loss onto real networks to learn retransmissions. The next section uses a synthetic dataset; if your organization operates a dedicated fault-injection environment, injecting faults requires its own scope, baseline, and recovery plan.
 
-## 9. Phân tích một tình huống retransmits tăng
+## 9. Analyzing a rising-retransmission scenario
 
-Giả sử một dependency có dữ liệu giả định sau trong cửa sổ tương đương:
+Suppose a dependency has the following hypothetical data over comparable windows:
 
-| Nhóm client → server | RTT baseline → sự cố | Retransmits | Traffic | Request p95 |
+| Client → server group | Baseline → incident RTT | Retransmits | Traffic | Request p95 |
 |---|---|---|---|---|
-| Zone A → Zone C | 3 → 45 ms | Tăng mạnh so với traffic | Gần baseline | 80 → 600 ms |
-| Zone B → Zone C | 4 → 5 ms | Gần baseline | Gần baseline | 90 → 95 ms |
-| Zone A → dependency khác | 3 → 4 ms | Gần baseline | Gần baseline | Gần baseline |
+| Zone A → Zone C | 3 → 45 ms | Sharp jump relative to traffic | Near baseline | 80 → 600 ms |
+| Zone B → Zone C | 4 → 5 ms | Near baseline | Near baseline | 90 → 95 ms |
+| Zone A → other dependencies | 3 → 4 ms | Near baseline | Near baseline | Near baseline |
 
-Dữ liệu thu hẹp vấn đề vào một nhóm quan hệ A → C. Nó làm giả thuyết “toàn bộ server Zone C đều hỏng” yếu đi, vì client B vẫn tương đối ổn. Tuy nhiên, có thể hai nhóm tới backend IP khác nhau; phải kiểm tra trước khi kết luận route giữa zone là nguyên nhân.
+The data narrows the issue to a specific relationship group `A → C`. It weakens the hypothesis "all Zone C servers are broken," since client B remains relatively stable. However, the two groups might reach different backend IPs; verify this before concluding the inter-zone route is the cause.
 
-Probe tiếp theo có ích:
+Useful follow-up probes:
 
-1. Tách theo server IP để xem A và B có cùng backend không.
-2. So từng client host, phiên bản và đường proxy.
-3. Kiểm tra host metrics và lỗi liên quan trên các đầu cụ thể.
-4. Nếu có Network Path, đối chiếu đường từ nguồn tương ứng tới cùng đích/port trong thời gian lỗi.
-5. Ghi thay đổi routing hoặc hạ tầng phù hợp mốc thời gian, rồi kiểm chứng sau điều chỉnh.
+1. Split by server IP to see whether A and B hit the same backends.
+2. Compare individual client hosts, versions, and proxy paths.
+3. Check host metrics and related errors on the specific endpoints.
+4. If Network Path is available, compare paths from corresponding sources to the same destination/port during the error window.
+5. Record routing or infrastructure changes matching the timeline, then verify after adjustment.
 
-Một thao tác khắc phục nên có tiêu chí: nhóm A → C giảm lỗi/latency về baseline, traffic vẫn hoàn tất và những nhóm khác không xấu đi. Chỉ thấy retransmits giảm sau khi traffic giảm về 0 không chứng minh hệ thống phục hồi.
+A remediation action should have explicit criteria: group `A → C` returns errors/latency to baseline, traffic continues completing, and other groups do not degrade. Merely seeing retransmits drop after traffic drops to 0 does not prove recovery.
 
-## 10. Dùng Network Path và DNS đúng phạm vi
+## 10. Using Network Path and DNS within proper scope
 
-Network Path cung cấp phép thăm dò từ một nguồn tới đích để quan sát đường đi và latency. Giữ cùng source, destination, protocol và port với hướng điều tra nếu khả năng công cụ cho phép. Phép thử từ một Agent khác khu vực có thể không đi cùng đường với workload đang lỗi. [Network Path](https://docs.datadoghq.com/network_monitoring/network_path/).
+Network Path provides probes from a source to a destination to observe routes and latency. Keep source, destination, protocol, and port aligned with the investigated direction where tool capabilities allow. A probe from an Agent in another region may not traverse the same path as the failing workload. [Network Path](https://docs.datadoghq.com/network_monitoring/network_path/).
 
-So sánh route trước/sau và end-to-end reachability trong cửa sổ phù hợp. Một hop không trả lời không đủ để xác nhận nó đang bỏ traffic ứng dụng. Kiểm tra các hop sau, đích cuối và tín hiệu của ứng dụng trước khi chọn vị trí lỗi.
+Compare before/after routes and end-to-end reachability in the appropriate window. One non-responding hop is insufficient to confirm it is dropping application traffic. Check subsequent hops, the final destination, and application signals before pinpointing a fault location.
 
-Traceroute có các biến thể ICMP, UDP và TCP; chính sách mạng có thể xử lý chúng khác nhau. Một phép ICMP thất bại không tương đương bằng chứng TCP tới port ứng dụng thất bại. [Network Path traceroute variants](https://docs.datadoghq.com/network_monitoring/network_path/guide/traceroute_variants/).
+Traceroute has ICMP, UDP, and TCP variants; network policies may treat them differently. A failed ICMP check does not equal proof that TCP to the application port failed. [Network Path traceroute variants](https://docs.datadoghq.com/network_monitoring/network_path/guide/traceroute_variants/).
 
-Nếu có bất thường tại một hop, coi đó là đầu mối để đối chiếu thiết bị, interface hoặc nhà cung cấp phù hợp. Không cộng latency của từng hop như các đoạn thời gian độc lập nếu cách đo không hỗ trợ phép tính đó. Không lấy mức phản hồi probe của một hop làm tỷ lệ mất packet của request nghiệp vụ.
+If an anomaly appears at one hop, treat it as a clue to cross-check the corresponding device, interface, or provider. Do not sum per-hop latencies as independent segments if the measurement method does not support that arithmetic. Do not treat one hop's probe response rate as business request packet loss.
 
-Với lỗi trước TCP, mở hướng DNS: resolver nào nhận query, tên nào lỗi và có thay đổi record/cache không? DNS Monitoring có dữ liệu client–resolver, response time và error types để thu hẹp. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
+For failures prior to TCP, open the DNS angle: which resolver received queries, which names failed, and were there record/cache changes? DNS Monitoring provides client–resolver data, response times, and error types to narrow down. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
 
-Nếu hostname có nhiều địa chỉ, ghi IP thực sự được client chọn ở từng lần. Khi thử một IP riêng, giữ Host/SNI và cơ chế xác minh phù hợp nếu là HTTPS; gọi IP thô có thể tạo lỗi certificate khác với lỗi ban đầu.
+If a hostname resolves to multiple addresses, record the exact IP chosen by the client on each attempt. When testing a single IP directly, preserve `Host`/SNI and proper verification for HTTPS; calling a raw IP can produce a different certificate error than the original failure.
 
-## 11. Kết hợp traces, logs và socket evidence
+## 11. Combining traces, logs, and socket evidence
 
-Một chuỗi bằng chứng thực dụng có ba lớp:
+A practical chain of evidence has three layers:
 
-| Lớp | Bằng chứng | Mục đích |
+| Layer | Evidence | Purpose |
 |---|---|---|
-| Ứng dụng | Trace, request outcome và timeout stage | Xác định ảnh hưởng thực sự |
-| Endpoint | Listener, connection lifecycle, process/host metrics | Tìm giới hạn ở hai đầu |
-| Đường mạng | RTT, retransmits, path và policy evidence | Kiểm chứng giả thuyết transport/route |
+| Application | Traces, request outcomes, and timeout stage | Determine real user/business impact |
+| Endpoint | Listener, connection lifecycle, process/host metrics | Find bottlenecks at either end |
+| Network path | RTT, retransmits, path, and policy evidence | Verify transport/route hypotheses |
 
-Nếu có APM, xem request bị ảnh hưởng và client span của dependency. Kiểm tra retries, thời gian pool, endpoint và lỗi cụ thể. Không dùng một trace ổn để phủ nhận sự cố của một nhóm traffic khác, cũng không dùng trace được sample như số đếm toàn bộ requests.
+If APM is present, inspect affected requests and dependency client spans. Check retries, pool wait time, endpoints, and exact errors. Do not use one healthy trace to dismiss an incident on another traffic slice, nor treat sampled traces as total request counts.
 
-Ở server, tìm request tương ứng hoặc marker lab. “Không có log” có thể do logger/collector chưa ghi được, nên cần kiểm tra logging trước khi kết luận request chưa tới server. Với lỗi trước HTTP, access log có thể không ghi được connection attempt; cần listener và dữ liệu transport phù hợp.
+On the server, locate matching requests or lab markers. "No logs" can happen because the logger/collector failed to emit, so verify logging before concluding requests never reached the server. For failures before HTTP, access logs may not record connection attempts; use listener and appropriate transport data.
 
-Trong lab Node.js, `writableFinished` mô tả trạng thái stream response phía server, không chứng minh người gọi đã xử lý thành công nội dung. Đọc nó cùng kết quả client và thời điểm đóng connection. [Node.js HTTP response API](https://nodejs.org/api/http.html#responsewritablefinished).
+In the Node.js lab, `writableFinished` describes server-side response stream state, not proof the caller successfully processed the payload. Read it alongside client outcomes and connection close timestamps. [Node.js HTTP response API](https://nodejs.org/api/http.html#responsewritablefinished).
 
-Nếu cần packet capture để phân tích handshake, ACK hoặc reset, giới hạn vào cặp endpoint/port và thời gian cụ thể trong môi trường được phép. Capture có thể chứa metadata hoặc payload; xác định cách bảo vệ, lưu giữ và chia sẻ trước khi thu. Không cần capture toàn mạng để giải thích một bài lab HTTP tổng hợp.
+If packet capture is needed to inspect handshakes, ACKs, or resets, restrict it to the exact endpoint pair/port and time window in an authorized environment. Captures can contain metadata or payloads; establish protection, retention, and sharing rules before collecting. You do not need network-wide captures to explain a synthetic HTTP lab.
 
-Khi traffic mã hóa, packet evidence vẫn có thể mô tả transport nhưng không tự cho biết kết quả nghiệp vụ. Dùng context ứng dụng để nối hai lớp thay vì coi khả năng nhìn packet là đã nhìn toàn bộ request.
+When traffic is encrypted, packet evidence can still describe transport yet does not reveal business outcomes. Use application context to bridge both layers rather than assuming packet visibility equates to full request visibility.
 
-## 12. Chọn hành động khắc phục từ bằng chứng
+## 12. Selecting remediation actions from evidence
 
-| Giả thuyết đã được kiểm chứng | Hướng xử lý có thể phù hợp | Tiêu chí xác nhận |
+| Verified hypothesis | Potentially appropriate action | Confirmation criteria |
 |---|---|---|
-| Endpoint sai hoặc listener không nhận port | Sửa discovery, bind hoặc cấu hình target | Đúng endpoint, connection và request hoàn tất |
-| Client tạo connection không cần thiết | Sửa lifecycle/pool/keep-alive theo giao thức | Churn giảm, request vẫn đúng và latency cải thiện |
-| Server nghẽn xử lý | Sửa bottleneck hoặc capacity đã đo | Queue/duration và lỗi giảm trong tải tương đương |
-| Policy/route sai | Sửa rule hoặc route trong phạm vi xác định | Cùng nguồn/đích hoạt động, không mở rộng ngoài yêu cầu |
-| Lỗi TLS trust/hostname | Sửa certificate/CA/endpoint | Xác minh TLS đạt mà không bỏ bước kiểm tra |
-| Một đường mạng có bất thường | Phối hợp đội/network provider với dữ kiện cụ thể | Path và trải nghiệm end-to-end được cải thiện |
+| Wrong endpoint or listener not bound to port | Fix discovery, bind address, or target config | Right endpoint, connections, and requests complete |
+| Client creating unnecessary connections | Fix lifecycle/pooling/keep-alive per protocol | Churn drops, requests stay valid, latency improves |
+| Server processing bottleneck | Address measured bottleneck or capacity | Queue/duration and errors drop under comparable load |
+| Wrong policy/route | Fix rule or route within defined scope | Target source/destination work without over-broadening access |
+| TLS trust/hostname error | Fix certificate/CA/endpoint | TLS verification passes without skipping checks |
+| Anomalous network path | Coordinate with network team/provider using concrete facts | Path and end-to-end experience improve |
 
-Thay một biến mỗi lần khi điều kiện vận hành cho phép, ghi thời điểm và theo dõi nhóm đối chứng. Nếu phải giảm traffic để phục hồi tạm thời, phân biệt kết quả giảm tải với việc đã sửa nguyên nhân.
+Change one variable at a time when operations permit, recording timestamps and watching control groups. If shedding traffic for temporary recovery, separate load reduction from fixing the root cause.
 
-Retry cần ngân sách và giới hạn phù hợp. Retry dồn dập có thể tăng connection churn và tải lên dependency đang yếu. Với thao tác có side effects, kiểm tra idempotency và kết quả chưa xác định trước khi cho client gửi lại.
+Retries need bounded budgets and limits. Aggressive retries can increase connection churn and load on a struggling dependency. For operations with side effects, check idempotency and ambiguous outcomes before allowing client retries.
 
-Không coi “restart thì hết” là giải thích đầy đủ. Nó có thể xóa một trạng thái lỗi tạm thời nhưng chưa xác định được lỗi ở pool, resource, DNS cache hay thành phần khác. Giữ lại bằng chứng trước/sau đủ để tiếp tục điều tra mà không kéo dài sự cố.
+Do not treat "restart fixed it" as a complete explanation. It may clear a transient error state without identifying bugs in pooling, resources, DNS caches, or elsewhere. Preserve enough before/after evidence to continue investigation without prolonging the outage.
 
-## 13. Từ điều tra tới cảnh báo có ích
+## 13. From investigation to useful alerts
 
-Chỉ tạo monitor sau khi đã hiểu metric, scope và baseline của dependency. CNM monitor cho phép chọn query, nhóm client/server và metric để cảnh báo. [Cloud Networking Monitor](https://docs.datadoghq.com/monitors/types/cloud_network_monitoring/).
+Create monitors only after understanding the dependency's metrics, scope, and baseline. CNM monitors let you select queries, client/server groups, and metrics to alert on. [Cloud Networking Monitor](https://docs.datadoghq.com/monitors/types/cloud_network_monitoring/).
 
-Thiết kế cảnh báo theo các câu hỏi:
+Design alerts around these questions:
 
-- Client/server nào và environment nào cần theo dõi?
-- Đơn vị là count, rate hay latency tổng hợp?
-- Cửa sổ và lượng traffic tối thiểu có đủ ý nghĩa không?
-- Có cần một chỉ báo lỗi/latency ứng dụng để đánh giá ưu tiên không?
-- Missing data được xử lý ra sao khi workload ngừng chạy hoặc Agent mất coverage?
-- Người nhận sẽ kiểm tra chặng nào đầu tiên?
+- Which client/server and environment should be tracked?
+- Is the unit a count, rate, or aggregated latency?
+- Are the window and minimum traffic volume meaningful?
+- Is an application error/latency indicator needed to gauge priority?
+- How is missing data handled when workloads stop or Agents lose coverage?
+- Which hop will the responder check first?
 
-Không sao chép một ngưỡng RTT cho mọi dependency: traffic cùng host, cùng zone và xuyên vùng có baseline khác nhau. Không cảnh báo mỗi retransmit đơn lẻ nếu nó không tạo tín hiệu vận hành có ích.
+Do not copy one RTT threshold across all dependencies: same-host, same-zone, and cross-region traffic have different baselines. Do not alert on every single retransmit if it yields no actionable signal.
 
-Nội dung cảnh báo nên có hai đầu, port/protocol nếu thích hợp, thời gian, baseline và link tới view đã scope. Đính kèm hướng kiểm tra listener/pool/server/path phù hợp, tránh ghi một kết luận nguyên nhân chưa được xác nhận vào tiêu đề alert.
+Alert messages should include both endpoints, port/protocol if helpful, timestamps, baseline, and a link to the scoped view. Attach appropriate check steps for listener/pool/server/path, and avoid putting unconfirmed root causes in the alert title.
 
-Giữ dashboard gọn theo dependency quan trọng. Group theo host/pod khi điều tra, theo service/zone khi tổng hợp; tránh tạo tag metric riêng cho từng local ephemeral port hoặc request ID nếu không có nhu cầu và kiểm soát volume rõ ràng.
+Keep dashboards focused on critical dependencies. Group by host/pod during investigation, and by service/zone for summaries; avoid adding separate metric tags per ephemeral local port or request ID without clear need and strict volume control.
 
-## 14. Bàn giao kết quả điều tra
+## 14. Handing off investigation findings
 
-Một báo cáo có thể tách bốn phần: tác động, sự kiện, giả thuyết và điều đã kiểm chứng sau thay đổi. Dùng mẫu sau cho lab hoặc sự cố thực tế:
+A report can separate four parts: impact, events, hypotheses, and post-change verification. Use this template for labs or real incidents:
 
 ```text
-Tác động: ai bị lỗi/chậm và mức độ:
-Khoảng thời gian / timezone:
-Client service / version / host hoặc pod:
-Đích logic và endpoint thực tế:
-Protocol / port / proxy hoặc NAT:
-Giai đoạn lỗi: DNS / connect / TLS / response / chưa rõ:
-RTT, retransmits và traffic: đơn vị, scope, baseline:
-Kết quả probe và timeout budget:
-Bằng chứng phía server:
-Trace/log/path liên quan:
-Những dữ kiện phản bác giả thuyết ban đầu:
-Nguyên nhân đã xác nhận hoặc giả thuyết còn lại:
-Thay đổi đã thực hiện và thời điểm:
-Tiêu chí phục hồi đã đạt:
-Khoảng coverage hoặc dữ liệu còn thiếu:
-Công việc tiếp theo và người sở hữu:
+Impact: who encountered errors/slowness and severity:
+Time range / timezone:
+Client service / version / host or pod:
+Logical destination and actual endpoint:
+Protocol / port / proxy or NAT:
+Failure stage: DNS / connect / TLS / response / unknown:
+RTT, retransmits, and traffic: unit, scope, baseline:
+Probe results and timeout budget:
+Server-side evidence:
+Related traces/logs/paths:
+Facts falsifying initial hypotheses:
+Confirmed cause or remaining hypotheses:
+Changes applied and timestamps:
+Recovery criteria met:
+Coverage gaps or missing data:
+Next steps and owner:
 ```
 
-Với bài lab, hoàn tất ít nhất ba so sánh: server delay với RTT, HTTP 503 với connect failure, client deadline với TCP timeout. Với retransmission, giải thích vì sao cần cả traffic và nhóm đối chứng trong bộ dữ liệu tổng hợp, rồi đề xuất probe giúp chọn giữa giả thuyết backend khác nhau và đường mạng khác nhau.
+For the lab, complete at least three comparisons: server delay versus RTT, HTTP 503 versus connect failure, and client deadline versus TCP timeout. For retransmissions, explain why both traffic volume and control groups are needed in the synthetic dataset, then propose a probe to distinguish between different backends versus different network paths.
 
-Kết thúc bằng việc dừng đúng server lab, khôi phục cấu hình thử và giữ bằng chứng tổng hợp không chứa secrets. Bạn đạt mục tiêu khi một thông báo “timeout” hoặc một chart retransmits tăng dẫn tới một bước kiểm chứng cụ thể, thay vì một thay đổi mạng rộng không có cơ sở. Latency, transport recovery và kết quả ứng dụng lúc đó được đọc cùng nhau nhưng vẫn giữ đúng ý nghĩa riêng.
+Finish by cleanly stopping the lab server, restoring temporary configurations, and keeping summary evidence free of secrets. You have met the goal when a "timeout" message or rising retransmits chart leads directly to a concrete verification step instead of an ungrounded broad network change. Latency, transport recovery, and application outcomes are then read together while preserving each measurement's exact meaning.

@@ -1,47 +1,47 @@
-# Tự động cấu hình MeterRegistry từ các phụ thuộc có trên classpath
+# Auto-configuring MeterRegistry from Dependencies on the Classpath
 
-Spring Boot Actuator tự động cấu hình Micrometer để ứng dụng có thể ghi nhận và xuất metrics mà không phải tự khởi tạo từng MeterRegistry. Khi một registry implementation được đặt trên runtime classpath, Spring Boot nhận diện nó qua auto-configuration và thêm registry tương ứng vào CompositeMeterRegistry. Ứng dụng chỉ cần inject MeterRegistry để đăng ký Counter, Gauge, Timer hoặc DistributionSummary; composite sẽ chuyển các phép ghi nhận đến những registry thành viên đã được cấu hình.
+Spring Boot Actuator auto-configures Micrometer so an application can record and export metrics without manually instantiating each MeterRegistry. When a registry implementation is placed on the runtime classpath, Spring Boot detects it via auto-configuration and adds the corresponding registry to CompositeMeterRegistry. The application only needs to inject MeterRegistry to register a Counter, Gauge, Timer, or DistributionSummary; the composite forwards recordings to the configured member registries.
 
-Cơ chế này dựa trên dependency, điều kiện auto-configuration và các thuộc tính cấu hình. Vì vậy, có dependency trên classpath là điều kiện quan trọng nhưng chưa phải bằng chứng rằng dữ liệu đã đến backend. Registry có thể bị tắt bằng property, thiếu thông tin kết nối, hoặc được thay thế bởi cấu hình tùy chỉnh. Cần hiểu toàn bộ quá trình từ dependency đến registry bean và exporter để kiểm soát hành vi thực tế.
+This mechanism relies on dependencies, auto-configuration conditions, and configuration properties. Therefore, having a dependency on the classpath is an important prerequisite, but not proof that data has reached the backend. A registry can be disabled by a property, lack connection details, or be replaced by custom configuration. You need to understand the entire process from dependency to registry bean and exporter to control actual behavior.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the OBSERVABILITY_INSTRUMENTATION_MICROMETER module. This module teaches how to use Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled tags; integrate with Spring Boot; export metrics to monitoring systems; control cardinality; test instrumentation; and interpret operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Spring Boot Actuator trong auto-configuration của Micrometer.
-- Nhận biết cách registry implementation trên runtime classpath được phát hiện.
-- Mô tả vai trò của CompositeMeterRegistry và registry thành viên.
-- Chọn dependency phù hợp với hệ thống giám sát cần xuất metrics.
-- Điều khiển registry bằng các property `management.*.metrics.export`.
-- Phân biệt registry backend với MeterRegistry mà component nghiệp vụ inject.
-- Dùng MeterRegistryCustomizer và MeterFilter để áp dụng chính sách trước khi meter được tạo.
-- Kiểm tra registry auto-configured trong Spring context và chẩn đoán khi thiếu registry.
+- Explain the role of Spring Boot Actuator in Micrometer auto-configuration.
+- Identify how a registry implementation on the runtime classpath is detected.
+- Describe the role of CompositeMeterRegistry and member registries.
+- Choose the appropriate dependency for the monitoring system to which metrics need to be exported.
+- Control registries using `management.*.metrics.export` properties.
+- Distinguish between backend registries and the MeterRegistry injected by business components.
+- Use MeterRegistryCustomizer and MeterFilter to apply policies before meters are created.
+- Inspect auto-configured registries in the Spring context and diagnose missing registries.
 
-## 1. Spring Boot tự cấu hình MeterRegistry như thế nào?
+## 1. How Does Spring Boot Auto-configure MeterRegistry?
 
-Spring Boot Actuator tích hợp Micrometer và cung cấp auto-configuration cho các registry implementation được hỗ trợ. Khi ứng dụng khởi động, Spring Boot kiểm tra classpath, các điều kiện cấu hình và bean hiện có. Những registry phù hợp sẽ được tạo và thêm vào CompositeMeterRegistry.
+Spring Boot Actuator integrates Micrometer and provides auto-configuration for supported registry implementations. When the application starts, Spring Boot inspects the classpath, configuration conditions, and existing beans. Matching registries are created and added to CompositeMeterRegistry.
 
-Có thể hình dung luồng khởi động như sau:
+The startup flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
     A["Runtime classpath"] --> B["Spring Boot auto-configuration"]
-    B --> C{"Có registry implementation?"}
-    C -->|"Có"| D["Tạo registry theo implementation"]
-    C -->|"Không có backend khác"| E["Simple in-memory fallback"]
+    B --> C{"Registry implementation present?"}
+    C -->|"Yes"| D["Create registry by implementation"]
+    C -->|"No other backend"| E["Simple in-memory fallback"]
     D --> F["CompositeMeterRegistry"]
     E --> F
-    F --> G["MeterRegistry được inject"]
+    F --> G["Injected MeterRegistry"]
     G --> H["Counter / Gauge / Timer / Summary"]
-    H --> I["Các registry thành viên"]
-    I --> J["Backend hoặc endpoint giám sát"]
+    H --> I["Member registries"]
+    I --> J["Backend or monitoring endpoint"]
 ~~~
 
-Ví dụ, khi có dependency Prometheus registry, Spring Boot có thể tạo PrometheusMeterRegistry. Khi có thêm OTLP registry, ứng dụng có thể có cả PrometheusMeterRegistry và OtlpMeterRegistry cùng tham gia CompositeMeterRegistry.
+For example, when the Prometheus registry dependency is present, Spring Boot can create a PrometheusMeterRegistry. When the OTLP registry is also added, the application can have both PrometheusMeterRegistry and OtlpMeterRegistry participating in CompositeMeterRegistry.
 
-Mã nghiệp vụ không cần biết mỗi lần ghi nhận sẽ được gửi đến bao nhiêu backend:
+Business code does not need to know how many backends each recording will be sent to:
 
 ~~~java
 @Component
@@ -51,7 +51,7 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .tag("channel", "web")
                 .register(registry);
     }
@@ -62,29 +62,29 @@ public class CheckoutMetrics {
 }
 ~~~
 
-Component inject abstraction MeterRegistry. Spring Boot cung cấp registry composite phù hợp trong context, nhờ đó instrumentation không bị gắn chặt vào một hệ thống giám sát cụ thể.
+The component injects the MeterRegistry abstraction. Spring Boot provides the appropriate composite registry in the context, keeping instrumentation decoupled from any specific monitoring system.
 
-## 2. Vai trò của từng thành phần
+## 2. Role of Each Component
 
-Auto-configuration có nhiều lớp. Hiểu đúng trách nhiệm giúp chẩn đoán lỗi và tránh tạo registry trùng lặp.
+Auto-configuration has multiple layers. Understanding each responsibility helps diagnose errors and avoid creating duplicate registries.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Spring Boot Actuator | Cung cấp dependency management và auto-configuration cho metrics |
-| Micrometer core | Cung cấp API MeterRegistry, Counter, Gauge, Timer, DistributionSummary và các khái niệm meter |
-| Registry implementation | Chuyển meter sang định dạng hoặc giao thức của backend |
-| CompositeMeterRegistry | Phân phối phép ghi nhận đến các registry thành viên |
-| MeterRegistryCustomizer | Cấu hình registry trước khi các meter được đăng ký |
-| MeterFilter | Chấp nhận, từ chối, ánh xạ hoặc cấu hình meter khi đăng ký |
-| Exporter hoặc endpoint | Gửi metrics đến backend hoặc cho backend scrape |
+| Spring Boot Actuator | Provides dependency management and auto-configuration for metrics |
+| Micrometer core | Provides MeterRegistry, Counter, Gauge, Timer, DistributionSummary APIs, and meter concepts |
+| Registry implementation | Converts meters to the backend's format or protocol |
+| CompositeMeterRegistry | Distributes recordings to member registries |
+| MeterRegistryCustomizer | Configures a registry before meters are registered |
+| MeterFilter | Accepts, denies, maps, or configures meters upon registration |
+| Exporter or endpoint | Sends metrics to a backend or exposes them for backend scraping |
 
-Micrometer core không tự quyết định gửi dữ liệu đến Prometheus, OTLP, Datadog hay Graphite. Registry implementation đảm nhiệm phần tích hợp đó.
+Micrometer core does not decide on its own to send data to Prometheus, OTLP, Datadog, or Graphite. The registry implementation handles that integration.
 
-Spring Boot Actuator cũng không phải một backend metrics. Nó cung cấp cơ chế cấu hình và quản lý endpoint; registry implementation mới xác định cách metrics được xuất.
+Spring Boot Actuator is also not a metrics backend. It provides configuration and endpoint management; the registry implementation determines how metrics are exported.
 
-## 3. Dependency trên classpath quyết định registry được phát hiện
+## 3. Classpath Dependencies Determine Which Registries Are Detected
 
-Với ứng dụng Spring Boot dùng Gradle, dependency nền tảng thường là:
+For a Spring Boot application using Gradle, the foundational dependency is typically:
 
 ~~~kotlin
 dependencies {
@@ -92,9 +92,9 @@ dependencies {
 }
 ~~~
 
-Starter Actuator đưa Micrometer và các thành phần quản lý metrics phù hợp vào ứng dụng. Để xuất đến một hệ thống cụ thể, thêm registry implementation tương ứng.
+The Actuator starter brings Micrometer and the appropriate metrics management components into the application. To export to a specific system, add the corresponding registry implementation.
 
-Ví dụ với Prometheus:
+Example with Prometheus:
 
 ~~~kotlin
 dependencies {
@@ -103,7 +103,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ với OTLP:
+Example with OTLP:
 
 ~~~kotlin
 dependencies {
@@ -112,7 +112,7 @@ dependencies {
 }
 ~~~
 
-Nếu ứng dụng dùng nhiều backend, có thể thêm nhiều registry implementation:
+If the application uses multiple backends, multiple registry implementations can be added:
 
 ~~~kotlin
 dependencies {
@@ -122,17 +122,17 @@ dependencies {
 }
 ~~~
 
-Spring Boot sẽ nhận diện các registry được hỗ trợ trên runtime classpath và thêm chúng vào composite theo điều kiện auto-configuration.
+Spring Boot detects supported registries on the runtime classpath and adds them to the composite according to auto-configuration conditions.
 
-### Vì sao có thể dùng runtimeOnly?
+### Why Can `runtimeOnly` Be Used?
 
-Khi mã nguồn chỉ inject kiểu chung `MeterRegistry` và không import lớp cụ thể của registry, implementation chỉ cần có mặt lúc chạy. Vì vậy, `runtimeOnly` thường phù hợp với Prometheus hoặc OTLP registry.
+When the source code only injects the generic `MeterRegistry` type and does not import a concrete registry class, the implementation only needs to be present at runtime. Therefore, `runtimeOnly` is usually suitable for Prometheus or OTLP registries.
 
-Nếu mã nguồn trực tiếp tạo `PrometheusMeterRegistry`, gọi API riêng của registry hoặc khai báo bean có kiểu cụ thể, dependency phải có trên compile classpath, chẳng hạn dùng `implementation`.
+If the source code directly instantiates `PrometheusMeterRegistry`, calls registry-specific APIs, or declares a bean with a concrete type, the dependency must be on the compile classpath, such as using `implementation`.
 
-### Để Spring Boot quản lý phiên bản
+### Let Spring Boot Manage Versions
 
-Nên dùng Spring Boot dependency management hoặc BOM để chọn phiên bản Micrometer tương thích:
+Use Spring Boot dependency management or BOM to select compatible Micrometer versions:
 
 ~~~kotlin
 dependencies {
@@ -141,18 +141,18 @@ dependencies {
 }
 ~~~
 
-Không tự nâng riêng `micrometer-core` hoặc registry artifact lên phiên bản không tương thích với Spring Boot đang dùng. Registry có thể phụ thuộc API của Micrometer core và client library cụ thể; lệch phiên bản có thể gây lỗi liên kết lớp hoặc thay đổi hành vi export.
+Do not independently upgrade `micrometer-core` or a registry artifact to a version incompatible with the Spring Boot version in use. A registry may depend on specific Micrometer core APIs and client libraries; version mismatches can cause class linkage errors or alter export behavior.
 
-## 4. CompositeMeterRegistry phân phối dữ liệu như thế nào?
+## 4. How Does CompositeMeterRegistry Distribute Data?
 
-CompositeMeterRegistry là một MeterRegistry tổng hợp. Khi component đăng ký meter thông qua composite, meter có thể được đại diện và phân phối đến các registry thành viên.
+CompositeMeterRegistry is an aggregate MeterRegistry. When a component registers a meter through the composite, the meter can be represented and distributed to member registries.
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- Prometheus registry để Prometheus scrape.
-- OTLP registry để gửi metrics đến OpenTelemetry Collector.
+- A Prometheus registry for Prometheus scraping.
+- An OTLP registry to send metrics to an OpenTelemetry Collector.
 
-Cả hai registry có thể nhận cùng các phép ghi nhận:
+Both registries can receive the same recordings:
 
 ~~~mermaid
 flowchart TD
@@ -163,7 +163,7 @@ flowchart TD
     D --> F["OTLP Collector"]
 ~~~
 
-Điều này giúp component nghiệp vụ không cần gọi riêng từng registry:
+This saves business components from having to call each registry separately:
 
 ~~~java
 public final class CheckoutMetrics {
@@ -183,41 +183,41 @@ public final class CheckoutMetrics {
 }
 ~~~
 
-Khi composite có nhiều registry thành viên, mỗi lần increment được phân phối theo cơ chế của composite đến các thành viên. Registry dạng pull như Prometheus sẽ cung cấp dữ liệu qua endpoint scrape; registry dạng push như OTLP hoặc Datadog sẽ xuất theo chu kỳ hoặc cơ chế riêng.
+When the composite has multiple member registries, each increment is distributed to members via the composite's mechanism. Pull-based registries like Prometheus serve data through a scrape endpoint; push-based registries like OTLP or Datadog export periodically or through their own mechanism.
 
-### Nhiều registry không có nghĩa là nhiều lần instrument
+### Multiple Registries Do Not Mean Multiple Instrumentations
 
-Chỉ đăng ký một meter thông qua MeterRegistry được inject rồi để composite phân phối. Nếu component tự tạo nhiều registry và đăng ký cùng một sự kiện vào từng registry, có thể gây ghi trùng hoặc tạo thêm chi phí không cần thiết.
+Register a meter only once via the injected MeterRegistry and let the composite distribute it. If a component manually creates multiple registries and registers the same event in each, it can cause duplicate recordings or unnecessary overhead.
 
-Cũng cần lưu ý rằng thêm một registry dependency sẽ làm tăng số đích nhận metrics. Điều này có thể tăng network traffic, chi phí ingest và số bản sao dữ liệu. Chỉ thêm registry mà hệ thống thực sự sử dụng.
+Also note that adding another registry dependency increases the number of metrics destinations. This can increase network traffic, ingestion cost, and data copies. Only add registries that the system actually uses.
 
-## 5. SimpleMeterRegistry là fallback trong bộ nhớ
+## 5. SimpleMeterRegistry Is an In-Memory Fallback
 
-Khi không có backend registry khác được cấu hình, Spring Boot có thể sử dụng SimpleMeterRegistry làm backend in-memory fallback. Cách này hữu ích trong phát triển và kiểm thử vì metrics được lưu trong bộ nhớ của process.
+When no other backend registry is configured, Spring Boot can use SimpleMeterRegistry as an in-memory fallback backend. This is useful in development and testing because metrics are stored in the process memory.
 
-Simple registry không tự gửi metrics đến Prometheus, OTLP hoặc dịch vụ giám sát bên ngoài. Dữ liệu biến mất khi process kết thúc. Khi một backend registry khác được cấu hình, Simple fallback tự tắt theo cơ chế mặc định.
+The simple registry does not automatically send metrics to Prometheus, OTLP, or external monitoring services. Data disappears when the process terminates. When another backend registry is configured, the Simple fallback disables itself by default.
 
-Có thể tắt fallback rõ ràng:
+You can explicitly disable the fallback:
 
 ~~~properties
 management.simple.metrics.export.enabled=false
 ~~~
 
-Không nhầm SimpleMeterRegistry với một exporter production. Nếu ứng dụng khởi động thành công và meter vẫn tăng nhưng backend không nhận dữ liệu, hãy kiểm tra xem registry thực tế có phải Simple in-memory hay không.
+Do not confuse SimpleMeterRegistry with a production exporter. If the application starts successfully and meters keep incrementing but the backend receives no data, check whether the actual registry is Simple in-memory.
 
-## 6. Điều khiển registry bằng application properties
+## 6. Controlling Registries with Application Properties
 
-Các registry thường có property riêng theo dạng:
+Registries typically have their own properties in the form:
 
 `management.<registry>.metrics.export.*`
 
-Ví dụ với Prometheus, có thể điều khiển trạng thái exporter:
+For example, with Prometheus, you can control the exporter state:
 
 ~~~properties
 management.prometheus.metrics.export.enabled=true
 ~~~
 
-Với OTLP:
+With OTLP:
 
 ~~~properties
 management.otlp.metrics.export.enabled=true
@@ -225,61 +225,61 @@ management.otlp.metrics.export.url=http://otel-collector:4318/v1/metrics
 management.otlp.metrics.export.step=30s
 ~~~
 
-Với Datadog, cần cung cấp thông tin xác thực và endpoint theo cấu hình tương ứng:
+With Datadog, credentials and endpoint details must be provided per the corresponding configuration:
 
 ~~~properties
 management.datadog.metrics.export.enabled=true
 management.datadog.metrics.export.api-key=YOUR_API_KEY
 ~~~
 
-Không đặt API key thật trong file cấu hình được commit vào source control. Dùng biến môi trường, secret manager hoặc cơ chế quản lý bí mật của nền tảng.
+Do not put real API keys in configuration files committed to source control. Use environment variables, a secret manager, or your platform's secret management mechanism.
 
-Từ Spring Boot 3, schema property của metrics export được chuyển từ dạng cũ `management.metrics.export.<registry>` sang `management.<registry>.metrics.export`. Ví dụ, cấu hình Prometheus cũ `management.metrics.export.prometheus.enabled` được thay bằng `management.prometheus.metrics.export.enabled`. Khi nâng cấp ứng dụng, hãy kiểm tra property metadata của đúng phiên bản và chuyển các khóa cũ sang namespace mới.
+Since Spring Boot 3, the metrics export property schema moved from the legacy `management.metrics.export.<registry>` format to `management.<registry>.metrics.export`. For example, the old Prometheus property `management.metrics.export.prometheus.enabled` was replaced by `management.prometheus.metrics.export.enabled`. When upgrading an application, check the property metadata for the exact version and migrate old keys to the new namespace.
 
-### Tắt một registry cụ thể
+### Disabling a Specific Registry
 
-Nếu registry implementation vẫn nằm trên classpath nhưng môi trường hiện tại không cần xuất đến backend đó, có thể tắt bằng property:
+If a registry implementation remains on the classpath but the current environment does not need to export to that backend, disable it via a property:
 
 ~~~properties
 management.datadog.metrics.export.enabled=false
 ~~~
 
-Dependency vẫn có thể được resolve, nhưng auto-configuration sẽ không kích hoạt exporter tương ứng theo property.
+The dependency can still be resolved, but auto-configuration will not activate the corresponding exporter per the property.
 
-### Tắt mặc định tất cả registry
+### Disabling All Registries by Default
 
-Có thể tắt mặc định các registry:
+You can disable registries by default:
 
 ~~~properties
 management.defaults.metrics.export.enabled=false
 ~~~
 
-Sau đó bật riêng registry cần thiết bằng property cụ thể:
+Then explicitly enable only the required registry with its specific property:
 
 ~~~properties
 management.defaults.metrics.export.enabled=false
 management.prometheus.metrics.export.enabled=true
 ~~~
 
-Cách này giúp môi trường có chính sách rõ ràng về backend được phép xuất metrics. Hãy kiểm tra property của registry cụ thể nếu implementation có quy tắc enablement riêng.
+This gives an environment a clear policy on which backends are allowed to export metrics. Check the specific registry's properties if the implementation has its own enablement rules.
 
-### Tắt global static registry
+### Disabling the Global Static Registry
 
-Spring Boot thường thêm các registry auto-configured vào global static composite registry của Micrometer. Có thể tắt hành vi này:
+Spring Boot normally adds auto-configured registries to Micrometer's global static composite registry. You can disable this behavior:
 
 ~~~properties
 management.metrics.use-global-registry=false
 ~~~
 
-Khi tắt global registry, các component vẫn có thể inject MeterRegistry do Spring quản lý. Property này chỉ điều khiển việc liên kết với global static registry, không có nghĩa là vô hiệu hóa toàn bộ metrics.
+When the global registry is disabled, components can still inject the Spring-managed MeterRegistry. This property only controls linking to the global static registry; it does not disable all metrics.
 
-Việc tắt global registry thường hữu ích trong test để tránh dữ liệu từ context hoặc test trước ảnh hưởng đến test sau.
+Disabling the global registry is often useful in tests to prevent data from previous contexts or tests from affecting subsequent tests.
 
-## 7. Cấu hình chung bằng MeterRegistryCustomizer
+## 7. Global Configuration with MeterRegistryCustomizer
 
-MeterRegistryCustomizer cho phép áp dụng cấu hình cho registry trước khi các meter được đăng ký. Một trường hợp thường gặp là thêm common tags cho tất cả meter.
+MeterRegistryCustomizer allows applying configuration to a registry before meters are registered. A common use case is adding common tags to all meters.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -300,9 +300,9 @@ public class MetricsConfiguration {
 }
 ~~~
 
-Với Spring Boot 3.x, import `MeterRegistryCustomizer` thường nằm trong package `org.springframework.boot.actuate.autoconfigure.metrics`. Từ Spring Boot 4, package được tổ chức lại dưới `org.springframework.boot.micrometer.metrics.autoconfigure`. Hãy dùng package tương ứng với phiên bản dependency đang chạy.
+In Spring Boot 3.x, the `MeterRegistryCustomizer` import is typically in the `org.springframework.boot.actuate.autoconfigure.metrics` package. From Spring Boot 4 onward, the package is reorganized under `org.springframework.boot.micrometer.metrics.autoconfigure`. Use the package matching your dependency version.
 
-Customizer có kiểu tổng quát `MeterRegistry` sẽ áp dụng cho các registry tương thích. Có thể chỉ cấu hình một implementation bằng cách dùng kiểu cụ thể:
+A customizer typed with the generic `MeterRegistry` applies to compatible registries. You can configure only a single implementation by using a concrete type:
 
 ~~~java
 @Bean
@@ -312,19 +312,19 @@ MeterRegistryCustomizer<PrometheusMeterRegistry> prometheusNaming() {
 }
 ~~~
 
-Ví dụ trên yêu cầu Prometheus registry có trên compile classpath. Nếu không muốn mã nguồn phụ thuộc trực tiếp vào implementation, giữ kiểu tổng quát `MeterRegistry`.
+The example above requires the Prometheus registry to be on the compile classpath. If you do not want source code to depend directly on the implementation, keep the generic `MeterRegistry` type.
 
-### Common tags cần có cardinality thấp
+### Common Tags Must Have Low Cardinality
 
-Common tags được gắn lên mọi meter. Vì vậy, mỗi tag chung có thể nhân số tổ hợp series của toàn bộ registry. Chỉ dùng các giá trị ổn định như region, environment hoặc service group đã được chuẩn hóa.
+Common tags are attached to every meter. Therefore, each common tag can multiply the number of series combinations across the entire registry. Use only stable values such as standardized region, environment, or service group.
 
-Không dùng request ID, user ID, session ID hoặc raw URL làm common tag. Nếu một tag không có ích cho truy vấn, không nên thêm nó chỉ để tăng metadata.
+Do not use request ID, user ID, session ID, or raw URLs as common tags. If a tag is not useful for querying, do not add it merely to increase metadata.
 
-## 8. MeterFilter bổ sung chính sách cho từng meter
+## 8. MeterFilter Adds Per-Meter Policies
 
-MeterRegistryCustomizer cấu hình registry nói chung. MeterFilter cho phép áp dụng chính sách khi từng meter được đăng ký.
+MeterRegistryCustomizer configures the registry in general. MeterFilter allows applying policies when each meter is registered.
 
-Ví dụ từ chối nhóm meter debug và giới hạn số route:
+Example denying debug meters and limiting the number of routes:
 
 ~~~java
 @Bean
@@ -343,31 +343,31 @@ MeterFilter limitHttpRoutes() {
 }
 ~~~
 
-Hai cơ chế có vai trò khác nhau:
+The two mechanisms serve different roles:
 
-| Cơ chế | Phạm vi | Công việc |
+| Mechanism | Scope | Responsibility |
 | --- | --- | --- |
-| MeterRegistryCustomizer | Registry | Common tags, naming convention và cấu hình registry |
-| MeterFilter | Từng meter lúc đăng ký | Accept, deny, map và configure meter |
-| Registry-specific properties | Registry implementation | Endpoint, credential, step, batch size và enablement |
+| MeterRegistryCustomizer | Registry | Common tags, naming convention, and registry configuration |
+| MeterFilter | Each meter at registration | Accept, deny, map, and configure meters |
+| Registry-specific properties | Registry implementation | Endpoint, credentials, step, batch size, and enablement |
 
-Filter phải được đăng ký trước khi meter cần kiểm soát được tạo. Nó không tự sửa lại các meter đã tồn tại.
+Filters must be registered before the meters to be controlled are created. They do not retroactively modify already existing meters.
 
-## 9. Tự tạo registry khi cần tùy biến sâu
+## 9. Manually Creating a Registry for Deep Customization
 
-Trong phần lớn ứng dụng Spring Boot, nên dùng registry do auto-configuration cung cấp. Tuy nhiên, có trường hợp cần constructor riêng, custom name mapper hoặc cấu hình client đặc thù.
+In most Spring Boot applications, you should use the registry provided by auto-configuration. However, there are cases requiring a custom constructor, custom name mapper, or specific client configuration.
 
-Khi đó có thể khai báo bean registry thủ công và cung cấp các dependency cấu hình mà implementation yêu cầu. Ví dụ, Graphite cho phép cung cấp GraphiteConfig, Clock và HierarchicalNameMapper để kiểm soát cách Meter.Id được ánh xạ thành hierarchical name. Hãy dùng constructor và API của đúng phiên bản Micrometer đang có trong dự án.
+In such cases, you can declare a registry bean manually and supply the configuration dependencies the implementation requires. For example, Graphite lets you provide `GraphiteConfig`, `Clock`, and `HierarchicalNameMapper` to control how `Meter.Id` maps to a hierarchical name. Use constructors and APIs matching the exact Micrometer version in your project.
 
-Khi tự khai báo registry bean, cần kiểm tra điều kiện auto-configuration của registry đó và tránh tạo hai registry cùng loại ngoài ý muốn. Một custom registry bean có thể khiến auto-configuration tương ứng lùi lại theo điều kiện missing-bean. Hãy xác minh context thực tế thay vì giả định cả registry tự tạo và registry tự động đều cùng hoạt động.
+When declaring a registry bean manually, check the auto-configuration conditions of that registry and avoid unintentionally creating two registries of the same type. A custom registry bean may cause the corresponding auto-configuration to back off due to a missing-bean condition. Verify the actual context rather than assuming both the manual and auto-configured registries are active together.
 
-Không tạo registry mới trong mỗi service hoặc mỗi request. Registry có vòng đời gắn với ứng dụng; nên được quản lý như một bean dùng chung.
+Do not create a new registry per service or per request. A registry has an application-scoped lifecycle and should be managed as a shared bean.
 
-## 10. Kiểm tra auto-configuration trong Spring context
+## 10. Verifying Auto-configuration in the Spring Context
 
-Có thể viết một test khởi động Spring context để xác nhận MeterRegistry được tạo và meter hoạt động.
+You can write a test that boots the Spring context to verify that MeterRegistry is created and meters work.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -402,16 +402,16 @@ class MeterRegistryAutoConfigurationTest {
 }
 ~~~
 
-Test xác nhận Spring context cung cấp MeterRegistry và registry có thể lưu phép ghi nhận. Nó chưa chứng minh backend nhận dữ liệu qua mạng.
+This test verifies that the Spring context provides a MeterRegistry and the registry can store recordings. It does not prove that the backend receives data over the network.
 
-Nếu cần xác minh một implementation cụ thể, có thể inject registry tương ứng trong test:
+If you need to verify a specific implementation, you can inject that registry in the test:
 
 ~~~java
 @Autowired
 PrometheusMeterRegistry prometheusRegistry;
 ~~~
 
-Sau đó đăng ký meter vào registry và kiểm tra nội dung scrape:
+Then register a meter into the registry and inspect the scrape content:
 
 ~~~java
 String exposition = prometheusRegistry.scrape();
@@ -420,85 +420,85 @@ assertThat(exposition)
         .contains("test_checkout_completed");
 ~~~
 
-Tên xuất ra phụ thuộc NamingConvention và phiên bản Prometheus client. Hãy kiểm tra đúng tên thực tế của metric trong dự án.
+The exported name depends on NamingConvention and the Prometheus client version. Check the actual metric name in your project.
 
-### Kiểm tra dependency và điều kiện auto-configuration
+### Checking Dependencies and Auto-configuration Conditions
 
-Nếu registry không xuất hiện, hãy kiểm tra:
+If a registry does not appear, check:
 
-1. Registry artifact có trên runtime classpath không?
-2. Dependency version có tương thích với Spring Boot và Micrometer không?
-3. Property `management.<registry>.metrics.export.enabled` có đang tắt không?
-4. Có custom registry bean khiến auto-configuration tương ứng back off không?
-5. Có cấu hình exclude auto-configuration không?
-6. Registry có cần credential hoặc endpoint bắt buộc không?
-7. CompositeMeterRegistry có registry thành viên như mong đợi không?
+1. Is the registry artifact on the runtime classpath?
+2. Is the dependency version compatible with Spring Boot and Micrometer?
+3. Is the `management.<registry>.metrics.export.enabled` property disabled?
+4. Is a custom registry bean causing the corresponding auto-configuration to back off?
+5. Is there configuration excluding the auto-configuration?
+6. Does the registry require mandatory credentials or an endpoint?
+7. Does CompositeMeterRegistry contain the expected member registries?
 
-Có thể khởi động ứng dụng với tùy chọn `--debug` để xem condition evaluation report. Report giúp nhận biết auto-configuration nào được áp dụng hoặc bị bỏ qua và điều kiện nào chưa thỏa mãn.
+You can start the application with the `--debug` option to view the condition evaluation report. The report helps identify which auto-configurations were applied or skipped and which conditions were not met.
 
-Trong môi trường phát triển, Actuator Conditions endpoint cũng có thể hỗ trợ kiểm tra điều kiện auto-configuration. Không expose endpoint chẩn đoán này công khai trong production nếu chưa có chính sách bảo vệ phù hợp.
+In development environments, the Actuator Conditions endpoint can also assist in checking auto-configuration conditions. Do not expose this diagnostic endpoint publicly in production without appropriate security policies.
 
-## 11. Phân biệt auto-configuration registry và auto-instrumentation
+## 11. Distinguishing Registry Auto-configuration from Auto-instrumentation
 
-Việc Spring Boot tạo MeterRegistry không có nghĩa mọi thư viện trong ứng dụng đều tự động được instrument.
+Having Spring Boot create a MeterRegistry does not mean every library in the application is automatically instrumented.
 
-Có hai hoạt động riêng:
+There are two separate activities:
 
-- Registry auto-configuration tạo nơi tiếp nhận và xuất metrics.
-- Instrumentation auto-configuration đăng ký meter cho các thành phần được Spring Boot hỗ trợ khi dependency và bean tương ứng hiện diện.
+- Registry auto-configuration creates the destination for receiving and exporting metrics.
+- Instrumentation auto-configuration registers meters for Spring Boot-supported components when the corresponding dependencies and beans are present.
 
-Ví dụ, Spring Boot có thể tự đăng ký JVM metrics, system metrics, HTTP server metrics, DataSource metrics, cache metrics hoặc executor metrics khi điều kiện phù hợp.
+For example, Spring Boot can automatically register JVM metrics, system metrics, HTTP server metrics, DataSource metrics, cache metrics, or executor metrics when conditions match.
 
-| Thành phần | Ví dụ meter | Điều kiện thường gặp |
+| Component | Example meters | Common condition |
 | --- | --- | --- |
-| JVM | `jvm.memory.used`, `jvm.gc.pause` | JVM binder được auto-configure |
-| Process và system | `process.cpu.usage`, `system.cpu.usage` | Hệ điều hành và binder hỗ trợ |
-| Spring MVC / WebFlux | `http.server.requests` | Web stack tương ứng có trên classpath |
-| DataSource | `jdbc.connections.*` | DataSource bean được quản lý |
-| Cache | `cache.*` | CacheManager và cache được cấu hình |
-| Task executor | `executor.*` | ThreadPoolTaskExecutor hoặc scheduler phù hợp |
+| JVM | `jvm.memory.used`, `jvm.gc.pause` | JVM binder is auto-configured |
+| Process and system | `process.cpu.usage`, `system.cpu.usage` | Supported by OS and binder |
+| Spring MVC / WebFlux | `http.server.requests` | Corresponding web stack on classpath |
+| DataSource | `jdbc.connections.*` | Managed DataSource bean |
+| Cache | `cache.*` | CacheManager and caches configured |
+| Task executor | `executor.*` | Suitable ThreadPoolTaskExecutor or scheduler |
 
-Nếu chỉ thêm Prometheus registry dependency, Spring Boot có thể xuất các meter đã tồn tại, nhưng điều đó không tự tạo instrumentation cho một thư viện không được hỗ trợ. Với thư viện riêng, cần dùng binder hoặc instrumentation Micrometer phù hợp.
+Simply adding the Prometheus registry dependency lets Spring Boot export existing meters, but it does not automatically create instrumentation for an unsupported library. For custom or unsupported libraries, use an appropriate Micrometer binder or instrumentation.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Chỉ thêm micrometer-core và chờ metrics xuất đến backend | Không có exporter cụ thể | Thêm registry implementation phù hợp |
-| Thêm registry dependency nhưng property export bị tắt | Registry không được kích hoạt như mong muốn | Kiểm tra registry-specific enabled property |
-| Có nhiều registry dependency nhưng nghĩ chỉ một registry hoạt động | Metrics có thể được gửi đến nhiều backend | Kiểm tra thành viên của composite |
-| Dùng SimpleMeterRegistry như backend production | Dữ liệu chỉ nằm trong bộ nhớ process | Cấu hình exporter production |
-| Tạo registry thủ công trong mỗi component | Phân mảnh dữ liệu và tăng tài nguyên | Inject MeterRegistry dùng chung |
-| Import lớp registry nhưng khai báo dependency runtimeOnly | Compile không tìm thấy class | Dùng implementation nếu source code tham chiếu trực tiếp |
-| Trộn phiên bản Micrometer và registry | Lỗi runtime hoặc API không tương thích | Dùng Spring Boot dependency management |
-| Cấu hình common tags sau khi meter đã được tạo | Meter cũ không có tag mới như dự kiến | Dùng MeterRegistryCustomizer trước khi meter đăng ký |
-| Nhầm MeterRegistryCustomizer với MeterFilter | Đặt chính sách sai tầng | Dùng customizer cho registry, filter cho meter |
-| Nghĩ registry auto-config nghĩa là backend đã nhận dữ liệu | Bỏ sót lỗi endpoint, credential hoặc network | Kiểm tra exporter và backend độc lập |
+| Adding only micrometer-core and expecting metrics to export to a backend | No concrete exporter | Add the appropriate registry implementation |
+| Adding a registry dependency while the export property is disabled | Registry is not activated as intended | Check the registry-specific enabled property |
+| Having multiple registry dependencies but thinking only one is active | Metrics may be sent to multiple backends | Inspect composite members |
+| Using SimpleMeterRegistry as a production backend | Data stays only in process memory | Configure a production exporter |
+| Manually creating registries in each component | Data fragmentation and increased resource usage | Inject the shared MeterRegistry |
+| Importing a registry class while declaring the dependency as runtimeOnly | Compiler cannot find the class | Use implementation if source code references it directly |
+| Mixing Micrometer and registry versions | Runtime errors or incompatible APIs | Use Spring Boot dependency management |
+| Configuring common tags after meters are already created | Existing meters lack expected new tags | Use MeterRegistryCustomizer before meters are registered |
+| Confusing MeterRegistryCustomizer with MeterFilter | Placing policy at the wrong layer | Use customizer for the registry, filter for meters |
+| Assuming registry auto-config means the backend received data | Overlooking endpoint, credential, or network errors | Verify exporter and backend independently |
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-Trước khi đưa auto-configuration vào môi trường thật, hãy xác nhận:
+Before bringing auto-configuration to a real environment, confirm:
 
-1. Ứng dụng có Spring Boot Actuator và Micrometer phù hợp không?
-2. Registry implementation cần dùng đã có trên runtime classpath chưa?
-3. Phiên bản registry có được Spring Boot dependency management quản lý không?
-4. CompositeMeterRegistry có chứa đúng các registry cần thiết không?
-5. Registry không mong muốn đã được disable chưa?
-6. Simple fallback có đang được dùng ngoài ý muốn không?
-7. Endpoint, credential, network và export step đã được cấu hình chưa?
-8. Common tags và MeterFilter đã được áp dụng trước khi meter đăng ký chưa?
-9. Các component có inject MeterRegistry dùng chung không?
-10. Test context và kiểm tra exporter đã xác nhận dữ liệu đi đúng đường chưa?
+1. Does the application have compatible Spring Boot Actuator and Micrometer?
+2. Is the needed registry implementation on the runtime classpath?
+3. Is the registry version managed by Spring Boot dependency management?
+4. Does CompositeMeterRegistry contain exactly the required registries?
+5. Are unwanted registries disabled?
+6. Is Simple fallback being used unintentionally?
+7. Are endpoint, credentials, network, and export step configured?
+8. Are common tags and MeterFilter applied before meters are registered?
+9. Do components inject the shared MeterRegistry?
+10. Have context tests and exporter checks confirmed data follows the intended path?
 
-## Kết luận
+## Conclusion
 
-Spring Boot Actuator tự động cấu hình CompositeMeterRegistry và thêm các registry implementation được hỗ trợ mà ứng dụng đưa lên runtime classpath. Component nghiệp vụ chỉ cần inject MeterRegistry để ghi nhận Counter, Gauge, Timer hoặc DistributionSummary; composite phân phối các phép đo đến registry thành viên.
+Spring Boot Actuator auto-configures CompositeMeterRegistry and adds supported registry implementations that the application places on the runtime classpath. Business components only need to inject MeterRegistry to record Counter, Gauge, Timer, or DistributionSummary; the composite distributes measurements to member registries.
 
-Hãy chọn dependency theo backend cần dùng, quản lý phiên bản bằng Spring Boot dependency management và điều khiển exporter bằng property phù hợp. Dùng MeterRegistryCustomizer cho cấu hình chung, MeterFilter cho chính sách từng meter và kiểm tra context để xác nhận auto-configuration thực sự hoạt động. Registry được tạo thành công là bước đầu; cần kiểm tra tiếp endpoint, credential và dữ liệu ở backend để xác nhận metrics đã được xuất đúng.
+Choose dependencies based on the required backend, manage versions via Spring Boot dependency management, and control exporters with appropriate properties. Use MeterRegistryCustomizer for shared configuration, MeterFilter for per-meter policies, and test the context to confirm auto-configuration actually works. Successfully creating a registry is the first step; continue checking endpoints, credentials, and backend data to verify metrics are exported properly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configure CompositeMeterRegistry, registry trên classpath, Simple fallback, MeterRegistryCustomizer và các registry properties.
-- [Spring Boot: Actuator Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html) — điều kiện và cách chẩn đoán auto-configuration.
-- [Micrometer: Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — MeterRegistry, CompositeMeterRegistry và cách sử dụng registry.
-- [Spring Boot: MeterRegistryCustomizer API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/metrics/autoconfigure/MeterRegistryCustomizer.html) — API tùy biến registry trong Spring Boot hiện hành.
+- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — auto-configuring CompositeMeterRegistry, registries on the classpath, Simple fallback, MeterRegistryCustomizer, and registry properties.
+- [Spring Boot: Actuator Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html) — conditions and how to diagnose auto-configuration.
+- [Micrometer: Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html) — MeterRegistry, CompositeMeterRegistry, and how to use registries.
+- [Spring Boot: MeterRegistryCustomizer API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/metrics/autoconfigure/MeterRegistryCustomizer.html) — API for customizing registries in current Spring Boot.

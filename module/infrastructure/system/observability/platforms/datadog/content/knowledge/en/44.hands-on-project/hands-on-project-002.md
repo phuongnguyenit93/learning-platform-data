@@ -1,102 +1,102 @@
-# Chuẩn hóa tags và liên kết metrics, logs, traces, profiles
+# Standardizing Tags and Correlating Metrics, Logs, Traces, and Profiles
 
-Trong bài thực hành này, bạn chuẩn hóa danh tính telemetry của một ứng dụng gồm hai service, rồi dùng Datadog đi từ biến động tổng hợp tới request, log và profile liên quan. Mục tiêu là chứng minh dữ liệu thuộc đúng môi trường, service và phiên bản, đồng thời hiểu liên kết nào xác định một request cụ thể và liên kết nào chỉ thu hẹp một tập dữ liệu.
+In this hands-on lab, you standardize the telemetry identity of a two-service application, then use Datadog to go from an aggregate fluctuation to the related request, log, and profile. The goal is to prove data belongs to the right environment, service, and version while understanding which links identify a specific request and which only narrow down a dataset.
 
-Cùng một tag service không tự làm log thuộc một trace. Một metric đã tổng hợp cũng không đại diện riêng cho một request. Profile là dữ liệu lấy mẫu trong một khoảng thời gian, không phải bản ghi đầy đủ mọi lần thực thi. Phân biệt các mức liên kết này giúp việc điều tra có căn cứ.
+Sharing the same `service` tag does not automatically tie a log to a trace. An aggregated metric does not represent a single request either. A profile is sampled data over a time window, not a complete recording of every execution. Distinguishing these correlation levels keeps investigations evidence-based.
 
-Bài dùng một đường triển khai tham chiếu với Datadog Java SDK trên môi trường Linux có profiler và trace-to-profile phù hợp. Bạn có thể áp dụng cùng hợp đồng danh tính cho runtime khác, nhưng cần dùng tài liệu cấu hình và khả năng liên kết của runtime đó.
+This lab uses a reference deployment path with the Datadog Java SDK on Linux where the profiler and trace-to-profile linking are supported. You can apply the same identity contract to another runtime, provided you use that runtime's configuration documentation and supported linking capabilities.
 
-## 1. Kết quả cần hoàn thành
+## 1. Required deliverables
 
-Sau bài thực hành, bạn cần có:
+After the lab, you should have:
 
-- Một bảng quy ước tags với owner và nguồn cấu hình rõ.
-- Hai service phát telemetry với env, service, version đúng.
-- Custom metrics lọc/group được theo các dimension đã chọn.
-- Logs được parse thành attributes và có correlation IDs khi có active span.
-- Một distributed trace nối đúng hai service.
-- Profiles của đúng service/version, cùng bằng chứng liên kết được hỗ trợ.
-- Một lượt triển khai phiên bản mới có thể phân biệt với phiên bản cũ.
-- Báo cáo ngắn về lỗi tag đã thử, cách sửa và giới hạn quan sát.
+- A tag convention table with clear owners and configuration sources.
+- Two services emitting telemetry with accurate `env`, `service`, and `version`.
+- Custom metrics filterable/groupable by the chosen dimensions.
+- Logs parsed into attributes with correlation IDs whenever an active span exists.
+- A distributed trace connecting the two services properly.
+- Profiles for the right service/version, along with supported correlation evidence.
+- A new version rollout distinguishable from the old version.
+- A brief report on the tag faults tested, fixes applied, and observation limits.
 
-Không cần bật tất cả tính năng hoặc thu toàn bộ traffic. Chọn phạm vi lab đủ nhỏ để kiểm chứng và ghi cấu hình sampling, indexing cùng khoảng thời gian dùng để kiểm tra.
+You do not need to enable every feature or capture all traffic. Choose a small lab scope to verify, and record sampling, indexing, and the time window used for verification.
 
-## 2. Mô hình ứng dụng lab
+## 2. Lab application model
 
-Luồng tham chiếu:
+Reference flow:
 
 ```text
-Người thử
+Tester
    → checkout-api: GET /checkout
        → pricing-api: GET /quote
-       → trả kết quả
+       → return response
 
-Mỗi service:
-  logs JSON + spans + custom metrics
-  profiler trên runtime được hỗ trợ
+Each service:
+  JSON logs + spans + custom metrics
+  profiler on a supported runtime
 ```
 
-Các giá trị dùng trong bài:
+Values used in this lab:
 
-| Thành phần | env | service | version | team |
+| Component | env | service | version | team |
 | --- | --- | --- | --- | --- |
-| Checkout ban đầu | lab | checkout-api | 2.1.0 | commerce |
+| Initial Checkout | lab | checkout-api | 2.1.0 | commerce |
 | Pricing | lab | pricing-api | 1.4.0 | commerce |
-| Checkout sau rollout | lab | checkout-api | 2.1.1 | commerce |
+| Checkout after rollout | lab | checkout-api | 2.1.1 | commerce |
 
-Hai service có version khác nhau là bình thường. Version biểu diễn bản code của chính service, không phải một mã chung ép toàn bộ hệ thống giống nhau.
+Having different versions across the two services is normal. `version` represents a service's own code release, not a global value forced across the entire system.
 
-Service giữ tên ổn định qua restart và rollout. Không dùng pod name, container ID hoặc hostname tạm thời làm service name của ứng dụng.
+Services keep stable names across restarts and rollouts. Do not use pod name, container ID, or ephemeral hostname as the application's service name.
 
-## 3. Điều kiện chuẩn bị và phạm vi
+## 3. Prerequisites and scope
 
-Cần có:
+You need:
 
-1. Datadog organization/site lab và quyền xem các sản phẩm dùng trong bài.
-2. Agent hoặc đường thu đã được xác minh cho metrics, logs, APM và profiles cần dùng.
-3. Hai ứng dụng lab có HTTP client/server được instrumentation hỗ trợ.
-4. Datadog Java SDK được nạp trước khi ứng dụng khởi chạy.
-5. Logging framework và JSON encoder có thể xuất logging context.
-6. Runtime/hệ điều hành hỗ trợ các profile và liên kết dự kiến.
-7. Cách phát request thử với thời hạn, số lượt và phạm vi rõ.
+1. A lab Datadog organization/site and permissions to view the products used in this lab.
+2. A verified Agent or collection path for the required metrics, logs, APM, and profiles.
+3. Two lab applications with supported HTTP client/server instrumentation.
+4. The Datadog Java SDK loaded before the application starts.
+5. A logging framework and JSON encoder capable of outputting logging context.
+6. A runtime/OS supporting the expected profiles and correlation.
+7. A controlled way to send test requests with a defined duration, count, and scope.
 
-Ghi phiên bản Agent, SDK, JDK, framework và image của ứng dụng. Không dùng việc đã bật một biến môi trường làm bằng chứng tính năng thực sự hoạt động.
+Record the Agent, SDK, JDK, framework, and application image versions. Do not treat enabling an environment variable as proof that a feature actually works.
 
-Bài không yêu cầu chuyển credential vào source code. Dùng cơ chế secret hiện có của lab; các ví dụ bên dưới chỉ chứa cấu hình danh tính.
+This lab does not require putting credentials into source code. Use the lab's existing secrets mechanism; the examples below contain only identity configuration.
 
-Nếu chưa có ứng dụng, có thể tạo hai service theo hợp đồng ở phần sau. Nếu đã có ứng dụng tương đương, giữ luồng nghiệp vụ và thay tên ví dụ cho phù hợp, nhưng dùng nhất quán trong toàn bộ bằng chứng.
+If you do not have an application yet, you can build two services following the contract below. If you already have equivalent applications, keep the business flow and adapt the example names appropriately, using them consistently across all evidence.
 
-## 4. Lập hợp đồng tags trước khi cấu hình
+## 4. Defining the tag contract before configuration
 
-Unified Service Tagging của Datadog dùng ba tag env, service và version để nối các góc nhìn telemetry. Version cần phản ánh bản ứng dụng được triển khai. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Datadog's Unified Service Tagging uses three tags—`env`, `service`, and `version`—to connect telemetry views. `version` should reflect the deployed application build. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Bảng hợp đồng của lab:
+Lab contract table:
 
-| Key | Ý nghĩa | Quy ước | Nguồn chịu trách nhiệm |
+| Key | Meaning | Convention | Responsible source |
 | --- | --- | --- | --- |
-| env | Môi trường thực thi | lab | Cấu hình deploy |
-| service | Danh tính logic của ứng dụng | checkout-api hoặc pricing-api | Cấu hình từng workload |
-| version | Bản code đang chạy | 2.1.0, 2.1.1, 1.4.0 | Build/deploy |
-| team | Nhóm sở hữu | commerce | Metadata ứng dụng/hạ tầng |
-| region | Vị trí nếu cần | Giá trị vùng thực của lab | Hạ tầng |
-| operation | Loại công việc hữu hạn | checkout, quote | Instrumentation |
+| env | Execution environment | lab | Deploy configuration |
+| service | Logical application identity | checkout-api or pricing-api | Per-workload configuration |
+| version | Running code build | 2.1.0, 2.1.1, 1.4.0 | Build/deploy |
+| team | Owning team | commerce | Application/infra metadata |
+| region | Location if needed | Actual lab region value | Infrastructure |
+| operation | Bounded work type | checkout, quote | Instrumentation |
 
-Các tag bổ sung chỉ được thêm khi có câu hỏi cần chúng. Không đưa request ID, user ID, timestamp hoặc URL chứa dữ liệu biến đổi vào metric tags.
+Additional tags should only be added when a specific question requires them. Do not put request ID, user ID, timestamps, or URLs with dynamic data into metric tags.
 
-Datadog chuẩn hóa metric/span tags theo quy tắc riêng; log attributes có cách phân biệt chữ hoa/thường khác. Chọn lowercase và cách viết ổn định để giảm bất nhất ngay từ nguồn. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
+Datadog normalizes metric/span tags under specific rules; log attributes have different case-sensitivity behavior. Choose lowercase and consistent formatting to reduce inconsistencies at the source. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
 
-Một hợp đồng phải ghi giá trị đúng, không chỉ ghi tên key. env:lab, env:test và env:development không tự trở thành cùng một scope.
+A contract must specify exact values, not just key names. `env:lab`, `env:test`, and `env:development` do not automatically merge into the same scope.
 
-## 5. Phân biệt danh tính ứng dụng và hạ tầng
+## 5. Separating application identity from infrastructure identity
 
-Host có thể chạy nhiều service hoặc nhiều môi trường. Không gán một service của ứng dụng lên host dùng chung rồi kỳ vọng mọi dữ liệu kế thừa đều đúng.
+A host may run multiple services or environments. Do not assign a single application service tag to a shared host and expect all inherited data to be accurate.
 
-Ví dụ:
+Example:
 
 ```text
 Host metadata:
   owner_platform:shared-compute
-  region:<vùng thực tế>
+  region:<actual region>
 
 Checkout workload:
   env:lab
@@ -105,15 +105,15 @@ Checkout workload:
   team:commerce
 ```
 
-Tag cấp host mô tả host; tag cấp workload mô tả workload. Với metric hạ tầng dùng chung, không ép version của một ứng dụng lên toàn host nếu không có quan hệ một-một.
+Host-level tags describe the host; workload-level tags describe the workload. For shared infrastructure metrics, do not force one application's `version` onto the entire host unless there is a strict one-to-one relationship.
 
-Tags có thể được gán qua Agent, integration, API hoặc DogStatsD; trong container, cấu hình workload và Autodiscovery là các điểm cần đối chiếu. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
+Tags can be assigned via the Agent, integrations, API, or DogStatsD; in containers, workload configuration and Autodiscovery are the primary places to reconcile. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
 
-Khi nghiệm thu, đánh dấu tín hiệu nào phải có version. Custom metrics ứng dụng và profiles trong bài cần version để so rollout; một host metric chung có thể chỉ có phạm vi host/region phù hợp.
+During verification, mark which signals must carry `version`. Application custom metrics and profiles in this lab need `version` to compare rollouts; a shared host metric may appropriately carry only host/region scope.
 
-## 6. Cấu hình danh tính tại workload
+## 6. Configuring identity at the workload
 
-Với đường Docker tham chiếu, đặt biến SDK và labels tương ứng trên container ứng dụng. Đây là mảnh cấu hình để ghép vào deployment lab đã có, không phải một Compose hoàn chỉnh:
+For the Docker reference path, set SDK variables and labels on the application containers. This is a configuration fragment to merge into an existing lab deployment, not a complete Compose file:
 
 ```yaml
 checkout-api:
@@ -123,7 +123,7 @@ checkout-api:
     DD_VERSION: "2.1.0"
     DD_LOGS_INJECTION: "true"
     DD_PROFILING_ENABLED: "true"
-    DD_AGENT_HOST: "<agent-host-đã-xác-minh>"
+    DD_AGENT_HOST: "<verified-agent-host>"
   labels:
     com.datadoghq.tags.env: "lab"
     com.datadoghq.tags.service: "checkout-api"
@@ -136,62 +136,62 @@ pricing-api:
     DD_VERSION: "1.4.0"
     DD_LOGS_INJECTION: "true"
     DD_PROFILING_ENABLED: "true"
-    DD_AGENT_HOST: "<agent-host-đã-xác-minh>"
+    DD_AGENT_HOST: "<verified-agent-host>"
   labels:
     com.datadoghq.tags.env: "lab"
     com.datadoghq.tags.service: "pricing-api"
     com.datadoghq.tags.version: "1.4.0"
 ```
 
-Không đặt cả hai service trên container Agent. Agent có danh tính của nó, khác danh tính ứng dụng.
+Do not set both services on the Agent container. The Agent has its own identity, distinct from application identities.
 
-Kiểm tra địa chỉ Agent theo topology. Loopback trong container ứng dụng không mặc định là Agent trên node. Logs, DogStatsD và APM cũng có thể dùng các transport hoặc cấu hình riêng, nên một địa chỉ đúng cho một tín hiệu chưa chứng minh mọi tín hiệu đúng.
+Verify the Agent address according to your topology. Loopback inside an application container does not default to the Agent on the node. Logs, DogStatsD, and APM may also use separate transports or settings, so a working address for one signal does not prove all signals are configured properly.
 
-Trên Kubernetes hoặc cách triển khai khác, dùng cơ chế tương ứng và đối chiếu giá trị runtime. Tránh nhập version ở nhiều nơi không có kiểm soát; tốt hơn là lấy chúng từ cùng metadata build/deploy.
+On Kubernetes or other deployment models, use the corresponding mechanism and verify runtime values. Avoid manually entering `version` in multiple uncontrolled places; it is better to source it from the same build/deploy metadata.
 
-## 7. Xác minh SDK và profiler được nạp
+## 7. Verifying the SDK and profiler are loaded
 
-Ví dụ lệnh khởi động Java trong môi trường lab đã có SDK:
+Example Java startup command in a lab environment that already has the SDK:
 
 ```shell
 java -javaagent:/opt/datadog/dd-java-agent.jar -jar checkout-app.jar
 ```
 
-Đường dẫn chỉ minh họa, cần thay bằng artifact đã quản lý của môi trường. Không nạp thêm một SDK khác chỉ để có một API instrumentation nếu chưa rõ provider và pipeline.
+The path is illustrative; replace it with your environment's managed artifact. Do not load another SDK just to use an instrumentation API without clarifying the provider and pipeline.
 
-Với Java, profiler có thể bật cùng SDK bằng cấu hình phù hợp; tham số javaagent phải ở phía JVM trước jar ứng dụng. Kiểm tra yêu cầu runtime hiện hành và dữ liệu profiler thực nhận. [Enabling the Profiler](https://docs.datadoghq.com/profiler/enabling/java/)
+With Java, the profiler can be enabled alongside the SDK via appropriate configuration; the `-javaagent` JVM argument must appear before the application JAR. Check current runtime requirements and actual received profiler data. [Enabling the Profiler](https://docs.datadoghq.com/profiler/enabling/java/)
 
-Ghi lại:
+Record:
 
 ```text
 Checkout:
   SDK version:
-  JDK và hệ điều hành:
-  env/service/version runtime:
+  JDK and OS:
+  runtime env/service/version:
   Agent endpoint:
-  Tracing hoạt động:
-  Profiler hoạt động:
+  Tracing active:
+  Profiler active:
 
 Pricing:
-  các trường tương tự
+  same fields
 ```
 
-Không chỉ đọc giá trị trong manifest. Startup diagnostics, trạng thái runtime và dữ liệu ở Datadog phải phù hợp với cấu hình dự kiến.
+Do not just read values in a manifest. Startup diagnostics, runtime state, and data arriving in Datadog must match the expected configuration.
 
-## 8. Hợp đồng endpoint để tạo dữ liệu
+## 8. Endpoint contract for generating data
 
-Ứng dụng lab cần các hành vi hữu hạn:
+The lab application needs bounded behaviors:
 
-| Mode | Hành vi | Kỳ vọng quan sát |
+| Mode | Behavior | Observation expectation |
 | --- | --- | --- |
-| normal | Checkout gọi Pricing và trả thành công | Trace xuyên hai service, logs và count |
-| cpu | Một đoạn tính toán hữu hạn trong Checkout | CPU work có thể thấy ở profile khi đủ mẫu |
-| wait | Chờ một dependency thử hoặc delay hữu hạn | Latency tăng nhưng không đồng nghĩa CPU tăng tương ứng |
-| error | Lỗi kiểm thử có chủ đích | Log lỗi và span lỗi theo instrumentation |
+| normal | Checkout calls Pricing and returns success | Cross-service trace, logs, and count |
+| cpu | A bounded computation block inside Checkout | CPU work visible in profiles given enough samples |
+| wait | Wait on a test dependency or bounded delay | Latency increases without necessarily increasing CPU |
+| error | Intentional test error | Error log and error span per instrumentation |
 
-Các mode chỉ có trong lab hoặc cơ chế thử được phép, không phải endpoint quản trị công khai trên production.
+These modes exist only in the lab or authorized test mechanisms, not as public admin endpoints in production.
 
-Mã giả:
+Pseudocode:
 
 ```text
 handle_checkout(mode):
@@ -212,76 +212,76 @@ handle_checkout(mode):
     return success_response()
 ```
 
-Log phải được ghi trong active request span khi cần liên kết request. Mode không được chèn thông tin người dùng vào tag/resource.
+Logs must be emitted within the active request span when request correlation is needed. `mode` must not inject user information into tags or resources.
 
-Ghi rõ counter “completed” chỉ tăng sau thành công. Số lượt gọi endpoint, số lượt thử và số hoàn tất không nhất thiết bằng nhau.
+Note explicitly that the "completed" counter increments only upon success. Endpoint call counts, attempt counts, and completion counts do not necessarily match.
 
-## 9. Chuẩn hóa custom metrics
+## 9. Standardizing custom metrics
 
-Chọn hai metric nhỏ:
+Choose two small metrics:
 
 ```text
 lab.checkout.completed
-  Ý nghĩa: số checkout hoàn tất thành công
-  Cách gửi: count theo event
+  Meaning: number of checkouts completed successfully
+  Submission: count per event
   Tags: env, service, version, team
 
 lab.checkout.queue_depth
-  Ý nghĩa: số item đang chờ tại thời điểm đo
-  Cách gửi: gauge
+  Meaning: number of items waiting at observation time
+  Submission: gauge
   Tags: env, service, team
 ```
 
-Queue depth chỉ thêm version nếu đối tượng đo gắn với version đó. Nếu mọi replica cùng đọc một queue chung, cần quy định chủ thể đo và cách tổng hợp để tránh cộng lại cùng trạng thái.
+`queue_depth` should only include `version` if the measured object is tied to that version. If all replicas read the same shared queue, specify which reporter measures it and how to aggregate to avoid summing the same state multiple times.
 
-Với DogStatsD client, truyền các tags cần thiết theo khả năng client hoặc cơ chế enrichment đã xác minh. Không suy rằng DD_ENV và DD_VERSION trong tracer tự gắn cho mọi metric do thư viện khác gửi.
+With a DogStatsD client, pass the required tags according to the client's capabilities or verified enrichment mechanisms. Do not assume `DD_ENV` and `DD_VERSION` on the tracer automatically attach to every metric emitted by a separate library.
 
-DogStatsD count được chuẩn hóa theo thời gian và có thể lưu dạng rate; cần đọc type và dùng cách biểu diễn phù hợp khi đối chiếu lượng hoàn tất. [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
+DogStatsD counts are time-normalized and may be stored as rates; check the metric type and use the appropriate representation when reconciling completion totals. [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
 
-Query minh họa sau khi xác minh metric thực tế:
+Illustrative query after verifying the actual metric:
 
 ```text
 sum:lab.checkout.completed{env:lab,service:checkout-api} by {version}.as_count()
 ```
 
-Đọc lượng theo bucket/cửa sổ, không mặc định mỗi điểm là một request. Không gắn Trace ID vào metric để cố biến metric thành dữ liệu từng request.
+Read counts by bucket/window rather than assuming each point is one request. Do not attach Trace ID to a metric to force a metric into per-request data.
 
-## 10. Kiểm chứng metric trước khi liên kết tín hiệu
+## 10. Verifying metrics before correlating signals
 
-Trong Metrics Explorer:
+In Metrics Explorer:
 
-1. Tìm đúng tên không filter để xác nhận có dữ liệu.
-2. Thêm env:lab.
-3. Thêm service:checkout-api.
-4. Group theo version nếu metric được thiết kế có dimension này.
-5. Kiểm tra type, unit và cửa sổ.
-6. So với số thành công mà nguồn lab đã xác nhận.
+1. Search the exact name without filters to confirm data exists.
+2. Add `env:lab`.
+3. Add `service:checkout-api`.
+4. Group by `version` if the metric is designed with that dimension.
+5. Check type, unit, and window.
+6. Compare against the success count confirmed at the lab source.
 
-Kết quả cần ghi:
+Record the results:
 
 ```text
-Tên metric:
-Type thực tế:
+Metric name:
+Actual type:
 Unit:
-Tags thực nhận:
+Actual received tags:
 Query:
-Cửa sổ UTC:
-Số thành công nguồn:
-Kết quả theo cửa sổ metric:
-Giải thích chênh lệch nếu có:
+UTC window:
+Source success count:
+Metric window result:
+Explanation for any discrepancy:
 ```
 
-Một đường metric có env đúng chưa chứng minh version đúng. Kiểm tra từng dimension cần dùng cho rollout.
+A metric path having the right `env` does not prove `version` is right. Verify each dimension needed for rollout comparison.
 
-Nếu metric không có version nhưng có trong traces, tìm đúng nguồn tạo metric. Sửa tracer configuration không nhất thiết sửa client metrics độc lập.
+If a metric is missing `version` while traces have it, locate the actual source emitting the metric. Fixing tracer configuration does not necessarily fix an independent metrics client.
 
-## 11. Chuẩn hóa logs thành dữ liệu có cấu trúc
+## 11. Standardizing logs into structured data
 
-Mỗi event cần timestamp, mức độ, message/event name và danh tính. Ví dụ mẫu cấu trúc, các correlation IDs phải lấy từ SDK ở thời điểm ghi:
+Each event needs a timestamp, severity level, message/event name, and identity. Example template; correlation IDs must come from the SDK at log time:
 
 ```json
 {
-  "timestamp": "<thời-gian-UTC-thực-tế>",
+  "timestamp": "<actual-UTC-time>",
   "level": "INFO",
   "message": "checkout.completed",
   "env": "lab",
@@ -289,336 +289,336 @@ Mỗi event cần timestamp, mức độ, message/event name và danh tính. Ví
   "version": "2.1.0",
   "team": "commerce",
   "test_case": "normal",
-  "dd.trace_id": "<trace-id-do-SDK-cung-cấp>",
-  "dd.span_id": "<span-id-do-SDK-cung-cấp>"
+  "dd.trace_id": "<trace-id-provided-by-SDK>",
+  "dd.span_id": "<span-id-provided-by-SDK>"
 }
 ```
 
-Đây là template, không phải event có ID hợp lệ để gửi nguyên xi.
+This is a template, not an event with valid IDs to send verbatim.
 
-Bật log injection không tự bảo đảm JSON encoder xuất mọi trường trong logging context. Kiểm tra một dòng raw tại nguồn rồi event đã parse ở Datadog.
+Enabling log injection does not guarantee the JSON encoder prints all logging context fields. Inspect a raw line at the source and then the parsed event in Datadog.
 
-Datadog log–trace correlation cần các ID và danh tính ở attributes đã được parse; log và trace được sampling độc lập, nên log có ID vẫn có thể tham chiếu trace không được ingest hoặc giữ lại. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
+Datadog log–trace correlation requires parsed IDs and identity attributes; logs and traces are sampled independently, so a log with an ID can still reference a trace that was not ingested or retained. [Correlate Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/)
 
-Không coi một dòng message chứa chuỗi “trace_id=...” là đã hoàn thành parsing. Trường dùng cho correlation phải được nhận diện đúng.
+Do not consider a message line containing the text `"trace_id=..."` as finished parsing. The fields used for correlation must be properly recognized.
 
-## 12. Kiểm tra official service và ánh xạ attributes
+## 12. Checking official service and attribute mapping
 
-Ở Log Explorer, mở một event và xem:
+In Log Explorer, open an event and check:
 
-- Official service có đúng checkout-api không.
-- env và version có đúng giá trị runtime không.
-- Trace ID/Span ID có được nhận diện không.
-- Timestamp có đúng lúc request chạy không.
-- level có được dùng đúng cho severity/status không.
-- Giá trị có nằm ở path khác do nesting hoặc encoder không.
+- Is the official `service` set to `checkout-api`?
+- Do `env` and `version` match the runtime values?
+- Are Trace ID and Span ID recognized?
+- Does the timestamp match when the request ran?
+- Is `level` properly mapped for severity/status?
+- Are values sitting under a different path due to nesting or the encoder?
 
-Reserved service của log phục vụ chuyển từ Logs sang APM; nó cần cùng danh tính service khi dùng cả hai sản phẩm. Reserved attributes và standard attributes có vai trò riêng trong chuẩn hóa log. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/)
+The log's reserved `service` attribute enables pivoting from Logs to APM; it needs the same service identity when using both products. Reserved attributes and standard attributes play distinct roles in log normalization. [Attributes and Aliasing](https://docs.datadoghq.com/logs/log_configuration/attributes_naming_convention/)
 
-Nếu pipeline nhận app_service nhưng official service vẫn là tên image, chỉ đổi filter sang app_service chưa sửa đầy đủ danh tính. Chọn mapping/remapping phù hợp và kiểm tra lại event mới trong scope lab.
+If a pipeline receives `app_service` while the official `service` remains the image name, simply changing your search filter to `app_service` does not fix the identity properly. Choose the appropriate mapping/remapping and re-verify a new event in the lab scope.
 
-Tránh tạo nhiều trường gần nghĩa như service, app.service, application_name mà không có quy ước. Nếu cần giữ nguồn cũ để tương thích, ghi rõ trường chuẩn và consumer nào dùng nó.
+Avoid creating multiple near-synonym fields like `service`, `app.service`, and `application_name` without a convention. If an old field must stay for compatibility, document the standard field and which consumers read it.
 
-## 13. Bật và kiểm chứng Java log injection
+## 13. Enabling and verifying Java log injection
 
-Trong đường lab, đặt DD_LOGS_INJECTION=true rõ ràng và dùng logging framework được hỗ trợ. JSON output phải xuất correlation context.
+In the lab path, explicitly set `DD_LOGS_INJECTION=true` and use a supported logging framework. JSON output must print the correlation context.
 
-Tài liệu Java hướng dẫn automatic injection và lưu ý cấu hình reserved attribute nếu ID nằm ở path khác dd.trace_id. Nếu không có active span thì không có ID hợp lệ để liên kết request. [Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/)
+The Java documentation describes automatic injection and notes reserved attribute configuration if IDs sit at paths other than `dd.trace_id`. Without an active span, there are no valid IDs for request correlation. [Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/)
 
-Thực hiện một request normal, chọn log ghi bên trong handler và so:
+Send a `normal` request, pick a log written inside the handler, and compare:
 
 ```text
-Log service = service của span đang hoạt động
-Log version = version process đang phục vụ
-Log Trace ID = Trace ID theo biểu diễn tương thích
-Log Span ID = span tại thời điểm ghi log
+Log service = active span's service
+Log version = version of the serving process
+Log Trace ID = Trace ID in compatible representation
+Log Span ID = span active at log write time
 ```
 
-Log startup hoặc scheduled task ngoài request không cần bị ép có Trace ID của request gần nhất. Không sao chép ID cũ vào MDC toàn process để làm xuất hiện nút liên kết.
+Startup logs or scheduled tasks outside a request should not be forced to carry the Trace ID of the most recent request. Do not copy stale IDs into a process-wide MDC just to make correlation links appear.
 
-Với async, bảo đảm context được truyền và scope được đóng. Nếu một log của request B chứa ID request A, đây là lỗi cần điều tra, không phải thành công correlation.
+For async work, ensure context is propagated and scopes are closed. If a log from request B contains request A's ID, that is a bug to investigate, not successful correlation.
 
-Giữ ID dạng chuỗi theo SDK và parsing hỗ trợ. Không chuyển ID dài qua số thực hoặc tự cắt để làm hai biểu diễn trông giống nhau.
+Keep IDs as strings per SDK and parser support. Do not convert long IDs to floating-point numbers or truncate them to make two formats look similar.
 
-## 14. Kiểm chứng distributed trace giữa hai service
+## 14. Verifying the distributed trace across two services
 
-Gửi một request normal và xác minh:
+Send a `normal` request and verify:
 
 ```text
 Checkout entry:
   service=checkout-api, env=lab, version=2.1.0
 
 Checkout client → Pricing:
-  context được inject theo SDK
+  context injected by supported SDK
 
 Pricing entry:
   service=pricing-api, env=lab, version=1.4.0
-  cùng distributed trace theo thiết kế
-  parent nối tới span gửi tương ứng
+  same distributed trace per design
+  parent linked to the corresponding outbound span
 ```
 
-Không sửa service của Pricing thành checkout-api để “thống nhất”. Thống nhất là mỗi danh tính mang đúng ý nghĩa ở mọi tín hiệu của chính service đó.
+Do not rename Pricing's `service` to `checkout-api` to "unify" them. Unification means each identity carries its true meaning across all signals for that service.
 
-Nếu trace tách làm hai:
+If the trace splits into two:
 
-1. Kiểm tra client/server có instrumentation phù hợp không.
-2. Kiểm tra context rời Checkout và tới Pricing.
-3. Kiểm tra propagator và policy tiếp tục trace.
-4. Kiểm tra spans có tới cùng site/org không.
-5. Tách lỗi propagation khỏi sampling/export.
+1. Check whether client and server have appropriate instrumentation.
+2. Check whether context leaves Checkout and reaches Pricing.
+3. Check the propagator and trace-continuation policy.
+4. Check whether spans go to the same site/org.
+5. Separate propagation errors from sampling/export issues.
 
-Same service tag không ghép hai trace. Quan hệ cần được tạo bằng context đúng khi request đi qua ranh giới.
+Having the same `service` tag does not stitch two traces together. The relationship must be established via proper context when a request crosses a boundary.
 
-## 15. Liên kết logs với trace của một request
+## 15. Correlating logs with a single request's trace
 
-Trong cửa sổ mới có dữ liệu:
+In a recent window with data:
 
-1. Chọn một trace của checkout-api trong env:lab.
-2. Mở span ghi event checkout.completed.
-3. Đi tới logs liên quan theo khả năng giao diện.
-4. Mở event và kiểm tra ID, service, version.
-5. Từ log quay lại trace nếu dữ liệu tương ứng còn có thể truy cập.
-6. Chọn một log của Pricing cùng request và kiểm tra service riêng của nó.
+1. Select a `checkout-api` trace in `env:lab`.
+2. Open the span that logged `checkout.completed`.
+3. Navigate to related logs via the UI capability.
+4. Open the event and check IDs, `service`, and `version`.
+5. Pivot back from the log to the trace if the corresponding data is still accessible.
+6. Select a Pricing log from the same request and check its own `service`.
 
-Bằng chứng cần là ID và danh tính đúng, không chỉ hai tab mở gần nhau về thời gian.
+Evidence requires matching IDs and identities, not just two tabs opened around the same time.
 
-Một trace có nhiều spans nên log có thể gắn Span ID khác entry span. Điều đó hợp lệ nếu log phát tại span con đúng. Kiểm tra active span thay vì ép mọi log trỏ về root.
+A trace has many spans, so a log may carry a Span ID different from the entry span. That is valid if the log was emitted inside the right child span. Check the active span rather than forcing every log to point to the root.
 
-Nếu một log có ID nhưng không mở được trace, xem phạm vi thời gian, site, ingestion và retention. Không đổi ID thủ công để làm một liên kết xuất hiện.
+If a log has an ID but cannot open the trace, check the time range, site, ingestion, and retention. Do not manually edit IDs to make a link appear.
 
-Ghi một trường hợp giới hạn, chẳng hạn log ngoài active span hoặc trace không được giữ, cùng cách giải thích. Hiểu giới hạn là một phần nghiệm thu.
+Document one boundary case, such as a log outside an active span or an unretained trace, along with its explanation. Understanding limits is part of verification.
 
-## 16. Liên kết metrics với logs và traces bằng phạm vi
+## 16. Correlating metrics with logs and traces by scope
 
-Metrics tổng hợp giúp phát hiện lúc nào, ở service/version nào có biến động. Từ đó chọn đúng khoảng và scope để tìm request mẫu.
+Aggregate metrics reveal when and in which service/version a fluctuation happened. From there, choose the right time range and scope to find sample requests.
 
-Chuỗi điều tra:
+Investigation chain:
 
 ```text
-Metric theo env/service/version và thời gian
-→ scope tương ứng trong traces
-→ một trace đại diện
-→ logs có correlation IDs
+Metric by env/service/version and time
+→ corresponding scope in traces
+→ a representative trace
+→ logs with correlation IDs
 ```
 
-Ví dụ metric hoàn tất của version 2.1.1 giảm trong một cửa sổ. Lọc traces và logs đúng version đó, xem lỗi hoặc thời lượng rồi chọn request cụ thể.
+For example, suppose the completion metric for `version:2.1.1` drops in a window. Filter traces and logs to that exact version, inspect errors or durations, and pick a concrete request.
 
-Đây là liên kết theo tập dữ liệu và thời gian. Không tuyên bố một điểm metric là một request riêng, và không cần thêm trace_id làm metric tag.
+This is correlation by dataset and time window. Do not claim one metric point is an individual request, and do not add `trace_id` as a metric tag.
 
-Một số metric hạ tầng không có application version. Trong trường hợp ấy, nối qua host/container/resource và thời gian phù hợp, đồng thời ghi giới hạn. Trên host dùng chung, CPU node không thể tự quy toàn bộ cho một service chỉ vì nó chạy trên node đó.
+Some infrastructure metrics do not carry an application `version`. In that case, join through host/container/resource and matching time, while noting the limitation. On a shared host, node CPU cannot automatically be attributed entirely to one service just because it runs on that node.
 
-## 17. Kiểm chứng profiles của đúng service/version
+## 17. Verifying profiles for the right service/version
 
-Tạo workload hữu hạn đủ để profiler thu được mẫu qua các kỳ cần thiết. Tìm profile theo env:lab, service và version, rồi xác minh:
+Generate a bounded workload long enough for the profiler to gather samples across the required intervals. Search profiles by `env:lab`, `service`, and `version`, then verify:
 
-- Khoảng thời gian khớp workload.
-- Runtime/process đúng service.
-- Profile type có ý nghĩa với mode đang chạy.
-- Version cũ và mới có thể được phân biệt.
-- Không có một service giả do tên image hoặc binary fallback ngoài dự kiến.
+- The time window matches the workload.
+- The runtime/process matches the right service.
+- The profile type is meaningful for the mode being run.
+- Old and new versions can be distinguished.
+- There is no stray fallback service created from an image name or binary.
 
-Với mode cpu, mong đợi công việc tính toán có thể xuất hiện nếu đủ mẫu. Với mode wait, latency tăng không yêu cầu CPU tăng tương ứng. Chọn profile type được runtime hỗ trợ để điều tra.
+In `cpu` mode, expect computational work to appear if enough samples are collected. In `wait` mode, higher latency does not require CPU to rise correspondingly. Choose profile types supported by the runtime for investigation.
 
-Không tăng tải vô hạn chỉ để có một frame đẹp. Workload cần có giới hạn và không làm host lab mất khả năng hoạt động.
+Do not raise load indefinitely just to get a pretty flame frame. Workloads must stay bounded and not destabilize the lab host.
 
-Profiles là dữ liệu lấy mẫu. Không thấy một method ngắn trong một kỳ chưa đủ kết luận method không chạy hoặc tag sai. Kiểm tra runtime, thời gian và mức workload trước.
+Profiles are sampled data. Not seeing a short method in one period is not enough to conclude the method did not run or tags are wrong. Check runtime, time window, and workload volume first.
 
-## 18. Đi từ trace sang profile và hiểu giới hạn
+## 18. Going from trace to profile and understanding limits
 
-Datadog có liên kết tracing/profiling khi ứng dụng và runtime hỗ trợ. Với Java, tài liệu trace-to-profile nêu hỗ trợ Linux/macOS và giới hạn trên Windows; custom spans cần scope activation phù hợp để liên kết. [Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/)
+Datadog supports trace-to-profile correlation when the application and runtime support it. For Java, the trace-to-profile documentation notes support on Linux/macOS and limitations on Windows; custom spans require proper scope activation to correlate. [Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/)
 
-Đường lab tham chiếu dùng môi trường đáp ứng khả năng đó. Trên runtime khác, ghi đúng điều kiện theo tài liệu, không chỉ bật cùng tags rồi mặc định có mọi tính năng.
+The reference lab path uses an environment meeting those requirements. On other runtimes, document the conditions per the docs rather than turning on identical tags and assuming all features work.
 
-Thực hiện:
+Steps:
 
-1. Chọn một trace/span có thời lượng phù hợp với đợt workload.
-2. Mở phần Profiles khi tính năng có sẵn.
-3. Xác minh service/version/process và thời gian.
-4. Xem vùng code hoặc timeline được liên kết.
-5. Đối chiếu một profile cùng scope trong giao diện profiling.
+1. Select a trace/span whose duration aligns with the workload run.
+2. Open the Profiles section when the feature is available.
+3. Verify `service`/`version`/process and timestamp.
+4. Inspect the linked code path or timeline.
+5. Cross-check a profile in the same scope inside the profiling UI.
 
-Không coi profile là bản ghi toàn bộ instruction của request. Nó cung cấp mẫu hoặc dữ liệu theo cơ chế hỗ trợ, giúp tìm giả thuyết về CPU, allocation hoặc chờ.
+Do not treat a profile as a complete instruction-by-instruction trace of a request. It provides samples or supported data to form hypotheses about CPU, allocations, or waiting.
 
-Nếu profiler có dữ liệu nhưng tab liên kết không có, xem khả năng runtime, scope activation và thời gian. Không đổi service tag tùy ý để chữa một hạn chế tính năng.
+If the profiler has data while the linked tab is empty, check runtime support, scope activation, and timing. Do not change the `service` tag arbitrarily to work around a feature limitation.
 
-## 19. Tạo traffic thử có số lượng giới hạn
+## 19. Generating bounded test traffic
 
-Một kế hoạch minh họa:
+An illustrative plan:
 
-| Lượt | Mode | Số request | Mục tiêu |
+| Run | Mode | Request count | Goal |
 | --- | --- | ---: | --- |
-| 1 | normal | 20 | Xác minh đường cơ bản |
-| 2 | cpu | 10 | Tạo mẫu công việc CPU hữu hạn |
-| 3 | wait | 10 | Phân biệt latency và CPU |
-| 4 | error | 5 | Xác minh lỗi/log/trace |
+| 1 | normal | 20 | Verify baseline path |
+| 2 | cpu | 10 | Generate bounded CPU work samples |
+| 3 | wait | 10 | Distinguish latency from CPU |
+| 4 | error | 5 | Verify error/log/trace |
 
-Điều chỉnh thời lượng và nhịp theo năng lực lab. Đây không phải load test xác định công suất.
+Adjust duration and pacing to lab capacity. This is not a capacity stress test.
 
-Ví dụ gọi một lượt từ shell có curl, sau khi endpoint đã triển khai theo hợp đồng:
+Example shell call with `curl` after deploying the endpoint per contract:
 
 ```shell
 curl --max-time 10 "http://localhost:8080/checkout?mode=normal"
 ```
 
-Địa chỉ minh họa chỉ đúng nếu ứng dụng lab được expose tại đó. Error mode có thể trả phản hồi lỗi có chủ đích; ghi rõ kết quả nguồn thay vì gọi mọi phản hồi khác 200 là lỗi hệ thống ngoài dự kiến.
+The illustrative address applies only if the lab app is exposed there. Error mode may return an intentional error response; record the source outcome rather than calling every non-200 response an unexpected system failure.
 
-Ghi thời gian UTC bắt đầu/kết thúc, version và số thành công/thất bại. Đó là đối chứng khi đọc count, logs, trace mẫu và profiles.
+Record UTC start/end times, `version`, and success/failure counts. These serve as ground truth when checking counts, logs, sample traces, and profiles.
 
-Không yêu cầu số log bằng số request nếu handler ghi nhiều event. Không yêu cầu số trace tìm được bằng mọi request khi đang dùng sampling.
+Do not expect log count to equal request count if the handler emits multiple events. Do not expect found traces to equal all requests when sampling is active.
 
-## 20. Triển khai version mới và kiểm chứng phạm vi
+## 20. Rolling out a new version and verifying scope
 
-Giữ service=checkout-api, env=lab; đổi code hoặc artifact lab sang version=2.1.1. Cập nhật cả metadata deployment và giá trị runtime theo nguồn build đã chọn.
+Keep `service=checkout-api`, `env=lab`; update the lab code or artifact to `version=2.1.1`. Update both deployment metadata and runtime values from the chosen build source.
 
-Pricing vẫn version=1.4.0 nếu không được triển khai lại với code mới. Đừng đổi version của dependency chỉ để các bảng trông giống nhau.
+Pricing remains `version=1.4.0` if it is not redeployed with new code. Do not change a dependency's version just to make tables look uniform.
 
-Lặp workload normal và một mode cần quan sát. Trong khoảng rollout có thể tồn tại cả 2.1.0 và 2.1.1; ghi thời gian overlap.
+Repeat the `normal` workload and another mode you want to observe. During rollout, both `2.1.0` and `2.1.1` may coexist; record the overlap window.
 
-Kiểm tra:
+Verify:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Custom metric | Group version có cả tập dự kiến không? |
-| Logs | Event mới có đúng official service và version không? |
-| Traces | Checkout mới có 2.1.1, Pricing vẫn 1.4.0 không? |
-| Profiles | Có profile của runtime 2.1.1 không? |
-| Container metrics | Metadata workload có cập nhật phù hợp không? |
+| Custom metric | Does the `version` group include the expected set? |
+| Logs | Do new events have the right official `service` and `version`? |
+| Traces | Does new Checkout report `2.1.1` while Pricing remains `1.4.0`? |
+| Profiles | Are profiles present for the `2.1.1` runtime? |
+| Container metrics | Did workload metadata update appropriately? |
 
-So các cửa sổ tải tương đương nếu đánh giá thay đổi hiệu năng. Mục tiêu chính ở bước này là chứng minh danh tính rollout; vài chục request chưa đủ để kết luận một thay đổi p99 nhỏ là có ý nghĩa.
+Compare equivalent load windows when evaluating performance changes. The main goal here is proving rollout identity; a few dozen requests are not enough to conclude a small p99 shift is meaningful.
 
-## 21. Bài thử lỗi tag có chủ đích
+## 21. Deliberate tag-fault drills
 
-Chỉ thực hiện trong lab, mỗi lần một lỗi và có cấu hình khôi phục.
+Run only in the lab, one fault at a time with a rollback configuration ready.
 
-### Lỗi A: env của metric khác traces
+### Fault A: metric env differs from traces
 
-Đổi nguồn tags của custom metrics thành env:test trong khi tracer vẫn env:lab. Query env:lab mất metric nhưng traces còn.
+Change the custom metrics tag source to `env:test` while the tracer remains on `env:lab`. Querying `env:lab` loses the metric while traces remain.
 
-Cần chứng minh tên metric không filter có dữ liệu và tag thực nhận khác. Sửa đúng client metrics hoặc nguồn metadata; không nới mọi query production để bao cả giá trị sai.
+Prove that the unfiltered metric name has data and that the actual received tag differs. Fix the metrics client or metadata source; do not broaden every production query to include wrong values.
 
-### Lỗi B: log có trường riêng nhưng official service sai
+### Fault B: log has a custom field while official service is wrong
 
-Cho một tuyến log giữ app_service=checkout-api nhưng official service nhận tên khác. Mở event để phân biệt hai trường.
+Configure a log path to keep `app_service=checkout-api` while the official `service` takes another name. Open an event to contrast the two fields.
 
-Sửa mapping và nguồn danh tính theo quy ước lab. Xác minh event mới, liên kết log–trace và consumer liên quan.
+Fix the mapping and identity source per lab convention. Re-verify a new event, log–trace correlation, and related consumers.
 
-### Lỗi C: version mới chỉ đổi ở tracer
+### Fault C: new version updated only on the tracer
 
-Giữ label/container metadata hoặc client metrics ở 2.1.0, tracer đã 2.1.1. So các tín hiệu cùng cửa sổ để tìm điểm bất nhất.
+Keep container labels/metadata or client metrics at `2.1.0` while the tracer is already `2.1.1`. Compare signals in the same window to spot the inconsistency.
 
-Sửa nguồn cấu hình chung và kiểm tra rollout hoàn tất. Không sửa dữ liệu lịch sử để giả rằng chúng luôn đồng nhất.
+Fix the shared configuration source and verify rollout completion. Never alter historical data to pretend everything was always consistent.
 
-### Lỗi D: JSON encoder bỏ correlation context
+### Fault D: JSON encoder drops correlation context
 
-Giữ tracing hoạt động và log injection bật, nhưng không xuất ID ra JSON. Raw log không có trường nên backend không thể parse ra ID.
+Keep tracing active and log injection enabled, but omit IDs from the JSON output. Raw logs lack the fields so the backend cannot parse IDs.
 
-Khôi phục encoder/context phù hợp và kiểm tra event trong active span. Không tạo ID giả trong processor.
+Restore the proper encoder/context and check an event inside an active span. Never fabricate fake IDs inside a processor.
 
-Với mỗi lỗi, ghi triệu chứng, nguồn sai, bằng chứng, thay đổi và kết quả sau sửa.
+For each fault, record the symptom, faulty source, evidence, change made, and post-fix result.
 
-## 22. Bảng chẩn đoán khi chưa liên kết được
+## 22. Troubleshooting table when signals fail to correlate
 
-| Hiện tượng | Kiểm tra ưu tiên |
+| Symptom | First check |
 | --- | --- |
-| Cả tín hiệu không có | Đường thu, endpoint, site/org và thời gian |
-| Không filter có, có filter thì mất | Giá trị tag thực nhận |
-| Trace có, metric thiếu version | Nguồn tạo/enrich custom metrics |
-| Log có ID trong message nhưng không liên kết | Parsing, attribute path và kiểu ID |
-| Log service khác span service | Official service và mapping |
-| Async log trỏ request khác | Context capture/activation và cleanup |
-| Profile có nhưng trace-to-profile không có | Hỗ trợ runtime, scope và thời gian |
-| Version mới xuất hiện ở một tín hiệu | Metadata/runtime/client chưa cùng nguồn |
-| CPU host không có version ứng dụng | Phạm vi hạ tầng dùng chung |
-| Log có ID nhưng trace không tìm được | Sampling, retention, site và cửa sổ |
+| Entire signal missing | Collection path, endpoint, site/org, and time window |
+| Unfiltered has data, filtered disappears | Actual received tag values |
+| Traces present, metric lacks version | Custom metric emission/enrichment source |
+| Log has ID in message but does not link | Parsing, attribute path, and ID data type |
+| Log service differs from span service | Official `service` and mapping |
+| Async log points to a different request | Context capture/activation and cleanup |
+| Profiles exist, trace-to-profile missing | Runtime support, scope, and time window |
+| New version appears in only one signal | Metadata/runtime/client not sharing the same source |
+| Host CPU has no application version | Shared infrastructure scope |
+| Log has ID but trace cannot be found | Sampling, retention, site, and time window |
 
-Bắt đầu từ một event hoặc request biết rõ, không từ một dashboard tổng hợp nhiều service. Một biểu đồ tổng đẹp có thể che một nhánh thiếu tags.
+Start from a single known event or request rather than a multi-service aggregate dashboard. A pretty aggregate chart can hide a branch with missing tags.
 
-Ghi rõ “chưa đủ bằng chứng” khi không biết tập dữ liệu có được giữ hay không. Đừng biến mọi hiện tượng thành lỗi tagging.
+Explicitly record "insufficient evidence" when you do not know whether a dataset was retained. Do not turn every symptom into a tagging error.
 
-## 23. Giữ cardinality và chi phí trong phạm vi lab
+## 23. Keeping cardinality and cost within lab scope
 
-Ba tag chuẩn cần giá trị có vòng đời rõ. Service không đổi theo request; env là tập hữu hạn; version đổi theo bản code được triển khai.
+The three standard tags need values with clear lifecycles. `service` does not vary per request; `env` is a finite set; `version` changes per deployed code build.
 
-Các dimension bổ sung cần trả lời một câu hỏi. Trước khi thêm tag cho metric, hỏi:
+Additional dimensions must answer a concrete question. Before adding a metric tag, ask:
 
-- Có cần lọc/group theo nó không?
-- Có bao nhiêu giá trị và tổ hợp?
-- Có ổn định qua thời gian không?
-- Nó có thể chứa thông tin người dùng hoặc bí mật không?
-- Có phù hợp đặt ở log/span attribute thay vì metric tag không?
+- Do we need to filter or group by it?
+- How many values and combinations can it produce?
+- Is it stable over time?
+- Could it contain user data or secrets?
+- Does it belong on a log/span attribute instead of a metric tag?
 
-Không đưa Trace ID/Span ID thành metric tags để phục vụ correlation. Dùng chúng ở nơi có ý nghĩa theo request, còn metrics giữ dimension tổng hợp.
+Do not turn Trace ID / Span ID into metric tags for correlation. Use them where per-request detail makes sense, and keep metrics to aggregate dimensions.
 
-Theo dõi lượng dữ liệu trước/sau lab, cấu hình sampling và profile workload. Kết thúc các mode thử và cấu hình tạm theo kế hoạch. Không để error/debug workload tiếp tục chạy chỉ vì đã chụp đủ ảnh minh chứng.
+Monitor data volume before/after the lab, sampling settings, and profile workloads. Stop test modes and temporary configurations per plan. Do not leave error/debug workloads running just because you finished taking screenshots.
 
-Tag team giúp tìm owner nhưng không tự chứng minh mọi sản phẩm đã được phân bổ chi phí theo tag đó. Kiểm tra cơ chế quản trị riêng nếu dự án cần báo cáo chi phí.
+The `team` tag helps identify owners, but does not automatically prove every product allocates costs by that tag. Check separate governance mechanisms if your project requires cost reporting.
 
-## 24. Hồ sơ nghiệm thu
+## 24. Verification record
 
-Mẫu báo cáo:
+Report template:
 
 ```text
-Kiến trúc và runtime:
-Site/org lab:
-Phiên bản Agent/SDK/JDK:
-Nguồn metadata chuẩn:
-Bảng env/service/version/team:
+Architecture and runtime:
+Lab site/org:
+Agent/SDK/JDK versions:
+Authoritative metadata source:
+env/service/version/team table:
 
-Workload và cửa sổ UTC:
+Workload and UTC window:
 Metric:
-  tên, type, unit, tags, query và đối chứng
+  name, type, unit, tags, query, and reconciliation
 Logs:
   raw event, parsed identity, ID paths
 Trace:
-  Trace ID, các service, parent/span mong đợi
+  Trace ID, services, expected parent/span
 Profile:
-  service/version/runtime/time và type
-Liên kết:
-  metric scope → trace mẫu
+  service/version/runtime/time and type
+Correlation:
+  metric scope → sample trace
   trace → logs → trace
-  trace/span → profile khi được hỗ trợ
+  trace/span → profile when supported
 
 Rollout:
-  version cũ/mới và bằng chứng theo tín hiệu
-Lỗi chủ đích:
-  triệu chứng, nguyên nhân, sửa và readback dữ liệu mới
+  old/new versions and per-signal evidence
+Deliberate faults:
+  symptom, cause, fix, and readback of fresh data
 Sampling/indexing:
-  cấu hình và giới hạn ảnh hưởng kết quả
+  configuration and limits affecting results
 Usage/overhead:
-  quan sát trong phạm vi lab
-Cấu hình tạm đã kết thúc:
-Hạn chế còn lại:
+  observations within lab scope
+Temporary configurations ended:
+Remaining limitations:
 ```
 
-Ảnh chụp hoặc liên kết query cần có scope và thời gian đủ để người khác kiểm tra. Không đưa API key, payload nhạy cảm hoặc thông tin không liên quan vào báo cáo.
+Screenshots or query links must preserve enough scope and time context for someone else to verify. Do not include API keys, sensitive payloads, or unrelated data in the report.
 
-Một nút chuyển trang hoạt động chưa đủ nghiệm thu. Cần kiểm tra các ID/danh tính và chứng minh liên kết đưa tới đúng dữ liệu.
+A working navigation button alone is not sufficient verification. You must check IDs/identities and prove the link leads to the right data.
 
-## 25. Tiêu chí hoàn tất và tự kiểm tra
+## 25. Completion criteria and self-check
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met when |
 | --- | --- |
-| Quy ước | env/service/version có ý nghĩa, owner và nguồn rõ |
-| Runtime | Cấu hình thực nhận phù hợp artifact/deployment |
-| Metrics | Tags/type/unit và aggregation đúng hợp đồng |
-| Logs | Structured attributes và official service đúng |
-| Correlation IDs | Lấy từ active context, parse đúng, không ID giả |
-| Distributed trace | Hai service giữ danh tính riêng và quan hệ đúng |
-| Profiles | Đúng runtime/service/version/thời gian |
-| Trace-to-profile | Kiểm chứng trong nền tảng hỗ trợ, nêu giới hạn |
-| Rollout | Phân biệt được dữ liệu version cũ và mới |
-| Chẩn đoán | Ít nhất một lỗi tag được chứng minh và sửa đúng nguồn |
-| Quản trị | Không có dimension vô hạn hoặc workload thử bỏ quên |
+| Convention | `env`/`service`/`version` are meaningful with clear owners and sources |
+| Runtime | Effective runtime config matches artifact/deployment |
+| Metrics | Tags/type/unit and aggregation match the contract |
+| Logs | Structured attributes and official `service` are correct |
+| Correlation IDs | Taken from active context, parsed properly, no fake IDs |
+| Distributed trace | Two services preserve distinct identities and proper relationship |
+| Profiles | Accurate runtime/service/version/time |
+| Trace-to-profile | Verified on a supported platform with limits stated |
+| Rollout | Old and new version data are distinguishable |
+| Diagnosis | At least one tag fault proved and fixed at the source |
+| Governance | No unbounded dimensions or forgotten test workloads |
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-1. Vì sao service của hai ứng dụng không được đặt giống nhau?
-2. Vì sao cùng env/service/version chưa đủ để log thuộc một request?
-3. Vì sao metric không nên có Trace ID làm tag?
-4. Log có ID nhưng trace không còn tìm được có luôn là lỗi injection không?
-5. Profile không hiện một method ngắn có chứng minh method chưa chạy không?
-6. Version của dependency có cần đổi khi chỉ Checkout rollout không?
-7. Khi official log service sai nhưng custom field đúng, cần kiểm tra lớp nào?
-8. Bằng chứng nào cho thấy đã sửa nguồn cấu hình thay vì chỉ nới query?
+1. Why should two applications not be given the exact same `service` name?
+2. Why are matching `env`/`service`/`version` insufficient to prove a log belongs to a specific request?
+3. Why should a metric not use Trace ID as a tag?
+4. When a log has an ID but the trace cannot be found, is it always an injection bug?
+5. Does a profile not showing a short method prove the method did not run?
+6. Should a dependency's `version` change when only Checkout rolls out?
+7. When the official log `service` is wrong while a custom field is right, which layer must be checked?
+8. What evidence shows you fixed the configuration source rather than merely loosening the query?
 
-Kết quả của bài là một chuỗi điều tra có danh tính nhất quán: metrics giúp chọn phạm vi và thời điểm, traces giúp xem đường thực thi, logs cung cấp sự kiện của request, profiles giúp tìm giả thuyết ở cấp code. Mỗi bước giữ đúng ngữ nghĩa và giới hạn của tín hiệu, để liên kết dữ liệu phục vụ quyết định vận hành.
+The outcome of this lab is an investigation chain with consistent identity: metrics select the scope and time window, traces show the execution path, logs provide per-request events, and profiles surface code-level hypotheses. Each step preserves the semantics and limits of its signal so correlated data drives operational decisions.

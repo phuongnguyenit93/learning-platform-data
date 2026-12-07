@@ -1,34 +1,34 @@
-# Quan sát Spring MVC, WebFlux và lời gọi HTTP client
+# Observing Spring MVC, WebFlux, and HTTP Client Calls
 
-Trong một ứng dụng Spring Boot, thời gian phản hồi có thể nằm ở controller, lời gọi HTTP ra ngoài, hàng đợi kết nối, serialization hoặc một đoạn xử lý chưa được instrument. Một endpoint chậm chưa cho biết tầng nào gây chậm; một endpoint trả 200 cũng chưa chứng minh các dependency đều hoạt động bình thường.
+In a Spring Boot application, response time can be spent in the controller, an outgoing HTTP call, connection queuing, serialization, or an uninstrumented block of processing. A slow endpoint does not tell you which layer caused the slowdown; an endpoint returning 200 also does not prove that dependencies are operating normally.
 
-Bài học thuộc chương **Java và Spring Boot** của module Datadog, tập trung vào cách đọc traces của Spring MVC, Spring WebFlux và HTTP client. Mục tiêu là nối một request đầu vào với công việc phía sau, so sánh thời gian giữa các tầng và kiểm chứng lỗi hoặc độ trễ bằng một bài lab có kiểm soát.
+This lesson belongs to the **Java and Spring Boot** chapter of the Datadog module, focusing on reading traces for Spring MVC, Spring WebFlux, and HTTP clients. The goal is to connect an incoming request to downstream work, compare time across layers, and verify errors or latency using a controlled lab.
 
-Các ví dụ dùng ứng dụng JVM với **Java 17+ và Spring Boot 3.x**, mỗi kiểu server chạy trong ứng dụng riêng. Đây là phạm vi minh họa, không phải tuyên bố mọi tổ hợp JDK, Spring và tracer đều được hỗ trợ. Trước khi áp dụng, đối chiếu các phiên bản thực tế với bảng compatibility của Datadog. [Nguồn: Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
+The examples use JVM applications with **Java 17+ and Spring Boot 3.x**, with each server type running in its own application. This is an illustrative scope, not a claim that every combination of JDK, Spring, and tracer is supported. Before applying in practice, cross-check actual versions against Datadog's compatibility table. [Source: Java Compatibility Requirements](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/).
 
-## 1. Phân biệt kiểu server với kiểu HTTP client
+## 1. Distinguish Server Type from HTTP Client Type
 
-Spring MVC dựa trên Servlet API. WebFlux là web stack reactive hỗ trợ xử lý không chặn và có thể chạy trên Netty hoặc các server phù hợp khác. Một ứng dụng MVC vẫn có thể dùng WebClient để gọi HTTP ra ngoài; việc nhìn thấy WebClient trong dependencies không tự chứng minh server đang chạy WebFlux. [Nguồn: Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html), [Spring WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html).
+Spring MVC is based on the Servlet API. WebFlux is a reactive web stack supporting non-blocking processing and can run on Netty or other suitable servers. An MVC application can still use WebClient for outgoing HTTP calls; seeing WebClient in dependencies does not prove the server runs WebFlux. [Source: Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html), [Spring WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html).
 
-Hãy tách hai câu hỏi:
+Separate two questions:
 
-| Câu hỏi | Ví dụ cần xác định |
+| Question | Example to determine |
 | --- | --- |
-| Request đi vào ứng dụng được xử lý bằng stack nào? | Servlet/Spring MVC hay WebFlux |
-| Request đi ra ngoài được gửi bằng client nào? | RestTemplate, RestClient, WebClient và transport bên dưới |
+| Which stack handles incoming requests to the application? | Servlet/Spring MVC or WebFlux |
+| Which client sends outgoing requests? | RestTemplate, RestClient, WebClient, and the underlying transport |
 
-Spring có các client đồng bộ như RestClient, RestTemplate và client reactive WebClient. Các abstraction này có thể sử dụng những thư viện HTTP bên dưới khác nhau. [Nguồn: Spring REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html).
+Spring offers synchronous clients such as RestClient and RestTemplate, and the reactive client WebClient. These abstractions can use different underlying HTTP libraries. [Source: Spring REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html).
 
-Trong quá trình quan sát, ghi lại cả abstraction lẫn transport. Câu “ứng dụng dùng RestTemplate” chưa đủ để xác định instrumentation của HTTP call, cấu hình connection pool hoặc timeout nào đang có hiệu lực.
+During observation, record both the abstraction and the transport. Saying "the application uses RestTemplate" is not enough to determine which HTTP call instrumentation, connection pool configuration, or timeouts are in effect.
 
-Cũng không nên xem MVC là mô hình bắt buộc mọi xử lý phải nằm trên một thread. Khi ứng dụng có xử lý bất đồng bộ, cần quan sát vòng đời request và quan hệ spans thực tế, thay vì suy từ tên thread.
+Nor should MVC be treated as a model where all processing must stay on a single thread. When an application performs asynchronous work, observe the request lifecycle and actual span relationships rather than inferring from thread names.
 
-## 2. Đọc một đường đi request qua ba ranh giới
+## 2. Read a Request Path Across Three Boundaries
 
-Bài lab dùng ba service logic:
+The lab uses three logical services:
 
 ```text
-Client thử nghiệm
+Test client
   |
   +--> orders-mvc:8081
   |        |
@@ -39,33 +39,33 @@ Client thử nghiệm
            +--> WebClient --> inventory-lab:8082
 ```
 
-Với một lần gọi MVC, mô hình trace cần nhận diện là:
+For an MVC call, the trace pattern to recognize is:
 
 ```text
-orders-mvc: nhận GET /mvc/orders/{id}            [server]
+orders-mvc: receive GET /mvc/orders/{id}         [server]
   |
-  +--> gọi HTTP tới inventory-lab               [client]
+  +--> HTTP call to inventory-lab                [client]
          |
-         +--> inventory-lab: nhận request      [server]
+         +--> inventory-lab: receive request     [server]
 ```
 
-Ba ranh giới này là mô hình đọc dữ liệu. Tên operation, số spans trung gian và service hiển thị của client span có thể khác theo phiên bản tracer, schema và cấu hình.
+These three boundaries serve as a reading model. Operation names, intermediate span counts, and the displayed service of the client span may vary by tracer version, schema, and configuration.
 
-Cần xác nhận:
+Verify:
 
-- Span đầu vào phản ánh request nào và kết thúc lúc nào?
-- Client span tương ứng với lần gọi HTTP nào?
-- Server span của dependency có nằm trong cùng distributed trace không?
-- Những spans nào chồng thời gian, những spans nào nối tiếp nhau?
-- HTTP status và exception xuất hiện ở tầng nào?
+- Which request the incoming span reflects and when it finishes.
+- Which HTTP invocation the client span corresponds to.
+- Whether the dependency's server span belongs to the same distributed trace.
+- Which spans overlap in time and which run sequentially.
+- At which layer HTTP status and exceptions appear.
 
-Datadog hỗ trợ instrumentation cho Spring MVC, WebFlux, WebClient và nhiều HTTP transport; danh sách cũng chỉ rõ một số integration cần bật riêng, trong đó có HttpURLConnection. [Nguồn: các integrations Java](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/#integrations).
+Datadog supports instrumentation for Spring MVC, WebFlux, WebClient, and many HTTP transports; the compatibility list also specifies certain integrations that require explicit enabling, including HttpURLConnection. [Source: Java integrations](https://docs.datadoghq.com/tracing/trace_collection/compatibility/java/#integrations).
 
-## 3. Chuẩn bị quan sát trước khi viết thêm instrumentation
+## 3. Prepare Observability Before Writing Extra Instrumentation
 
-Bài này giả định đã có Datadog Agent tiếp nhận APM và đã có file `dd-java-agent.jar` phù hợp. Tracer gắn vào JVM qua `-javaagent`; tùy chọn này phải đứng trước `-jar`. Không đưa agent jar vào application classpath như một thư viện thông thường. [Nguồn: Java SDK installation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+This lesson assumes a Datadog Agent receiving APM and a suitable `dd-java-agent.jar` are already available. The tracer attaches to the JVM via `-javaagent`; this option must precede `-jar`. Do not place the agent JAR onto the application classpath like a regular library. [Source: Java SDK installation](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-Các lệnh minh họa dưới đây dùng PowerShell và đường dẫn lab. Thay đường dẫn jar, địa chỉ Agent và tên artifact theo môi trường của bạn:
+The illustrative commands below use PowerShell and lab paths. Substitute the JAR path, Agent address, and artifact names for your environment:
 
 ```powershell
 java "-javaagent:C:/observability/dd-java-agent.jar" "-Ddd.service=orders-mvc" "-Ddd.env=lab" "-Ddd.version=lesson-18-004" "-Ddd.trace.agent.url=http://127.0.0.1:8126" "-Ddd.integration.httpurlconnection.enabled=true" "-Dserver.port=8081" -jar C:/lab/orders-mvc.jar
@@ -79,15 +79,15 @@ java "-javaagent:C:/observability/dd-java-agent.jar" "-Ddd.service=inventory-lab
 java "-javaagent:C:/observability/dd-java-agent.jar" "-Ddd.service=orders-webflux" "-Ddd.env=lab" "-Ddd.version=lesson-18-004" "-Ddd.trace.agent.url=http://127.0.0.1:8126" "-Dserver.port=8083" -jar C:/lab/orders-webflux.jar
 ```
 
-Ứng dụng MVC của bài dùng `SimpleClientHttpRequestFactory`, dựa trên HttpURLConnection, nên lệnh tương ứng bật integration đó một cách tường minh. Đây là lựa chọn giúp xác định rõ transport trong bài thực hành.
+This lesson's MVC app uses `SimpleClientHttpRequestFactory`, which relies on HttpURLConnection, so the corresponding command explicitly enables that integration. This choice makes the transport explicit in the lab exercise.
 
-Nếu chạy trong container, `127.0.0.1` phải được đánh giá theo network namespace thực tế. Một container không tự dùng loopback để tới Agent hoặc dependency nằm trong container khác.
+If running in containers, `127.0.0.1` must be evaluated in the actual network namespace. A container does not automatically reach an Agent or dependency in another container via loopback.
 
-Trước khi tiếp tục, ghi lại service, environment, version, phiên bản tracer và HTTP client thực tế. Xác nhận một request đơn giản đã xuất hiện trong APM. Chưa cần thêm custom span cho controller hoặc HTTP call khi instrumentation tự động đã cung cấp những ranh giới cần đọc.
+Before proceeding, record the service, environment, version, tracer version, and actual HTTP client. Confirm a simple request appears in APM. There is no need to add custom spans for controllers or HTTP calls when automatic instrumentation already provides the boundaries you need to read.
 
-## 4. Tạo dependency lab có độ trễ và lỗi chủ động
+## 4. Create a Lab Dependency with Controlled Latency and Errors
 
-Dùng một ứng dụng Spring MVC riêng với web starter để chạy `inventory-lab`. Đoạn controller sau là phần bổ sung vào ứng dụng Spring Boot đã có main class và cấu hình build:
+Use a separate Spring MVC application with the web starter to run `inventory-lab`. The controller snippet below is added to a Spring Boot app that already has a main class and build config:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -121,22 +121,22 @@ public class InventoryLabController {
 }
 ```
 
-`Thread.sleep` ở đây cố ý tạo chờ trong **stub MVC của lab**, có giới hạn tối đa ba giây. Nó không phải cách triển khai delay trong handler WebFlux.
+`Thread.sleep` here intentionally simulates waiting in **the lab's MVC stub**, capped at three seconds. It is not how delays should be implemented inside a WebFlux handler.
 
-Contract của endpoint:
+Endpoint contract:
 
-| Tham số | Hành vi lab |
+| Parameter | Lab behavior |
 | --- | --- |
-| `delayMs=100` | Chờ khoảng 100 ms trước khi trả |
-| `mode=ok` | Trả 200 với `available=true` |
-| `mode=error` | Trả 503 |
-| `id` | Giá trị đường dẫn để thử nhóm route |
+| `delayMs=100` | Waits roughly 100 ms before responding |
+| `mode=ok` | Returns 200 with `available=true` |
+| `mode=error` | Returns 503 |
+| `id` | Path value for testing route grouping |
 
-Khi kiểm tra HTTP client, một dependency có hành vi biết trước giúp phân biệt “tracer không thấy lời gọi” với “ứng dụng chưa thực hiện lời gọi” hoặc “timeout xảy ra trước khi nhận response”.
+When testing HTTP clients, a dependency with predictable behavior helps distinguish "the tracer did not see the call" from "the application never made the call" or "a timeout occurred before receiving a response."
 
-## 5. Quan sát MVC với HTTP call đồng bộ
+## 5. Observe MVC with Synchronous HTTP Calls
 
-Trong ứng dụng `orders-mvc`, dùng controller dưới đây. Ví dụ giữ transport và timeout tường minh để dễ đọc kết quả:
+In `orders-mvc`, use the controller below. The example keeps transport and timeouts explicit for easier reading:
 
 ```java
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -183,21 +183,21 @@ public class MvcOrderController {
 }
 ```
 
-Gửi request baseline:
+Send a baseline request:
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8081/mvc/orders/42?delayMs=100&mode=ok"
 ```
 
-Trong trace, xác nhận lời gọi HTTP nằm trong request MVC tương ứng và có liên kết tới `inventory-lab`. Ghi thời gian của server span đầu vào, client span và server span downstream.
+In the trace, verify the HTTP call sits inside the corresponding MVC request and links to `inventory-lab`. Record the duration of the incoming server span, the client span, and the downstream server span.
 
-Nếu client span kéo dài gần toàn bộ request, có cơ sở ưu tiên điều tra đường gọi dependency. Tuy nhiên, cần xem cả server span downstream để biết phần chờ nằm trong dependency hay ở khoảng giữa client và server.
+If the client span spans nearly the entire request, there is basis to prioritize investigating the dependency call path. However, inspect the downstream server span too to know whether the wait sits inside the dependency or in the gap between client and server.
 
-Lỗi từ RestTemplate trong ví dụ chưa có handler nghiệp vụ tùy chỉnh. Nếu dự án thực tế có `@ControllerAdvice`, interceptor, retry hoặc circuit breaker, kết quả HTTP đầu vào có thể khác. Luôn ghi lại những lớp này khi giải thích trace.
+Errors from `RestTemplate` in this example have no custom business handler. If a real project has `@ControllerAdvice`, interceptors, retries, or circuit breakers, the incoming HTTP outcome may differ. Always document those layers when explaining a trace.
 
-## 6. Quan sát WebFlux theo vòng đời reactive
+## 6. Observe WebFlux Across the Reactive Lifecycle
 
-Trong ứng dụng `orders-webflux`, dùng webflux starter và một HTTP connector phù hợp. Controller trả về `Mono` cho framework xử lý:
+In `orders-webflux`, use the webflux starter and an appropriate HTTP connector. The controller returns a `Mono` for the framework to handle:
 
 ```java
 import java.time.Duration;
@@ -241,134 +241,134 @@ public class ReactiveOrderController {
 }
 ```
 
-Request baseline:
+Baseline request:
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8083/reactive/orders/42?delayMs=100&mode=ok"
 ```
 
-Điểm cần quan sát là vòng đời xử lý request, không phải thời gian thực thi câu lệnh `return`. Controller có thể tạo và trả một publisher nhanh, trong khi HTTP request phía sau vẫn cần thêm thời gian để hoàn tất.
+What needs observation is the request processing lifecycle, not how long the `return` statement itself took to execute. A controller can assemble and return a publisher quickly while the underlying HTTP request still needs more time to finish.
 
-Không thêm `subscribe()` thủ công chỉ để “cho request chạy”. Framework quản lý subscription của publisher được trả về. Một subscription tách rời có thể tạo công việc ngoài vòng đời response và làm kết quả quan sát khác với ý định endpoint.
+Do not add a manual `subscribe()` just to "make the request run." The framework manages subscription to the returned publisher. A detached subscription can spawn work outside the response lifecycle and make observed results differ from the endpoint's intent.
 
-Cũng không thêm `block()` vào handler reactive để làm span “dễ nhìn”. Nếu cần điều tra một lời gọi blocking có sẵn, hãy xác nhận nó thực sự chạy ở đâu và ảnh hưởng đến thread nào. Tracing phải giúp hiểu hành vi của ứng dụng, không làm ứng dụng đổi mô hình xử lý để phù hợp hình dạng trace mong muốn.
+Nor should you add `block()` inside a reactive handler to make spans "easier to read." If you need to investigate an existing blocking call, determine where it actually executes and which threads it affects. Tracing should help understand application behavior, not force the application to change its execution model to fit a desired trace shape.
 
-## 7. Đổi thread không đồng nghĩa đổi trace
+## 7. Switching Threads Does Not Mean Switching Traces
 
-Trong Reactor, một chuỗi có thể chuyển thread qua các operator hoặc scheduler. `ThreadLocal` gắn với thread, còn Reactor Context gắn với subscriber; vì vậy không thể coi một biến thread-local tự viết là ngữ cảnh request luôn đúng trong mọi callback. [Nguồn: Reactor Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
+In Reactor, a chain can switch threads across operators or schedulers. `ThreadLocal` binds to a thread, whereas Reactor Context binds to a subscriber; thus a hand-rolled thread-local variable cannot be treated as always holding the right request context across every callback. [Source: Reactor Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
 
-Với tracing tự động, cần xác nhận integration framework và Reactor phù hợp, rồi kiểm tra quan hệ parent–child khi dữ liệu đi qua ranh giới bất đồng bộ.
+For automatic tracing, verify compatible framework and Reactor integrations, then check parent–child relationships when execution crosses asynchronous boundaries.
 
-Ví dụ cần điều tra:
+Example to investigate:
 
 ```text
-HTTP request đang xử lý
+Incoming HTTP request in progress
   |
-  +--> tạo reactive pipeline
+  +--> build reactive pipeline
          |
-         +--> chuyển scheduler
+         +--> switch scheduler
                 |
-                +--> thực hiện WebClient call
+                +--> execute WebClient call
 ```
 
-Những dấu hiệu đáng chú ý:
+Signs worth watching for:
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Client span không nằm dưới request tương ứng | Context bị mất, subscription tách rời hoặc integration thiếu |
-| Một thao tác tạo nhiều lời gọi giống nhau | Nhiều subscription hoặc retry |
-| Log ở callback không có ID mong đợi | Active context, thời điểm ghi log và cấu hình logging |
-| Span kết thúc quá sớm so với response | Ranh giới instrumentation hoặc công việc tách khỏi lifecycle |
+| Client span does not sit under the matching request | Lost context, detached subscription, or missing integration |
+| One operation produces multiple identical calls | Multiple subscriptions or retries |
+| Log inside callback lacks expected IDs | Active context, when the log runs, and logging config |
+| Span ends too early compared to response | Instrumentation boundary or work detached from lifecycle |
 
-Không dùng thread name làm định danh request. Hai request có thể sử dụng cùng thread ở những thời điểm khác nhau; một request cũng có thể đi qua nhiều thread.
+Do not use thread name as a request identifier. Two requests can reuse the same thread at different times; a single request can also traverse multiple threads.
 
-Nếu ứng dụng đưa công việc sang custom executor, thư viện riêng hoặc tự quản lý callback, hãy xác định ranh giới nào chưa được hỗ trợ trước khi bổ sung instrumentation thủ công.
+If the application dispatches work to custom executors, separate libraries, or manual callbacks, identify which boundaries lack support before adding manual instrumentation.
 
-## 8. Tách HTTP status, exception và lỗi nghiệp vụ
+## 8. Separate HTTP Status, Exceptions, and Business Errors
 
-Khi gọi `mode=error`, dependency trả HTTP 503. Đường dữ liệu cần kiểm tra gồm:
+When calling `mode=error`, the dependency returns HTTP 503. Data paths to inspect include:
 
-1. Server span của `inventory-lab` có status nào?
-2. Client span có ghi nhận response hay kết thúc bằng exception?
-3. Controller đầu vào có để lỗi đi ra hay chuyển thành fallback?
-4. Client cuối cùng nhận HTTP status nào?
+1. What status does `inventory-lab`'s server span show?
+2. Does the client span record a response or terminate with an exception?
+3. Does the incoming controller propagate the error or convert it into a fallback?
+4. What HTTP status does the end client receive?
 
-Với WebClient, `retrieve()` mặc định biến response 4xx/5xx thành `WebClientResponseException`; ứng dụng có thể thay cách xử lý qua `onStatus`. [Nguồn: Spring WebClient retrieve](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-retrieve.html).
+With WebClient, `retrieve()` converts 4xx/5xx responses into `WebClientResponseException` by default; the application can override this handling via `onStatus`. [Source: Spring WebClient retrieve](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-retrieve.html).
 
-Không giả định mọi non-2xx đều được tracer đánh dấu lỗi theo cùng một cách. Java tracer có cấu hình riêng cho HTTP client và server error statuses; tài liệu hiện tại ghi mặc định client là `400-499`, server là `500-599`. Exception do framework phát sinh cũng là bằng chứng cần xem trong span thực tế. [Nguồn: Java SDK error status configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+Do not assume every non-2xx status is flagged as an error by the tracer in the same way. The Java tracer has separate configuration for HTTP client and server error statuses; current documentation states defaults of `400-499` for clients and `500-599` for servers. Framework-thrown exceptions are also evidence to examine on the actual span. [Source: Java SDK error status configuration](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Ví dụ, ứng dụng có thể bắt lỗi downstream và trả một kết quả fallback với HTTP 200. Khi ấy:
+For example, the application might catch downstream errors and return a fallback result with HTTP 200. In that case:
 
-- Người dùng có thể vẫn nhận kết quả đã suy giảm.
-- Dependency đã lỗi dù HTTP đầu vào là 200.
-- Lọc chỉ theo server error có thể bỏ qua nhóm fallback này.
+- The caller may still receive a degraded result.
+- The dependency failed even though the incoming HTTP status is 200.
+- Filtering solely by server errors can miss this fallback cohort.
 
-Hãy thể hiện kết quả nghiệp vụ bằng một tín hiệu có định nghĩa rõ, chẳng hạn trạng thái trả về hoặc metric riêng của ứng dụng. Không ép mọi fallback thành lỗi server nếu đó không phải ý nghĩa của hợp đồng API.
+Represent business outcomes with a well-defined signal, such as a returned status field or an application metric. Do not force every fallback into a server error if that is not what the API contract means.
 
-## 9. Timeout và retry làm thay đổi hình dạng trace
+## 9. Timeouts and Retries Change Trace Shape
 
-Trong ví dụ MVC, read timeout của client được đặt là 1.500 ms. Trong ví dụ reactive, `timeout(Duration.ofMillis(1500))` giới hạn thời gian của publisher tại vị trí operator. Đây là các cơ chế khác nhau; timeout toàn chuỗi không tự cấu hình connect timeout, response timeout hoặc thời gian chờ connection pool.
+In the MVC example, the client's read timeout is set to 1,500 ms. In the reactive example, `timeout(Duration.ofMillis(1500))` bounds the publisher's duration at that operator's position. These are different mechanisms; an overall chain timeout does not automatically configure connect timeouts, response timeouts, or connection pool wait times.
 
-Thử dependency chậm hơn ngưỡng:
+Test a dependency slower than the threshold:
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8083/reactive/orders/42?delayMs=2500&mode=ok"
 ```
 
-Cần ghi lại client thấy lỗi gì, response đầu vào thế nào và downstream còn chạy trong bao lâu. Khi phía gọi hủy chờ, không được suy ra mọi công việc trên server đã dừng ngay lập tức.
+Record what error the client sees, what incoming response returns, and how long downstream keeps running. When the caller cancels waiting, do not infer that all work on the server stopped immediately.
 
-Với Reactor, retry thực hiện subscription lại upstream. Khi upstream chứa lời gọi HTTP, retry có thể tạo một lần gọi mạng mới. [Nguồn: Reactor error handling và retry](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html).
+With Reactor, `retry` re-subscribes to upstream. When upstream contains an HTTP call, retry can generate a fresh network request. [Source: Reactor error handling and retry](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html).
 
-Một biến thể minh họa:
+An illustrative variation:
 
 ```java
-// Chỉ minh họa vị trí operator cho lời gọi GET trong lab:
+// Illustrating operator placement for a GET call in the lab only:
 return callInventory()
         .timeout(Duration.ofMillis(1500))
         .retry(2);
 ```
 
-Nếu mỗi attempt đều đi tới lời gọi HTTP và đều thất bại, chuỗi có thể tạo tối đa ba attempts: một lần đầu và hai lần retry. Tổng thời gian cũng khác tùy timeout nằm trong từng attempt hay bao ngoài toàn bộ chuỗi.
+If every attempt reaches the HTTP call and fails, the chain can make up to three attempts: one initial attempt and two retries. Total duration also differs depending on whether `timeout` sits per attempt or wraps the entire chain.
 
-Trong trace, các client spans nối tiếp nhau có thể phản ánh retry, không nhất thiết là spans bị nhân đôi. Đối chiếu số request dependency thực nhận trước khi tắt một integration vì nghi ngờ dữ liệu trùng.
+In a trace, consecutive client spans may reflect retries rather than duplicated spans. Cross-check how many requests the dependency actually received before disabling an integration out of suspicion of duplicate data.
 
-Với API có tác dụng phụ, retry còn liên quan đến tính lặp an toàn của nghiệp vụ. Bài lab dùng GET để quan sát hành vi; không chuyển nguyên cấu hình retry sang giao dịch ghi dữ liệu mà chưa đánh giá hợp đồng API.
+For APIs with side effects, retry also relates to business idempotency. The lab uses GET to observe behavior; do not copy retry settings verbatim onto write operations without evaluating the API contract.
 
-## 10. Đọc latency từ waterfall mà không suy thành CPU
+## 10. Read Latency from the Waterfall Without Assuming CPU
 
-Datadog Trace View cung cấp flame graph, waterfall và danh sách spans. Waterfall giúp nhìn vị trí bắt đầu, độ dài và sự chồng lấp giữa các spans trong một trace. [Nguồn: Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
+Datadog Trace View provides flame graph, waterfall, and span list views. The waterfall helps inspect start position, duration, and overlap across spans in a trace. [Source: Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Xét số liệu giả định:
-
-```text
-Request orders:         320 ms
-HTTP client inventory:  280 ms
-Server inventory:       240 ms
-```
-
-Có thể ưu tiên kiểm tra phần đường gọi inventory vì nó chiếm phần lớn wall-clock của request. Nhưng:
-
-- `320 - 280 = 40 ms` không tự bằng CPU time của orders.
-- `280 - 240 = 40 ms` không tự bằng network latency.
-- Khoảng thời gian chưa giải thích có thể gồm chờ, serialization, transport, scheduling hoặc phần chưa instrument.
-
-Với hai nhánh chạy song song:
+Consider hypothetical numbers:
 
 ```text
-Nhánh A: 180 ms
-Nhánh B: 260 ms
-Request tổng: khoảng 300 ms trong ví dụ
+orders request:         320 ms
+inventory HTTP client:  280 ms
+inventory server:       240 ms
 ```
 
-Không cộng 180 và 260 rồi kết luận request phải mất 440 ms. Hãy nhìn các nhánh thực sự chồng lấp bao nhiêu.
+You can prioritize inspecting the inventory call path because it accounts for most of the request's wall-clock time. Yet:
 
-Một server span dài có thể bao gồm thời gian chờ I/O, không chỉ code đang dùng CPU. Khi cần kết luận về CPU hoặc blocking, phối hợp trace với runtime metrics, thread evidence và profiling phù hợp, trong cùng khoảng thời gian.
+- `320 - 280 = 40 ms` does not automatically equal `orders` CPU time.
+- `280 - 240 = 40 ms` does not automatically equal network latency.
+- Unexplained gaps may include queuing, serialization, transport, scheduling, or uninstrumented sections.
 
-Đối với streaming response, cũng cần xác định span đo vòng đời nào. Thời gian đến dữ liệu đầu tiên và thời gian hoàn tất stream là hai đại lượng khác nhau.
+With two branches running concurrently:
 
-## 11. Resource, service và dữ liệu HTTP cần đọc đúng
+```text
+Branch A: 180 ms
+Branch B: 260 ms
+Total request: around 300 ms in the example
+```
 
-Hãy gọi nhiều ID khác nhau:
+Do not add 180 and 260 and conclude the request had to take 440 ms. Inspect how much the branches actually overlap.
+
+A long server span may include I/O wait time, not only code burning CPU. When you need conclusions about CPU or blocking, combine traces with runtime metrics, thread evidence, and appropriate profiling over the same time window.
+
+For streaming responses, also determine which lifecycle the span measures. Time to first byte/chunk and time to stream completion are two different quantities.
+
+## 11. Read Resource, Service, and HTTP Data Properly
+
+Call several different IDs:
 
 ```text
 /mvc/orders/42
@@ -376,31 +376,31 @@ Hãy gọi nhiều ID khác nhau:
 /mvc/orders/44
 ```
 
-Về mặt nghiệp vụ, ba request này thuộc cùng một route `/mvc/orders/{id}`. Khi đọc APM, kiểm tra cách resource thực tế được nhóm. Không tạo resource name từ ID đơn hàng chỉ để phân biệt từng request.
+Business-wise, these three requests belong to the same `/mvc/orders/{id}` route. When reading APM, verify how the resource is actually grouped. Do not construct resource names out of order IDs just to distinguish individual requests.
 
-Một bảng kiểm tra hữu ích:
+A useful checklist:
 
-| Thành phần | Điều cần xác nhận |
+| Element | What to verify |
 | --- | --- |
-| Service đầu vào | `orders-mvc` hoặc `orders-webflux` đúng ứng dụng |
-| Environment/version | Đúng bản lab đang thử |
-| Resource | Nhóm route có ý nghĩa, không phát sinh theo từng ID |
-| HTTP method/status | Phản ánh lần gọi đang điều tra |
-| Peer/dependency | Đúng host/service đích |
-| Exception | Đúng tầng và attempt |
-| Trace ID | Nối request đầu vào với downstream |
+| Incoming service | `orders-mvc` or `orders-webflux` matching the app |
+| Environment/version | Matches the lab build under test |
+| Resource | Meaningful route grouping, not exploding per ID |
+| HTTP method/status | Reflects the call under investigation |
+| Peer/dependency | Right target host/service |
+| Exception | Right layer and attempt |
+| Trace ID | Connects incoming request to downstream |
 
-Tên service của client span hoặc peer representation có thể phụ thuộc schema và cấu hình. Không yêu cầu client span phải mang tên `inventory-lab` chỉ vì server phía đích dùng service đó; hãy kiểm tra quan hệ distributed trace và thông tin peer.
+The service name of a client span or peer representation can depend on schema and configuration. Do not demand that the client span carry the name `inventory-lab` simply because the target server uses that service; inspect the distributed trace relationship and peer attributes instead.
 
-Đối với URL, headers và query parameters, chỉ thu thập phần phục vụ điều tra. Mã truy cập, token và dữ liệu cá nhân không nên trở thành nhãn lab. Mẫu bài này chỉ dùng ID giả, độ trễ và chế độ lỗi đã quy ước.
+For URLs, headers, and query parameters, collect only what serves investigation. Access tokens, credentials, and personal data should not become lab tags. This lesson uses only synthetic IDs, delays, and agreed error modes.
 
-## 12. Dùng logs để giải thích một trace cụ thể
+## 12. Use Logs to Explain a Specific Trace
 
-Logs có thể làm rõ thời điểm ứng dụng bắt đầu gọi dependency, nhận lỗi hoặc trả fallback. Khi correlation được cấu hình đúng, mở logs từ trace giúp tránh ghép các dòng chỉ vì chúng có timestamp gần nhau.
+Logs can clarify when the application started calling a dependency, received an error, or returned a fallback. When correlation is configured properly, opening logs from a trace avoids matching lines merely by nearby timestamps.
 
-Datadog Java tracer hỗ trợ đưa trace ID và span ID vào logging context với cấu hình log injection; logging layout hoặc JSON encoder vẫn cần xuất và parse đúng các trường tương ứng. [Nguồn: Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
+The Datadog Java tracer supports injecting trace ID and span ID into the logging context via log injection config; the logging layout or JSON encoder still needs to emit and parse the corresponding fields properly. [Source: Correlating Java Logs and Traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/java/).
 
-Một log ứng dụng có ích có thể chứa:
+A helpful application log might contain:
 
 ```json
 {
@@ -411,95 +411,95 @@ Một log ứng dụng có ích có thể chứa:
 }
 ```
 
-Trace/span IDs nên được cơ chế logging đã hỗ trợ bổ sung; không sao chép ID của một request khác vào log để tạo liên kết.
+Trace/span IDs should be added by the supported logging mechanism; do not copy IDs from another request into a log to fake a link.
 
-Trong reactive code, kiểm tra log tại đúng callback đang thực thi và xác nhận active context thực tế. Một log ghi lúc xây dựng publisher và log ghi lúc publisher phát tín hiệu có thể thuộc những thời điểm khác nhau.
+In reactive code, check logs inside the callback actually executing and verify the active context there. A log written during publisher assembly and a log written when the publisher emits signals can occur at different times.
 
-Nếu có trace nhưng không có log, kiểm tra cả collection, parsing, index và retention của logs. Nếu log có ID nhưng thiếu client span, quay lại integration và lifecycle thay vì coi đó chỉ là lỗi hiển thị logs.
+If traces exist without logs, check log collection, parsing, indexes, and retention. If logs have IDs yet lack a client span, revisit the integration and lifecycle rather than treating it as solely a log display bug.
 
-## 13. Bài thực hành: bốn tình huống cho mỗi web stack
+## 13. Lab Exercise: Four Scenarios per Web Stack
 
-Chạy các controller trong ba ứng dụng lab riêng. MVC app có web starter; WebFlux app có webflux starter; inventory stub dùng MVC. Các DTO trong ví dụ nằm riêng trong từng ứng dụng.
+Run the controllers across three separate lab applications. The MVC app uses the web starter; the WebFlux app uses the webflux starter; the inventory stub uses MVC. The DTOs in the examples reside separately inside each application.
 
-### Bước 1 — Xác nhận baseline
+### Step 1 — Verify the Baseline
 
-Gửi một request thành công qua MVC và một request qua WebFlux. Mở trace tương ứng, ghi ba ranh giới server–client–server.
+Send one successful request through MVC and one through WebFlux. Open the respective traces and record the three server–client–server boundaries.
 
-Không so sánh hiệu năng hai stack chỉ từ một request đầu tiên: warm-up, class loading và thiết lập kết nối có thể ảnh hưởng. Mục tiêu bước này là xác nhận dữ liệu và quan hệ.
+Do not compare the performance of the two stacks from a single first request: warm-up, class loading, and connection establishment can skew it. The goal of this step is to verify data and relationships.
 
-### Bước 2 — Tạo độ trễ biết trước
+### Step 2 — Introduce Known Latency
 
-Tăng `delayMs` từ 100 lên 500, vẫn dưới timeout của bài. Gửi từng request với lượng nhỏ và ghi:
+Increase `delayMs` from 100 to 500, still below the lesson's timeout. Send a small number of requests and record:
 
-- Thời gian HTTP phía gọi.
-- Thời gian server span orders.
-- Thời gian client span.
-- Thời gian server span inventory.
-- Những khoảng chờ chưa giải thích.
+- Caller-observed HTTP duration.
+- `orders` server span duration.
+- Client span duration.
+- `inventory` server span duration.
+- Unexplained gaps.
 
-Kỳ vọng định tính là phần chờ dependency tăng sẽ xuất hiện trên đường gọi. Không yêu cầu con số span bằng chính xác giá trị sleep vì còn các chi phí khác.
+The qualitative expectation is that the increased dependency wait shows up along the call path. Do not require span numbers to equal the exact sleep value because other overhead exists.
 
-### Bước 3 — Tạo response lỗi
+### Step 3 — Generate an Error Response
 
-Dùng `mode=error`. Đối chiếu status 503 ở inventory, exception tại client và HTTP response của orders.
+Use `mode=error`. Compare the 503 status on inventory, the exception on the client, and the HTTP response from orders.
 
-Nếu thêm handler hoặc fallback để thử nghiệm, dùng một đợt riêng. Ghi rõ behavior trước/sau và không chỉ dựa vào màu lỗi của span.
+If you add handlers or fallbacks to experiment, use a separate run. Document before/after behavior clearly and do not rely solely on span error color.
 
-### Bước 4 — Tạo timeout
+### Step 4 — Trigger a Timeout
 
-Dùng `delayMs=2500`. Xem lời gọi có nhận response hay bị timeout trước, request đầu vào kết thúc ra sao và inventory kết thúc vào lúc nào.
+Use `delayMs=2500`. Observe whether the call receives a response or times out first, how the incoming request ends, and when inventory finishes.
 
-Với WebFlux, ghi nhận rằng timeout operator và timeout của connector là hai phạm vi khác nhau. Với MVC, xác nhận request factory đúng với cấu hình đang đọc.
+With WebFlux, note that the `timeout` operator and the connector timeout are two different scopes. With MVC, confirm the request factory matches the configuration being read.
 
-### Bước 5 — Đánh giá context và số attempts
+### Step 5 — Evaluate Context and Attempt Counts
 
-Nếu thử scheduler hoặc retry, chỉ thay một yếu tố trong mỗi đợt. Đếm số HTTP request thực đến inventory và so với số client spans.
+If testing schedulers or retries, change only one factor per run. Count the actual HTTP requests arriving at inventory and compare against the number of client spans.
 
-Một client span không nằm trong trace đầu vào cần được điều tra riêng với trường hợp nhiều client spans do retry. Hai tình huống có thể nhìn giống “trace bất thường” nhưng nguyên nhân khác nhau.
+A client span outside the incoming trace must be investigated separately from multiple client spans caused by retries. Both can look like "unusual traces" yet have different causes.
 
-### Bước 6 — Lưu bảng bằng chứng
+### Step 6 — Save an Evidence Table
 
-| Trường hợp | Stack | HTTP đầu vào | Client status/exception | Số attempts | Trace ID | Nhận xét |
+| Case | Stack | Incoming HTTP | Client status/exception | Attempts | Trace ID | Notes |
 | --- | --- | --- | --- | ---: | --- | --- |
-| Baseline | MVC/WebFlux | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Quan hệ đủ? |
-| Dependency chậm | MVC/WebFlux | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Chậm ở đâu? |
-| Dependency 503 | MVC/WebFlux | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Lỗi có bị chuyển đổi? |
-| Timeout | MVC/WebFlux | Điền thực tế | Điền thực tế | Điền thực tế | Điền thực tế | Lifecycle nào kết thúc trước? |
+| Baseline | MVC/WebFlux | Fill actual | Fill actual | Fill actual | Fill actual | Complete relationship? |
+| Slow dependency | MVC/WebFlux | Fill actual | Fill actual | Fill actual | Fill actual | Where is slowness? |
+| Dependency 503 | MVC/WebFlux | Fill actual | Fill actual | Fill actual | Fill actual | Was error transformed? |
+| Timeout | MVC/WebFlux | Fill actual | Fill actual | Fill actual | Fill actual | Which lifecycle ended first? |
 
-Dừng traffic thử và khôi phục các tùy chọn lab sau khi hoàn tất. Những mẫu code của bài chưa thay thế việc kiểm thử và cấu hình của dự án thực tế.
+Stop test traffic and restore lab options when finished. The code samples in this lesson do not replace real project testing and configuration.
 
-## 14. Khoanh vùng khi spans thiếu hoặc khó giải thích
+## 14. Triage Missing or Hard-to-Explain Spans
 
-| Triệu chứng | Kiểm tra ưu tiên |
+| Symptom | Priority check |
 | --- | --- |
-| Không có server span | Agent gắn đúng JVM, server thực tế, compatibility và dữ liệu ingest |
-| Có server span nhưng thiếu HTTP client span | Client/transport thực tế, integration tương ứng và việc call có thực thi |
-| Có client span nhưng thiếu downstream | Tracer phía đích, propagation, proxy và sampling |
-| Downstream nằm ở trace khác | Context injection/extraction và ranh giới bất đồng bộ |
-| Nhiều client spans tương tự | Retry, nhiều subscriptions, nhiều tầng instrumentation |
-| WebFlux controller có vẻ quá ngắn | Đang xem method span hay lifecycle request? |
-| Server trả 200 nhưng dependency lỗi | Fallback, handler và kết quả nghiệp vụ |
-| Root span dài, child spans ngắn | Chờ chưa instrument, serialization, scheduling hoặc công việc khác |
-| Route bị chia theo từng ID | Resource normalization và cách đặt tên |
-| Trace vừa thấy nhưng tìm lại không có | Nguồn Live/index, sampling, retention và time range |
+| No server span | Agent attached to right JVM, actual server, compatibility, and ingest data |
+| Server span exists, HTTP client span missing | Actual client/transport, matching integration, and whether call ran |
+| Client span exists, downstream missing | Target tracer, propagation, proxy, and sampling |
+| Downstream is in a separate trace | Context injection/extraction and async boundaries |
+| Multiple similar client spans | Retries, multiple subscriptions, multiple instrumentation layers |
+| WebFlux controller looks too short | Viewing method span or request lifecycle? |
+| Server returns 200 while dependency fails | Fallbacks, handlers, and business outcomes |
+| Root span long, child spans short | Uninstrumented waits, serialization, scheduling, or other work |
+| Routes split per ID | Resource normalization and naming rules |
+| Trace seen just now disappears on search | Live vs. indexed source, sampling, retention, and time range |
 
-Nếu ứng dụng đồng thời dùng nhiều cơ chế tracing, hãy xác định thành phần nào tạo từng span và truyền context. Không tắt một cơ chế chỉ dựa trên số lượng spans; cần chứng minh dữ liệu trùng hay dữ liệu mô tả các tầng khác nhau.
+If an application uses multiple tracing mechanisms simultaneously, determine which component creates each span and propagates context. Do not disable a mechanism based solely on span count; prove whether data is duplicated or describes different layers.
 
-Một số khoảng thời gian nằm ngoài request server span cũng cần lưu ý. Ví dụ, thời gian chờ ở proxy hoặc trước khi server bắt đầu xử lý không tự xuất hiện trong phần code controller. So sánh thời gian phía người gọi với trace để xác định phạm vi chưa được quan sát.
+Certain durations outside the request server span also deserve attention. For example, queuing at a proxy or before the server begins processing does not automatically show up inside controller code. Compare caller-side timing with the trace to identify unobserved segments.
 
-## 15. Tự đánh giá qua một tình huống điều tra
+## 15. Self-Assessment via an Investigation Scenario
 
-Giả sử `orders-webflux` có p95 tăng, server CPU không tăng rõ, và một số request vẫn trả 200. Trace ví dụ cho thấy ba lời gọi inventory nối tiếp nhau, sau đó có log fallback.
+Suppose `orders-webflux` shows rising p95, server CPU does not rise noticeably, and some requests still return 200. A sample trace shows three consecutive inventory calls followed by a fallback log.
 
-Một kết luận hợp lý cần kiểm tra:
+A sound conclusion must check:
 
-1. Ba lời gọi có phải ba attempts của retry không?
-2. Mỗi attempt kết thúc bởi HTTP response hay timeout?
-3. Fallback chuyển lỗi thành response 200 ở vị trí nào?
-4. Những lời gọi có cùng trace context với request đầu vào không?
-5. Latency tăng do chờ dependency, do cấu hình retry hay do phần khác?
-6. Tập trace đang xem có đủ để kết luận cho toàn bộ p95 không?
+1. Are the three calls three retry attempts?
+2. Did each attempt end with an HTTP response or a timeout?
+3. Where did the fallback convert the error into a 200 response?
+4. Do the calls share the same trace context as the incoming request?
+5. Did latency increase from dependency wait, retry configuration, or something else?
+6. Is the sample set of traces sufficient to generalize to the overall p95?
 
-Không đủ bằng chứng để nói “WebFlux chậm” chỉ từ tên framework. Cũng chưa đủ để nói “CPU thấp nên hệ thống khỏe” khi request đang chờ dependency và trả kết quả suy giảm.
+There is not enough evidence to say "WebFlux is slow" from the framework name alone. Nor is there enough to say "CPU is low so the system is healthy" when requests are waiting on a dependency and returning degraded responses.
 
-Kết quả học tập cần đạt là giải thích được một trace bằng hành vi ứng dụng: request vào bằng stack nào, HTTP call thực hiện ở đâu, context được nối thế nào, lỗi được xử lý ra sao và thời gian nằm ở ranh giới nào. Đó là cơ sở để dùng Datadog điều tra Spring MVC, WebFlux và HTTP client một cách có bằng chứng.
+The learning outcome to achieve is explaining a trace via application behavior: which stack received the request, where the HTTP call ran, how context propagated, how errors were handled, and which boundary held the time. That is the basis for using Datadog to investigate Spring MVC, WebFlux, and HTTP clients with evidence.

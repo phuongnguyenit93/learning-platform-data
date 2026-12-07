@@ -1,133 +1,133 @@
-# Số tích lũy và số theo bước thời gian được công bố khác nhau
+# Cumulative and Step-Based Counts Are Published Differently
 
-## Cùng một meter có thể được xuất theo hai cách thời gian
+## The same meter can be exported in two temporal ways
 
-Micrometer cung cấp API thống nhất để ứng dụng Java tạo Counter, Timer, DistributionSummary, Gauge và các loại meter khác. Tuy nhiên, API không bắt buộc mọi registry phải công bố số liệu theo cùng một cách tích lũy theo thời gian.
+Micrometer provides a unified API for Java applications to create Counter, Timer, DistributionSummary, Gauge, and other meters. However, the API does not require every registry to publish measurements with the same time-accumulation semantics.
 
-Hai mô hình thường gặp là:
+Two common models are:
 
-- **Cumulative:** giá trị được tích lũy từ khi meter bắt đầu hoạt động trong vòng đời của registry hoặc tiến trình. Count và tổng giá trị thường không giảm giữa các lần thu thập.
-- **Step-based:** giá trị được gom trong một khoảng thời gian cố định gọi là step. Khi bước thời gian hoàn tất, registry công bố số liệu của khoảng đó; bước tiếp theo bắt đầu tích lũy cho khoảng mới.
+- **Cumulative:** values accumulate from the time the meter becomes active within the lifetime of the registry or process. Counts and sums normally do not decrease between collections.
+- **Step-based:** values are collected over a fixed time interval called a step. When the step completes, the registry publishes the measurements for that interval; the next step starts accumulating for the new interval.
 
-Khác biệt này ảnh hưởng trực tiếp đến cách đọc Counter, Timer, DistributionSummary, cách tính rate, cách so sánh giữa các instance và cách viết dashboard hoặc cảnh báo. Cùng một lệnh increment trong mã Java có thể tạo ra dữ liệu cumulative ở một registry và dữ liệu theo step ở registry khác.
+This difference directly affects how you read Counter, Timer, and DistributionSummary metrics, how you calculate rates, how you compare across instances, and how you write dashboards or alerts. The same increment call in Java code can produce cumulative data in one registry and step-based data in another.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, ứng dụng cần đo lường bằng các loại meter, xuất metrics đến hệ giám sát và diễn giải số đo vận hành. Vì vậy, khi đổi registry hoặc backend, cần kiểm tra semantics thời gian của dữ liệu được xuất, không chỉ kiểm tra tên meter và tag.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, applications need to instrument using meter types, export metrics to monitoring systems, and interpret operational measurements. Therefore, when changing a registry or backend, check the temporal semantics of the exported data, not just meter names and tags.
 
-## Mô hình cumulative
+## The cumulative model
 
-### Giá trị tiếp tục tăng qua các lần thu thập
+### Values continue increasing across collections
 
-Trong mô hình cumulative, một Counter tích lũy các lần tăng kể từ khi meter bắt đầu. Ví dụ, ứng dụng nhận 100 request, rồi thêm 40 request. Hai lần scrape có thể quan sát các giá trị lần lượt là 100 và 140.
+In the cumulative model, a Counter accumulates increments since the meter started. For example, the application receives 100 requests, then 40 more requests. Two scrapes may observe values of 100 and 140, respectively.
 
 ~~~java
 Counter requests = Counter.builder("service.requests")
-    .description("Tong so request da tiep nhan")
+    .description("Total number of requests received")
     .register(registry);
 
 requests.increment(100);
 requests.increment(40);
 ~~~
 
-Nếu registry xuất Counter theo cumulative semantics, giá trị công bố là tổng tích lũy hiện tại. Khi không có request mới, giá trị vẫn giữ nguyên ở lần scrape tiếp theo. Nó không trở về 0 chỉ vì khoảng scrape vừa rồi không có request.
+If the registry exports the Counter with cumulative semantics, the published value is the current cumulative total. When there are no new requests, the value stays the same at the next scrape. It does not reset to 0 merely because the last scrape interval had no requests.
 
-Đối với Timer, count và total time cũng thường được công bố tích lũy trong registry cumulative. Nếu 10 thao tác đã hoàn tất với tổng thời gian 2 giây, count là 10 và total time là 2 giây. Sau 5 thao tác tiếp theo có tổng thời gian 1 giây, count trở thành 15 và total time thành 3 giây.
+For a Timer, count and total time are also commonly published cumulatively in a cumulative registry. If 10 operations have completed with a total time of 2 seconds, count is 10 and total time is 2 seconds. After 5 more operations totaling 1 second, count becomes 15 and total time becomes 3 seconds.
 
-### Backend tính tốc độ từ chênh lệch giữa các mẫu
+### Backend calculates rate from differences between samples
 
-Với counter cumulative, backend có thể tính tốc độ dựa trên mức tăng trong một cửa sổ truy vấn. Trong Prometheus, ví dụ thường gặp là:
+With a cumulative counter, the backend can compute the rate based on the increase over a query window. In Prometheus, a common example is:
 
 ~~~promql
 rate(service_requests_total[5m])
 ~~~
 
-Hàm rate tính tốc độ trung bình mỗi giây từ các mẫu counter cumulative trong khoảng 5 phút và xử lý trường hợp counter reset theo quy tắc của Prometheus.
+The rate function computes the per-second average rate from cumulative counter samples over a 5-minute window and handles counter resets according to Prometheus rules.
 
-Tên series thực tế phụ thuộc NamingConvention và registry. Ví dụ trên minh họa cách truy vấn một counter cumulative; cần kiểm tra tên metric được exporter thực sự công bố.
+The actual series name depends on the NamingConvention and registry. The example above illustrates querying a cumulative counter; check the metric name actually published by the exporter.
 
-Nếu giá trị counter là 100 ở lần scrape trước và 160 ở lần scrape sau cách nhau 10 giây, mức tăng là 60. Tốc độ trung bình trong khoảng đó xấp xỉ 6 request mỗi giây. Backend cần có các mẫu theo thời gian để thực hiện phép tính này.
+If the counter value is 100 at the previous scrape and 160 at the next scrape 10 seconds later, the increase is 60. The average rate over that interval is approximately 6 requests per second. The backend needs samples over time to perform this calculation.
 
-### Khi không có quan sát mới
+### When there are no new observations
 
-Nếu không có request mới, counter cumulative giữ nguyên giá trị. Rate trong cửa sổ có thể tiến về 0 khi không còn mức tăng, nhưng tổng counter vẫn giữ số đã tích lũy.
+If there are no new requests, a cumulative counter keeps the same value. The rate over a window can approach 0 once there is no further increase, while the counter total still retains the accumulated number.
 
-Điều này giúp phân biệt hai câu hỏi:
+This helps distinguish two questions:
 
-- Tổng số request kể từ khi tiến trình bắt đầu là bao nhiêu?
-- Trong vài phút gần đây, tốc độ request là bao nhiêu?
+- How many total requests have occurred since the process started?
+- Over the last few minutes, what is the request rate?
 
-Count cumulative trả lời câu hỏi thứ nhất; rate trên chuỗi cumulative giúp trả lời câu hỏi thứ hai.
+The cumulative count answers the first question; rate over the cumulative series helps answer the second.
 
-## Mô hình step-based
+## The step-based model
 
-### Giá trị được gom theo từng khoảng cố định
+### Values are grouped by fixed intervals
 
-Trong registry theo step, phép đo được tích lũy trong một khoảng thời gian xác định. Khi step kết thúc, registry công bố số liệu của khoảng vừa hoàn tất và bắt đầu thu thập cho step tiếp theo.
+In a step-based registry, measurements are accumulated within a defined time interval. When the step ends, the registry publishes the measurements of the completed interval and begins collecting for the next step.
 
-Ví dụ, với step 10 giây:
+For example, with a 10-second step:
 
-| Khoảng thời gian | Request nhận được | Count được công bố cho step |
+| Time interval | Requests received | Count published for step |
 |---|---:|---:|
 | 10:00:00–10:00:10 | 120 | 120 |
 | 10:00:10–10:00:20 | 75 | 75 |
 | 10:00:20–10:00:30 | 0 | 0 |
 | 10:00:30–10:00:40 | 90 | 90 |
 
-Giá trị 75 là số request trong step thứ hai, không phải tổng số request kể từ lúc ứng dụng khởi động. Nếu dashboard cộng các giá trị step, nó có thể tính tổng trong một khoảng truy vấn; nếu muốn tốc độ mỗi giây, cần diễn giải count theo độ dài step hoặc theo quy tắc truy vấn của backend.
+The value 75 is the number of requests in the second step, not the total requests since the application started. If a dashboard sums the step values, it can compute the total over a query range; if you want a per-second rate, interpret the count according to the step length or the backend's query rules.
 
-Các registry push thường dùng mô hình step để gom số liệu rồi gửi định kỳ. Micrometer có các registry dựa trên cơ chế StepMeterRegistry; loại registry cụ thể và cấu hình của nó quyết định chu kỳ công bố cũng như cách từng meter được ánh xạ.
+Push registries often use the step model to batch measurements and send them periodically. Micrometer provides registries based on the StepMeterRegistry mechanism; the specific registry type and its configuration determine the publishing cadence and how each meter is mapped.
 
-### Step không phải là cửa sổ truy vấn của dashboard
+### Step is not the dashboard query window
 
-Step là khoảng tích lũy ở phía registry trước khi công bố dữ liệu. Cửa sổ truy vấn ở backend là khoảng thời gian mà truy vấn dùng để tổng hợp các điểm đã nhận. Hai khái niệm có liên quan nhưng không đồng nhất.
+Step is the accumulation interval on the registry side before publishing data. The query window in the backend is the time range that a query uses to aggregate received points. The two concepts are related but not identical.
 
-Ví dụ, registry có step 10 giây nhưng dashboard truy vấn 5 phút. Dashboard có thể tổng hợp nhiều điểm step trong 5 phút. Ngược lại, nếu registry có step 1 phút, một dashboard truy vấn 10 giây không thể khôi phục độ phân giải 10 giây từ dữ liệu chỉ được công bố mỗi phút.
+For example, a registry has a 10-second step while a dashboard queries over 5 minutes. The dashboard can aggregate multiple step points within 5 minutes. Conversely, if the registry has a 1-minute step, a dashboard querying 10 seconds cannot recover 10-second resolution from data published only once per minute.
 
-Tăng tần suất refresh dashboard không làm dữ liệu step trở nên chi tiết hơn. Độ phân giải đầu vào bị giới hạn bởi thời điểm và cách registry công bố số liệu.
+Increasing the dashboard refresh rate does not make step data more granular. Input resolution is limited by when and how the registry publishes measurements.
 
-### Điều gì xảy ra khi một step không có quan sát?
+### What happens when a step has no observations?
 
-Với các thống kê step như count và total amount, step không có phép ghi mới thường được công bố với giá trị 0 cho khoảng đó. Điều này khác với counter cumulative: cumulative giữ tổng cũ, còn step biểu diễn lượng phát sinh trong khoảng hiện tại.
+For step statistics such as count and total amount, a step with no new recordings is typically published with a value of 0 for that interval. This differs from a cumulative counter: cumulative retains the old total, whereas step represents the amount generated in the current interval.
 
-Ví dụ, nếu một step có 75 request và step tiếp theo không có request, registry step có thể công bố 75 rồi 0. Registry cumulative có thể công bố 75 rồi tiếp tục giữ 75.
+For example, if one step has 75 requests and the next step has none, a step registry may publish 75 and then 0. A cumulative registry may publish 75 and continue keeping 75.
 
-Không nên diễn giải số 0 của step là tổng lịch sử đã bị xóa. Nó chỉ cho biết không có giá trị được ghi nhận trong khoảng step đó. Backend có thể vẫn giữ các điểm step trước đó theo chính sách retention của nó.
+Do not interpret a step value of 0 as the historical total being erased. It simply indicates that no values were recorded during that step interval. The backend may still retain earlier step points according to its retention policy.
 
-## So sánh cumulative và step-based
+## Comparing cumulative and step-based
 
-| Khía cạnh | Cumulative | Step-based |
+| Aspect | Cumulative | Step-based |
 |---|---|---|
-| Giá trị Counter | Tổng tích lũy trong vòng đời meter | Số tăng trong step đã hoàn tất |
-| Count của Timer | Tổng số observation tích lũy | Số observation trong step |
-| Total time của Timer | Tổng thời gian tích lũy | Tổng thời gian trong step |
-| Không có observation mới | Giá trị cumulative giữ nguyên | Count/sum của step mới thường là 0 |
-| Tính rate | Backend tính từ chênh lệch các mẫu cumulative | Dựa trên delta mỗi step hoặc cơ chế rate của backend |
-| Độ phân giải | Phụ thuộc chu kỳ scrape/thu thập | Bị giới hạn bởi step và chu kỳ công bố |
-| Restart tiến trình | Counter cumulative bắt đầu lại theo vòng đời mới | Step đang tích lũy có thể chưa được công bố và bị mất khi dừng đột ngột |
-| Tổng trong một khoảng truy vấn | Dùng increase hoặc tổng mức tăng | Cộng các delta step thuộc khoảng đó |
-| Phân tích Timer | Count/sum tích lũy; histogram theo registry | Count/sum theo step; thống kê phân phối có thể có cửa sổ riêng |
+| Counter value | Cumulative total over meter lifetime | Increment within the completed step |
+| Timer count | Total cumulative observations | Observations within the step |
+| Timer total time | Total cumulative time | Total time within the step |
+| No new observations | Cumulative value stays unchanged | Count/sum of the new step is usually 0 |
+| Rate calculation | Backend computes from differences between cumulative samples | Based on per-step delta or backend rate mechanism |
+| Resolution | Depends on scrape/collection interval | Limited by step and publishing cadence |
+| Process restart | Cumulative counter restarts with the new lifecycle | The currently accumulating step may be unpublished and lost on abrupt stop |
+| Total over a query range | Use increase or total delta | Sum step deltas belonging to that range |
+| Timer analysis | Cumulative count/sum; histogram per registry | Per-step count/sum; distribution statistics may have separate windows |
 
-Bảng mô tả semantics phổ biến của hai mô hình. Một registry cụ thể có thể có quy tắc riêng cho max, percentile, histogram, gauge hoặc function meter. Không nên suy luận rằng mọi thống kê của mọi meter đều tuân theo cùng một quy tắc chỉ từ việc registry có step.
+This table describes the common semantics of the two models. A specific registry may have its own rules for max, percentiles, histograms, gauges, or function meters. Do not infer that every statistic of every meter follows the same rule simply because the registry has a step.
 
-## Cách diễn giải Counter trong từng mô hình
+## How to interpret Counters in each model
 
-### Counter cumulative
+### Cumulative Counter
 
-Counter cumulative thường được xuất dưới dạng một giá trị không giảm. Backend tính rate bằng mức tăng giữa các lần scrape. Khi tiến trình khởi động lại, counter có thể bắt đầu lại từ 0; hệ thống truy vấn cần nhận diện reset thay vì coi mức giảm là một lượng request âm.
+A cumulative counter is typically exported as a non-decreasing value. The backend computes the rate from the increase between scrapes. When the process restarts, the counter may start from 0 again; the query system needs to detect resets instead of treating a drop as a negative request amount.
 
-Với Prometheus, thường dùng rate hoặc increase:
+With Prometheus, rate or increase is commonly used:
 
 ~~~promql
 rate(service_requests_total[5m])
 increase(service_requests_total[1h])
 ~~~
 
-rate trả về tốc độ trung bình mỗi giây trong cửa sổ; increase ước lượng tổng mức tăng trong cửa sổ. Cần dùng đúng metric name thực tế do exporter công bố.
+rate returns the average per-second rate over the window; increase estimates the total increase over the window. Use the exact metric name actually published by the exporter.
 
-### Counter step-based
+### Step-based Counter
 
-Counter step-based biểu diễn lượng tăng trong step vừa hoàn tất. Nếu một step 10 giây công bố 500 request, đó là 500 request trong step, không phải tổng từ khi tiến trình khởi động.
+A step-based counter represents the increment in the just-completed step. If a 10-second step publishes 500 requests, that is 500 requests in the step, not the total since the process started.
 
-Để diễn giải thành tốc độ, có thể chia delta cho độ dài step nếu backend không tự chuẩn hóa:
+To interpret as a rate, divide the delta by the step duration if the backend does not normalize it automatically:
 
 ~~~text
 requests per second = step request count / step duration in seconds
@@ -135,181 +135,181 @@ requests per second = step request count / step duration in seconds
                     = 50 requests/second
 ~~~
 
-Nếu backend hoặc registry đã chuẩn hóa step count thành rate, không chia thêm lần nữa. Cần đọc tài liệu exporter và kiểm tra đơn vị series được xuất.
+If the backend or registry already normalizes the step count into a rate, do not divide again. Read the exporter documentation and check the unit of the exported series.
 
-Không áp dụng máy móc hàm rate dành cho counter cumulative lên một chuỗi delta step. Nếu mỗi điểm đã là số lượng của một khoảng, rate trên các điểm đó có thể tính tốc độ thay đổi của delta thay vì tốc độ request. Trước khi viết query, xác định rõ dữ liệu là cumulative hay delta.
+Do not mechanically apply a rate function designed for cumulative counters to a step-delta series. If each point is already the count for an interval, running rate on those points can calculate the rate of change of the delta rather than the request rate. Before writing a query, verify whether the data is cumulative or delta.
 
-## Cách diễn giải Timer trong từng mô hình
+## How to interpret Timers in each model
 
-### Timer cumulative
+### Cumulative Timer
 
-Với registry cumulative, count và total time của Timer thường tăng theo tổng số thao tác đã hoàn tất và tổng thời gian của chúng.
+With a cumulative registry, a Timer's count and total time normally increase with the total completed operations and their total duration.
 
-Có thể tính mean duration trong cùng phạm vi:
+You can calculate the mean duration within the same scope:
 
 ~~~text
 mean duration = cumulative total time / cumulative count
 ~~~
 
-Nếu count là 1.000 và total time là 50 giây, mean là 50 mili giây. Để tính mean trong 5 phút gần đây, cần lấy mức tăng của total time và count trong cùng cửa sổ, không chia tổng lifetime cho một count của cửa sổ ngắn.
+If count is 1,000 and total time is 50 seconds, the mean is 50 milliseconds. To calculate the mean over the last 5 minutes, take the increase in total time and count within the same window; do not divide a lifetime total by a short-window count.
 
-Với Prometheus, Timer thường được ánh xạ thành các series count và sum; tên và đơn vị cụ thể phụ thuộc registry. Có thể tính tốc độ hoàn tất từ count cumulative và mean trong cửa sổ từ rate của sum chia cho rate của count, miễn là hai series có cùng phạm vi và đơn vị.
+With Prometheus, a Timer is usually mapped into count and sum series; exact names and units depend on the registry. You can compute completion rate from the cumulative count and mean over a window from the rate of sum divided by the rate of count, provided both series share the same scope and units.
 
-### Timer step-based
+### Step-based Timer
 
-Với registry step, count và total time thường phản ánh các thao tác hoàn tất trong step vừa qua. Mean của step được tính từ total time của step chia cho count của cùng step.
+With a step registry, count and total time typically reflect operations completed during the past step. The step mean is computed from the step's total time divided by the count of the same step.
 
-Ví dụ, trong step 30 giây có 60 thao tác với tổng thời gian 12 giây:
+For example, in a 30-second step there are 60 operations with a total time of 12 seconds:
 
 ~~~text
 mean duration = 12 seconds / 60 = 0.2 seconds
 ~~~
 
-Nếu step kế tiếp không có thao tác, count và total time của step mới thường bằng 0. Không được chia cho 0 hoặc diễn giải mean là 0 mili giây; đó là khoảng không có observation. Dashboard nên xử lý trường hợp count bằng 0 như dữ liệu không có mẫu cho phép tính mean.
+If the next step has no operations, count and total time for the new step are usually 0. Do not divide by 0 or interpret the mean as 0 milliseconds; that is an interval with no observations. Dashboards should handle the count = 0 case as missing samples for mean calculation.
 
-## Histogram, percentile và max không phải lúc nào cũng theo cùng step
+## Histograms, percentiles, and max do not always follow the same step
 
-Count và total time dễ được hiểu theo cumulative hoặc step, nhưng thống kê phân phối cần được xem xét riêng.
+Count and total time are straightforward to understand in cumulative or step terms, but distribution statistics must be examined separately.
 
-Micrometer có thể cấu hình percentile phía ứng dụng, histogram bucket và SLO cho Timer hoặc DistributionSummary. Những thống kê này có thể có expiry, buffer length hoặc semantics do registry/backend quyết định. Ví dụ, max trong Micrometer có thể được duy trì theo time window; nó không nhất thiết là max lifetime hoặc max của đúng step vừa qua.
+Micrometer can configure client-side percentiles, histogram buckets, and SLOs for Timer or DistributionSummary. These statistics can have expiry, buffer length, or semantics determined by the registry/backend. For example, max in Micrometer can be maintained over a time window; it is not necessarily the lifetime max or the max of the exact step that just finished.
 
-Vì vậy:
+Therefore:
 
-- Không suy luận rằng max sẽ reset cùng lúc với count của step.
-- Không mặc định percentile phía client có cùng cửa sổ với step.
-- Không giả định histogram bucket là cumulative hay delta nếu chưa xem định dạng exporter.
-- Giữ cấu hình bucket, đơn vị và tag nhất quán giữa các instance khi cần tổng hợp.
-- Kiểm tra cách backend nhận và truy vấn histogram thực tế.
+- Do not assume max resets at the exact same time as the step count.
+- Do not assume client-side percentiles share the same window as the step.
+- Do not assume histogram buckets are cumulative or delta without checking the exporter format.
+- Keep bucket configurations, units, and tags consistent across instances when aggregation is needed.
+- Check how the backend actually receives and queries histograms.
 
-Một dashboard có thể hiển thị count theo step, max theo cửa sổ và percentile được tính ở backend trong cửa sổ truy vấn. Những số liệu này không sai chỉ vì phạm vi khác nhau, nhưng phải được gắn nhãn và diễn giải đúng.
+A dashboard might show step-based counts, windowed max, and backend-computed percentiles over a query window. These measurements are not wrong just because their scopes differ, but they must be labeled and interpreted accurately.
 
-## Gauge không phải Counter step
+## Gauge is not a step Counter
 
-Gauge biểu diễn giá trị hiện tại tại thời điểm registry đọc nó. Gauge không phải số tích lũy và cũng không phải delta của một step.
+A Gauge represents the current value at the moment the registry reads it. A Gauge is neither a cumulative number nor the delta of a step.
 
-Ví dụ, số tác vụ đang chờ trong queue là trạng thái hiện tại. Registry có thể đọc 20 ở một lần scrape và 5 ở lần sau. Việc giá trị giảm là hợp lệ đối với Gauge.
+For example, the number of tasks waiting in a queue is current state. The registry might read 20 at one scrape and 5 at the next. A decreasing value is completely valid for a Gauge.
 
-Không cộng các giá trị Gauge qua nhiều step để tính tổng sự kiện. Nếu cần tổng số lần enqueue, dùng Counter. Nếu cần số lượng hiện đang chờ, dùng Gauge.
+Do not sum Gauge values across multiple steps to calculate total events. If you need the total number of enqueues, use a Counter. If you need the number currently waiting, use a Gauge.
 
-Một số registry có thể lấy mẫu Gauge theo chu kỳ công bố của chúng. Tần suất và thời điểm đọc vẫn phụ thuộc registry; Gauge không tự lưu lịch sử các giá trị trung gian giữa hai lần thu thập.
+Some registries may sample Gauges on their publishing schedule. The read frequency and timing still depend on the registry; a Gauge does not automatically store a history of intermediate values between two collections.
 
-## Restart, mất dữ liệu và khoảng trống công bố
+## Restarts, data loss, and publishing gaps
 
-### Cumulative khi tiến trình khởi động lại
+### Cumulative on process restart
 
-Counter cumulative thường bắt đầu lại theo vòng đời tiến trình hoặc registry mới. Backend cần nhận diện counter reset. Với hệ thống có nhãn instance, series của instance cũ và instance mới có thể tách biệt; nếu instance identity bị tái sử dụng, cần kiểm tra cách backend xử lý reset.
+Cumulative counters normally restart with a new process or registry lifecycle. The backend needs to detect counter resets. In systems with instance labels, series for old and new instances may be separate; if instance identity is reused, check how the backend handles resets.
 
-Timer cumulative cũng có count và total time bắt đầu lại theo vòng đời registry. Khi truy vấn qua thời điểm restart, phải dùng phép tính hỗ trợ reset và không coi mức giảm là dữ liệu âm.
+Cumulative Timers also have count and total time that restart with the registry lifecycle. When querying across a restart, use calculations that support resets and do not treat a drop as negative data.
 
-### Step khi tiến trình dừng giữa khoảng
+### Step when a process stops mid-interval
 
-Với registry step, số liệu của step hiện tại có thể chưa được công bố cho đến khi step hoàn tất hoặc lần publish tiếp theo chạy. Nếu tiến trình bị dừng đột ngột trước khi publish, phần dữ liệu đang tích lũy có thể không được gửi đến backend.
+With a step registry, measurements for the current step may remain unpublished until the step finishes or the next publish runs. If the process stops abruptly before publishing, the accumulating data may not be sent to the backend.
 
-Một số registry có cơ chế flush khi shutdown hoặc retry khi gửi thất bại; hành vi phụ thuộc implementation và cấu hình. Không nên giả định mọi step registry đều bảo đảm giao nhận exactly-once hoặc tự phục hồi dữ liệu chưa publish.
+Some registries have a flush mechanism on shutdown or retry on send failure; behavior depends on the implementation and configuration. Do not assume every step registry guarantees exactly-once delivery or automatically recovers unpublished data.
 
-Khi cần độ tin cậy cao, cần kiểm tra lifecycle shutdown, flush, retry và cơ chế buffer của exporter. Metrics thường phục vụ quan sát vận hành; nếu một sự kiện phải được lưu bền vững để đối soát nghiệp vụ, hãy dùng message log hoặc kho dữ liệu phù hợp.
+When high reliability is required, check the exporter's shutdown lifecycle, flush, retry, and buffering mechanisms. Metrics generally serve operational observability; if an event must be stored durably for business reconciliation, use a message log or appropriate data store.
 
-## Chọn độ dài step
+## Choosing step length
 
-Độ dài step là một quyết định vận hành. Step ngắn giúp dữ liệu phản ánh biến động nhanh hơn và giảm độ trễ từ lúc sự kiện xảy ra đến lúc được công bố. Tuy nhiên, step ngắn cũng có thể tạo nhiều lần gửi, tăng overhead mạng, chi phí ingest và khiến các khoảng ít traffic có nhiều điểm 0.
+Step length is an operational decision. A short step lets data reflect changes faster and reduces latency from when an event occurs until it is published. However, a short step can also generate more sends, increase network overhead and ingestion cost, and cause low-traffic intervals to produce many zero points.
 
-Step dài giảm tần suất publish và có thể làm số liệu ổn định hơn, nhưng làm chậm khả năng phát hiện spike hoặc sự cố. Các biến động ngắn có thể bị gộp vào một điểm tổng hợp lớn.
+A long step reduces publish frequency and can make metrics smoother, but delays detection of spikes or incidents. Short fluctuations may be merged into a single large aggregate point.
 
-Khi chọn step, cân nhắc:
+When choosing a step, consider:
 
-1. Thời gian phản hồi cảnh báo mong muốn.
-2. Tần suất scrape hoặc push mà backend hỗ trợ.
-3. Lưu lượng và độ biến động của ứng dụng.
-4. Chi phí gửi dữ liệu và giới hạn ingest.
-5. Khả năng tổng hợp giữa nhiều instance.
-6. Cửa sổ truy vấn và retention của backend.
+1. Desired alert response time.
+2. Scrape or push frequency supported by the backend.
+3. Application traffic volume and volatility.
+4. Data transmission cost and ingestion limits.
+5. Ability to aggregate across multiple instances.
+6. Backend query windows and retention.
 
-Các instance cùng một nhóm nên dùng cấu hình step tương thích. Nếu mỗi instance công bố các khoảng khác nhau, việc cộng các delta theo timestamp có thể lệch cửa sổ và làm biểu đồ tổng hợp khó diễn giải.
+Instances in the same group should use compatible step configurations. If each instance publishes different intervals, summing deltas by timestamp can misalign windows and make aggregated charts hard to interpret.
 
-## Tổng hợp giữa nhiều instance
+## Aggregating across multiple instances
 
-Với cumulative metrics, cách phổ biến là tính rate hoặc increase cho từng series rồi tổng hợp theo nhóm. Ví dụ, tính rate của từng instance rồi sum theo service giúp tránh cộng trực tiếp các giá trị counter có vòng đời khác nhau.
+With cumulative metrics, a common approach is to compute rate or increase per series and then aggregate by group. For example, calculating rate per instance and then summing by service avoids directly adding counter values that have different lifetimes.
 
-Với step metrics, mỗi series đã là delta của một khoảng. Có thể cộng các delta thuộc cùng khoảng thời gian nếu các instance dùng step và ranh giới thời gian tương thích, đơn vị giống nhau và mỗi sự kiện chỉ được tính đúng một lần.
+With step metrics, each series is already an interval delta. You can sum deltas belonging to the same time interval if the instances use compatible step durations and time boundaries, use the same units, and count each event exactly once.
 
-Không lấy trung bình các giá trị cumulative counter của nhiều instance để tính tổng request. Cũng không cộng một rate đã chuẩn hóa với một delta thô. Trước khi tổng hợp, đưa các series về cùng ý nghĩa: cùng đơn vị, cùng phạm vi thời gian và cùng kiểu cumulative/delta.
+Do not average cumulative counter values across multiple instances to get total requests. Also do not add a normalized rate to a raw delta. Before aggregating, bring the series to the same meaning: same unit, same time scope, and same cumulative/delta type.
 
-## Cấu hình và xác minh trong Spring Boot
+## Configuring and verifying in Spring Boot
 
-Trong Spring Boot, registry exporter thường được tạo tự động từ dependency và cấu hình. Một số exporter có thuộc tính cấu hình step riêng; tên thuộc tính và giá trị mặc định phụ thuộc registry, phiên bản Spring Boot và phiên bản Micrometer.
+In Spring Boot, exporter registries are usually auto-configured from dependencies and properties. Some exporters have their own step configuration property; property names and default values depend on the registry, Spring Boot version, and Micrometer version.
 
-Không có một thuộc tính step duy nhất áp dụng cho mọi backend. Hãy kiểm tra cấu hình exporter cụ thể đang dùng và xác minh registry thực tế được tạo trong application context.
+There is no single step property that applies to every backend. Check the configuration of the specific exporter in use and verify the actual registry created in the application context.
 
-Quy trình kiểm tra nên gồm:
+A verification workflow should include:
 
-- Xác định loại registry được inject vào MeterRegistry.
-- Xác định registry dùng pull hay push.
-- Kiểm tra cấu hình step nếu registry hỗ trợ step.
-- Ghi một số giá trị có thể dự đoán trong hai hoặc ba khoảng thời gian.
-- Quan sát giá trị được công bố ở từng thời điểm.
-- Đối chiếu count, sum, rate và đơn vị với semantics dự kiến.
-- Kiểm tra trường hợp một step không có observation.
-- Kiểm tra hành vi khi ứng dụng shutdown hoặc restart.
+- Identifying the registry type injected into MeterRegistry.
+- Determining whether the registry uses pull or push.
+- Checking the step configuration if the registry supports steps.
+- Recording predictable values across two or three intervals.
+- Observing the values published at each point in time.
+- Verifying count, sum, rate, and units against expected semantics.
+- Checking the case of a step with no observations.
+- Checking behavior on application shutdown or restart.
 
-Nếu ứng dụng dùng CompositeMeterRegistry để xuất cùng meter đến nhiều backend, mỗi registry thành phần có thể có cách công bố khác nhau. Cùng một meter có thể được nhìn dưới dạng cumulative ở một backend và step/delta ở backend khác. Không nên dùng chung một truy vấn cho cả hai chỉ vì tên meter trong mã giống nhau.
+If the application uses CompositeMeterRegistry to export the same meters to multiple backends, each component registry can have different publishing semantics. The same meter may appear cumulative in one backend and step/delta in another. Do not share the exact same query for both simply because the meter name in code is identical.
 
-## Kiểm thử semantics thời gian
+## Testing temporal semantics
 
-SimpleMeterRegistry hữu ích để kiểm tra instrumentation cơ bản, nhưng không đại diện cho mọi semantics của registry step. Một test xác nhận Counter tăng từ 0 lên 5 trong SimpleMeterRegistry không chứng minh exporter step sẽ công bố 5 trong khoảng nào.
+SimpleMeterRegistry is useful for verifying basic instrumentation, but it does not represent all semantics of a step registry. A test confirming that a Counter increments from 0 to 5 in SimpleMeterRegistry does not prove which interval a step exporter will publish 5 in.
 
-Với registry step cụ thể, nên kiểm thử bằng clock có thể điều khiển hoặc fixture mà registry cung cấp:
+For a specific step registry, test using a controllable clock or fixtures provided by the registry:
 
-1. Tạo registry với step xác định.
-2. Ghi một số observation trong step đầu.
-3. Kiểm tra giá trị trước và sau thời điểm rollover theo semantics của registry.
-4. Không ghi observation trong step tiếp theo và xác minh giá trị được công bố.
-5. Ghi observation ở step mới và xác minh dữ liệu không bị cộng nhầm vào step trước.
-6. Kiểm tra thời điểm publish, flush và shutdown.
-7. Kiểm tra payload exporter và cách backend diễn giải cumulative hoặc delta.
+1. Create the registry with a defined step.
+2. Record several observations in the first step.
+3. Check values before and after rollover according to the registry's semantics.
+4. Record no observations in the next step and verify the published value.
+5. Record observations in the new step and verify data is not mistakenly added to the previous step.
+6. Verify publish timing, flush, and shutdown.
+7. Verify the exporter payload and how the backend interprets cumulative or delta data.
 
-Không nên dùng Thread.sleep dài trong unit test để chờ step nếu có thể điều khiển clock. Test dựa trên thời gian thật thường chậm và dễ dao động do scheduler hoặc tải máy.
+Do not use long Thread.sleep calls in unit tests to wait for a step when a clock can be controlled. Real-time tests are slow and prone to flakiness from scheduler delays or machine load.
 
-Đối với cumulative registry, kiểm tra rằng count/sum tiếp tục tăng qua nhiều lần thu thập và giữ nguyên khi không có observation mới. Đối với step registry, kiểm tra từng khoảng riêng. Bộ test nên phản ánh chính registry sẽ được triển khai.
+For cumulative registries, verify that count/sum continue increasing across multiple collections and stay unchanged when there are no new observations. For step registries, verify each interval separately. The test suite should reflect the actual registry to be deployed.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Coi số step là tổng lifetime.** Count của step chỉ phản ánh khoảng vừa hoàn tất. Muốn tổng lịch sử, cần cộng các delta hoặc dùng nguồn cumulative phù hợp.
+**Treating a step number as a lifetime total.** A step count reflects only the just-completed interval. For a historical total, sum the deltas or use an appropriate cumulative source.
 
-**Áp dụng rate lên dữ liệu delta như counter cumulative.** Có thể tạo ra tốc độ biến thiên của delta thay vì tốc độ sự kiện. Xác định temporality trước khi viết query.
+**Applying rate to delta data as if it were a cumulative counter.** This can produce the rate of change of the delta instead of the event rate. Verify temporality before writing queries.
 
-**Coi count step bằng 0 là counter đã reset.** Nó có thể chỉ là một khoảng không có observation. Không nhầm delta rỗng với reset của chuỗi cumulative.
+**Treating a step count of 0 as a counter reset.** It may simply be an interval without observations. Do not confuse an empty delta with a reset in a cumulative series.
 
-**Giả định mọi thống kê Timer đều theo step.** Max, percentile và histogram có thể có cửa sổ hoặc quy tắc riêng. Kiểm tra từng series được xuất.
+**Assuming all Timer statistics are step-based.** Max, percentiles, and histograms may have their own windows or rules. Check each exported series.
 
-**Dùng SimpleMeterRegistry để kết luận semantics của exporter.** Registry trong bộ nhớ không mô phỏng đầy đủ step, push, rollover và retry. Kiểm thử registry cụ thể.
+**Using SimpleMeterRegistry to infer exporter semantics.** An in-memory registry does not fully simulate step, push, rollover, and retry behavior. Test the specific registry.
 
-**Cấu hình step khác nhau giữa các instance.** Các delta có thể lệch khoảng thời gian và gây sai lệch khi tổng hợp. Chuẩn hóa step và ranh giới công bố.
+**Configuring different step lengths across instances.** Deltas can be misaligned across intervals and cause inaccuracies during aggregation. Standardize step durations and publishing boundaries.
 
-**Bỏ qua dữ liệu chưa publish khi shutdown.** Step đang mở có thể chưa được gửi nếu tiến trình dừng đột ngột. Kiểm tra flush và lifecycle exporter.
+**Ignoring unpublished data on shutdown.** An open step may remain unsent if the process stops abruptly. Check flush behavior and exporter lifecycle.
 
-**Dùng cùng dashboard cho cumulative và step.** Một query rate có thể đúng với cumulative nhưng sai với delta. Dashboard cần phản ánh semantics thực tế của backend.
+**Using the same dashboard for cumulative and step.** A rate query may be right for cumulative but wrong for delta. Dashboards must reflect the actual semantics of the backend.
 
-**Cộng các Gauge qua thời gian.** Gauge là trạng thái tại thời điểm đọc, không phải số sự kiện của mỗi step. Dùng Counter cho sự kiện.
+**Summing Gauges over time.** A Gauge is state at read time, not the event count of each step. Use a Counter for events.
 
-## Checklist khi chuyển registry hoặc backend
+## Checklist when switching registries or backends
 
-Trước khi triển khai hoặc thay registry, hãy xác minh:
+Before deploying or changing a registry, verify:
 
-1. Registry hiện tại xuất cumulative hay step/delta cho từng loại meter?
-2. Registry mới có cùng semantics hay không?
-3. Counter và Timer count/sum được công bố theo lifetime hay theo khoảng?
-4. Giá trị không có observation được giữ nguyên hay công bố bằng 0?
-5. Rate và increase trong dashboard có phù hợp với kiểu dữ liệu không?
-6. Histogram, max và percentile có cửa sổ riêng nào?
-7. Step duration và ranh giới công bố có giống nhau giữa các instance không?
-8. Backend có tự chuẩn hóa delta thành rate hay không?
-9. Dữ liệu step đang mở được flush thế nào khi shutdown?
-10. Query, dashboard và alert đã được điều chỉnh theo semantics mới chưa?
-11. Kiểm thử có chạy trên registry exporter thực tế không?
-12. Các series có cùng đơn vị, tag và phạm vi thời gian trước khi tổng hợp không?
+1. Does the current registry export cumulative or step/delta for each meter type?
+2. Does the new registry have the same semantics?
+3. Are Counter and Timer count/sum published per lifetime or per interval?
+4. When there are no observations, is the value retained or published as 0?
+5. Do rate and increase in dashboards match the data type?
+6. Do histograms, max, and percentiles have separate windows?
+7. Are step durations and publishing boundaries identical across instances?
+8. Does the backend automatically normalize deltas into rates?
+9. How is open-step data flushed on shutdown?
+10. Have queries, dashboards, and alerts been adjusted for the new semantics?
+11. Do tests run against the actual exporter registry?
+12. Do series share the same units, tags, and time scope before aggregation?
 
-## Kết luận
+## Conclusion
 
-Cumulative và step-based mô tả hai cách khác nhau để công bố số đo theo thời gian. Cumulative giữ tổng đã tích lũy qua các lần thu thập; step-based công bố lượng phát sinh trong từng khoảng cố định. Khi không có observation mới, cumulative thường giữ nguyên giá trị còn step count/sum thường là 0 cho khoảng mới.
+Cumulative and step-based describe two different ways of publishing measurements over time. Cumulative keeps an accumulated total across collections; step-based publishes the amount generated within each fixed interval. When there are no new observations, cumulative usually preserves the value while step count/sum is typically 0 for the new interval.
 
-Sự khác biệt này quyết định cách tính rate, mean, tổng trong cửa sổ, cách xử lý restart và cách tổng hợp giữa các instance. Hãy xác định semantics của registry cụ thể, kiểm tra riêng count, sum, max, histogram và Gauge, rồi điều chỉnh query và cảnh báo theo dữ liệu thực tế. Khi đổi backend, cần kiểm thử cả thời điểm rollover, step rỗng và shutdown để tránh dashboard hiển thị đúng cú pháp nhưng sai ý nghĩa.
+This difference determines how to calculate rate, mean, window totals, how to handle restarts, and how to aggregate across instances. Identify the semantics of your specific registry, inspect count, sum, max, histogram, and Gauge separately, and adjust queries and alerts to match actual data. When switching backends, test rollover boundaries, empty steps, and shutdown to avoid dashboards that are syntactically valid yet semantically wrong.

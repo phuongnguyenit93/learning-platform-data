@@ -1,59 +1,59 @@
-# Tổng hợp theo không gian và nhóm theo host, service, region
+# Space Aggregation and Grouping by Host, Service, and Region
 
-Một metric có thể có nhiều chuỗi thời gian vì được phát từ nhiều host, service, region hoặc các tổ hợp tag khác nhau. Khi truy vấn, Datadog cần xác định tập chuỗi được chọn, cách chia chúng thành nhóm và phép toán để gộp trong mỗi nhóm.
+A metric can have many time series because it is emitted from multiple hosts, services, regions, or different tag combinations. When querying, Datadog must determine the set of selected series, how to split them into groups, and the operation to aggregate within each group.
 
-Đó là tổng hợp theo không gian: “không gian” ở đây là các nguồn và chiều dữ liệu, không chỉ vị trí địa lý. Nó khác với việc gom nhiều điểm qua thời gian. Hiểu hai trục này giúp tránh gọi trung bình toàn fleet là giá trị của một host hoặc gọi tổng phần trăm CPU là mức sử dụng toàn hệ thống.
+That is space aggregation: "space" here refers to sources and data dimensions, not only geographic location. It differs from combining multiple points across time. Understanding these two axes helps avoid calling a fleet-wide average the value of a single host or calling the sum of CPU percentages system-wide utilization.
 
-Bài học tập trung vào các phép tổng hợp giữa chuỗi và group by theo host, service, region. Những tên metric ứng dụng dùng trong ví dụ là dữ liệu minh họa; cần thay bằng metric cùng tag thực sự có trong môi trường.
+This lesson focuses on cross-series aggregation and grouping by host, service, and region. Application metric names used in examples are illustrative data; replace them with metrics and tags that actually exist in your environment.
 
-## 1. Ba bước của một truy vấn theo không gian
+## 1. Three Steps of a Space Query
 
-Có thể đọc truy vấn theo ba câu hỏi:
+A query can be read as three questions:
 
-1. **Lọc:** chọn những chuỗi nào?
-2. **Nhóm:** chia tập được chọn theo những tag nào?
-3. **Tổng hợp:** gộp các giá trị trong mỗi nhóm bằng phép nào?
+1. **Filter:** which series are selected?
+2. **Group:** by which tags is the selected set split?
+3. **Aggregate:** by which operation are values combined within each group?
 
-Ví dụ:
+Example:
 
 ```text
 sum:shop.worker.queue_depth{env:lab} by {region}
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `shop.worker.queue_depth` | Đại lượng cần truy vấn |
-| `{env:lab}` | Phạm vi chuỗi được chọn |
-| `by {region}` | Chia theo region |
-| `sum:` | Cộng các giá trị trong từng nhóm theo ngữ nghĩa truy vấn |
+| `shop.worker.queue_depth` | Quantity to query |
+| `{env:lab}` | Scope of selected series |
+| `by {region}` | Split by region |
+| `sum:` | Sum values within each group according to query semantics |
 
-Trước khi thực hiện phép sum, phải biết mỗi chuỗi đo tài nguyên riêng hay đang đo lặp cùng tài nguyên.
+Before applying sum, you must know whether each series measures a separate resource or redundantly measures the same resource.
 
-## 2. Một bộ dữ liệu để tính bằng tay
+## 2. A Dataset to Calculate by Hand
 
-Giả sử tại cùng một mốc thời gian có bốn chuỗi gauge. Mỗi chuỗi đo số công việc trong một hàng đợi độc lập của worker tương ứng.
+Suppose at the same timestamp there are four gauge series. Each series measures the number of jobs in an independent queue of the corresponding worker.
 
-| Chuỗi | Host | Service | Region | Env | Queue depth |
+| Series | Host | Service | Region | Env | Queue depth |
 | --- | --- | --- | --- | --- | --- |
 | S1 | `worker-a` | `checkout-worker` | `region-1` | `lab` | 10 |
 | S2 | `worker-b` | `checkout-worker` | `region-1` | `lab` | 30 |
 | S3 | `worker-c` | `checkout-worker` | `region-2` | `lab` | 20 |
 | S4 | `worker-d` | `catalog-worker` | `region-2` | `lab` | 40 |
 
-Ở đây, tính độc lập của các hàng đợi là một phần của hợp đồng dữ liệu. Nếu bốn worker cùng đọc một queue chung, tổng bốn giá trị không có cùng ý nghĩa.
+Here, the independence of the queues is part of the data contract. If four workers all read from one shared queue, the sum of the four values does not have the same meaning.
 
-### 2.1. Không group by
+### 2.1. Without Group By
 
-Với cả bốn chuỗi:
+With all four series:
 
-| Phép tổng hợp | Kết quả tại mốc minh họa | Câu hỏi trả lời |
+| Aggregation | Result at illustrative timestamp | Question answered |
 | --- | --- | --- |
-| Sum | 100 | Tổng công việc chờ trên các hàng đợi độc lập được chọn |
-| Average | 25 | Trung bình queue depth trên bốn chuỗi |
-| Min | 10 | Giá trị nhỏ nhất trong các chuỗi |
-| Max | 40 | Giá trị lớn nhất trong các chuỗi |
+| Sum | 100 | Total pending work across the selected independent queues |
+| Average | 25 | Average queue depth across the four series |
+| Min | 10 | Smallest value among the series |
+| Max | 40 | Largest value among the series |
 
-Ví dụ truy vấn:
+Example queries:
 
 ```text
 sum:shop.worker.queue_depth{env:lab}
@@ -62,67 +62,67 @@ min:shop.worker.queue_depth{env:lab}
 max:shop.worker.queue_depth{env:lab}
 ```
 
-Cùng dữ liệu nhưng mỗi truy vấn trả lời một câu hỏi khác. Không có phép nào đúng cho mọi mục đích.
+Same data, yet each query answers a different question. No single operation is right for every purpose.
 
-### 2.2. Lọc service trước khi gộp
+### 2.2. Filtering Service Before Aggregating
 
 ```text
 sum:shop.worker.queue_depth{env:lab,service:checkout-worker}
 ```
 
-Chọn S1, S2, S3 và cho tổng 60 trong ví dụ. S4 không còn nằm trong phạm vi.
+Selects S1, S2, S3 and gives a sum of 60 in the example. S4 is no longer in scope.
 
-Điều kiện lọc thay tập đầu vào. Nó không chỉ đổi nhãn hiển thị của cùng một tổng.
+A filter condition changes the input set. It does not merely change the display label of the same total.
 
-## 3. Group by tạo những tập con
+## 3. Group By Creates Subsets
 
-### 3.1. Nhóm theo host
+### 3.1. Grouping by Host
 
 ```text
 sum:shop.worker.queue_depth{env:lab} by {host}
 ```
 
-Trong bộ dữ liệu này, mỗi host có một chuỗi, nên kết quả là 10, 30, 20 và 40 theo từng host.
+In this dataset, each host has one series, so the results are 10, 30, 20, and 40 per host.
 
-Nếu một host có nhiều queue hoặc nhiều chuỗi cùng tên khác tag, sum theo host sẽ gộp chúng trong host đó. Vì vậy, “group by host” không luôn có nghĩa mỗi đường là một phép đo gốc duy nhất.
+If a host has multiple queues or multiple series with the same name and different tags, sum by host will aggregate them within that host. Therefore, "group by host" does not always mean each line is a single raw measurement.
 
-### 3.2. Nhóm theo service
+### 3.2. Grouping by Service
 
 ```text
 sum:shop.worker.queue_depth{env:lab} by {service}
 ```
 
-Kết quả:
+Results:
 
-| Service | Các chuỗi | Sum |
+| Service | Series | Sum |
 | --- | --- | --- |
 | `checkout-worker` | S1, S2, S3 | 60 |
 | `catalog-worker` | S4 | 40 |
 
-Đây là góc nhìn tổng backlog theo service trong bộ dữ liệu độc lập đã định nghĩa.
+This is the view of total backlog by service in the defined independent dataset.
 
-Nếu đổi prefix thành `avg:`, kết quả là 20 cho checkout và 40 cho catalog. Trung bình theo service mô tả mức trung bình trên các chuỗi của từng nhóm, không phải tổng công việc đang chờ của service đó.
+If you change the prefix to `avg:`, the results are 20 for checkout and 40 for catalog. Average by service describes the average across each group's series, not the total pending work of that service.
 
-### 3.3. Nhóm theo region
+### 3.3. Grouping by Region
 
 ```text
 sum:shop.worker.queue_depth{env:lab} by {region}
 ```
 
-| Region | Các chuỗi | Sum | Average | Max |
+| Region | Series | Sum | Average | Max |
 | --- | --- | --- | --- | --- |
 | `region-1` | S1, S2 | 40 | 20 | 30 |
 | `region-2` | S3, S4 | 60 | 30 | 40 |
 
-Nhóm theo region bao gồm mọi service khớp filter. Nếu muốn chỉ checkout, cần lọc service trước khi group by region.
+Grouping by region includes every service matching the filter. If you want only checkout, you need to filter service before grouping by region.
 
-### 3.4. Nhóm theo nhiều chiều
+### 3.4. Grouping by Multiple Dimensions
 
 ```text
 sum:shop.worker.queue_depth{env:lab} by {service,region}
 ```
 
-Kết quả có ba tổ hợp thực sự tồn tại:
+The result has three combinations that actually exist:
 
 | Service | Region | Sum |
 | --- | --- | --- |
@@ -130,274 +130,274 @@ Kết quả có ba tổ hợp thực sự tồn tại:
 | `checkout-worker` | `region-2` | 20 |
 | `catalog-worker` | `region-2` | 40 |
 
-Không có dữ liệu `catalog-worker` ở `region-1` trong ví dụ. Không nên tự diễn giải việc không có nhóm thành một phép đo queue depth bằng 0 nếu nguồn chưa đo và gửi giá trị đó.
+There is no data for `catalog-worker` in `region-1` in the example. You should not automatically interpret the absence of a group as a measured queue depth of 0 if no source measured and sent that value.
 
-## 4. Mô hình phân nhóm
+## 4. Grouping Model
 
 ```mermaid
 flowchart TD
-    A[Tất cả chuỗi của metric] --> F[Lọc theo env và phạm vi cần xem]
-    F --> G1[Nhóm service checkout]
-    F --> G2[Nhóm service catalog]
+    A[All series of the metric] --> F[Filter by env and target scope]
+    F --> G1[Service group checkout]
+    F --> G2[Service group catalog]
     G1 --> R1[Checkout, region-1]
     G1 --> R2[Checkout, region-2]
     G2 --> R3[Catalog, region-2]
-    R1 --> V1[Áp dụng sum/avg/min/max]
-    R2 --> V2[Áp dụng sum/avg/min/max]
-    R3 --> V3[Áp dụng sum/avg/min/max]
+    R1 --> V1[Apply sum/avg/min/max]
+    R2 --> V2[Apply sum/avg/min/max]
+    R3 --> V3[Apply sum/avg/min/max]
 ```
 
-Sơ đồ mô tả logic lựa chọn và phân loại. Nó không khẳng định mọi phép toán bên trong engine luôn chạy theo cùng một thứ tự vật lý.
+The diagram describes the logic of selection and categorization. It does not claim that every internal engine operation always executes in the exact same physical order.
 
-Những chiều không nằm trong group by có thể bị gộp trong cùng nhóm nếu vẫn khớp filter. Do đó, trước khi bỏ một chiều như host hoặc version, hãy biết các chuỗi bị gộp có cùng ý nghĩa và có thể tổng hợp không.
+Dimensions not included in group by may be combined into the same group if they still match the filter. Therefore, before dropping a dimension like host or version, know whether the combined series share the same meaning and can be aggregated.
 
-## 5. Chọn sum, avg, min hay max theo câu hỏi
+## 5. Choosing Sum, Avg, Min, or Max by Question
 
-### 5.1. Sum: tổng quy mô trên các nguồn độc lập
+### 5.1. Sum: Total Scale Across Independent Sources
 
-Sum phù hợp với những đại lượng có thể cộng giữa các nguồn, chẳng hạn số công việc của các queue độc lập hoặc throughput của các instance không đếm lặp.
+Sum fits additive quantities across sources, such as job counts across independent queues or throughput across non-overlapping instances.
 
-Không tự sum:
+Do not blindly sum:
 
-- Các nguồn cùng báo một queue chung.
-- Các giá trị phần trăm không cùng mẫu số.
-- Percentile cục bộ.
-- Dữ liệu cùng sự kiện được thu qua hai tuyến trùng nhau.
+- Sources reporting the same shared queue.
+- Percentage values without a common denominator.
+- Local percentiles.
+- Data for the same event collected through two overlapping pipelines.
 
-Sum là phép toán, không phải bảo đảm dữ liệu đầu vào có tính cộng được.
+Sum is a mathematical operation, not a guarantee that the input data is additive.
 
-### 5.2. Average: mức trung bình trên tập nguồn
+### 5.2. Average: Mean Level Across the Source Set
 
-Average trả lời mức điển hình theo trọng số của truy vấn và dữ liệu được chọn. Nó có thể làm mờ một nguồn xấu hoặc bị thay đổi khi số nguồn thay đổi.
+Average answers the typical level according to the weights of the query and selected data. It can blur a bad source or shift when the number of sources changes.
 
-Trong ví dụ, checkout có ba chuỗi còn catalog có một. Trung bình toàn bộ bốn chuỗi là 25, nhưng trung bình của hai kết quả service là:
+In the example, checkout has three series while catalog has one. The average across all four series is 25, but the average of the two service results is:
 
 ```text
 (20 + 40) / 2 = 30
 ```
 
-Hai giá trị khác nhau vì service được đặt trọng số bằng nhau ở phép thứ hai, dù số chuỗi khác nhau.
+The two values differ because services are weighted equally in the second calculation, even though their series counts differ.
 
-Không gộp các trung bình theo trực giác khi các nhóm có quy mô khác nhau.
+Do not combine averages by intuition when groups have different sizes.
 
-### 5.3. Max: nguồn lớn nhất trong phạm vi
+### 5.3. Max: Largest Source in Scope
 
-Max theo không gian giúp thấy nguồn xấu nhất theo đại lượng đang xem. Ví dụ max CPU theo region cho biết mức lớn nhất giữa các chuỗi khớp trong region tại các mốc truy vấn tương ứng.
+Space max helps spot the worst source for the quantity being viewed. For example, max CPU by region indicates the highest level among matching series in the region at the corresponding query timestamps.
 
-Nó không tự cho biết bao nhiêu nguồn cùng xấu, nguồn đó kéo dài bao lâu hoặc tổng tải lớn đến đâu. Có thể cần thêm góc nhìn theo host hoặc phân bố nhóm.
+It does not automatically tell you how many sources are bad together, how long that source stayed high, or how large the total load is. You may need an additional view by host or group distribution.
 
-### 5.4. Min: nguồn nhỏ nhất trong phạm vi
+### 5.4. Min: Smallest Source in Scope
 
-Min có thể hữu ích khi tìm một nguồn tụt thấp, một công suất còn lại nhỏ nhất hoặc tình huống đại lượng thấp là xấu. Ý nghĩa phụ thuộc metric.
+Min can be useful when looking for a dipping source, the smallest remaining capacity, or cases where a low value is bad. Its meaning depends on the metric.
 
-Min queue depth thấp không chứng minh cả service không có backlog. Nó chỉ nói nguồn nhỏ nhất thấp.
+A low min queue depth does not prove the entire service has no backlog. It only says the smallest source is low.
 
-## 6. Tổng hợp không gian khác tổng hợp thời gian
+## 6. Space Aggregation Differs from Time Aggregation
 
-Một truy vấn có thể vừa gộp giữa host, vừa gộp nhiều điểm theo thời gian. Hai trục trả lời hai câu hỏi khác nhau.
+A query can both aggregate across hosts and aggregate multiple points across time. The two axes answer two different questions.
 
-| Trục | Ví dụ |
+| Axis | Example |
 | --- | --- |
-| Không gian | Lấy max CPU giữa các host trong một region |
-| Thời gian | Lấy max của một chuỗi CPU trong các khoảng một phút |
+| Space | Taking max CPU across hosts in a region |
+| Time | Taking max of one CPU series over one-minute intervals |
 
-Prefix như `max:` trong truy vấn metric thể hiện phép tổng hợp không gian tương ứng. Nó không tự có nghĩa “max trong 5 phút gần nhất”.
+A prefix like `max:` in a metric query represents the corresponding space aggregation. It does not automatically mean "max over the last 5 minutes".
 
-Một ví dụ gauge có thể kết hợp:
+A gauge example that combines both:
 
 ```text
 avg:system.cpu.user{env:prod} by {host}.rollup(avg,60)
 ```
 
-Truy vấn minh họa phân nhóm host và sử dụng rollup trung bình theo khoảng 60 giây theo khả năng cùng quy tắc truy vấn. Cần xem cửa sổ, mức rollup thực tế và kiểu metric trước khi đọc kết quả.
+The query illustrates host grouping and using an average rollup over a 60-second interval according to query capabilities and rules. You need to inspect the window, actual rollup level, and metric type before reading the result.
 
-Không suy thứ tự tính hoặc khả năng đổi chỗ mọi phép toán từ một trường hợp đều dữ liệu. Khi có điểm thiếu, các nguồn cập nhật khác nhịp hoặc trọng số khác nhau, các cách gộp có thể cho kết quả khác.
+Do not infer evaluation order or commutativity of all operations from a uniform-data case. When there are missing points, sources updating at different cadences, or different weights, different aggregation orders can yield different results.
 
-### Ví dụ về một đỉnh ngắn
+### Example of a Short Spike
 
-Một host tăng cao trong vài giây có thể vẫn nhìn thấy ở góc nhìn max phù hợp nhưng bị làm phẳng trong rollup average rộng. Nếu dashboard và monitor dùng các cửa sổ/phép tổng hợp khác nhau, chúng có thể khác kết quả dù đọc cùng metric.
+A host spiking for a few seconds may remain visible in an appropriate max view but get flattened in a wide average rollup. If a dashboard and a monitor use different windows or aggregations, they can differ in results even when reading the same metric.
 
-## 7. CPU theo host và CPU toàn fleet
+## 7. CPU by Host and Fleet-Wide CPU
 
-Ví dụ một metric hạ tầng có thể được truy vấn:
+Example of an infrastructure metric that can be queried:
 
 ```text
 avg:system.cpu.user{env:prod} by {host}
 ```
 
-Cần biết metric có tag/env phù hợp và đơn vị/cách chuẩn hóa của nguồn. Không mặc định metric host có tag service hoặc toàn bộ CPU host chỉ thuộc một ứng dụng.
+You need to know whether the metric has the right tags/env and the source's unit/normalization method. Do not assume host metrics have a service tag or that all host CPU belongs to a single application.
 
-### 7.1. Group by service cần dữ liệu có nghĩa ở cấp service
+### 7.1. Group By Service Requires Service-Level Meaningful Data
 
-Nếu host chạy nhiều service, gán một tên service chung vào toàn bộ metric host có thể làm sai ngữ cảnh. Muốn đo tài nguyên service, có thể cần dữ liệu tiến trình, container hoặc nguồn ứng dụng tương ứng.
+If a host runs multiple services, attaching one generic service name to all host metrics can distort context. To measure a service's resources, you may need process, container, or corresponding application data.
 
-Một truy vấn có `by {service}` không tự tạo ra phân bổ CPU đúng theo từng ứng dụng nếu dữ liệu nguồn chưa có quan hệ đó.
+A query with `by {service}` does not automatically create accurate per-application CPU attribution if the source data lacks that relationship.
 
-### 7.2. Trung bình phần trăm của các host khác công suất
+### 7.2. Averaging Percentages of Hosts with Different Capacities
 
-Giả sử theo mô hình công suất đã chuẩn hóa:
+Suppose under a normalized capacity model:
 
-| Host | Công suất CPU | Mức sử dụng | Công suất đang dùng |
+| Host | CPU capacity | Usage level | Capacity in use |
 | --- | --- | --- | --- |
-| A | 2 lõi | 100% | 2 lõi |
-| B | 8 lõi | 25% | 2 lõi |
+| A | 2 cores | 100% | 2 cores |
+| B | 8 cores | 25% | 2 cores |
 
-Trung bình không trọng số phần trăm là:
+The unweighted average of percentages is:
 
 ```text
-(100% + 25%) / 2 = 62,5%
+(100% + 25%) / 2 = 62.5%
 ```
 
-Tỷ lệ sử dụng trên tổng công suất trong mô hình là:
+The utilization ratio over total capacity in the model is:
 
 ```text
 (2 + 2) / (2 + 8) = 40%
 ```
 
-Hai thống kê có ý nghĩa khác nhau. Một metric CPU cụ thể có thể dùng quy tắc chuẩn hóa riêng, nên cần xem định nghĩa trước khi áp phép tính này vào dữ liệu thật.
+The two statistics have different meanings. A specific CPU metric may use its own normalization rules, so check its definition before applying this calculation to real data.
 
-## 8. Tỷ lệ lỗi và percentile không gộp như gauge thông thường
+## 8. Error Rates and Percentiles Do Not Aggregate Like Ordinary Gauges
 
-### 8.1. Tỷ lệ lỗi cần mẫu số
+### 8.1. Error Rates Need a Denominator
 
-Giả sử:
+Suppose:
 
-| Nguồn | Request | Lỗi | Tỷ lệ lỗi |
+| Source | Requests | Errors | Error rate |
 | --- | --- | --- | --- |
-| A | 1.000 | 10 | 1% |
+| A | 1,000 | 10 | 1% |
 | B | 10 | 5 | 50% |
 
-Trung bình hai tỷ lệ là 25,5%. Tỷ lệ của tập request gộp là:
+The average of the two rates is 25.5%. The rate of the combined request set is:
 
 ```text
-(10 + 5) / (1000 + 10) ≈ 1,49%
+(10 + 5) / (1000 + 10) ≈ 1.49%
 ```
 
-Nếu câu hỏi là lỗi trên toàn bộ request, cần gộp tử số và mẫu số phù hợp. Nếu câu hỏi là trung bình tỷ lệ giữa hai nguồn có trọng số bằng nhau, con số đầu trả lời một câu khác.
+If the question is errors across all requests, you need to aggregate the numerator and denominator appropriately. If the question is the average rate across two equally weighted sources, the first number answers a different question.
 
-Trong Datadog, có thể thiết kế các truy vấn count tương ứng rồi dùng công thức phù hợp, giữ cùng filter, group by và cửa sổ. Không lấy một tử số theo region chia mẫu số toàn hệ thống.
+In Datadog, you can design the corresponding count queries and then use an appropriate formula, keeping the same filter, group by, and window. Do not divide a per-region numerator by a system-wide denominator.
 
-### 8.2. Percentile cục bộ không thể lấy trung bình thành percentile tổng
+### 8.2. Local Percentiles Cannot Be Averaged into an Overall Percentile
 
-Một histogram đã tính p95 tại từng Agent không cung cấp đầy đủ phân bố để tính p95 toàn service bằng `avg` các hậu tố percentile.
+A histogram that already computed p95 at each Agent does not provide the full distribution needed to compute a service-wide p95 by taking `avg` of the percentile suffixes.
 
-Nếu cần percentile của tập quan sát gộp, dùng cơ chế phân bố có khả năng hợp nhất phù hợp, như distribution được cấu hình đúng. Với distribution có percentile khả dụng, truy vấn percentile theo phạm vi/group có nghĩa khác với trung bình những gauge p95 đã tính ở nguồn.
+If you need a percentile of the merged set of observations, use an appropriate mergeable distribution mechanism, such as a properly configured distribution. With distributions that have percentiles enabled, a percentile query over a scope or group has a different meaning from averaging pre-computed p95 gauges at the source.
 
-Group by giúp chia phạm vi, nhưng không sửa một phép tổng hợp percentile sai.
+Group by helps split the scope, but it does not fix an invalid percentile aggregation.
 
-## 9. Dữ liệu thiếu và thành phần nhóm thay đổi
+## 9. Missing Data and Changing Group Composition
 
-### 9.1. Không có nguồn khác với nguồn gửi 0
+### 9.1. No Source Differs from a Source Sending 0
 
-Nếu worker dừng gửi, nhóm trung bình có thể được tính trên tập nguồn còn dữ liệu theo quy tắc truy vấn. Không được tự kết luận workload ở worker đó đã trở về 0.
+If a worker stops sending, a group average may be calculated over the remaining reporting sources according to query rules. You must not automatically conclude that the worker's workload has dropped to 0.
 
-Cần có chính sách dữ liệu thiếu và tín hiệu sức khỏe thu thập. Một đường trung bình giảm có thể do nguồn xấu biến mất khỏi dữ liệu thay vì hệ thống cải thiện.
+You need a missing-data policy and collection health signals. A falling average line can be caused by a bad source disappearing from the data rather than the system improving.
 
-### 9.2. Nhóm thay đổi khi autoscaling
+### 9.2. Groups Change During Autoscaling
 
-Khi thêm instance, tổng throughput có thể tăng trong khi throughput trung bình mỗi instance giảm. Điều đó không mâu thuẫn nếu tải được chia cho nhiều nguồn.
+When adding instances, total throughput may rise while average throughput per instance falls. There is no contradiction if load is distributed across more sources.
 
-Queue depth trung bình thay đổi cũng có thể phản ánh số worker hoặc cách chia queue thay đổi. Xem số nguồn, công suất và tổng quy mô khi đánh giá hiệu quả.
+A changing average queue depth can also reflect a changing number of workers or how queues are partitioned. Look at source count, capacity, and total scale when evaluating efficiency.
 
-### 9.3. Thiếu tag cần được kiểm tra
+### 9.3. Missing Tags Need to Be Checked
 
-Một phần metric có region, phần khác thiếu region sẽ làm góc nhìn phân nhóm không còn bao phủ theo cách người dùng có thể đang giả định. Hành vi thể hiện nhóm thiếu phụ thuộc truy vấn và sản phẩm.
+Part of a metric having region while another part lacks region makes a grouped view fail to cover what users might be assuming. How missing groups appear depends on the query and product.
 
-Kiểm tra tag của dữ liệu thực tế. Không tự coi các nguồn thiếu là thuộc một region mặc định.
+Check the tags of actual data. Do not assume missing sources belong to a default region.
 
-### 9.4. Đổi tag làm thay thành phần nhóm
+### 9.4. Tag Changes Alter Group Composition
 
-Đổi tên service hoặc region có thể tạo nhóm mới trong lịch sử. Dữ liệu trước đó có thể còn theo tên cũ.
+Renaming a service or region can create a new group in history. Earlier data may remain under the old name.
 
-Khi so sánh trước/sau, xem cả mốc triển khai và thay đổi metadata. Một đường biến mất không luôn có nghĩa tài nguyên bị tắt.
+When comparing before/after, look at deployment timestamps and metadata changes as well. A disappearing line does not always mean a resource was shut down.
 
-## 10. Chọn mức nhóm theo cuộc điều tra
+## 10. Choosing the Grouping Level for an Investigation
 
-Một luồng thường hữu ích:
+A commonly useful flow:
 
 ```text
-Toàn service
-  → theo region
-  → theo cluster hoặc host
-  → theo nguồn cụ thể
+Entire service
+  → by region
+  → by cluster or host
+  → by specific source
 ```
 
-Thứ tự có thể khác theo kiến trúc. Mục tiêu là giảm phạm vi bằng bằng chứng, không mở mọi tổ hợp ngay từ đầu.
+The order may differ by architecture. The goal is to narrow the scope with evidence, not open every combination right from the start.
 
-### Góc nhìn tổng quan
+### Overview Level
 
-Ít nhóm giúp nhận biết xu hướng và mức ảnh hưởng. Cần biết nó có thể che một nhóm nhỏ nhưng quan trọng.
+Few groups help spot trends and impact scale. Keep in mind it can hide a small yet critical group.
 
-### Góc nhìn so sánh
+### Comparison Level
 
-Group by region hoặc service giúp thấy khác biệt giữa các miền triển khai. Đối chiếu traffic/công suất để tránh so các nhóm không tương đương.
+Grouping by region or service helps reveal differences between deployment domains. Compare against traffic/capacity to avoid comparing non-equivalent groups.
 
-### Góc nhìn chẩn đoán
+### Diagnostic Level
 
-Group by host hoặc tổ hợp chi tiết giúp tìm nguồn bất thường. Số nhóm lớn có thể làm biểu đồ khó đọc; có thể lọc vào phạm vi nhỏ sau bước trước.
+Grouping by host or detailed combinations helps locate an anomalous source. A large number of groups can make graphs hard to read; you can filter into a smaller scope after the previous step.
 
-Nếu có giới hạn truy vấn hoặc hiển thị, cần xem chúng trước khi lấy tổng những đường đang nhìn thấy làm tổng toàn hệ thống.
+If there are query or display limits, inspect them before taking the sum of visible lines as the system-wide total.
 
-## 11. Group by và cardinality
+## 11. Group By and Cardinality
 
-Thêm nhiều chiều có thể làm số nhóm kết quả tăng. Chỉ những tổ hợp thực sự xuất hiện mới tạo nhóm dữ liệu tương ứng; không phải mọi tích số lý thuyết đều tồn tại.
+Adding more dimensions can increase the number of resulting groups. Only combinations that actually appear generate corresponding data groups; not every theoretical Cartesian product exists.
 
-Group by không tự giảm số chuỗi đã thu. Bỏ host khỏi biểu đồ làm kết quả ít đường hơn nhưng dữ liệu nguồn vẫn có thể mang danh tính host.
+Group by does not automatically reduce the number of collected series. Removing host from a graph makes the result have fewer lines, yet the source data can still carry host identity.
 
-Phân biệt:
+Distinguish:
 
-| Việc làm | Tác động chính |
+| Action | Main impact |
 | --- | --- |
-| Thu hẹp filter | Thay tập dữ liệu của truy vấn |
-| Thêm/bớt group by | Thay cách chia tập thành kết quả |
-| Đổi sum/avg/min/max | Thay phép gộp giữa các chuỗi |
-| Đổi tags ở nguồn | Thay danh tính/ngữ cảnh dữ liệu được phát |
-| Thay quản lý thu thập hoặc chiều dữ liệu | Tác động ở pipeline theo khả năng được hỗ trợ |
+| Narrowing filter | Changes the query's dataset |
+| Adding/removing group by | Changes how the set is split into results |
+| Switching sum/avg/min/max | Changes aggregation across series |
+| Changing tags at source | Changes the identity/context of emitted data |
+| Changing collection management or dimensions | Acts in the pipeline as supported |
 
-Một dashboard chỉ có một đường không chứng minh metric có cardinality thấp.
+A dashboard with only a single line does not prove the metric has low cardinality.
 
-## 12. Ví dụ điều tra một service tăng backlog
+## 12. Example Investigation of a Service with Rising Backlog
 
-Giả sử tổng queue depth của checkout tăng.
+Suppose checkout's total queue depth increases.
 
-1. Lọc đúng service và môi trường.
-2. Xem tổng và trung bình để phân biệt quy mô với mức trên mỗi nguồn.
-3. Group by region để tìm nơi tăng.
-4. Trong region đó, group by host hoặc chiều triển khai phù hợp.
-5. Kiểm tra source count, autoscaling và dữ liệu thiếu.
-6. Đối chiếu throughput, lỗi, độ trễ, logs và traces của cùng phạm vi.
+1. Filter to the right service and environment.
+2. Check sum and average to separate scale from per-source level.
+3. Group by region to find where the increase is.
+4. Within that region, group by host or the relevant deployment dimension.
+5. Check source count, autoscaling, and missing data.
+6. Correlate with throughput, errors, latency, logs, and traces for the same scope.
 
-Nếu chỉ một worker có backlog lớn, max hoặc góc nhìn host sẽ làm rõ hơn trung bình toàn service. Nếu mọi worker cùng tăng khi traffic đến cao, đó là một câu chuyện khác.
+If only one worker has a large backlog, max or a host-level view will clarify more than a service-wide average. If every worker rises together when incoming traffic is high, that is a different story.
 
-Sau thay đổi, xác nhận phục hồi bằng cùng phạm vi và phép tổng hợp. Không so tổng trước với trung bình sau rồi kết luận queue đã giảm.
+After a change, confirm recovery using the same scope and aggregation. Do not compare a sum before with an average after and conclude the queue has dropped.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Gọi max không gian là max trong khoảng thời gian | Hiểu sai trục tổng hợp | Tách prefix không gian với cửa sổ/rollup thời gian |
-| Dùng avg khi cần tổng quy mô | Bỏ mất ảnh hưởng số nguồn | Xác định đơn vị câu hỏi và tính cộng được |
-| Sum phần trăm mọi host | Tạo số khó diễn giải | Xem mẫu số/công suất và nguồn metric |
-| Group by service trên metric host không có quan hệ service | Phân bổ tài nguyên sai | Dùng nguồn tiến trình/container hoặc ngữ cảnh đúng |
-| Trung bình các tỷ lệ hoặc p95 tùy ý | Kết luận tổng thể sai | Giữ mẫu số hoặc phân bố phù hợp |
-| Không xem source count khi autoscaling | Nhầm thay đổi nhóm với cải thiện hiệu năng | Đối chiếu số nguồn và công suất |
-| Thiếu tag được coi là không có tài nguyên | Bỏ sót nguồn | Kiểm tra mức bao phủ metadata |
-| Chỉ cộng những đường đang hiển thị | Có thể bỏ nhóm do filter/giới hạn | Kiểm tra tập kết quả thực tế |
-| Bỏ group by để kỳ vọng giảm chi phí thu thập | Nhầm truy vấn với nguồn | Quản lý cardinality ở đúng chặng |
+| Calling space max the max over a time range | Misunderstands aggregation axis | Separate space prefix from time window/rollup |
+| Using avg when total scale is needed | Loses the effect of source count | Determine the unit of the question and additivity |
+| Summing percentages across all hosts | Produces hard-to-interpret numbers | Check denominator/capacity and metric source |
+| Grouping by service on a host metric without service relationship | Wrong resource attribution | Use process/container sources or right context |
+| Arbitrarily averaging rates or p95s | Wrong overall conclusion | Keep proper denominator or distribution |
+| Ignoring source count during autoscaling | Confuses group changes with performance gains | Compare against source count and capacity |
+| Treating missing tag as no resource | Overlooks sources | Check metadata coverage |
+| Summing only the displayed lines | May omit groups due to filters/limits | Check the actual result set |
+| Removing group by expecting lower ingestion cost | Confuses query with source | Manage cardinality at the right stage |
 
-## 14. Bài thực hành tính và kiểm chứng
+## 14. Practice Exercises: Calculation and Verification
 
-Dùng bảng bốn chuỗi ở đầu bài hoặc một tập lab có hợp đồng tương đương:
+Use the four-series table at the beginning of the lesson or a lab set with an equivalent contract:
 
-1. Tính sum, avg, min, max của toàn tập.
-2. Tính các kết quả theo service, region và tổ hợp service/region.
-3. Viết truy vấn Datadog tương ứng với metric thật.
-4. Đối chiếu những tag thực sự có trên từng nguồn.
-5. Giải thích vì sao trung bình các service average khác trung bình toàn bộ chuỗi trong ví dụ.
-6. Chọn một đại lượng có thể sum và một đại lượng không nên sum theo cách đơn giản.
-7. Phân biệt một phép gộp theo không gian với một phép gộp theo thời gian.
-8. Mô tả tác động khi một nguồn ngừng gửi hoặc một instance mới xuất hiện.
-9. Viết cách tính tỷ lệ lỗi toàn tập từ tử số/mẫu số phù hợp.
-10. Đề xuất thứ tự thu hẹp phạm vi khi một region có dấu hiệu xấu.
+1. Compute sum, avg, min, max of the entire set.
+2. Compute results by service, region, and service/region combination.
+3. Write the corresponding Datadog queries with real metrics.
+4. Cross-check which tags actually exist on each source.
+5. Explain why the average of service averages differs from the average of all series in the example.
+6. Pick one quantity that can be summed and one quantity that should not be summed naively.
+7. Distinguish a space aggregation from a time aggregation.
+8. Describe the impact when one source stops sending or a new instance appears.
+9. Write how to compute an overall error rate from the appropriate numerator/denominator.
+10. Propose a narrowing order when one region shows bad signs.
 
-Người học hoàn thành bài khi có thể nhìn một truy vấn và giải thích tập chuỗi được chọn, các nhóm tạo ra và ý nghĩa phép tổng hợp. Khi phạm vi nguồn, đơn vị cùng hai trục không gian/thời gian được hiểu rõ, biểu đồ Datadog trở thành bằng chứng có thể kiểm tra thay vì một con số tổng hợp khó diễn giải.
+Learners complete the lesson when they can look at a query and explain the selected series set, the generated groups, and the meaning of the aggregation. When source scope, units, and both space and time axes are well understood, a Datadog graph becomes verifiable evidence rather than an opaque aggregate number.

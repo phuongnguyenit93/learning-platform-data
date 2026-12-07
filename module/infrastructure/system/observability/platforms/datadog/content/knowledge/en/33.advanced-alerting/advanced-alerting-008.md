@@ -1,806 +1,806 @@
-# RUM, Synthetics, database và network monitors theo nguồn dữ liệu
+# RUM, Synthetics, Database, and Network Monitors by Data Source
 
-Một trang thanh toán chậm có thể xuất hiện trong nhiều nguồn dữ liệu: RUM ghi nhận người dùng phải chờ, Synthetics phát hiện một hành trình kiểm tra thất bại, database có truy vấn đang chờ và network ghi nhận kết nối bất thường. Các tín hiệu cùng liên quan tới trải nghiệm, nhưng mỗi nguồn quan sát một tập dữ liệu và một đoạn của hệ thống.
+A slow checkout page can appear across multiple telemetry sources: RUM captures users waiting, Synthetics flags a failing test journey, the database shows waiting queries, and the network records abnormal connections. Each signal relates to user experience, yet each source observes a distinct dataset and slice of the system.
 
-Chọn monitor theo nguồn dữ liệu giúp đặt đúng câu hỏi, xác định đúng phạm vi và tránh dùng một kết quả để kết luận vượt quá bằng chứng. Điều quan trọng không chỉ là chọn tên monitor trên giao diện, mà còn biết dữ liệu nào được đánh giá, cách đếm hoặc đo, nhịp cập nhật và trường hợp không có dữ liệu.
+Choosing monitors by data source helps ask the right question, set accurate scope, and avoid drawing conclusions beyond the evidence. What matters is not merely picking a monitor name in the UI, but knowing which data is evaluated, how it is counted or measured, its update cadence, and what happens when data is missing.
 
-Bài học hướng dẫn lựa chọn và phối hợp monitor từ RUM, Synthetic Monitoring, Database Monitoring và các nguồn network trong Datadog. Các cấu hình và ngưỡng minh họa cần được điều chỉnh bằng dữ liệu thực tế; bài không tạo monitor hoặc gửi thông báo trên tài khoản của bạn.
+This lesson guides choosing and coordinating monitors from RUM, Synthetic Monitoring, Database Monitoring, and network sources in Datadog. Illustrative configs and thresholds must be tuned with real data; this lesson creates no monitors and sends no notifications on your account.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn nguồn dữ liệu theo câu hỏi vận hành.
-- Phân biệt RUM metrics và retained events.
-- Đọc Synthetic monitor theo assertion, lịch chạy, retry và location.
-- Phân biệt database metrics với DBM Query Samples và Explain Plans.
-- Chọn đúng loại network monitor cho kết nối, lưu lượng, đường đi hoặc thiết bị.
-- Thiết kế scope, group, mẫu số và chính sách thiếu dữ liệu theo từng nguồn.
-- Kết nối cảnh báo thành đường điều tra mà không coi tương quan là nguyên nhân.
+- Choose a data source suited to the operational question.
+- Distinguish RUM metrics from retained events.
+- Read Synthetic monitors by assertions, schedule, retries, and locations.
+- Distinguish database metrics from DBM Query Samples and Explain Plans.
+- Pick the right network monitor type for connections, traffic, paths, or devices.
+- Design scope, grouping, denominators, and missing-data policies per source.
+- Connect alerts into an investigation path without mistaking correlation for causation.
 
-## 1. Bắt đầu từ câu hỏi và vị trí quan sát
+## 1. Start from the Question and Observation Vantage Point
 
-| Câu hỏi | Nguồn phù hợp để bắt đầu | Bằng chứng chính |
+| Question | Suitable source to start with | Primary evidence |
 | --- | --- | --- |
-| Người dùng thực đang gặp lỗi hoặc chậm ở đâu? | RUM | Session, view, action, resource, error hoặc metric tổng hợp tương ứng |
-| Một hành trình hoặc endpoint có chạy được từ vị trí kiểm tra không? | Synthetics | Kết quả test, assertion, step, location và thời điểm chạy |
-| Database hoặc query có chờ, chạy lâu hoặc thay đổi plan không? | Database metrics và DBM | Metric database, Query Samples, Explain Plans |
-| Kết nối giữa hai thành phần có dấu hiệu bất thường không? | Cloud Network Monitoring | Dữ liệu kết nối và chỉ số client/server |
-| Đường từ nguồn tới đích có RTT, loss hoặc jitter tăng không? | Network Path | Probe và dữ liệu đường đi |
-| Một router, switch hoặc interface có vấn đề không? | Network Device Monitoring và metric liên quan | Trạng thái, lỗi, lưu lượng hoặc dữ liệu thiết bị |
+| Where are real users hitting errors or slowdowns? | RUM | Sessions, views, actions, resources, errors, or aggregated metrics |
+| Can a user journey or endpoint run from a test location? | Synthetics | Test results, assertions, steps, locations, and run timestamps |
+| Is the database or query waiting, running long, or changing plans? | Database metrics and DBM | Database metrics, Query Samples, Explain Plans |
+| Do connections between two components show anomalies? | Cloud Network Monitoring | Connection data and client/server indicators |
+| Is RTT, loss, or jitter rising along a path from source to destination? | Network Path | Probes and path telemetry |
+| Does a router, switch, or interface have issues? | Network Device Monitoring and related metrics | Status, errors, traffic, or device metrics |
 
-Một tín hiệu có thể hỗ trợ nhiều câu hỏi, nhưng không nên yêu cầu nó chứng minh mọi tầng.
+One signal can inform multiple questions, yet should not be asked to prove every layer.
 
-Ví dụ, HTTP test trả status đúng chưa chứng minh tất cả người dùng ở mọi quốc gia đều hoàn thành thanh toán. Database CPU bình thường chưa chứng minh không có một nhóm query bị khóa. RUM không có lỗi mới chưa chứng minh SDK còn gửi dữ liệu.
+For instance, an HTTP test returning the right status does not prove all users worldwide complete checkout. Normal database CPU does not prove no query group is blocked. Zero new RUM errors does not prove the SDK is still transmitting data.
 
-### 1.1. Chủ động và quan sát hoạt động thực
+### 1.1. Active Probing vs. Observing Real Activity
 
-RUM và các nguồn database/network thường quan sát hoạt động được thu thập từ hệ thống thực tế. Synthetics tạo hoạt động kiểm tra theo kịch bản và vị trí đã chọn.
+RUM and database/network sources generally observe activity collected from live systems. Synthetics generates test activity using chosen scripts and locations.
 
-Hai cách bổ sung cho nhau:
+Both complement each other:
 
-- Có người dùng nhưng test chưa phủ đúng hành trình: RUM có thể thấy vấn đề mà test bỏ qua.
-- Chưa có người dùng vào ban đêm: test chủ động vẫn có thể phát hiện đường vào hỏng.
-- Chỉ một vùng hoặc trình duyệt bị ảnh hưởng: cần scope tương ứng để thấy.
-- Thành phần nội bộ có dấu hiệu xấu: cần đối chiếu tác động thay vì suy từ trạng thái riêng.
+- Users hit journeys tests do not cover: RUM catches issues tests miss.
+- No users active at night: active tests still catch broken ingress paths.
+- Only one region or browser affected: proper scoping is required to see it.
+- Internal components look unhealthy: cross-check impact instead of assuming from isolated status.
 
-### 1.2. Một nguồn có thể dẫn tới nhiều kiểu monitor
+### 1.2. One Source Can Lead to Multiple Monitor Types
 
-“Monitor theo nguồn” không có nghĩa mỗi sản phẩm chỉ dùng đúng một loại alert.
+"Monitor by source" does not mean each product uses only one alert type.
 
-RUM có thể dùng metric tổng hợp hoặc event còn được giữ. Database có metric từ integration và dữ liệu DBM. Network có Agent checks, CNM, Network Path và metric thiết bị. Danh mục monitor Datadog phân biệt những loại này theo dữ liệu và điều kiện. [Monitor Types](https://docs.datadoghq.com/monitors/create/types/)
+RUM can use aggregated metrics or retained events. Databases have integration metrics and DBM data. Networking spans Agent checks, CNM, Network Path, and device metrics. Datadog's monitor catalog differentiates these types by underlying data and conditions. [Monitor Types](https://docs.datadoghq.com/monitors/create/types/)
 
-## 2. Một hợp đồng dữ liệu chung cho mọi monitor
+## 2. A Shared Data Contract for Every Monitor
 
-Trước khi chọn threshold, điền các thông tin sau:
+Before picking thresholds, fill in these details:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Question to answer |
 | --- | --- |
-| Đối tượng | Application, hành trình test, database instance, cặp client/server hay thiết bị nào? |
-| Nguồn | Metric, event được giữ, query snapshot, kết quả test hay probe? |
-| Đơn vị | Số sự kiện, số đối tượng duy nhất, giây, byte/s, tỷ lệ hay trạng thái? |
-| Scope | Những app, env, version, host, region hoặc endpoint nào được chọn? |
-| Phép tính | Count, unique count, percentile, average, ratio hoặc điều kiện test? |
-| Nhóm | Đơn vị nào có thể sở hữu và xử lý độc lập? |
-| Thời gian | Cửa sổ, nhịp dữ liệu, delay hoặc lịch test nào? |
-| Dữ liệu thiếu | Không hoạt động, không có mẫu hay mất đường thu thập? |
-| Hành động | Người nhận cần làm gì đầu tiên? |
-| Bằng chứng tiếp theo | Explorer, test result, query sample hoặc network view nào? |
+| Target | Which application, test journey, database instance, client/server pair, or device? |
+| Source | Metric, retained event, query snapshot, test result, or probe? |
+| Unit | Event count, unique entities, seconds, bytes/sec, ratio, or status? |
+| Scope | Which apps, envs, versions, hosts, regions, or endpoints? |
+| Calculation | Count, unique count, percentile, average, ratio, or test condition? |
+| Grouping | Which unit can own and remediate independently? |
+| Timing | Which window, cadence, delay, or test schedule? |
+| Missing data | Idle activity, unsampled, or lost ingestion path? |
+| Action | What should recipients do first? |
+| Follow-up evidence | Which Explorer, test result, query sample, or network view? |
 
-Không cần tạo cùng một cấu hình năm phút và cùng một chính sách NO DATA cho mọi hàng. Mỗi nguồn có vòng đời và cách tạo dữ liệu khác nhau.
+Do not copy an identical five-minute window and NO DATA policy across every row. Every source has its own lifecycle and emission mechanics.
 
-## 3. RUM monitor: từ trải nghiệm đã thu thập
+## 3. RUM Monitors: From Collected Experience
 
-### 3.1. RUM quan sát gì?
+### 3.1. What Does RUM Observe?
 
-RUM giúp quan sát hoạt động và trải nghiệm web/mobile của người dùng trong phạm vi SDK và cấu hình thu thập. Tùy event, bạn có thể quan tâm số lỗi, view chậm, tương tác, resource hoặc phiên bản ứng dụng.
+RUM observes web/mobile user activity and experience within SDK scope and collection settings. Depending on events, you may track error counts, slow views, actions, resources, or app versions.
 
-Monitor nên nêu rõ tập người dùng hoặc hoạt động đang đại diện:
+Monitors should clearly specify the represented user or activity slice:
 
 ```text
-Ứng dụng: storefront web
-Môi trường: prod
-Trang hoặc view: checkout
-Cohort: một nhóm version hoặc browser khi cần điều tra
-Câu hỏi: tỷ lệ view có lỗi hoặc chỉ số trải nghiệm có vượt mức đã chọn không?
+Application: storefront web
+Environment: prod
+Page or view: checkout
+Cohort: specific version or browser group when investigating
+Question: is error-view rate or experience metric exceeding the selected mark?
 ```
 
-Không dùng số view để gọi là số người dùng, hoặc số error event để gọi là số session thất bại, nếu chưa có phép đếm và định nghĩa tương ứng.
+Do not call view counts "user counts," or error event counts "failed sessions," without matching definitions and counting logic.
 
-### 3.2. Chọn metrics hay retained events
+### 3.2. Choosing Metrics vs. Retained Events
 
-Datadog hiện cho phép chọn full traffic metrics hoặc retained events theo mô hình RUM đang dùng. Với RUM without Limits, metric được tính trước retention filters trên dữ liệu đã ingest; retained events phục vụ các thuộc tính và ngữ cảnh sự kiện chi tiết. [Alerting With RUM Data](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/#choosing-between-monitoring-metrics-and-events)
+Datadog supports selecting full-traffic metrics or retained events depending on the RUM model in use. With RUM without Limits, metrics are computed ahead of retention filters on ingested data; retained events preserve granular attributes and event context. [Alerting With RUM Data](https://docs.datadoghq.com/real_user_monitoring/guide/alerting-with-rum/#choosing-between-monitoring-metrics-and-events)
 
-| Chọn nguồn | Phù hợp khi | Điều cần kiểm tra |
+| Source choice | Fits when | What to check |
 | --- | --- | --- |
-| Metrics | Theo dõi xu hướng, availability, lỗi hoặc hiệu năng trên tập ingest | Dimension và metric có sẵn, cách tính, thời điểm cập nhật |
-| Retained events | Cần điều kiện trên thuộc tính hoặc nhóm sự kiện cụ thể | Retention filters có giữ đủ dữ liệu cần cảnh báo không? |
+| Metrics | Tracking trends, availability, errors, or performance across ingested traffic | Available dimensions and metrics, calculation, update timing |
+| Retained events | Conditions require specific attributes or event subsets | Do retention filters keep enough target data to alert on? |
 
-“100% dữ liệu ingest” không có nghĩa tự phục hồi những session chưa được SDK gửi. Client sampling vẫn ảnh hưởng tập dữ liệu đầu vào. [Best Practices for RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/)
+"100% ingested data" does not recover sessions the SDK never emitted. Client-side sampling still governs the input dataset. [Best Practices for RUM Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/best-practices-for-rum-sampling/)
 
-Cần ghi nguồn của monitor để người điều tra hiểu vì sao số tổng hợp và số event mở được có thể khác nhau.
+Document the monitor's source so investigators understand why aggregated numbers and viewable individual events can differ.
 
-### 3.3. Count, unique count và measure
+### 3.3. Count, Unique Count, and Measure
 
-RUM monitor hỗ trợ đếm event, đếm giá trị duy nhất của facet hoặc tổng hợp measure bằng các phép như average và percentile. Có thể thêm query và công thức tùy nguồn, cấu hình. [Real User Monitoring Monitor](https://docs.datadoghq.com/monitors/types/real_user_monitoring/#define-the-search-query)
+RUM monitors support counting events, counting unique facet values, or aggregating measures via average and percentiles. Multiple queries and formulas can be added depending on source and setup. [Real User Monitoring Monitor](https://docs.datadoghq.com/monitors/types/real_user_monitoring/#define-the-search-query)
 
-Ba câu hỏi khác nhau:
+Three distinct questions:
 
-| Câu hỏi | Đại lượng cần tìm |
+| Question | Quantity needed |
 | --- | --- |
-| Có bao nhiêu lỗi được ghi nhận? | Count error events |
-| Có bao nhiêu session bị ảnh hưởng? | Đếm session theo điều kiện hoặc unique session phù hợp |
-| Các view có thời gian tải như thế nào? | Measure trên view, phép tổng hợp và đơn vị rõ |
+| How many errors were logged? | Count error events |
+| How many sessions were affected? | Count matching sessions or unique session IDs |
+| How fast do views load? | Measure on views, clear aggregation and unit |
 
-Chỉ đổi tên notification không làm phép count biến thành tỷ lệ người dùng bị ảnh hưởng.
+Renaming a notification does not transform an event count into a percentage of affected users.
 
-### 3.4. Thiết kế tỷ lệ theo cùng một đơn vị
+### 3.4. Design Ratios Using Matching Units
 
-Ví dụ trong một tập dữ liệu minh họa:
+Example in an illustrative dataset:
 
 ```text
-20 view
-6 view có ít nhất một lỗi
-Tổng cộng 30 error events
+20 views
+6 views had at least one error
+30 total error events
 ```
 
-Các phép tính:
+Calculations:
 
-- 6/20 = 30% view có lỗi.
-- 30/20 = 1,5 lỗi trên mỗi view.
-- 30/20 × 100 = 150 không phải tỷ lệ phần trăm view bị lỗi.
+- 6/20 = 30% of views had errors.
+- 30/20 = 1.5 errors per view.
+- 30/20 × 100 = 150 is not the percentage of errored views.
 
-Nếu mục tiêu là tỷ lệ view có lỗi, tử số cần đếm view đáp ứng điều kiện, không đếm mọi error event. Nếu mục tiêu là số lỗi trung bình mỗi view, hãy đặt tên đúng đại lượng.
+If the goal is errored-view rate, the numerator must count qualifying views rather than all error events. If the goal is average errors per view, name the quantity accurately.
 
-Hai query phải cùng app, môi trường, cohort và cách xử lý thời gian.
+Both queries must share the same app, environment, cohort, and time semantics.
 
-### 3.5. Chú ý vòng đời session và view
+### 3.5. Watch Session and View Lifecycles
 
-Một số RUM metrics được tính khi session hoặc view bắt đầu được nhận diện; một số khác khi đối tượng trở nên inactive. Chia hai metric khác thời điểm vòng đời trên cửa sổ ngắn có thể tạo tỷ lệ không như mong đợi. [RUM Metrics — When Metrics Are Computed](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/#when-metrics-are-computed)
+Some RUM metrics are computed when a session or view begins; others when the entity becomes inactive. Dividing two metrics from different lifecycle points over short windows can yield unexpected ratios. [RUM Metrics — When Metrics Are Computed](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/metrics/#when-metrics-are-computed)
 
-Trước khi cảnh báo trên tỷ lệ, kiểm tra định nghĩa của từng metric và tập đối tượng trong mẫu số. Đừng tự coi mọi metric có chữ session đều cùng tập session trong từng phút.
+Before alerting on a ratio, inspect each metric's definition and denominator population. Do not assume every metric mentioning "session" covers the identical session set minute by minute.
 
-### 3.6. Bản thiết kế RUM monitor minh họa
+### 3.6. Illustrative RUM Monitor Design
 
 ```text
-Mục tiêu: phát hiện view checkout có lỗi tăng.
-Nguồn: metrics phù hợp hoặc retained view events đã được kiểm tra.
+Goal: detect rising checkout views with errors.
+Source: verified metrics or retained view events.
 Scope: application storefront, prod, view checkout.
-Tử số: số view có ít nhất một lỗi theo định nghĩa của nhóm.
-Mẫu số: số view trong cùng tập và cách xử lý vòng đời.
-Window: chọn theo lưu lượng đủ để tỷ lệ có ý nghĩa.
-Nhóm: version hoặc browser ổn định, chỉ khi có hành động tương ứng.
-Điều kiện: tỷ lệ vượt mức được đối chứng bằng lịch sử.
-Dữ liệu thiếu: phân biệt ít người dùng với SDK/pipeline mất tín hiệu.
-Đọc tiếp: RUM Explorer, view/session liên quan, errors và backend trace nếu có.
+Numerator: views with at least one error per team definition.
+Denominator: views in the same set and lifecycle model.
+Window: sized for enough traffic to make the ratio meaningful.
+Grouping: stable version or browser, only when tied to action.
+Condition: ratio exceeding historically cross-checked mark.
+Missing data: distinguish low user traffic from SDK/pipeline loss.
+Follow-up: RUM Explorer, relevant views/sessions, errors, and backend traces if linked.
 ```
 
-Đây là đặc tả thiết kế, không phải payload API.
+This is a design specification, not an API payload.
 
-### 3.7. RUM không có dữ liệu
+### 3.7. When RUM Has No Data
 
-Một trang ít người truy cập ban đêm có thể không tạo event. Một sự cố khiến trang không tải SDK cũng có thể làm RUM giảm mạnh. Vì vậy, một monitor count giảm cần hiểu cả nhịp người dùng và khả năng thu thập.
+Low-traffic pages at night may produce zero events. An outage preventing the page from loading the SDK can also drop RUM counts sharply. Thus, a falling-count monitor must factor in user rhythms and collection health.
 
-Với điều kiện below trong monitor event được group, không nên mặc định một nhóm biến mất luôn được đánh giá như zero độc lập. Kiểm tra quy tắc no-data/below của đúng loại RUM monitor và thử scope cần bảo vệ.
+With `below` conditions on grouped event monitors, do not assume a vanished group is always evaluated independently as zero. Check the no-data/below rules of that exact RUM monitor type and test the protected scope.
 
-Synthetics có thể bổ sung quan sát khi không có người dùng thực, nhưng cần đi đúng đường truy cập quan trọng.
+Synthetics can supplement visibility when real users are absent, provided they hit critical paths accurately.
 
-## 4. Synthetic monitor: từ kết quả test chủ động
+## 4. Synthetic Monitors: From Active Test Results
 
-### 4.1. Monitor gắn với test
+### 4.1. Monitors Are Attached to Tests
 
-Khi tạo Synthetic test, Datadog tự tạo monitor liên quan. Điều kiện được quản lý trong cấu hình test; việc tạo Synthetic monitor diễn ra từ phần Synthetic Monitoring. [Synthetic Monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/)
+Creating a Synthetic test automatically creates its associated monitor in Datadog. Conditions are managed in test configuration; Synthetic monitor creation happens within Synthetic Monitoring. [Synthetic Monitors](https://docs.datadoghq.com/monitors/types/synthetic_monitoring/)
 
-Vì vậy, trước khi nghĩ về cảnh báo, cần định nghĩa test đo điều gì:
+Therefore, define what the test verifies before thinking about alerts:
 
-| Loại kiểm tra | Ví dụ điều kiện cần xác nhận |
+| Test type | Example conditions to verify |
 | --- | --- |
-| API HTTP | Status, nội dung và thời gian đáp ứng của một endpoint |
-| Browser | Hoàn thành hành trình và assertion tại các bước |
-| DNS/TCP/SSL hoặc subtype khác | Điều kiện kỹ thuật theo loại test |
-| Private location | Kiểm tra từ mạng có khả năng truy cập mục tiêu nội bộ |
+| API HTTP | Status, body content, and response time of an endpoint |
+| Browser | Journey completion and step-level assertions |
+| DNS/TCP/SSL or other subtypes | Technical conditions per test type |
+| Private location | Checks from a network able to reach internal targets |
 
-Một test chỉ kiểm tra trang đầu không chứng minh toàn bộ luồng đặt hàng. Một endpoint trả status thành công nhưng nội dung nghiệp vụ sai cần assertion phù hợp mới bị phát hiện.
+A test checking only the landing page does not prove the entire order flow works. An endpoint returning an OK status with bad business content requires proper assertions to catch.
 
-### 4.2. Kết quả một lần chạy và trạng thái monitor
+### 4.2. Single Run Results vs. Monitor Status
 
-Synthetics áp dụng lịch chạy, fast retries, location và điều kiện theo thời gian để xác định trạng thái. Timer minimum duration bắt đầu sau lần fast retry cuối cùng thất bại. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/)
+Synthetics applies schedules, fast retries, locations, and time-based rules to determine status. The minimum-duration timer starts after the final failed fast retry. [Understanding Synthetic Monitor Alerting](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/)
 
-Không mặc định mọi dòng Fail trong test results đều tạo một alert riêng. Cũng không mặc định một lần Pass ở một location làm mọi điều kiện cảnh báo được phục hồi.
+Do not assume every Fail row in test results triggers its own alert. Nor assume a single Pass in one location recovers all alert conditions.
 
-### 4.3. Chọn location theo phạm vi cần bảo vệ
+### 4.3. Choose Locations Around the Scope to Protect
 
-Một test từ mạng nội bộ có thể truy cập API qua đường khác người dùng bên ngoài. Một public location có thể gặp vấn đề DNS hoặc routing chỉ ở khu vực đó.
+An internal network test may reach an API over a different path than external users. A public location may hit regional DNS or routing issues.
 
-Thiết kế cần trả lời:
+Designs should answer:
 
-- Đường truy cập nào đại diện cho khách hàng hoặc dịch vụ phụ thuộc?
-- Một location lỗi đã đủ cần hành động chưa?
-- Có cần nhiều location cùng lỗi để phản ứng?
-- Nếu chỉ một region còn lỗi, việc monitor recovery có phù hợp mục tiêu không?
+- Which access path represents customers or dependent services?
+- Does a single failing location warrant action?
+- Must multiple locations fail together to respond?
+- If only one region remains broken, does monitor recovery fit the goal?
 
-Nếu yêu cầu mọi location cùng lỗi mới alert, bạn đang chấp nhận khả năng một sự cố cục bộ chưa tạo alert chung. Đây là quyết định phạm vi tác động, không chỉ là cách giảm nhiễu.
+Requiring all locations to fail before alerting accepts missing localized outages. That is an impact-scope decision, not merely a noise-reduction tweak.
 
-### 4.4. Ví dụ thiết kế Synthetic monitor
+### 4.4. Illustrative Synthetic Monitor Design
 
 ```text
-Mục tiêu: kiểm tra người dùng có vào và xem được trang checkout.
-Test: browser journey với tài khoản dữ liệu thử phù hợp.
-Assertions: trang đúng, bước quan trọng hoàn thành, không chỉ mở URL.
-Locations: các vùng đại diện cho đường truy cập cần bảo vệ.
-Lịch chạy: đủ để phát hiện trong thời gian đội yêu cầu.
-Fast retries: xử lý lỗi thoáng qua theo thiết kế.
-Minimum duration: chọn cùng lịch chạy và retry.
-Location rule: phản ánh sự cố cục bộ hay diện rộng cần cảnh báo.
-Đọc tiếp: failed step, screenshot, waterfall, response và trace liên quan.
+Goal: verify users can enter and view the checkout page.
+Test: browser journey with appropriate test account data.
+Assertions: right page loaded, key steps completed, not merely opening a URL.
+Locations: regions representing access paths requiring protection.
+Schedule: frequent enough to detect within team lead-time targets.
+Fast retries: absorb transient glitches per design.
+Minimum duration: tuned alongside schedule and retries.
+Location rule: reflects whether local or widespread outages should alert.
+Follow-up: failed step, screenshot, waterfall, response, and linked traces.
 ```
 
-Chọn dữ liệu thử và kịch bản không tạo thao tác ngoài mục đích kiểm tra. Khi cần test giao dịch có tác dụng thật, thiết kế phải nêu rõ phạm vi và quyền đã được tổ chức chấp thuận.
+Select test data and scripts that avoid side effects outside testing goals. When transactions must exercise real effects, document approved scope and authorization.
 
-### 4.5. CI/CD không đồng nhất với alert chạy lịch
+### 4.5. CI/CD Runs Are Not Equal to Scheduled Alerting
 
-Kết quả CI/CD-triggered Synthetic runs không được đánh giá cho Synthetic monitor alert như scheduled runs. Một lần chạy tay trên test đang active có thể ảnh hưởng trạng thái theo quy tắc riêng. [Synthetic Monitor — Run Types](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-runs-that-generate-alerts)
+CI/CD-triggered Synthetic runs are not evaluated for Synthetic monitor alerts the way scheduled runs are. Manual runs on active tests can affect status under specific rules. [Synthetic Monitor — Run Types](https://docs.datadoghq.com/synthetics/guide/how-synthetics-monitors-trigger-alerts/#test-runs-that-generate-alerts)
 
-Không dùng kết quả quality gate trong pipeline để suy monitor chạy lịch đã phục hồi. Kiểm tra đúng run type, môi trường và cấu hình.
+Do not use a passing pipeline quality gate to assume scheduled monitors recovered. Verify run type, environment, and configuration.
 
-### 4.6. Khi không có kết quả test
+### 4.6. When Test Results Are Missing
 
-Không có kết quả có thể do test pause, lịch chưa chạy hoặc private location không thực hiện kịp. Cần kiểm tra cả hệ thống kiểm tra, không chỉ ứng dụng mục tiêu.
+Missing results can stem from paused tests, unreached schedules, or private locations failing to execute on time. Check the testing infrastructure itself, not only the target app.
 
-Nếu private worker mất kết nối hoặc quá tải, dữ liệu test thiếu không tự chứng minh API đã ngừng hoạt động. Một đường kiểm tra độc lập có thể giúp phân biệt.
+If a private worker disconnects or overloads, missing test data does not prove the API went down. An independent check path helps tell them apart.
 
-Tách ba tình huống:
+Separate three scenarios:
 
-| Tình huống | Điều cần xem |
+| Scenario | What to examine |
 | --- | --- |
-| Test chạy và assertion thất bại | Bằng chứng của lần chạy và mục tiêu |
-| Test chưa chạy hoặc không có kết quả | Lịch, trạng thái test, location/worker và ingestion |
-| Test chạy đường khác người dùng | Thiết kế đường vào, xác thực, DNS, proxy và dữ liệu thử |
+| Test ran and assertion failed | Run evidence and target behavior |
+| Test did not run or has no results | Schedule, test state, location/worker, and ingestion |
+| Test uses a different path than users | Ingress design, auth, DNS, proxies, and test data |
 
-## 5. Database monitor: chọn đúng lớp dữ liệu
+## 5. Database Monitors: Pick the Right Data Layer
 
-### 5.1. Database metrics và DBM event không phải một nguồn duy nhất
+### 5.1. Database Metrics and DBM Events Are Not One Single Source
 
-| Lớp dữ liệu | Ví dụ câu hỏi |
+| Data layer | Example questions |
 | --- | --- |
-| Metric từ integration/Agent | Connections, cache, replication lag hoặc tài nguyên có vượt mức không? |
-| DBM Query Metrics | Query nào đóng góp thời gian, số lần chạy hoặc tải theo dữ liệu có sẵn? |
-| DBM Query Samples | Query nào được quan sát đang chạy, chờ hoặc chạy lâu? |
-| DBM Explain Plans | Plan có đặc tính hoặc cost thay đổi đáng chú ý không? |
+| Integration/Agent metrics | Are connections, cache, replication lag, or resources exceeding limits? |
+| DBM Query Metrics | Which queries drive time, execution count, or load in available data? |
+| DBM Query Samples | Which queries are observed running, waiting, or running long? |
+| DBM Explain Plans | Did plan characteristics or cost change notably? |
 
-Nếu muốn cảnh báo trên một metric database đã thu thập, chọn metric monitor và metric đúng định nghĩa. Nếu muốn cảnh báo từ Query Samples hoặc Explain Plans, DBM monitor có bộ chọn và query theo dữ liệu đó.
+To alert on collected database metrics, pick a metric monitor with well-defined metrics. To alert on Query Samples or Explain Plans, DBM monitors offer selectors and queries over that data.
 
-DBM monitor hỗ trợ Query Samples và Explain Plans, cùng các điểm bắt đầu như Waiting Queries hoặc Long Running Queries. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/)
+DBM monitors support Query Samples and Explain Plans, alongside starting presets like Waiting Queries or Long Running Queries. [Database Monitoring Monitor](https://docs.datadoghq.com/monitors/types/database_monitoring/)
 
-Không suy rằng có dashboard CPU của database là đã bật và thu thập đủ DBM query data.
+Do not assume having a database CPU dashboard means DBM query data is enabled and fully collected.
 
-### 5.2. Query sample là snapshot
+### 5.2. Query Samples Are Snapshots
 
-Query Samples thể hiện các query đang chạy hoặc vừa hoàn thành tại thời điểm được quan sát; chúng không nhất thiết đại diện mọi lần thực thi. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/)
+Query Samples capture queries running or recently finished when observed; they do not necessarily represent every single execution. [Exploring Query Samples](https://docs.datadoghq.com/database_monitoring/query_samples/)
 
-Một query chạy lâu có thể có nhiều cơ hội xuất hiện trong các snapshot hơn một query rất ngắn. Vì vậy, số mẫu không tự là số execution.
+A long-running query has more chances to appear in snapshots than a tiny sub-millisecond query. Therefore, sample count is not execution count.
 
-Cần biết monitor đang tính:
+Know what the monitor computes:
 
-- Số event mẫu.
-- Số giá trị duy nhất của một facet.
-- Một measure trên tập mẫu.
-- Một metric đã được thu thập riêng.
+- Count of sample events.
+- Count of unique facet values.
+- A measure across the sample set.
+- A separately collected metric.
 
-Đặt tên alert theo đại lượng thật của editor. Tránh gọi “1.000 query lỗi” khi query thực tế chỉ đếm mẫu hoặc unique statement.
+Name the alert after the editor's actual quantity. Avoid calling it "1,000 failed queries" when the query really counts samples or unique statements.
 
-### 5.3. Chọn instance và query scope
+### 5.3. Choose Instance and Query Scope
 
-Một service có thể dùng nhiều database, proxy hoặc cluster. Database tag service không luôn trùng tên API.
+A service may touch multiple databases, proxies, or clusters. A database `service` tag does not always match the API name.
 
-Scope nên xác định rõ:
+Scope should clearly define:
 
-- Engine và môi trường.
-- Instance hoặc cluster cần quan sát.
-- Database/schema/user nếu có ý nghĩa.
-- Query family hoặc statement được chuẩn hóa nếu phù hợp.
-- Loại trạng thái chờ hoặc thời gian cần quan tâm.
+- Engine and environment.
+- Target instance or cluster.
+- Database/schema/user if meaningful.
+- Normalized query family or statement if appropriate.
+- Wait state or duration type of interest.
 
-Không gộp mọi database của tổ chức rồi dùng một threshold cho các workload rất khác nhau.
+Do not lump every database in the organization under one threshold across vastly different workloads.
 
-### 5.4. Ví dụ monitor truy vấn chờ
+### 5.4. Example Waiting-Queries Monitor
 
 ```text
-Mục tiêu: phát hiện nhóm truy vấn chờ tăng bất thường trên database checkout.
-Nguồn: DBM Query Samples.
-Điểm bắt đầu: preset Waiting Queries trong giao diện.
-Scope: prod và instance/cluster đã xác nhận phục vụ checkout.
-Phép đo: đọc đúng count/unique count hoặc measure mà preset đang dùng.
-Nhóm: instance hoặc database user khi nhóm đó có chủ sở hữu.
-Window: theo nhịp thu thập và thời gian cần phản ứng.
-Threshold: đối chứng với bình thường và giai đoạn có tác động.
-Đọc tiếp: query samples, trạng thái chờ, blocker và tài nguyên database.
+Goal: detect unusual growth in waiting queries on the checkout database.
+Source: DBM Query Samples.
+Starting point: Waiting Queries preset in the UI.
+Scope: prod and confirmed checkout instance/cluster.
+Measurement: read exact count, unique count, or measure used by the preset.
+Grouping: instance or database user when owned separately.
+Window: aligned with collection cadence and reaction time.
+Threshold: cross-checked against normal baselines and impact periods.
+Follow-up: query samples, wait events, blockers, and database resources.
 ```
 
-Không lấy số ví dụ trong một tài liệu làm threshold chung. Mức chờ bình thường phụ thuộc workload, pool và số kết nối.
+Do not take an example number from documentation as a universal threshold. Normal wait levels depend on workload, pooling, and connection counts.
 
-### 5.5. Query chạy lâu cần ngữ cảnh
+### 5.5. Long-Running Queries Need Context
 
-Một query batch chạy vài phút có thể được phép. Một query trên đường thanh toán chạy vài giây có thể đã gây tác động.
+A batch query running for several minutes may be normal. A checkout-path query running for several seconds may already hurt users.
 
-Thiết kế monitor nên gắn với loại workload thay vì chỉ chọn “duration > N” trên mọi query. Kiểm tra mẫu có đủ để phát hiện nhóm cần quan tâm và dữ liệu tương quan có mở được khi cảnh báo không.
+Tie monitor design to workload type rather than applying "duration > N" across all queries. Verify samples capture the target group adequately and correlated data opens on alert.
 
-Đơn vị duration trên nguồn và threshold cần được xác nhận trong giao diện. Không suy từ đơn vị của APM hoặc RUM sang DBM.
+Verify duration units on both source and threshold in the UI. Do not infer units from APM or RUM into DBM.
 
-### 5.6. Explain plan cost không phải thời gian hoặc tiền
+### 5.6. Explain Plan Cost Is Neither Time Nor Money
 
-Plan cost là đại lượng không có đơn vị dùng để so sánh kế hoạch trong ngữ cảnh database. Nó không phải số ms và không phải chi phí hóa đơn. [Query Samples — Explain Plan Cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost)
+Plan cost is a unitless measure comparing execution plans within database context. It is not milliseconds and not billing cost. [Query Samples — Explain Plan Cost](https://docs.datadoghq.com/database_monitoring/query_samples/#explain-plan-cost)
 
-Một cost lớn hơn có thể là lý do điều tra, nhưng chưa đủ chứng minh query thực chạy chậm hơn theo cùng tỷ lệ. Cần đối chiếu duration, số hàng, dữ liệu, cấu hình và plan phù hợp.
+A higher cost can justify investigation, yet does not prove the query actually runs proportionally slower. Cross-check duration, row counts, data distribution, settings, and plans.
 
-Nếu cảnh báo trên plan cost, đặt tên theo sự thay đổi plan hoặc cost đang quan sát, rồi dẫn người nhận tới việc so sánh có ngữ cảnh.
+If alerting on plan cost, name it around plan or cost shifts observed and guide responders to contextual comparison.
 
-### 5.7. Không thấy sample không có nghĩa database rảnh
+### 5.7. Zero Samples Do Not Mean an Idle Database
 
-Có thể query không nằm trong tập mẫu, bộ thu bị gián đoạn hoặc scope không khớp. Cần đối chiếu metric database, activity và sức khỏe thu thập.
+Queries may fall outside samples, collection may pause, or scope may mismatch. Cross-check database metrics, activity, and collection health.
 
-Một monitor event dưới 1 hoặc chính sách missing data cần được kiểm tra với nhóm mong muốn. Không mặc định monitor group by sẽ tự tạo một nhóm zero cho mọi database có trong inventory.
+Event monitors with `below 1` or missing-data policies must be checked against intended groups. Do not assume `group by` creates a zero-valued group for every database in inventory.
 
-## 6. Network monitor: tên gần nhau nhưng điểm nhìn khác nhau
+## 6. Network Monitors: Similar Names, Different Vantage Points
 
-Network là một nhóm nguồn dữ liệu. Chọn sai loại có thể dẫn đến một phép đo không trả lời câu hỏi ban đầu.
+Network encompasses a group of data sources. Picking the wrong type yields measurements that miss the original question.
 
-| Nguồn hoặc loại monitor | Quan sát chính | Câu hỏi điển hình |
+| Source or monitor type | Primary observation | Typical question |
 | --- | --- | --- |
-| Agent TCP/HTTP checks | Trạng thái kiểm tra endpoint từ Agent | Endpoint có phản hồi theo điều kiện check không? |
-| Cloud Network Monitoring | Kết nối và traffic giữa client/server | Cặp dịch vụ có retransmits, timeout hoặc lưu lượng khác thường không? |
-| Network Path | Kết quả probe và đường từ nguồn tới đích | RTT, packet loss hoặc jitter trên đường kiểm tra có tăng không? |
-| Network Device Monitoring metrics | Thiết bị và interface | Interface, router hoặc switch có lỗi hay sử dụng cao không? |
-| NetFlow | Flow records từ thiết bị hỗ trợ | Nguồn/đích nào tạo lưu lượng và có vượt mức cần quan tâm không? |
+| Agent TCP/HTTP checks | Endpoint check status from the Agent | Does the endpoint respond per check rules? |
+| Cloud Network Monitoring | Connections and traffic between client/server | Do service pairs show unusual retransmits, timeouts, or traffic? |
+| Network Path | Probe results and paths from source to destination | Are RTT, packet loss, or jitter rising along a test path? |
+| Network Device Monitoring metrics | Devices and interfaces | Do interfaces, routers, or switches show errors or high utilization? |
+| NetFlow | Flow records from supported devices | Which sources/destinations drive traffic and cross concern levels? |
 
-Danh mục Network Monitoring của Datadog phân biệt CNM, Network Device Monitoring, NetFlow và Network Path. [Network Monitoring](https://docs.datadoghq.com/network_monitoring/)
+Datadog's Network Monitoring catalog separates CNM, Network Device Monitoring, NetFlow, and Network Path. [Network Monitoring](https://docs.datadoghq.com/network_monitoring/)
 
-Không coi mọi chỉ số có chữ latency là cùng một loại thời gian.
+Do not treat every metric containing "latency" as the same kind of time.
 
-### 6.1. Agent network checks
+### 6.1. Agent Network Checks
 
-Network monitor có thể dựa trên TCP hoặc HTTP check do Agent thực hiện, với điều kiện số lần fail/pass liên tiếp hoặc tỷ lệ check theo nhóm. [Network Monitor](https://docs.datadoghq.com/monitors/types/network/)
+Network monitors can evaluate Agent-run TCP or HTTP checks using consecutive pass/fail counts or check percentages by group. [Network Monitor](https://docs.datadoghq.com/monitors/types/network/)
 
-Điểm nhìn là nơi Agent thực hiện check. Nếu check TCP tới database thành công, điều đó cho biết khả năng kết nối theo phép kiểm tra đó; chưa chứng minh một SQL query hoàn thành nhanh hay ứng dụng dùng đúng credential.
+The vantage point is wherever the Agent executes the check. A passing TCP check to a database shows reachability for that probe; it does not prove SQL queries run fast or the app holds valid credentials.
 
-Bản thiết kế cần ghi:
+Design records should capture:
 
 ```text
-Nguồn thực hiện check:
-Endpoint và protocol:
-Điều kiện thành công:
-Nhịp chạy:
-Số trạng thái fail/pass cần thiết:
-Nhóm và scope:
-Hành động khi không có kết quả check:
+Check execution source:
+Endpoint and protocol:
+Success criteria:
+Run cadence:
+Required fail/pass transitions:
+Grouping and scope:
+Action when check results are missing:
 ```
 
-Nếu cần hành trình browser hoặc assertions API phức tạp từ nhiều vùng, xem Synthetics thay vì giả định Agent check và Synthetic test có cùng khả năng.
+If you need browser journeys or complex multi-region API assertions, look at Synthetics instead of assuming Agent checks and Synthetic tests share identical capabilities.
 
 ### 6.2. Cloud Network Monitoring
 
-CNM monitor dùng query theo Network Analytics, chọn nhóm client/server, metric, cách xử lý traffic N/A và giới hạn kết quả. Các monitor có thể quan tâm throughput, retransmits, DNS failures hoặc chỉ số kết nối. [Cloud Networking Monitor](https://docs.datadoghq.com/monitors/types/cloud_network_monitoring/)
+CNM monitors use Network Analytics queries, selecting client/server grouping, metrics, N/A traffic handling, and result limits. Monitors can track throughput, retransmits, DNS failures, or connection metrics. [Cloud Networking Monitor](https://docs.datadoghq.com/monitors/types/cloud_network_monitoring/)
 
-Ví dụ bộ lọc minh họa khi dữ liệu có các tag tương ứng:
+Illustrative filter example when data carries matching tags:
 
 ```text
 client_service:checkout-api server_service:orders-db
 ```
 
-Đây là kiểu filter cho Network Analytics/CNM, không phải metric query đặt trong dấu ngoặc nhọn. Thay tên bằng các giá trị thật mà facet hiển thị và xác nhận đúng hai đầu kết nối.
+This is Network Analytics/CNM filter syntax, not a curly-brace metric query. Substitute real values shown by facets and confirm both connection endpoints.
 
-Bản thiết kế minh họa:
+Illustrative design record:
 
 ```text
-Mục tiêu: phát hiện chất lượng kết nối checkout-api → orders-db thay đổi.
-Nguồn: CNM.
-Client scope: workload thực hiện kết nối tới database.
-Server scope: endpoint database/proxy đã xác định.
-Metric: chọn chỉ số phù hợp từ editor.
-Nhóm: region hoặc client/server ổn định có trách nhiệm xử lý.
-Window: theo nhịp nguồn và tác động cần phát hiện.
-Coverage: kiểm tra Agent/system-probe và traffic được quan sát.
-Đọc tiếp: Network Analytics, connection details, host và traces liên quan.
+Goal: detect connection quality changes for checkout-api → orders-db.
+Source: CNM.
+Client scope: workload opening connections to the database.
+Server scope: identified database/proxy endpoint.
+Metric: select fitting metric from editor.
+Grouping: region or stable client/server with response ownership.
+Window: aligned to source cadence and target impact.
+Coverage: verify Agent/system-probe and observed traffic.
+Follow-up: Network Analytics, connection details, hosts, and related traces.
 ```
 
-### 6.3. Retransmits không phải số request HTTP lỗi
+### 6.3. Retransmits Are Not Failed HTTP Requests
 
-TCP retransmission phản ánh hoạt động truyền lại ở tầng TCP. Nó có thể là manh mối về kết nối, nhưng một lần truyền lại không tương đương một request HTTP thất bại.
+TCP retransmission reflects packet resending at the TCP layer. It can be a connection clue, yet one retransmission does not equal one failed HTTP request.
 
-Tương tự:
+Similarly:
 
-- Bytes không phải số giao dịch.
-- TCP timeout không phải mọi loại timeout trong ứng dụng.
-- RTT không phải toàn bộ thời gian thực thi database.
-- Lưu lượng thấp có thể do ít request, đường hỏng hoặc nguồn quan sát thiếu.
+- Bytes are not transaction counts.
+- TCP timeouts are not all application timeout types.
+- RTT is not total database execution time.
+- Low traffic can stem from few requests, broken paths, or missing collection.
 
-Network Analytics cung cấp định nghĩa riêng cho throughput, volume, TCP và các chỉ số kết nối. Cần đọc đúng measure được chọn. [Network Analytics — Metric Definitions](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/)
+Network Analytics defines throughput, volume, TCP, and connection metrics individually. Read the exact measure chosen. [Network Analytics — Metric Definitions](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/)
 
-Nếu tính percent retransmits, tử số và mẫu số phải cùng phạm vi, hướng và cửa sổ; không gọi tỷ lệ đó là tỷ lệ người dùng lỗi hoặc packet loss đo bằng một loại probe khác.
+When computing percent retransmits, numerator and denominator must share scope, direction, and window; do not label that percentage "user error rate" or packet loss measured by another probe type.
 
-### 6.4. N/A và giới hạn nhóm có thể tạo điểm mù
+### 6.4. N/A and Group Limits Can Create Blind Spots
 
-Một phần traffic không có tag service hoặc dimension đang chọn. Việc ẩn N/A làm biểu đồ gọn hơn, nhưng có thể loại phần traffic mà bạn chưa phân loại được.
+Some traffic lacks service tags or chosen dimensions. Hiding N/A tidies charts yet can exclude traffic you have not classified yet.
 
-Khi thiết kế monitor:
+When designing monitors:
 
-1. Xem lượng traffic có và không có tag.
-2. Xác nhận query vẫn bao phủ dependency cần bảo vệ.
-3. Xem giới hạn kết quả và quy tắc top groups.
-4. Tách scope quan trọng nếu cần bảo đảm một cặp endpoint cụ thể được đánh giá.
+1. Check traffic volume with and without tags.
+2. Confirm queries still cover critical dependencies.
+3. Review result limits and top-groups rules.
+4. Separate critical scopes when guaranteeing evaluation of a specific endpoint pair.
 
-Giới hạn nhóm là một phần phạm vi thực tế của monitor. Không mặc định mọi flow trong hạ tầng đều được đưa vào một query chỉ vì đã dùng group by.
+Group limits form part of a monitor's real scope. Do not assume every infrastructure flow enters one query just because `group by` was used.
 
-### 6.5. Network Path monitor
+### 6.5. Network Path Monitors
 
-Network Path monitor có thể dựa trên Test Runs hoặc Hops. Test Runs biểu diễn kết quả đường đi tổng thể; Hops cung cấp chi tiết từng hop. Các measure gồm end-to-end RTT, packet loss và jitter. [Network Path Monitor](https://docs.datadoghq.com/monitors/types/network_path/)
+Network Path monitors can evaluate Test Runs or Hops. Test Runs represent overall path results; Hops detail individual hops. Measures include end-to-end RTT, packet loss, and jitter. [Network Path Monitor](https://docs.datadoghq.com/monitors/types/network_path/)
 
-Đối với cảnh báo tác động đường đi, bắt đầu bằng nguồn-đích và kết quả end-to-end rõ ràng thường dễ hành động hơn cảnh báo mọi hop.
+For path-impact alerting, starting with explicit source-destination and end-to-end outcomes is usually more actionable than alerting on every hop.
 
-Đối với điều tra, hop-level giúp tìm vùng khác biệt. Kết quả probe vẫn cần được đọc theo giao thức và vị trí thực hiện, rồi đối chiếu với hoạt động ứng dụng. Một tín hiệu từ một đường kiểm tra không đại diện mọi tuyến người dùng.
+For investigation, hop-level details isolate differing segments. Probe results still require reading by protocol and origin, then cross-checking application behavior. One test path's signal does not represent every user route.
 
-### 6.6. Thiết bị và interface
+### 6.6. Devices and Interfaces
 
-Nếu câu hỏi là interface có down, errors hoặc sử dụng băng thông cao, dữ liệu từ NDM/integration metric thiết bị có thể phù hợp hơn một CNM query service-to-service.
+If the question is whether an interface is down, dropping packets, or saturating bandwidth, NDM/device integration metrics can fit better than service-to-service CNM queries.
 
-Scope nên xác định thiết bị và interface ổn định. Kiểm tra tốc độ cổng, chiều inbound/outbound, đơn vị và trạng thái admin/operational theo dữ liệu đang thu thập.
+Scope should pinpoint stable devices and interfaces. Check port speed, inbound/outbound direction, units, and admin/operational states in collected data.
 
-Một interface chủ động shutdown theo kế hoạch khác interface đang được kỳ vọng hoạt động nhưng mất liên kết. Threshold hoặc trạng thái cần đi cùng vòng đời và cấu hình thiết bị.
+An administratively shut-down interface per maintenance differs from an expected-active interface losing link. Thresholds or status rules should follow device lifecycle and config.
 
-### 6.7. Không có network data không phải không có vấn đề
+### 6.7. Missing Network Data Does Not Mean Zero Problems
 
-Một kết nối không xuất hiện có thể do:
+A missing connection can result from:
 
-- Không phát sinh traffic.
-- Query không chọn đúng client/server.
-- Tag chưa phân giải.
-- Agent hoặc nguồn thu thập không bao phủ đường đó.
-- Thiết bị hoặc probe không gửi dữ liệu.
-- Hệ thống đã chuyển sang endpoint khác.
+- No traffic generated.
+- Query selecting wrong client/server.
+- Unresolved tags.
+- Agent or collector not covering that path.
+- Device or probe not emitting data.
+- Traffic shifting to another endpoint.
 
-Đừng đổi thiếu dữ liệu thành throughput zero rồi coi đó là bằng chứng chắc chắn mạng bị ngắt. Cũng đừng coi không có retransmits là kết nối khỏe nếu nguồn không còn được quan sát.
+Do not turn missing data into zero throughput and treat it as certain proof the network was severed. Nor treat zero retransmits as healthy connectivity if the source is no longer observed.
 
-## 7. Những điều kiện không nên sao chép giữa các nguồn
+## 7. Rules That Should Not Be Copied Across Sources
 
-### 7.1. Cùng năm phút nhưng không cùng ý nghĩa
+### 7.1. Same Five Minutes, Different Meanings
 
-| Nguồn | “Năm phút” có thể liên quan tới |
+| Source | "Five minutes" can relate to |
 | --- | --- |
-| RUM | Event hoặc metric của trải nghiệm người dùng, có vòng đời và độ trễ |
-| Synthetics | Lịch chạy, fast retries và thời gian điều kiện location phải đúng |
-| DBM | Snapshot hoặc query data theo nhịp thu thập |
-| CNM/Network Path | Traffic/probe và cách tổng hợp trong cửa sổ |
+| RUM | User-experience events or metrics with lifecycles and latency |
+| Synthetics | Run schedule, fast retries, and required location duration |
+| DBM | Snapshots or query data at collection cadence |
+| CNM/Network Path | Traffic/probes and window aggregation |
 
-Một lỗi bắt đầu cùng lúc có thể được các nguồn phát hiện ở các thời điểm khác nhau. Điều đó không tự là mâu thuẫn.
+A simultaneous fault can trigger sources at different timestamps. That is not inherently contradictory.
 
-Khi ghép timeline, ghi thời điểm sự kiện, thời điểm dữ liệu đến và cửa sổ đánh giá nếu cần.
+When building timelines, record event time, ingestion arrival time, and evaluation windows as needed.
 
-### 7.2. Count khác count
+### 7.2. One Count Differs from Another Count
 
-| Count | Không tự tương đương |
+| Count | Not automatically equal to |
 | --- | --- |
-| RUM error count | Số người dùng hoặc session bị lỗi |
-| Synthetic failed runs | Thời gian monitor ALERT |
-| DBM query sample count | Tổng query executions |
-| TCP retransmits | Số giao dịch thất bại |
-| Network Path events | Số request ứng dụng |
+| RUM error count | Affected users or sessions |
+| Synthetic failed runs | Duration the monitor was ALERT |
+| DBM query sample count | Total query executions |
+| TCP retransmits | Failed business transactions |
+| Network Path events | Application request count |
 
-Tên metric hoặc label “count” chưa đủ để hiểu đơn vị. Đặt tên monitor theo đối tượng được đếm.
+A metric name or "count" label is not enough to know the unit. Name monitors after the exact counted entity.
 
-### 7.3. Percentile cần đúng tập dữ liệu
+### 7.3. Percentiles Require Matching Datasets
 
-P75 RUM page performance, p95 request duration trong APM và một percentile trên query samples không cùng tập quan sát.
+`p75` RUM page performance, `p95` APM request duration, and a percentile on query samples cover different observation populations.
 
-Không so các con số chỉ vì đều có đơn vị thời gian. Cần biết điểm bắt đầu, kết thúc, tập mẫu và sampling của mỗi phép đo.
+Do not compare numbers just because all share time units. Know start point, end point, sample population, and sampling for each measurement.
 
-Ví dụ, một người dùng chờ trang bao gồm frontend render và nhiều request; một TCP RTT chỉ phản ánh một phần đường kết nối. Database query duration lại nằm ở một đoạn khác.
+For instance, a user page wait includes frontend rendering and multiple requests; a TCP RTT reflects just part of a network hop. Database query duration covers a different segment entirely.
 
-### 7.4. No data theo nhóm không phải inventory kỳ vọng
+### 7.4. Grouped No Data Is Not Expected Inventory
 
-RUM, DBM và các nguồn event thường cần nhìn thấy nhóm trong dữ liệu để đánh giá nhóm đó. Nếu muốn bảo vệ từng app, database hoặc endpoint kỳ vọng, phải kiểm tra monitor có nhận diện và xử lý nhóm biến mất đúng yêu cầu không.
+RUM, DBM, and event sources generally need to see a group in incoming data to evaluate that group. To protect every expected app, database, or endpoint, verify the monitor detects and handles missing groups as required.
 
-Một inventory cho biết tài nguyên phải tồn tại có thể cần đối chiếu riêng với dữ liệu đang báo cáo. Không suy nhóm biến mất là đã được kiểm tra bằng zero.
+An inventory listing required resources may need independent reconciliation against reporting data. Do not assume vanished groups are automatically checked as zero.
 
-## 8. Phối hợp nguồn thành một đường điều tra
+## 8. Coordinating Sources into an Investigation Path
 
 ```mermaid
 flowchart TD
-    A["RUM: người dùng gặp lỗi hoặc chậm"] --> C["Khoanh vùng app, version, hành trình"]
-    B["Synthetics: hành trình kiểm tra fail"] --> C
-    C --> D["APM và logs: request, span và lỗi cụ thể"]
-    D --> E["Database: query, chờ, plan và tài nguyên"]
-    D --> F["Network: client/server, đường đi, thiết bị"]
-    E --> G["Xác nhận giả thuyết và tác động"]
+    A["RUM: users hit errors or slowness"] --> C["Isolate app, version, journey"]
+    B["Synthetics: test journey fails"] --> C
+    C --> D["APM and logs: specific requests, spans, and errors"]
+    D --> E["Database: queries, waits, plans, and resources"]
+    D --> F["Network: client/server, path, devices"]
+    E --> G["Confirm hypothesis and impact"]
     F --> G
 ```
 
-Sơ đồ là trình tự điều tra do nhóm thiết kế. Không yêu cầu mọi sự cố phải xuất hiện đủ ở mọi ô.
+This diagram shows a team-designed investigation sequence. Incidents do not have to light up every box.
 
-### 8.1. Dùng nguồn tác động và nguồn chẩn đoán đúng vai trò
+### 8.1. Use Impact Sources and Diagnostic Sources in Their Proper Roles
 
-RUM có thể phản ánh trải nghiệm người dùng. Synthetics cho biết hành trình kiểm tra đang chạy được không. Database và network giúp kiểm tra giả thuyết ở tầng phụ thuộc.
+RUM reflects user experience. Synthetics shows whether test journeys succeed. Database and network check dependency-layer hypotheses.
 
-Một monitor chẩn đoán không nhất thiết cần paging cùng mức với monitor tác động. Nhưng nếu tín hiệu đó cảnh báo sớm một tình trạng đã biết cần phản ứng, nó vẫn có thể có quy trình riêng.
+A diagnostic monitor does not necessarily need the same paging urgency as an impact monitor. Still, if that signal gives early warning of a known actionable condition, it can have its own workflow.
 
-Thiết kế theo hành động và trách nhiệm, thay vì gửi mọi cảnh báo tới cùng một kênh.
+Design around actions and ownership rather than routing every alert to one channel.
 
-### 8.2. Không bắt mọi nguồn cùng xấu mới thừa nhận tác động
+### 8.2. Do Not Require All Sources to Fail Before Acknowledging Impact
 
-Ví dụ, JavaScript regression có thể làm RUM lỗi và browser test fail, trong khi database và network bình thường. Nếu chỉ cảnh báo khi cả bốn nguồn cùng xấu, sự cố này có thể bị bỏ qua.
+For instance, a JavaScript regression can break RUM and fail browser tests while database and network stay green. Requiring all four sources to degrade before alerting misses this outage.
 
-Một database lock cũng có thể làm request chậm trong khi TCP RTT không tăng đáng kể. Network monitor OK không bác bỏ bằng chứng chờ ở database.
+A database lock can also stall requests without raising TCP RTT noticeably. An OK network monitor does not refute database-wait evidence.
 
-Các điều kiện kết hợp chỉ nên phản ánh quan hệ mà nhóm thật sự muốn yêu cầu, không dùng để làm cảnh báo ít đi mà chưa đánh giá khả năng bỏ sót.
+Combined conditions should only enforce relationships the team genuinely intends to require—never merely to reduce alert volume without checking for misses.
 
-### 8.3. Giữ ngữ cảnh khi chuyển nguồn
+### 8.3. Preserve Context Across Source Transitions
 
-Một bản điều tra nên giữ hoặc ánh xạ:
+An investigation log should keep or map:
 
-| Ngữ cảnh | Ví dụ |
+| Context | Example |
 | --- | --- |
-| App hoặc hành trình | Storefront checkout |
-| Môi trường | Prod |
-| Version | Bản frontend hoặc service liên quan |
-| Backend service | checkout-api |
-| Database | Instance/cluster và database thực |
-| Network | Client, server/proxy, region và port phù hợp |
-| Thời gian | Mốc tuyệt đối và cửa sổ quan sát |
+| App or journey | Storefront checkout |
+| Environment | Prod |
+| Version | Related frontend or service release |
+| Backend service | `checkout-api` |
+| Database | Actual instance/cluster and database |
+| Network | Matching client, server/proxy, region, and port |
+| Time | Absolute timestamps and observation windows |
 
-Không tự dùng cùng tag service cho mọi nguồn. Tên ứng dụng frontend, API và database có thể khác nhau. Mapping phải dựa trên kiến trúc và dữ liệu thật.
+Do not blindly apply the same `service` tag across sources. Frontend app names, API services, and database identifiers often differ. Mapping must rest on actual architecture and telemetry.
 
-## 9. Tình huống xuyên suốt: checkout chậm
+## 9. End-to-End Scenario: Slow Checkout
 
-### 9.1. Tín hiệu ban đầu
+### 9.1. Initial Signals
 
-Nhóm có bốn thiết kế quan sát:
+The team maintains four monitoring designs:
 
-| Nguồn | Mục tiêu |
+| Source | Goal |
 | --- | --- |
-| RUM | Phát hiện trải nghiệm checkout của người dùng xấu đi |
-| Browser Synthetic | Kiểm tra hành trình checkout từ các location đã chọn |
-| Database | Phát hiện dấu hiệu query chờ hoặc chạy lâu trên database phụ thuộc |
-| Network | Quan sát cặp checkout-api tới endpoint database/proxy |
+| RUM | Detect degradation in user checkout experience |
+| Browser Synthetic | Verify checkout journey from chosen locations |
+| Database | Spot waiting or long-running queries on dependent database |
+| Network | Observe `checkout-api` to database/proxy endpoint |
 
-Một buổi sáng, RUM cho thấy cohort người dùng trên một version mới có view chậm tăng. Browser test cũng chậm ở một bước gửi yêu cầu xác nhận đơn.
+One morning, RUM shows a user cohort on a new release experiencing rising slow views. Browser tests also slow down at an order-confirmation step.
 
-### 9.2. Xác định phạm vi tác động
+### 9.2. Establish Impact Scope
 
-Người trực kiểm tra:
+The on-call responder checks:
 
-- Tất cả browser hay một nhóm?
-- Một region hay nhiều region?
-- RUM có đủ lưu lượng và sampling ổn định không?
-- Synthetic test đang chạy version và đường vào nào?
-- Assertion fail do thời gian, nội dung hay không tìm thấy phần tử?
+- All browsers or one subset?
+- One region or multiple regions?
+- Does RUM have sufficient volume and steady sampling?
+- Which release and ingress path is the Synthetic test hitting?
+- Did assertions fail on timing, content, or missing element?
 
-Không kết luận “database chậm” chỉ vì bước gửi đơn mất nhiều thời gian.
+Do not jump to "database slow" just because the order-submission step took long.
 
-### 9.3. Từ request tới database
+### 9.3. From Request to Database
 
-Trace của request phù hợp cho thấy nhiều thời gian trong một thao tác database. DBM có mẫu query chờ tăng trên instance liên quan.
+Matching request traces spend considerable time inside a database operation. DBM shows rising waiting query samples on the linked instance.
 
-Người trực xác nhận:
+The responder confirms:
 
-- Instance đúng với dependency trong trace.
-- Cùng khoảng thời gian.
-- Query family liên quan.
-- Trạng thái chờ và blocker theo dữ liệu có sẵn.
-- Metric database có còn được thu thập đều không?
+- Instance matches the dependency in traces.
+- Same timeframe.
+- Relevant query family.
+- Wait states and blockers in available data.
+- Database metrics still reporting steadily.
 
-Những bằng chứng này giúp tăng độ tin cậy của giả thuyết chờ database. Số sample không được dùng trực tiếp như số request người dùng bị ảnh hưởng.
+This evidence strengthens the database-wait hypothesis. Sample counts are still not cited directly as affected user requests.
 
-### 9.4. Đối chiếu network
+### 9.4. Cross-Check Network
 
-CNM không cho thấy tăng rõ về retransmits hoặc chỉ số kết nối trên phạm vi đã kiểm tra. Điều này hỗ trợ việc tiếp tục điều tra trong database, nhưng cần xác nhận coverage và query đúng.
+CNM shows no obvious jump in retransmits or connection indicators across checked scope. This supports focusing investigation on the database, while still verifying coverage and exact queries.
 
-Không viết “network chắc chắn không có lỗi” chỉ từ một query không có giá trị xấu. Ghi cụ thể: “Không quan sát thấy thay đổi đáng kể ở các chỉ số và cặp endpoint đã kiểm tra”.
+Do not write "network definitely has zero issues" solely from one clean query. Write specifically: "No notable change observed in inspected metrics and endpoint pairs."
 
-### 9.5. Kiểm tra sau hành động
+### 9.5. Verify After Action
 
-Sau khi nguyên nhân được xử lý theo quy trình:
+After addressing the cause per procedure:
 
-- DBM chờ giảm.
-- Trace tương ứng ngắn hơn.
-- Browser test hoàn thành trong điều kiện đã chọn.
-- RUM có dữ liệu mới cho thấy cohort bị ảnh hưởng cải thiện.
-- Network tiếp tục được quan sát.
-- Các monitor phục hồi theo quy tắc riêng.
+- DBM waits drop.
+- Corresponding traces shorten.
+- Browser tests pass under configured criteria.
+- Fresh RUM data shows improvement in the affected cohort.
+- Network stays monitored.
+- Monitors recover under their individual rules.
 
-Không yêu cầu mọi monitor phải đổi trạng thái cùng giây. Cửa sổ, vòng đời dữ liệu và lịch chạy khác nhau tạo độ lệch hợp lý.
+Do not demand every monitor flip states at the exact same second. Differing windows, data lifecycles, and test schedules produce natural offsets.
 
-### 9.6. Một nhánh kết quả khác
+### 9.6. An Alternative Outcome Branch
 
-Nếu DBM và network bình thường, browser test báo không tìm thấy nút trên version mới và RUM có lỗi JavaScript tương ứng, cần chuyển giả thuyết về frontend.
+If DBM and network look normal, browser tests report a missing button on the new release, and RUM logs matching JavaScript errors, shift hypotheses toward frontend.
 
-Nguồn dữ liệu được dùng để phân biệt giả thuyết. Việc đã tạo một database monitor không khiến database trở thành nguyên nhân ưu tiên trong mọi sự cố.
+Data sources serve to differentiate hypotheses. Having built a database monitor does not make the database the default suspect in every incident.
 
-## 10. Chọn mức nhóm và tránh cảnh báo không có chủ sở hữu
+## 10. Choose Grouping Granularity and Avoid Unowned Alerts
 
-### 10.1. Nhóm theo nơi có thể hành động
+### 10.1. Group by Where Action Can Happen
 
-| Nguồn | Nhóm có thể hữu ích |
+| Source | Potentially useful grouping |
 | --- | --- |
-| RUM | App, version hoặc cohort có đủ dữ liệu |
-| Synthetics | Test và location theo thiết kế tác động |
-| Database | Instance, cluster, database user hoặc query family phù hợp |
-| CNM | Cặp service, region hoặc workload |
-| Network Path | Nguồn-đích hoặc nhóm probe |
-| NDM | Thiết bị-interface |
+| RUM | App, version, or sufficiently large cohort |
+| Synthetics | Test and location per impact design |
+| Database | Instance, cluster, database user, or suitable query family |
+| CNM | Service pair, region, or workload |
+| Network Path | Source-destination or probe group |
+| NDM | Device-interface |
 
-Một group by có ích khi kết quả của nhóm dẫn tới người nhận hoặc hành động khác. Group theo định danh quá ngắn hạn có thể tạo nhiều nhóm khó có baseline và khó bàn giao.
+Grouping helps when different groups route to different owners or actions. Grouping by overly short-lived identifiers produces noisy groups lacking baselines and clear handoff.
 
-### 10.2. Kiểm tra giới hạn nhóm và top values
+### 10.2. Check Group Limits and Top Values
 
-Các nguồn có thể có giới hạn số nhóm hoặc số kết quả. Khi có nhiều dimension, phạm vi thực tế cần được xác nhận trong editor và preview.
+Sources may cap group counts or returned results. With many dimensions, confirm real scope in the editor and preview.
 
-Nếu một endpoint quan trọng có lưu lượng thấp, nó có thể không nổi lên trong một query tổng hợp lớn. Tách scope cần bảo vệ thay vì chỉ tăng số dimension.
+A low-traffic critical endpoint may drop out of a broad aggregated query. Split critical scopes instead of just piling on dimensions.
 
-### 10.3. Tách notification grouping và phép tính
+### 10.3. Separate Notification Grouping from Calculation
 
-Một query có thể cần chi tiết để chẩn đoán, trong khi thông báo được gộp ở mức có thể hành động. Kiểm tra cả hai lựa chọn để tránh số tin quá lớn hoặc mất nhóm quan trọng.
+A query may need fine detail for diagnosis while notifications group at an actionable level. Check both choices so you neither flood channels nor hide critical groups.
 
-Đội nhận cảnh báo phải biết nơi mở danh sách nhóm và bằng chứng của nhóm cụ thể.
+Alerting teams must know where to open group lists and group-specific evidence.
 
-## 11. Chi phí dữ liệu và độ tin cậy cảnh báo
+## 11. Data Costs and Alert Reliability
 
-### 11.1. Retention và sampling có thể thay đổi tập điều tra
+### 11.1. Retention and Sampling Shape What Can Be Investigated
 
-Với nguồn event được giữ, quyết định retention có thể ảnh hưởng khả năng query và mở bằng chứng chi tiết. Với RUM metrics tính trước retention, tập tổng hợp có thể rộng hơn tập event còn xem được.
+For retained event sources, retention choices affect queryability and opening detailed evidence. With RUM metrics computed pre-retention, aggregated sets can be wider than retained viewable events.
 
-Đừng coi việc không mở được một event tương ứng là bằng chứng metric tổng hợp sai. Cần biết đường dữ liệu của nguồn.
+Do not treat inability to open a matching event as proof the aggregated metric is wrong. Understand the source's data pipeline.
 
-### 11.2. Nhịp test ảnh hưởng cả độ nhạy và lượng chạy
+### 11.2. Test Cadence Affects Sensitivity and Run Volume
 
-Synthetic test chạy dày hơn có thể rút ngắn thời gian phát hiện theo lịch, đồng thời tạo thêm execution. Retry và nhiều location cũng làm tăng số lần thực hiện.
+More frequent Synthetic tests shorten scheduled detection time while creating more runs. Retries and extra locations also multiply executions.
 
-Chọn theo hành trình quan trọng và thời gian phản ứng cần có. Không nhân số location chỉ để tất cả cảnh báo “chắc hơn” khi chúng không đại diện thêm một rủi ro cần bảo vệ.
+Scale cadence to critical journeys and required reaction speed. Do not multiply locations just to make alerts feel "more certain" when extra locations represent no additional risk.
 
-### 11.3. Thu thập chi tiết cần mục đích
+### 11.3. Detailed Collection Needs Purpose
 
-DBM samples, network flows, RUM events và traces giúp chẩn đoán, nhưng không phải mọi chiều dữ liệu đều cần group hoặc giữ ở cùng mức.
+DBM samples, network flows, RUM events, and traces aid diagnostics, yet not every dimension needs grouping or retention at maximum detail.
 
-Ưu tiên:
+Prioritize:
 
-- Tín hiệu tác động đủ rộng để biết khi nào cần phản ứng.
-- Bằng chứng chi tiết đủ để điều tra các tình huống quan trọng.
-- Tag ổn định để nối ngữ cảnh.
-- Theo dõi đường thu thập để biết khi nào đang có điểm mù.
+- Broad enough impact signals to know when to respond.
+- Enough granular evidence to investigate key scenarios.
+- Stable tags connecting context.
+- Pipeline monitoring to catch blind spots.
 
-Không bổ sung mọi ID thành dimension chỉ vì muốn truy vấn được từng đối tượng ở mọi monitor. Cân nhắc giá trị, giới hạn nhóm và chi phí thu thập.
+Do not promote every ID into a dimension just to query per entity in every monitor. Weigh value, group limits, and collection cost.
 
-## 12. Thông báo và runbook theo nguồn
+## 12. Notifications and Runbooks by Source
 
-Một mẫu chung:
+General template:
 
 ```text
-Nguồn và monitor:
-Phạm vi/nhóm:
-Điều kiện đạt:
-Giá trị và đơn vị:
-Thời gian quan sát:
-Tình trạng dữ liệu:
-Ảnh hưởng cần xác nhận:
-Bằng chứng mở tiếp:
-Chủ sở hữu:
+Source and monitor:
+Scope/group:
+Triggered condition:
+Value and unit:
+Observation timeframe:
+Data status:
+Impact to confirm:
+Follow-up evidence to open:
+Owner:
 ```
 
-Bổ sung riêng:
+Source-specific additions:
 
-| Nguồn | Ngữ cảnh cần có |
+| Source | Context to include |
 | --- | --- |
-| RUM | App, view/cohort, version, metrics hay retained events |
-| Synthetics | Test, failed step/assertion, locations và run type |
-| DBM | Instance, nguồn samples/plan, query family hoặc trạng thái chờ |
-| CNM | Client, server, measure và hướng traffic |
-| Network Path | Source, destination, loại dữ liệu Test Runs/Hops |
-| NDM | Device, interface, trạng thái hoặc metric liên quan |
+| RUM | App, view/cohort, version, metrics vs. retained events |
+| Synthetics | Test, failed step/assertion, locations, and run type |
+| DBM | Instance, sample/plan source, query family or wait state |
+| CNM | Client, server, measure, and traffic direction |
+| Network Path | Source, destination, Test Runs vs. Hops data type |
+| NDM | Device, interface, status, or relevant metric |
 
-Runbook nên dẫn người nhận từ bằng chứng đã có tới bước kiểm tra đầu tiên. Tránh một thông báo chung “dịch vụ lỗi” cho cả RUM tỷ lệ lỗi tăng và Synthetic location không gửi kết quả.
+Runbooks should guide recipients from existing evidence to the first verification step. Avoid a generic "service broken" alert covering both rising RUM error rates and silent Synthetic locations.
 
-Thông báo thử chỉ kiểm tra đường gửi và nội dung theo phạm vi thử. Logic dữ liệu cần được xác minh riêng bằng query, preview hoặc lần chạy được kiểm soát.
+Test notifications only verify delivery paths and formatting within test scope. Data logic must be verified separately via queries, previews, or controlled runs.
 
-## 13. Quy trình triển khai một nhóm monitor đa nguồn
+## 13. Workflow for Rolling Out a Multi-Source Monitor Suite
 
-1. Chọn một hành trình quan trọng.
-2. Vẽ các thành phần và nguồn đã thu thập.
-3. Chọn tín hiệu tác động từ RUM hoặc Synthetics phù hợp.
-4. Chọn monitor database/network có hành động riêng và giá trị chẩn đoán.
-5. Xác nhận scope và mapping giữa các nguồn.
-6. Ghi định nghĩa count, measure, ratio và thời gian.
-7. Kiểm tra dữ liệu thiếu và nhóm chưa xuất hiện.
-8. So preview với giai đoạn bình thường và có tác động đã biết.
-9. Kiểm tra thông báo tới đích được phép.
-10. Theo dõi chất lượng sau triển khai và cập nhật chủ sở hữu.
+1. Select one critical user journey.
+2. Map components and already-collected sources.
+3. Choose an impact signal from RUM or Synthetics as fitting.
+4. Pick database/network monitors with clear actions and diagnostic value.
+5. Verify scopes and mappings across sources.
+6. Document counts, measures, ratios, and timing definitions.
+7. Check missing data and unseen groups.
+8. Compare preview against normal periods and known impacts.
+9. Test notifications to authorized targets.
+10. Track post-rollout quality and keep owners updated.
 
-Không cần tạo mọi monitor cùng lúc. Hoàn thiện một đường tác động → bằng chứng có thể điều tra thường có giá trị hơn một danh sách dài các alert không được nối ngữ cảnh.
+Do not build every monitor at once. Completing one clean path from impact → actionable diagnostic evidence beats a long list of unlinked alerts.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| RUM error events chia view rồi gọi là phần trăm view lỗi | Tỷ lệ sai ý nghĩa, có thể trên 100% | Chọn cùng đơn vị cho tử số và mẫu số |
-| RUM metrics và retained events được coi cùng tập | Khó giải thích số và thiếu bằng chứng | Ghi nguồn, sampling và retention |
-| Một Synthetic Fail được coi là alert ngay | Bỏ qua retry, duration và location | Đọc toàn bộ test alerting rules |
-| CI test pass được coi monitor chạy lịch đã OK | So sai loại execution | Kiểm tra run type và trạng thái monitor |
-| DBM sample count được gọi tổng query executions | Đánh giá sai mức tải hoặc tác động | Xác nhận phép đo và dữ liệu snapshot |
-| Explain plan cost được coi là ms | Threshold và kết luận sai | Đọc cost theo ngữ cảnh plan |
-| TCP RTT được coi độ trễ toàn request | Khoanh vùng sai tầng | Đối chiếu traces và định nghĩa measure |
-| Retransmits được gọi packet loss người dùng | Suy quá dữ liệu | Giữ đúng đơn vị tầng TCP |
-| Ẩn N/A mà không xem coverage | Mất phần traffic chưa có tag | Kiểm tra tag và phần dữ liệu bị loại |
-| Group by mọi ID có sẵn | Nhiều nhóm khó xử lý hoặc nằm ngoài giới hạn | Chọn đơn vị hành động ổn định |
-| Không có dữ liệu được coi là thành công | Bỏ sót mất quan sát | Thiết kế chính sách theo từng nguồn |
-| Chỉ báo khi cả bốn nguồn cùng xấu | Bỏ sót sự cố chỉ hiện ở một số tầng | Kết hợp điều kiện theo yêu cầu thật |
-| Các monitor không đổi cùng lúc bị coi lỗi | Bỏ qua nhịp dữ liệu khác nhau | Ghép timeline theo cửa sổ và vòng đời |
+| Dividing RUM error events by views and calling it % errored views | Nonsensical ratio, can exceed 100% | Use matching units for numerator and denominator |
+| Assuming RUM metrics and retained events share the exact same set | Hard-to-reconcile numbers and missing events | Document source, sampling, and retention |
+| Treating one Synthetic Fail as an immediate alert | Ignores retries, duration, and locations | Read full test alerting rules |
+| Treating passing CI tests as scheduled monitor recovery | Compares wrong execution type | Check run type and monitor status |
+| Calling DBM sample count total query executions | Misjudges load or impact | Confirm measurement and snapshot nature |
+| Treating Explain plan cost as ms | Wrong thresholds and conclusions | Read cost in plan context |
+| Treating TCP RTT as full request latency | Misisolates layer | Cross-check traces and measure definitions |
+| Calling retransmits user packet loss | Overstates data | Keep exact TCP-layer unit |
+| Hiding N/A without checking coverage | Drops untagged traffic silently | Inspect tags and excluded data |
+| Grouping by every available ID | Unmanageable groups or hits limits | Pick stable actionable units |
+| Treating no data as success | Misses lost visibility | Design source-specific missing-data policies |
+| Alerting only when all four sources turn red | Misses single-layer failures | Combine conditions only per true requirements |
+| Calling async monitor state changes a bug | Ignores differing data cadences | Align timelines by window and lifecycle |
 
-## 15. Bài thực hành
+## 15. Lab Exercises
 
-### Phần A: Chọn nguồn đúng câu hỏi
+### Part A: Pick the Source Matching the Question
 
-Với mỗi câu hỏi, chọn nguồn bắt đầu và giải thích giới hạn:
+For each question, pick the starting source and explain its limits:
 
-1. Người dùng mobile trên version mới có trải nghiệm lỗi tăng.
-2. Trang đăng nhập phải truy cập được khi không có người dùng thật.
-3. Một database có nhiều truy vấn chờ hơn bình thường.
-4. Kết nối từ service API tới proxy database có retransmits tăng.
-5. Interface trên switch có lỗi vận hành.
-6. Probe từ một vùng tới endpoint có packet loss tăng.
+1. Mobile users on a new version see rising errors.
+2. Login page must stay reachable when real users are absent.
+3. A database has more waiting queries than normal.
+4. Connections from an API service to a DB proxy show rising retransmits.
+5. A switch interface shows operational errors.
+6. Probes from one region to an endpoint show rising packet loss.
 
-Không chỉ ghi tên sản phẩm; ghi đối tượng, measure và bằng chứng mở tiếp.
+Do not stop at product names; note target, measure, and follow-up evidence.
 
-### Phần B: Kiểm tra định nghĩa tỷ lệ RUM
+### Part B: Check RUM Ratio Definitions
 
-Có 50 view, 8 view có lỗi và 24 error events.
+Given 50 views, 8 views with errors, and 24 error events:
 
-1. Tỷ lệ view có lỗi là bao nhiêu?
-2. Số lỗi trung bình mỗi view là bao nhiêu?
-3. Vì sao hai đại lượng cần tên monitor khác nhau?
-4. Nếu retention chỉ giữ một phần session, cần kiểm tra gì trước khi dùng retained events?
+1. What is the errored-view rate?
+2. What is the average number of errors per view?
+3. Why must both quantities carry different monitor names?
+4. If retention keeps only a fraction of sessions, what must be checked before using retained events?
 
-Kết quả minh họa: 8/50 = 16% view có lỗi; 24/50 = 0,48 lỗi mỗi view. Tập dữ liệu thực cần được xác nhận theo nguồn và vòng đời.
+Illustrative results: 8/50 = 16% errored views; 24/50 = 0.48 errors per view. Real datasets must be verified by source and lifecycle.
 
-### Phần C: Thiết kế Synthetic alerting rules
+### Part C: Design Synthetic Alerting Rules
 
-Một test có hai location. Nhóm muốn phát hiện sự cố cục bộ ở một location quan trọng nhưng giảm lỗi thoáng qua.
+A test runs from two locations. The team wants to catch local outages in a key location while dampening transient glitches.
 
-Viết:
+Document:
 
-- Hành trình và assertions.
+- Journey and assertions.
 - Test frequency.
 - Fast retries.
 - Minimum duration.
 - Location rule.
-- Cách phân biệt test fail và location không có kết quả.
-- Bằng chứng cần mở khi nhận alert.
+- How to tell test failure apart from missing location results.
+- Evidence to open upon alert.
 
-Giải thích vì sao yêu cầu “cả hai location phải fail” có thể không đáp ứng mục tiêu cục bộ.
+Explain why requiring "both locations must fail" can miss the local-outage goal.
 
-### Phần D: Đọc DBM data
+### Part D: Read DBM Data
 
-Chọn một query sample trong môi trường học và ghi:
+Select one query sample in a learning environment and record:
 
 - Instance/database.
-- Trạng thái và duration theo đơn vị hiển thị.
-- Đây có phải tổng mọi execution không?
-- Có Query Metrics tương ứng không?
-- Explain plan cost có ý nghĩa gì?
-- Nếu tạo monitor, bạn sẽ đếm event, giá trị duy nhất hay measure nào?
+- Wait state and duration in displayed units.
+- Is this the total of all executions?
+- Are corresponding Query Metrics available?
+- What does Explain plan cost mean?
+- If building a monitor, would you count events, unique values, or a specific measure?
 
-Không dùng một sample đơn lẻ để kết luận toàn bộ database chậm.
+Do not conclude the whole database is slow from one isolated sample.
 
-### Phần E: Chọn network monitor
+### Part E: Choose a Network Monitor
 
-So sánh ba thiết kế:
+Compare three designs:
 
 ```text
-A. Agent kiểm tra TCP endpoint.
-B. CNM quan sát traffic client-service → server-service.
-C. Network Path đo kết quả probe source → destination.
+A. Agent checking TCP endpoint.
+B. CNM observing client-service → server-service traffic.
+C. Network Path measuring source → destination probes.
 ```
 
-Ghi điểm đặt nguồn quan sát, dữ liệu đầu ra, điều gì mỗi thiết kế xác nhận được và điều gì chưa xác nhận được.
+Record vantage point, output data, what each design confirms, and what it does not confirm.
 
-### Phần F: Bàn giao sự cố đa nguồn
+### Part F: Multi-Source Incident Handover
 
-Dựng một timeline giả định có:
+Build a hypothetical timeline containing:
 
-- RUM lỗi tăng.
-- Browser Synthetic fail một step.
-- DBM query chờ tăng.
-- CNM không thấy thay đổi rõ trong phạm vi quan sát.
+- Rising RUM errors.
+- Browser Synthetic failing a step.
+- Rising DBM waiting queries.
+- CNM showing no clear change in observed scope.
 
-Viết kết luận tách ba phần: đã quan sát, giả thuyết và chưa xác minh. Không kết luận network chắc chắn tốt hoặc database chắc chắn là nguyên nhân chỉ từ danh sách trạng thái.
+Write conclusions split into three parts: observed, hypotheses, and unverified. Do not conclude the network is definitely fine or the database is definitely root cause purely from the status list.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao chọn monitor cần bắt đầu từ nguồn và vị trí quan sát?
-2. RUM metrics trước retention khác retained events ở đâu?
-3. “100% ingested traffic” có bao gồm session SDK không gửi không?
-4. Vì sao số error events không đồng nghĩa số session bị ảnh hưởng?
-5. Những cấu hình nào quyết định một Synthetic failure thành alert?
-6. Query Samples khác tổng số query executions thế nào?
-7. Explain plan cost có phải thời gian hoặc chi phí hóa đơn không?
-8. Agent network check, CNM và Network Path quan sát khác nhau ra sao?
-9. Vì sao TCP RTT không đại diện toàn bộ thời gian một request?
-10. Khi group biến mất, vì sao cần kiểm tra chính sách no-data/below?
-11. Điều gì cần giữ khi chuyển từ RUM sang DBM hoặc network?
-12. Vì sao không nên yêu cầu mọi nguồn cùng xấu trước khi phản ứng?
+1. Why must monitor selection begin with data source and vantage point?
+2. How do pre-retention RUM metrics differ from retained events?
+3. Does "100% ingested traffic" include sessions the SDK never sent?
+4. Why does error event count not equal affected session count?
+5. Which settings decide when a Synthetic failure becomes an alert?
+6. How do Query Samples differ from total query executions?
+7. Is Explain plan cost measured in time or billing currency?
+8. How do Agent network checks, CNM, and Network Path differ in vantage point?
+9. Why does TCP RTT not represent full request duration?
+10. When groups vanish, why check no-data/below policies?
+11. What context must be preserved when pivoting from RUM to DBM or network?
+12. Why avoid requiring all sources to fail before responding?
 
-Một bộ monitor theo nguồn dữ liệu có giá trị khi mỗi điều kiện có đại lượng rõ, phạm vi đúng và hành động cụ thể. Việc nối các nguồn giúp kiểm tra giả thuyết và hiểu tác động, còn độ tin cậy của kết luận phụ thuộc vào những gì từng nguồn thực sự đã quan sát.
+A source-aligned monitor suite succeeds when each condition has a clear quantity, proper scope, and concrete action. Connecting sources tests hypotheses and clarifies impact, while conclusion reliability depends on what each source genuinely observed.

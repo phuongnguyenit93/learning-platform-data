@@ -1,30 +1,30 @@
-# Vai trò của Micrometer Context Propagation với ThreadLocal và Reactor Context
+# Role of Micrometer Context Propagation with ThreadLocal and Reactor Context
 
-## Mục tiêu
+## Objectives
 
-Trong ứng dụng Java, thông tin của một request thường cần đi qua nhiều lớp xử lý: controller, service, executor, callback bất đồng bộ hoặc chuỗi reactive. Thông tin đó có thể gồm tenant hiện tại, correlation ID, Observation đang hoạt động hoặc dữ liệu tracing.
+In a Java application, request information often needs to pass through multiple processing layers: controllers, services, executors, asynchronous callbacks, or reactive chains. That information may include the current tenant, a correlation ID, an active Observation, or tracing data.
 
-ThreadLocal gắn dữ liệu với thread đang chạy. Reactor Context gắn dữ liệu với subscriber và subscription của chuỗi reactive. Hai cơ chế có vòng đời khác nhau. Khi tác vụ chuyển sang thread khác, ThreadLocal không tự đi theo; khi Reactor đổi thread qua publishOn hoặc subscribeOn, Reactor Context vẫn đi theo chuỗi nhưng ThreadLocal không tự được cập nhật ở mọi operator.
+ThreadLocal binds data to the currently running thread. Reactor Context binds data to a reactive chain's subscriber and subscription. The two mechanisms have different lifecycles. When a task switches to another thread, ThreadLocal does not follow automatically; when Reactor switches threads via publishOn or subscribeOn, Reactor Context follows the chain, whereas ThreadLocal is not automatically updated in every operator.
 
-Micrometer Context Propagation cung cấp cầu nối giữa các cơ chế context. Thư viện dùng ThreadLocalAccessor để đọc/ghi ThreadLocal, ContextAccessor để làm việc với context dạng map, ContextRegistry để quản lý accessor và ContextSnapshot để chụp/khôi phục giá trị.
+Micrometer Context Propagation provides a bridge between context mechanisms. The library uses ThreadLocalAccessor to read/write ThreadLocals, ContextAccessor to work with map-like contexts, ContextRegistry to manage accessors, and ContextSnapshot to capture/restore values.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ThreadLocal với Reactor Context.
-- Đăng ký ThreadLocalAccessor cho dữ liệu ứng dụng.
-- Dùng ContextSnapshot để capture và restore giá trị theo scope.
-- Bọc ExecutorService để truyền context khi submit tác vụ.
-- Dùng Reactor Context, contextCapture và contextWrite đúng vị trí.
-- Phân biệt chế độ mặc định với automatic context propagation của Reactor.
-- Tránh rò rỉ context giữa các request khi thread được tái sử dụng.
+- Distinguish ThreadLocal from Reactor Context.
+- Register a ThreadLocalAccessor for application data.
+- Use ContextSnapshot to capture and restore values within a scope.
+- Wrap an ExecutorService to propagate context on task submission.
+- Use Reactor Context, contextCapture, and contextWrite in the right places.
+- Distinguish Reactor's default mode from automatic context propagation.
+- Prevent context leaks between requests when threads are reused.
 
-## Hai mô hình lưu context khác nhau
+## Two Different Context Storage Models
 
-### ThreadLocal gắn với thread
+### ThreadLocal Is Bound to a Thread
 
-ThreadLocal lưu một giá trị riêng cho từng thread. Khi cùng một thread gọi nhiều hàm đồng bộ, các hàm đó có thể đọc cùng giá trị mà không phải truyền tham số qua mọi tầng.
+ThreadLocal stores a separate value per thread. When the same thread invokes multiple synchronous methods, those methods can read the same value without passing parameters through every layer.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class TenantContext {
@@ -47,13 +47,13 @@ public final class TenantContext {
 }
 ~~~
 
-ThreadLocal thuận tiện trong code imperative, nhưng nó không đại diện cho request hoặc task. Nó chỉ gắn với thread. Nếu request A kết thúc mà giá trị không được xóa, thread pool có thể dùng lại thread đó cho request B và làm B nhìn thấy dữ liệu của A.
+ThreadLocal is convenient in imperative code, but it does not represent a request or task. It is bound strictly to a thread. If request A finishes without clearing the value, a thread pool can reuse that thread for request B and expose A's data to B.
 
-### Reactor Context gắn với subscriber
+### Reactor Context Is Bound to a Subscriber
 
-Reactor Context là một cấu trúc key-value bất biến, gắn với subscription. Các operator có thể đọc Context thông qua deferContextual hoặc transformDeferredContextual. Dữ liệu vẫn theo chuỗi reactive ngay cả khi các operator chạy trên nhiều thread.
+Reactor Context is an immutable key-value structure bound to a subscription. Operators can read Context via deferContextual or transformDeferredContextual. Data stays with the reactive chain even when operators run across multiple threads.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<String> tenantName = Mono.deferContextual(context ->
@@ -61,39 +61,39 @@ Mono<String> tenantName = Mono.deferContextual(context ->
 ).contextWrite(context -> context.put("app.tenant", "tenant-a"));
 ~~~
 
-Reactor Context không phụ thuộc thread hiện tại. Nó phù hợp để lưu dữ liệu theo subscription như tenant, security context, request metadata hoặc Observation.
+Reactor Context does not depend on the current thread. It is well suited for storing per-subscription data such as tenant, security context, request metadata, or Observation.
 
-### So sánh
+### Comparison
 
-| Đặc điểm | ThreadLocal | Reactor Context |
+| Characteristic | ThreadLocal | Reactor Context |
 |---|---|---|
-| Gắn với | Thread | Subscriber/subscription |
-| Cách đọc | ThreadLocal.get() | deferContextual hoặc ContextView |
-| Qua thread switch | Không tự truyền | Đi theo reactive chain |
-| Phù hợp | Code imperative và thư viện dựa trên ThreadLocal | Code reactive |
-| Rủi ro chính | Giá trị cũ còn trên thread pool | Ghi sai vị trí trong chain hoặc làm mất Context khi tích hợp publisher ngoài |
-| Cleanup | Xóa hoặc khôi phục khi scope kết thúc | Theo vòng đời subscription |
+| Bound to | Thread | Subscriber/subscription |
+| How to read | ThreadLocal.get() | deferContextual or ContextView |
+| Across thread switch | Does not propagate automatically | Follows the reactive chain |
+| Best suited for | Imperative code and ThreadLocal-based libraries | Reactive code |
+| Main risk | Stale values left on thread pool | Writing at the wrong position in the chain or losing Context when integrating external publishers |
+| Cleanup | Cleared or restored when scope ends | Follows the subscription lifecycle |
 
-Không nên thay Reactor Context bằng ThreadLocal trong ứng dụng reactive. Context Propagation tồn tại để kết nối hai mô hình khi một thư viện imperative cần ThreadLocal hoặc một luồng imperative gọi sang Reactor.
+Do not replace Reactor Context with ThreadLocal in a reactive application. Context Propagation exists to connect the two models when an imperative library needs a ThreadLocal or an imperative flow calls into Reactor.
 
-## Micrometer Context Propagation cung cấp những gì?
+## What Does Micrometer Context Propagation Provide?
 
-Thư viện có bốn abstraction chính:
+The library has four main abstractions:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| ThreadLocalAccessor | Đọc, đặt và xóa một giá trị ThreadLocal |
-| ContextAccessor | Đọc/ghi một context dạng map như Reactor Context |
-| ContextRegistry | Đăng ký và tìm các accessor theo key |
-| ContextSnapshot | Chụp các giá trị context và khôi phục chúng trong một scope hoặc tác vụ |
+| ThreadLocalAccessor | Reads, sets, and clears a ThreadLocal value |
+| ContextAccessor | Reads/writes a map-like context such as Reactor Context |
+| ContextRegistry | Registers and looks up accessors by key |
+| ContextSnapshot | Captures context values and restores them in a scope or task |
 
-ContextSnapshotFactory tạo snapshot và khôi phục ThreadLocal từ các context đã đăng ký. ContextSnapshot.Scope đảm bảo giá trị trước đó được khôi phục hoặc giá trị mới được xóa khi scope đóng.
+ContextSnapshotFactory creates snapshots and restores ThreadLocals from registered contexts. ContextSnapshot.Scope ensures the previous value is restored or the new value is cleared when the scope closes.
 
-Thư viện không tự tạo Observation, Span hay trace. Nó chỉ chuyển các giá trị context giữa những cơ chế lưu trữ. Muốn truyền trace qua HTTP hoặc message broker, ứng dụng vẫn cần Micrometer Tracing và các propagation handler để inject/extract trace headers.
+The library does not create Observations, Spans, or traces on its own. It only transfers context values between storage mechanisms. To propagate traces over HTTP or a message broker, the application still needs Micrometer Tracing and propagation handlers to inject/extract trace headers.
 
-## Cài đặt
+## Installation
 
-Khi dự án dùng Spring Boot hoặc Micrometer BOM, thêm dependency Context Propagation mà không tự ghim version riêng:
+When a project uses Spring Boot or the Micrometer BOM, add the Context Propagation dependency without pinning a separate version:
 
 ~~~kotlin
 dependencies {
@@ -101,15 +101,15 @@ dependencies {
 }
 ~~~
 
-Reactor Core tích hợp SPI của Micrometer Context Propagation từ Reactor 3.5.0. Để Reactor tự hiểu Reactor Context, cần có cả reactor-core và micrometer context-propagation trên classpath. ReactorContextAccessor được nạp qua ServiceLoader; thông thường không cần tự tạo hoặc đăng ký accessor này.
+Reactor Core integrates the Micrometer Context Propagation SPI starting in Reactor 3.5.0. For Reactor to recognize Reactor Context automatically, both reactor-core and micrometer context-propagation must be on the classpath. ReactorContextAccessor is loaded via ServiceLoader; you do not normally need to create or register this accessor manually.
 
-Hãy để Spring Boot BOM hoặc Micrometer BOM quản lý version tương thích. Khi kiểm tra một API cụ thể, đối chiếu version context-propagation và Reactor thực tế trong dependency tree của ứng dụng.
+Let the Spring Boot BOM or Micrometer BOM manage compatible versions. When verifying a specific API, check the actual context-propagation and Reactor versions in your application's dependency tree.
 
-## Đăng ký ThreadLocalAccessor
+## Registering ThreadLocalAccessor
 
-Mỗi ThreadLocal cần được mô tả bằng một accessor. Accessor cung cấp key ổn định để ContextRegistry và ContextSnapshot biết giá trị nào đang được truyền.
+Each ThreadLocal must be described by an accessor. The accessor provides a stable key so ContextRegistry and ContextSnapshot know which value is being propagated.
 
-Ví dụ accessor cho TenantContext:
+Example accessor for TenantContext:
 
 ~~~java
 import io.micrometer.context.ThreadLocalAccessor;
@@ -141,24 +141,24 @@ public final class TenantThreadLocalAccessor
 }
 ~~~
 
-Phương thức setValue() không tham số có nhiệm vụ xóa ThreadLocal khi cơ chế propagation yêu cầu clear key bị thiếu. Đây là chi tiết quan trọng để thread worker không giữ lại giá trị của task trước.
+The no-arg setValue() method is responsible for clearing the ThreadLocal when propagation requires clearing a missing key. This is critical so worker threads do not retain values from a previous task.
 
-Đăng ký accessor một lần khi ứng dụng khởi động:
+Register the accessor once at application startup:
 
 ~~~java
 ContextRegistry.getInstance()
         .registerThreadLocalAccessor(new TenantThreadLocalAccessor());
 ~~~
 
-ContextRegistry.getInstance() là registry toàn cục. Chỉ đăng ký một accessor cho mỗi key. Trong test hoặc module cần cô lập, có thể tạo ContextRegistry riêng và truyền registry đó vào ContextSnapshotFactory.
+ContextRegistry.getInstance() is the global registry. Register only one accessor per key. In tests or modules requiring isolation, create a dedicated ContextRegistry and pass it to ContextSnapshotFactory.
 
-Không đăng ký một accessor mới cho từng request. Accessor mô tả cách đọc/ghi một loại context, không phải dữ liệu của một request cụ thể.
+Do not register a new accessor per request. An accessor describes how to read/write a context type, not data for a specific request.
 
-## Capture và restore bằng ContextSnapshot
+## Capturing and Restoring with ContextSnapshot
 
-ContextSnapshot chụp các giá trị từ ThreadLocal đã đăng ký. Khi gọi setThreadLocals(), snapshot đặt các giá trị đó lên thread hiện tại và trả về Scope. Khi đóng Scope, giá trị trước khi mở scope được khôi phục.
+ContextSnapshot captures values from registered ThreadLocals. Calling setThreadLocals() puts those values onto the current thread and returns a Scope. Closing the Scope restores the values present before opening the scope.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -178,41 +178,41 @@ ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 TenantContext.set("tenant-b");
 try (ContextSnapshot.Scope scope = snapshot.setThreadLocals()) {
-    // Trong scope này, TenantContext.get() trả về tenant-a.
+    // Inside this scope, TenantContext.get() returns tenant-a.
     processCurrentTenant();
 }
 
-// Sau khi scope đóng, giá trị tenant-b trước đó được khôi phục.
+// After the scope closes, the previous tenant-b value is restored.
 TenantContext.clear();
 ~~~
 
-Capture tạo bản chụp tại thời điểm captureAll() được gọi. Nếu ThreadLocal thay đổi sau đó, snapshot không tự thay đổi theo. Scope chỉ có hiệu lực trong đoạn code nằm giữa lúc mở và đóng; không giữ ThreadLocal đã khôi phục sau khi scope kết thúc.
+Capture takes a snapshot at the moment captureAll() is called. If the ThreadLocal changes afterward, the snapshot does not update automatically. The scope only applies between opening and closing; do not keep restored ThreadLocals after the scope ends.
 
-Mặc định clearMissing là false. Khi snapshot hoặc context nguồn không có một key, factory sẽ không chủ động xóa ThreadLocal tương ứng. Với executor thread pool, nếu muốn key vắng mặt được xóa trong scope, hãy cấu hình clearMissing(true). Khi Scope đóng, giá trị trước đó của worker vẫn được khôi phục.
+By default, clearMissing is false. When a snapshot or source context lacks a key, the factory will not proactively clear the corresponding ThreadLocal. For executor thread pools, if missing keys should be cleared within the scope, configure clearMissing(true). When Scope closes, the worker's previous value is still restored.
 
-Luôn dùng try-with-resources cho ContextSnapshot.Scope. Nếu bỏ qua close(), worker thread có thể tiếp tục mang giá trị context cũ.
+Always use try-with-resources for ContextSnapshot.Scope. Omitting close() can leave worker threads carrying stale context values.
 
-## Truyền context qua ExecutorService
+## Propagating Context Across ExecutorService
 
-### Bọc tác vụ riêng lẻ
+### Wrapping Individual Tasks
 
-Nếu chỉ cần truyền context cho một task, capture snapshot trước khi submit rồi bọc Runnable hoặc Callable:
+If you only need to propagate context for one task, capture a snapshot before submitting and wrap the Runnable or Callable:
 
 ~~~java
 TenantContext.set("tenant-a");
 ContextSnapshot snapshot = snapshotFactory.captureAll();
 
 executor.submit(snapshot.wrap(() -> {
-    // Thread worker nhìn thấy tenant-a.
+    // Worker thread sees tenant-a.
     processCurrentTenant();
 }));
 ~~~
 
-snapshot.wrap(...) tạo task mới. Khi task chạy, snapshot khôi phục ThreadLocal; khi task kết thúc, scope được đóng để khôi phục trạng thái của worker.
+snapshot.wrap(...) creates a new task. When the task runs, the snapshot restores ThreadLocals; when the task finishes, the scope closes to restore the worker's state.
 
-### Bọc toàn bộ ExecutorService
+### Wrapping the Entire ExecutorService
 
-Nếu nhiều task cần truyền context, dùng ContextExecutorService:
+If many tasks need context propagation, use ContextExecutorService:
 
 ~~~java
 import io.micrometer.context.ContextExecutorService;
@@ -226,28 +226,28 @@ TenantContext.set("tenant-a");
 try {
     Future<String> result = contextAwareExecutor.submit(TenantContext::get);
     String tenant = result.get();
-    // tenant là tenant-a
+    // tenant is tenant-a
 } finally {
     TenantContext.clear();
     contextAwareExecutor.shutdown();
 }
 ~~~
 
-ContextExecutorService capture context khi task được submit và restore khi task chạy. Tạo wrapper một lần rồi dùng lại, thay vì tạo một executor mới cho từng request.
+ContextExecutorService captures context when a task is submitted and restores it when the task runs. Create the wrapper once and reuse it rather than creating a new executor for each request.
 
-Đối với ScheduledExecutorService, có ContextScheduledExecutorService để áp dụng cùng nguyên tắc cho tác vụ được schedule. Hãy kiểm tra đúng overload và version API đang sử dụng.
+For ScheduledExecutorService, ContextScheduledExecutorService applies the same principle to scheduled tasks. Check the exact overloads and API version in use.
 
-### Vì sao phải capture ở thời điểm submit?
+### Why Capture at Submission Time?
 
-Giả sử request A đặt TenantContext thành tenant-a rồi submit task. Request B có thể đặt tenant-b trên một thread khác. Snapshot của A phải được capture khi A submit; task của A sẽ thấy tenant-a dù worker chạy muộn hơn.
+Suppose request A sets TenantContext to tenant-a and submits a task. Request B may set tenant-b on another thread. A's snapshot must be captured when A submits; A's task will see tenant-a even if the worker runs later.
 
-Nếu capture sau khi task đã được đưa vào queue, thread submit có thể đã xử lý request khác hoặc đã xóa context. Snapshot khi đó không còn đại diện cho request ban đầu.
+If captured after the task has been queued, the submitting thread might already be processing another request or have cleared its context. The snapshot would no longer represent the original request.
 
-## Reactor Context và Context Propagation
+## Reactor Context and Context Propagation
 
-### Ghi và đọc Reactor Context trực tiếp
+### Writing and Reading Reactor Context Directly
 
-Đối với code reactive, cách rõ ràng nhất là dùng Reactor Context trực tiếp:
+For reactive code, the clearest approach is to use Reactor Context directly:
 
 ~~~java
 Mono<String> result = Mono.deferContextual(context ->
@@ -255,13 +255,13 @@ Mono<String> result = Mono.deferContextual(context ->
 ).contextWrite(context -> context.put("app.tenant", "tenant-a"));
 ~~~
 
-contextWrite ghi dữ liệu vào Context cho các operator ở phía upstream. deferContextual đọc Context của subscription hiện tại. Dữ liệu không cần chuyển qua ThreadLocal nếu toàn bộ code có thể dùng Reactor API.
+contextWrite writes data into Context for upstream operators. deferContextual reads the current subscription's Context. Data does not need to pass through ThreadLocal if all code can use Reactor APIs.
 
-Reactor Context là immutable. Các thao tác put/remove tạo Context mới thay vì thay đổi object cũ. Hãy đặt contextWrite ở đúng vị trí trong chain; vị trí của operator quyết định những operator nào nhìn thấy giá trị.
+Reactor Context is immutable. put/remove operations create a new Context instead of mutating the old object. Place contextWrite at the right position in the chain; operator position determines which operators see the value.
 
-### contextCapture: đưa ThreadLocal vào Reactor Context
+### contextCapture: Moving ThreadLocal into Reactor Context
 
-Khi code imperative tạo hoặc subscribe một reactive chain, có thể cần chụp ThreadLocal hiện tại vào Reactor Context:
+When imperative code creates or subscribes to a reactive chain, it may need to capture current ThreadLocals into Reactor Context:
 
 ~~~java
 TenantContext.set("tenant-a");
@@ -277,15 +277,15 @@ try {
 }
 ~~~
 
-contextCapture() chụp ThreadLocal tại thời điểm subscribe và ghi các giá trị có accessor vào Reactor Context. Trong default mode, handle là một trong các operator hỗ trợ khôi phục ThreadLocal trong callback của operator.
+contextCapture() captures ThreadLocals at subscription time and writes values with accessors into Reactor Context. In default mode, handle is one of the operators that supports restoring ThreadLocals inside the operator callback.
 
-Không nhầm thời điểm assembly với subscription. Reactor thường lazy: tạo Mono chưa thực thi chain. contextCapture() đọc ThreadLocal khi subscription xảy ra, không phải lúc biến Mono được khai báo.
+Do not confuse assembly time with subscription time. Reactor is typically lazy: creating a Mono does not execute the chain yet. contextCapture() reads ThreadLocals when subscription happens, not when the Mono variable is declared.
 
-Nếu code đã nằm trong một reactive chain, chẳng hạn controller WebFlux trả về Mono, hãy ưu tiên ghi dữ liệu trực tiếp vào Reactor Context bằng contextWrite hoặc dùng context do framework cung cấp. contextCapture() chủ yếu hữu ích ở ranh giới imperative gọi sang Reactor khi ThreadLocal đã được thiết lập tại thời điểm subscribe.
+If code is already inside a reactive chain, such as a WebFlux controller returning a Mono, prefer writing data directly into Reactor Context with contextWrite or using framework-provided context. contextCapture() is primarily useful at the imperative-to-Reactor boundary when ThreadLocals are already set at subscription time.
 
-### Khôi phục ThreadLocal trong một operator cụ thể
+### Restoring ThreadLocal Inside a Specific Operator
 
-Nếu không bật automatic mode, có thể chủ động khôi phục ThreadLocal từ Reactor Context bằng ContextSnapshotFactory:
+If automatic mode is not enabled, you can explicitly restore ThreadLocals from Reactor Context using ContextSnapshotFactory:
 
 ~~~java
 ContextSnapshotFactory snapshotFactory = ContextSnapshotFactory.builder()
@@ -306,25 +306,25 @@ Mono<String> result = Mono.just("payload")
                 TenantThreadLocalAccessor.KEY, "tenant-a"));
 ~~~
 
-Scope khôi phục ThreadLocal từ ContextView trước khi gọi code imperative và phục hồi trạng thái worker sau khi callback kết thúc. Đây là cách kiểm soát rõ phạm vi mà ThreadLocal được sử dụng.
+Scope restores ThreadLocals from ContextView before calling imperative code and restores the worker's state after the callback finishes. This explicitly controls the scope in which ThreadLocals are used.
 
-## Hai chế độ của Reactor
+## Two Reactor Modes
 
-Reactor tích hợp Context Propagation theo hai chế độ.
+Reactor integrates Context Propagation in two modes.
 
-### Default mode
+### Default Mode
 
-Từ Reactor 3.5.0, nếu context-propagation có trên classpath, Reactor hỗ trợ khôi phục ThreadLocal ở một số operator được chọn, chủ yếu là handle() và tap().
+Starting in Reactor 3.5.0, if context-propagation is on the classpath, Reactor supports restoring ThreadLocals in selected operators, primarily handle() and tap().
 
-Trong default mode:
+In default mode:
 
-- Reactor Context vẫn có thể được đọc ở bất kỳ vị trí phù hợp bằng deferContextual.
-- contextCapture() có thể capture ThreadLocal tại subscription.
-- handle() và tap() khôi phục ThreadLocal cho callback của operator khi Context phù hợp.
-- Các operator khác không tự động khôi phục ThreadLocal.
-- Key không có trong Context có thể không được thay đổi trên thread hiện tại; cần chú ý trạng thái ThreadLocal đã tồn tại trước đó.
+- Reactor Context can still be read anywhere appropriate via deferContextual.
+- contextCapture() can capture ThreadLocals at subscription.
+- handle() and tap() restore ThreadLocals for their operator callbacks when Context is suitable.
+- Other operators do not automatically restore ThreadLocals.
+- Keys absent from Context may leave existing values on the current thread untouched; pay attention to pre-existing ThreadLocal state.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<String> result = Mono.just("payload")
@@ -335,11 +335,11 @@ Mono<String> result = Mono.just("payload")
                 TenantThreadLocalAccessor.KEY, "tenant-a"));
 ~~~
 
-Callback trong handle() có thể đọc tenant-a khi accessor đã đăng ký. Nếu thay handle() bằng doOnNext() trong default mode, không nên giả định TenantContext.get() đã được khôi phục.
+The callback inside handle() can read tenant-a when the accessor is registered. If you replace handle() with doOnNext() in default mode, do not assume TenantContext.get() has been restored.
 
-### Automatic mode
+### Automatic Mode
 
-Từ Reactor 3.5.3, có thể bật automatic context propagation:
+Starting in Reactor 3.5.3, you can enable automatic context propagation:
 
 ~~~java
 import reactor.core.publisher.Hooks;
@@ -350,9 +350,9 @@ public static void main(String[] args) {
 }
 ~~~
 
-Automatic mode khôi phục ThreadLocal trên các operator trong reactive chain theo Reactor Context. Hook chỉ áp dụng cho subscription mới, vì vậy nên bật lúc ứng dụng khởi động, trước khi tạo tải.
+Automatic mode restores ThreadLocals across operators in the reactive chain according to Reactor Context. The hook applies only to new subscriptions, so enable it at application startup before generating load.
 
-Ví dụ:
+Example:
 
 ~~~java
 Hooks.enableAutomaticContextPropagation();
@@ -364,25 +364,25 @@ Mono<String> result = Mono.just("payload")
                 TenantThreadLocalAccessor.KEY, "tenant-a"));
 ~~~
 
-Trong automatic mode, callback map() cũng có thể nhìn thấy tenant-a sau khi chuyển thread. Khi Context không có key tương ứng, Reactor cần xóa ThreadLocal đã đăng ký để tránh giá trị của tác vụ trước rò sang tác vụ mới. Vì vậy, ThreadLocalAccessor phải triển khai đúng phương thức setValue() không tham số để xóa trạng thái.
+In automatic mode, the map() callback can also see tenant-a after switching threads. When Context lacks a key, Reactor needs to clear the registered ThreadLocal to avoid leaking a previous task's value into a new task. Therefore, ThreadLocalAccessor must properly implement the no-arg setValue() method to clear state.
 
-### Chọn chế độ nào?
+### Which Mode to Choose?
 
-| Tiêu chí | Default mode | Automatic mode |
+| Criterion | Default mode | Automatic mode |
 |---|---|---|
-| Phạm vi khôi phục ThreadLocal | Callback của handle/tap và các điểm hỗ trợ | Các operator trong reactive chain |
-| Mức độ tường minh | Cao hơn, dễ thấy nơi ThreadLocal được dùng | Thuận tiện hơn cho thư viện imperative |
-| Cleanup khi key vắng mặt | Cần chú ý trạng thái hiện có | Tự xử lý việc xóa key đã đăng ký theo Context |
-| Chi phí | Thường ít điểm khôi phục hơn | Có thể thêm overhead ở nhiều operator |
-| Phù hợp | Chỉ một vài callback cần ThreadLocal | Ứng dụng phụ thuộc nhiều thư viện dùng ThreadLocal |
+| ThreadLocal restoration scope | Callbacks of handle/tap and supported points | Operators across the reactive chain |
+| Explicitness | Higher; easy to see where ThreadLocal is used | More convenient for imperative libraries |
+| Cleanup when key is absent | Must watch existing state | Automatically clears registered keys per Context |
+| Cost | Typically fewer restoration points | Can add overhead across many operators |
+| Suitable for | Only a few callbacks need ThreadLocal | Applications depending on many ThreadLocal-based libraries |
 
-Automatic mode không luôn nhanh hơn hoặc chậm hơn. Chi phí phụ thuộc số operator, số accessor, scheduler và cách ứng dụng dùng context. Hãy đo dưới tải gần với production trước khi chọn.
+Automatic mode is not always faster or slower. Cost depends on operator count, accessor count, schedulers, and how the application uses context. Measure under production-like load before choosing.
 
-## Truyền Observation và tracing context
+## Propagating Observation and Tracing Context
 
-Micrometer Observation có thể được lưu trong ThreadLocal khi Observation được mở scope. Để context đó đi qua executor hoặc Reactor, cần accessor tương ứng và registry được cấu hình đúng.
+Micrometer Observation can be stored in ThreadLocal when an Observation scope is opened. For that context to cross an executor or Reactor, a matching accessor and a properly configured registry are required.
 
-Trong Micrometer, ObservationThreadLocalAccessor cung cấp cầu nối cho current Observation. Với một số cách tích hợp thủ công, cần gắn ObservationRegistry vào accessor:
+In Micrometer, ObservationThreadLocalAccessor provides the bridge for the current Observation. For some manual integrations, you must bind ObservationRegistry to the accessor:
 
 ~~~java
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
@@ -391,35 +391,35 @@ ObservationThreadLocalAccessor.getInstance()
         .setObservationRegistry(observationRegistry);
 ~~~
 
-Kiểm tra phiên bản Micrometer và cấu hình Spring Boot trước khi gọi thủ công. Một số integration có thể đã cấu hình accessor này.
+Check your Micrometer version and Spring Boot configuration before calling this manually. Some integrations may already configure this accessor.
 
-ObservationThreadLocalAccessor được cung cấp qua ServiceLoader trong Micrometer Observation. Tài liệu Micrometer nêu rõ việc đặt registry trên singleton accessor từ Micrometer 1.10.8 cho kịch bản dùng Hook thủ công. Với Spring Boot, hãy kiểm tra auto-configuration trước để tránh đăng ký hoặc cấu hình trùng.
+ObservationThreadLocalAccessor is provided via ServiceLoader in Micrometer Observation. Micrometer documentation notes setting the registry on the singleton accessor starting in Micrometer 1.10.8 for manual Hook usage scenarios. With Spring Boot, check auto-configuration first to avoid duplicate registration or configuration.
 
-Khi truyền Observation qua executor, ContextExecutorService có thể capture current Observation và khôi phục nó trong task. Từ đó, Observation con được tạo trong task có thể nhận đúng parent.
+When propagating Observation across an executor, ContextExecutorService can capture the current Observation and restore it inside the task. As a result, a child Observation created inside the task can receive the right parent.
 
-Khi dùng Reactor, Observation có thể được lưu trong Reactor Context. Automatic mode có thể khôi phục current Observation vào ThreadLocal cho các thư viện cần đọc nó. Tuy nhiên, code reactive nên ưu tiên Reactor Context hoặc Observation API thay vì tự đọc ThreadLocal ở mọi operator.
+With Reactor, Observation can be stored in Reactor Context. Automatic mode can restore the current Observation into ThreadLocal for libraries that need to read it. However, reactive code should prefer Reactor Context or the Observation API instead of reading ThreadLocal directly in every operator.
 
-Context Propagation chỉ chuyển context trong tiến trình. Khi gọi HTTP hoặc gửi message sang tiến trình khác, trace context phải được inject vào carrier như HTTP headers hoặc message headers bởi Micrometer Tracing propagation handler; service nhận phải extract các header đó để tiếp tục trace.
+Context Propagation only transfers context within a process. When making HTTP calls or sending messages to another process, trace context must be injected into carriers such as HTTP headers or message headers by Micrometer Tracing propagation handlers; the receiving service must extract those headers to continue the trace.
 
-## Cleanup và tránh rò rỉ context
+## Cleanup and Avoiding Context Leaks
 
-Thread pool tái sử dụng thread giữa nhiều task. Nếu ThreadLocal không được khôi phục hoặc xóa, task tiếp theo có thể nhìn thấy dữ liệu của task trước.
+Thread pools reuse threads across many tasks. If ThreadLocals are not restored or cleared, the next task can see data from the previous task.
 
-Các nguyên tắc cần giữ:
+Principles to follow:
 
-1. Mọi ThreadLocalAccessor phải có cách xóa giá trị.
-2. Dùng ContextSnapshot.Scope trong try-with-resources.
-3. Capture tại ranh giới submit hoặc subscribe, không capture sau khi context đã thay đổi.
-4. Không giữ ContextSnapshot lâu hơn vòng đời tác vụ nếu không cần.
-5. Không lưu context của request vào field static hoặc singleton mutable.
-6. Không tự set ThreadLocal trong một operator mà không khôi phục trạng thái sau callback.
-7. Với automatic mode, coi Reactor Context là nguồn dữ liệu chuẩn; key vắng mặt phải được phép xóa ThreadLocal tương ứng.
+1. Every ThreadLocalAccessor must provide a way to clear its value.
+2. Use ContextSnapshot.Scope inside try-with-resources.
+3. Capture at the submit or subscribe boundary, not after context has changed.
+4. Do not retain a ContextSnapshot longer than the task lifecycle unless needed.
+5. Do not store per-request context in static fields or mutable singletons.
+6. Do not manually set a ThreadLocal inside an operator without restoring state after the callback.
+7. With automatic mode, treat Reactor Context as the source of truth; absent keys must be allowed to clear the corresponding ThreadLocal.
 
-Không dùng một ThreadLocal chung để lưu nhiều loại dữ liệu không liên quan. Tách key và accessor theo trách nhiệm để tránh ghi đè hoặc xóa nhầm context của thành phần khác.
+Do not use a single shared ThreadLocal to store multiple unrelated kinds of data. Separate keys and accessors by responsibility to avoid overwriting or accidentally clearing another component's context.
 
-## Kiểm thử context propagation
+## Testing Context Propagation
 
-### Kiểm thử capture và restore
+### Testing Capture and Restore
 
 ~~~java
 import io.micrometer.context.ContextRegistry;
@@ -454,11 +454,11 @@ class ContextSnapshotTest {
 }
 ~~~
 
-Test xác minh snapshot khôi phục giá trị đã capture và Scope trả thread về trạng thái trước đó.
+The test verifies that the snapshot restores the captured value and Scope returns the thread to its previous state.
 
-### Kiểm thử ExecutorService
+### Testing ExecutorService
 
-Tạo một executor một thread để tái sử dụng cùng worker:
+Create a single-thread executor so the same worker is reused:
 
 ~~~java
 import io.micrometer.context.ContextExecutorService;
@@ -504,13 +504,13 @@ class ExecutorContextPropagationTest {
 }
 ~~~
 
-Ngoài kết quả trả về, integration test nên submit nhiều task với tenant khác nhau trên cùng worker để xác minh task sau không nhận giá trị của task trước.
+Beyond return values, integration tests should submit multiple tasks with different tenants on the same worker to confirm later tasks do not receive earlier tasks' values.
 
-Trong test trên, một task gửi trực tiếp qua delegate cố ý đặt giá trị cũ để xác minh clearMissing(true) xóa giá trị đó trong scope của task được bọc. Trong production, hãy gửi toàn bộ công việc cần propagation qua wrapper; task đi thẳng qua delegate không được bảo vệ.
+In the test above, a task submitted directly via delegate intentionally sets a stale value to verify that clearMissing(true) clears that value inside the wrapped task's scope. In production, route all work needing propagation through the wrapper; tasks sent directly to the delegate are unprotected.
 
-### Kiểm thử Reactor Context
+### Testing Reactor Context
 
-Với code reactive, trước hết kiểm tra giá trị trong Reactor Context trực tiếp:
+For reactive code, first check values directly in Reactor Context:
 
 ~~~java
 StepVerifier.create(
@@ -523,59 +523,59 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Sau đó, nếu ứng dụng cần ThreadLocal trong callback, kiểm thử riêng default mode với handle/tap hoặc automatic mode với Hooks.enableAutomaticContextPropagation(). Test cần có publishOn để xác minh context qua thread switch, đồng thời xác minh ThreadLocal được dọn sau khi callback kết thúc.
+Then, if the application needs ThreadLocals inside callbacks, separately test default mode with handle/tap or automatic mode with Hooks.enableAutomaticContextPropagation(). Tests should include publishOn to verify context across a thread switch and verify ThreadLocals are cleaned up after the callback completes.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Cho rằng ThreadLocal tự đi theo task.** ThreadLocal thuộc thread, không thuộc request. Dùng snapshot hoặc executor wrapper khi task chuyển thread.
+**Assuming ThreadLocal automatically follows tasks.** ThreadLocal belongs to a thread, not a request. Use snapshots or an executor wrapper when tasks switch threads.
 
-**Dùng ThreadLocal làm nguồn context chính trong Reactor.** ThreadLocal không theo subscription. Dùng Reactor Context để lưu request-specific state.
+**Using ThreadLocal as the primary context source in Reactor.** ThreadLocal does not follow subscriptions. Use Reactor Context to store request-specific state.
 
-**Nhầm ContextSnapshot với Observation.** Snapshot chỉ capture/restore giá trị; nó không tạo Observation hoặc Span.
+**Confusing ContextSnapshot with Observation.** A snapshot only captures/restores values; it does not create Observations or Spans.
 
-**Không đăng ký ThreadLocalAccessor.** Snapshot không thể capture một ThreadLocal mà registry không biết cách đọc.
+**Failing to register ThreadLocalAccessor.** A snapshot cannot capture a ThreadLocal that the registry does not know how to read.
 
-**Không triển khai thao tác clear.** Worker thread có thể giữ giá trị cũ khi Context không chứa key.
+**Failing to implement the clear operation.** Worker threads can retain stale values when Context lacks a key.
 
-**Capture quá muộn.** Context của request gốc có thể đã bị xóa hoặc thay đổi trước lúc task thực sự chạy.
+**Capturing too late.** The original request's context may already be cleared or modified before the task actually runs.
 
-**Quên đóng Scope.** ThreadLocal không được khôi phục sau callback, gây rò rỉ giữa task.
+**Forgetting to close Scope.** ThreadLocals are not restored after the callback, causing leaks between tasks.
 
-**Cho rằng contextWrite tự đặt ThreadLocal trong mọi operator.** contextWrite ghi Reactor Context; chỉ cơ chế propagation mới khôi phục ThreadLocal.
+**Assuming contextWrite automatically sets ThreadLocals in all operators.** contextWrite writes Reactor Context; only a propagation mechanism restores ThreadLocals.
 
-**Bật automatic mode sau khi ứng dụng đã có subscription.** Hook chỉ áp dụng cho subscription mới. Hãy bật khi khởi động.
+**Enabling automatic mode after subscriptions already exist.** The hook applies only to new subscriptions. Enable it at startup.
 
-**Bật automatic mode mà không đo hiệu năng.** Mỗi điểm khôi phục có chi phí. Đo dưới tải thực tế và chỉ truyền các key cần thiết.
+**Enabling automatic mode without benchmarking.** Every restoration point has a cost. Measure under realistic load and propagate only required keys.
 
-**Nhầm context propagation nội bộ với distributed tracing propagation.** Chuyển context giữa thread không tự inject trace headers sang HTTP hoặc message.
+**Confusing internal context propagation with distributed tracing propagation.** Passing context between threads does not automatically inject trace headers into HTTP or messages.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. Xác định dữ liệu nào gắn với thread và dữ liệu nào gắn với reactive subscription.
-2. Ưu tiên Reactor Context trong code reactive.
-3. Tạo ThreadLocalAccessor cho từng ThreadLocal cần truyền.
-4. Đăng ký accessor một lần vào ContextRegistry.
-5. Dùng ContextSnapshotFactory để capture/restore.
-6. Dùng ContextSnapshot.Scope trong try-with-resources.
-7. Bọc ExecutorService khi nhiều task cần propagation.
-8. Dùng contextWrite để ghi và deferContextual để đọc Reactor Context.
-9. Dùng contextCapture khi cần capture ThreadLocal tại subscription.
-10. Chọn default hoặc automatic mode theo phạm vi callback cần khôi phục.
-11. Bật automatic mode trước các subscription đầu tiên nếu chọn chế độ này.
-12. Xác minh cleanup trên thread pool và cardinality của context keys.
-13. Kiểm thử qua thread switch và nhiều task trên cùng worker.
-14. Cấu hình distributed tracing propagation riêng cho HTTP/message carrier.
+1. Identify which data is thread-bound and which data is bound to a reactive subscription.
+2. Prefer Reactor Context in reactive code.
+3. Create a ThreadLocalAccessor for each ThreadLocal needing propagation.
+4. Register each accessor once in ContextRegistry.
+5. Use ContextSnapshotFactory to capture/restore.
+6. Use ContextSnapshot.Scope inside try-with-resources.
+7. Wrap ExecutorService when multiple tasks need propagation.
+8. Use contextWrite to write and deferContextual to read Reactor Context.
+9. Use contextCapture when ThreadLocals must be captured at subscription time.
+10. Choose default or automatic mode based on the callback restoration scope needed.
+11. Enable automatic mode before the first subscriptions if selecting that mode.
+12. Verify cleanup on thread pools and cardinality of context keys.
+13. Test across thread switches and multiple tasks on the same worker.
+14. Configure distributed tracing propagation separately for HTTP/message carriers.
 
-## Kết luận
+## Conclusion
 
-ThreadLocal lưu dữ liệu theo thread, còn Reactor Context lưu dữ liệu theo subscriber. Micrometer Context Propagation kết nối hai mô hình bằng ThreadLocalAccessor, ContextAccessor, ContextRegistry và ContextSnapshot. Trong code imperative, dùng snapshot hoặc ContextExecutorService để truyền giá trị sang worker; trong Reactor, ưu tiên Context trực tiếp và chỉ khôi phục ThreadLocal tại những điểm cần thiết. Default mode chỉ khôi phục ở các operator được chọn, còn automatic mode mở rộng khôi phục trên reactive chain và chỉ áp dụng cho subscription mới. Dù chọn cách nào, cleanup phải được thực hiện đúng để thread pool không mang context của request cũ sang tác vụ mới.
+ThreadLocal stores data per thread, whereas Reactor Context stores data per subscriber. Micrometer Context Propagation connects both models using ThreadLocalAccessor, ContextAccessor, ContextRegistry, and ContextSnapshot. In imperative code, use snapshots or ContextExecutorService to transfer values to workers; in Reactor, prefer Context directly and restore ThreadLocals only where needed. Default mode restores only in selected operators, while automatic mode extends restoration across the reactive chain and applies only to new subscriptions. Whichever approach you choose, cleanup must be performed properly so thread pools do not carry stale request context to new tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Context Propagation - Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): các abstraction và tình huống chuyển context giữa ThreadLocal, Reactor Context và executor.
-- [Micrometer Context Propagation - Examples](https://docs.micrometer.io/context-propagation/reference/usage.html): ThreadLocalAccessor, ContextRegistry, ContextSnapshot và Scope.
-- [Micrometer Context Propagation - ContextSnapshot API](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextSnapshot.html): wrap Runnable, Callable, Consumer và Executor.
-- [Micrometer Context Propagation - ContextSnapshotFactory.Builder](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextSnapshotFactory.Builder.html): clearMissing, ContextRegistry và bộ lọc key được capture.
-- [Micrometer Context Propagation - ContextExecutorService](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextExecutorService.html): bọc ExecutorService và capture context khi submit task.
-- [Micrometer - Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): propagation qua Executor, Reactor Context và Observation.
-- [Project Reactor - Context Propagation](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): contextWrite, contextCapture, default mode và automatic mode.
+- [Micrometer Context Propagation - Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): abstractions and scenarios for transferring context between ThreadLocal, Reactor Context, and executors.
+- [Micrometer Context Propagation - Examples](https://docs.micrometer.io/context-propagation/reference/usage.html): ThreadLocalAccessor, ContextRegistry, ContextSnapshot, and Scope.
+- [Micrometer Context Propagation - ContextSnapshot API](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextSnapshot.html): wrapping Runnable, Callable, Consumer, and Executor.
+- [Micrometer Context Propagation - ContextSnapshotFactory.Builder](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextSnapshotFactory.Builder.html): clearMissing, ContextRegistry, and filtering captured keys.
+- [Micrometer Context Propagation - ContextExecutorService](https://www.javadoc.io/doc/io.micrometer/context-propagation/1.2.1/io/micrometer/context/ContextExecutorService.html): wrapping ExecutorService and capturing context on task submission.
+- [Micrometer - Instrumentation](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): propagation across Executor, Reactor Context, and Observation.
+- [Project Reactor - Context Propagation](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): contextWrite, contextCapture, default mode, and automatic mode.

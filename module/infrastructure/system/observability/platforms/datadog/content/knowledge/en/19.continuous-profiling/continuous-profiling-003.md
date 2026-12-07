@@ -1,96 +1,96 @@
-# Bật profiling trong ứng dụng Java
+# Enabling Profiling in Java Applications
 
-Continuous Profiling bổ sung bằng chứng ở mức call stack cho ứng dụng Java: code đang dùng CPU ở đâu, cấp phát bộ nhớ từ những đường gọi nào và các dạng chờ nào có thể quan sát được theo runtime cùng profiler engine đang dùng. Khi đặt cạnh APM traces và runtime metrics, profile giúp đi từ một request chậm tới những phương thức đáng điều tra.
+Continuous Profiling adds call-stack-level evidence for Java applications: where code spends CPU, which call paths allocate memory, and which types of waiting can be observed depending on the runtime and profiler engine in use. Placed alongside APM traces and runtime metrics, profiles help move from a slow request to methods worth investigating.
 
-Bài học này hướng dẫn bật profiling cho ứng dụng Java/Spring Boot chạy trên JVM bằng Datadog Java SDK. Mô hình chính là `dd-java-agent.jar` trong JVM gửi dữ liệu qua Datadog Agent đã được cấu hình. Các lệnh dùng service `orders-api`, môi trường `dev` và application version `1.4.0` làm ví dụ.
+This lesson walks through enabling profiling for a Java/Spring Boot application running on the JVM using the Datadog Java SDK. The primary model is `dd-java-agent.jar` inside the JVM sending data through a configured Datadog Agent. Commands use service `orders-api`, environment `dev`, and application version `1.4.0` as examples.
 
-## 1. Xác định phạm vi bật trước khi sửa cấu hình
+## 1. Define the Activation Scope Before Editing Configuration
 
-Trước khi triển khai, trả lời bốn câu hỏi:
+Before deploying, answer four questions:
 
-| Câu hỏi | Ví dụ đầu ra cần có |
+| Question | Example expected output |
 | --- | --- |
-| Profiling phục vụ điều tra gì? | Tìm đường gọi dùng nhiều CPU hoặc nơi tạo nhiều đối tượng |
-| Bật cho tiến trình nào? | JVM của `orders-api`, không phải JVM build hoặc công cụ quản trị |
-| Xác minh bằng tải nào? | Một luồng request thử có code nghiệp vụ nhận diện được |
-| Giới hạn vận hành là gì? | Có baseline CPU/memory/latency và cách khôi phục |
+| What is profiling meant to investigate? | Find CPU-heavy call paths or places allocating many objects |
+| Which process should enable it? | The `orders-api` JVM, not build JVMs or admin tools |
+| Which load verifies it? | A test request flow with recognizable business code |
+| What are the operational guardrails? | CPU/memory/latency baseline and a rollback path |
 
-Bật profiler không đồng nghĩa ứng dụng cần thêm một HTTP endpoint công khai hoặc một port quản trị mới. Trong mô hình của bài, mục tiêu là cấu hình instrumentation bên trong tiến trình và đường gửi tới Agent.
+Enabling the profiler does not mean the application needs a new public HTTP endpoint or a new management port. In this lesson's model, the goal is configuring in-process instrumentation and the delivery path to the Agent.
 
-Nếu ứng dụng đã được nền tảng tự inject Java agent, xác định cơ chế đó đang quản lý SDK và cấu hình ở đâu. Không thêm một `-javaagent` thủ công thứ hai chỉ vì chưa thấy profile trên giao diện.
+If the platform already injects the Java agent automatically, determine where that mechanism manages the SDK and its configuration. Do not add a second manual `-javaagent` merely because profiles have not appeared in the UI yet.
 
-## 2. Phân biệt các thành phần trong đường dữ liệu
+## 2. Distinguish Components in the Data Path
 
 ```text
-Ứng dụng Java/Spring Boot
-    └─ Datadog Java SDK trong JVM
+Java/Spring Boot Application
+    └─ Datadog Java SDK inside the JVM
           ├─ Automatic tracing
-          ├─ Runtime metrics theo cấu hình
-          └─ Continuous Profiler được bật
+          ├─ Runtime metrics as configured
+          └─ Continuous Profiler enabled
                    ↓
              Datadog Agent
                    ↓
              Datadog Profiles / APM
 ```
 
-Profiler được phân phối trong Datadog SDK. Nếu ứng dụng đã dùng Java SDK cho APM, bước chính là bật profiling trên SDK đó; không cần tải thêm một agent khác chỉ để có tính năng cơ bản này. [Tài liệu Enabling the Profiler](https://docs.datadoghq.com/profiler/enabling/).
+The profiler is distributed inside the Datadog SDK. If the application already uses the Java SDK for APM, the main step is enabling profiling on that SDK; you do not need to download a separate agent just for this core capability. [Enabling the Profiler documentation](https://docs.datadoghq.com/profiler/enabling/).
 
-Trong mô hình qua Agent, API key và site được quản lý tại Agent. Không chép API key vào command line của ứng dụng chỉ để bật `DD_PROFILING_ENABLED`.
+In the Agent-based model, the API key and site are managed at the Agent. Do not copy API keys onto the application command line just to enable `DD_PROFILING_ENABLED`.
 
-Dù cùng SDK, trace và profile vẫn là các loại dữ liệu khác nhau. Trace có thể đến được trong khi profile gặp lỗi khởi tạo hoặc upload; có profile cũng chưa chứng minh mọi request đều có trace được giữ để mở lại.
+Even within the same SDK, traces and profiles remain separate data types. Traces can arrive while the profiler fails to initialize or upload; having profiles also does not prove every request's trace was retained for inspection.
 
-## 3. Kiểm tra compatibility của môi trường thật
+## 3. Verify Compatibility of the Actual Environment
 
-Không chỉ ghi “Java 17” hoặc “Java 21”. Với profiling, cần biết cả patch version, JVM distribution, hệ điều hành, kiến trúc và tracer version.
+Do not record only “Java 17” or “Java 21.” For profiling, you need the patch version, JVM distribution, operating system, architecture, and tracer version.
 
-Danh sách cần ghi:
+Checklist to record:
 
 ```text
-Application artifact và version
-Java executable thực tế
-JDK distribution + đầy đủ version
-OS + kiến trúc máy/container
+Application artifact and version
+Actual Java executable
+JDK distribution + full version
+OS + host/container architecture
 Datadog Java SDK version
 Datadog Agent version
-Cách truyền JVM options và biến môi trường
-Cơ chế cấp tài nguyên CPU/memory
+How JVM options and environment variables are passed
+CPU/memory resource allocation mechanism
 ```
 
-Các profile types và chức năng có yêu cầu phiên bản khác nhau. Bản hỗ trợ một tính năng cơ bản chưa chắc hỗ trợ đầy đủ allocation, live heap hoặc trace correlation. Đối chiếu ma trận theo môi trường thay vì áp một số phiên bản tối thiểu chung cho mọi tính năng. [Tài liệu Language and Library Versions for Profiler Features](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
+Profile types and features have different version requirements. A version supporting a basic capability may not support full allocation, live heap, or trace correlation. Check the matrix for your environment instead of applying a single minimum version across every feature. [Language and Library Versions for Profiler Features](https://docs.datadoghq.com/profiler/enabling/supported_versions/).
 
-Chạy lệnh kiểm tra trong đúng môi trường của ứng dụng:
+Run the verification command in the application's exact environment:
 
 ```bash
 java -version
 ```
 
-Terminal của người phát triển, service chạy nền và image container có thể dùng các Java executable khác nhau. Một runtime image được cắt bằng `jlink` cũng cần các module mà SDK/profiler yêu cầu; việc application JAR chạy được chưa chứng minh image đó đủ cho profiling.
+A developer's terminal, a background service, and a container image may use different Java executables. A runtime image trimmed with `jlink` also needs the modules required by the SDK/profiler; the application JAR running successfully does not prove that image is sufficient for profiling.
 
-GraalVM native image là một đường build/run riêng với yêu cầu riêng. Bài học này dùng ứng dụng chạy bằng JVM và không áp nguyên các bước đó cho native executable.
+GraalVM native image is a separate build/run path with its own requirements. This lesson covers JVM-based applications and does not apply these steps verbatim to native executables.
 
-## 4. Chọn và quản lý artifact Java SDK
+## 4. Select and Manage the Java SDK Artifact
 
-Nếu chưa có Java agent, chuẩn bị `dd-java-agent.jar` từ kênh phân phối chính thức theo hướng dẫn setup Java. Đặt ở đường dẫn mà user chạy ứng dụng đọc được, chẳng hạn:
+If you do not yet have the Java agent, obtain `dd-java-agent.jar` from the official distribution channel following the Java setup guide. Place it at a path readable by the user running the application, such as:
 
 ```text
 /opt/datadog/dd-java-agent.jar
 ```
 
-Hoặc:
+Or:
 
 ```text
 C:\Observability\dd-java-agent.jar
 ```
 
-Tên file không thể hiện phiên bản. Lưu tracer version cùng định danh artifact trong thông tin triển khai để tái lập và khôi phục.
+The filename does not indicate the version. Store the tracer version alongside the artifact identifier in deployment metadata for reproducibility and rollback.
 
-Trong quy trình triển khai, ưu tiên artifact đã chốt phiên bản và đã kiểm tra trong môi trường phù hợp. Không để mỗi lần startup tự tải bản latest, vì việc đó gộp thay đổi SDK với thay đổi ứng dụng mà không có mốc kiểm soát rõ ràng.
+In deployment pipelines, prefer a pinned artifact version tested in an appropriate environment. Do not download `latest` on every startup, because doing so mixes SDK changes with application changes without a clear control point.
 
-Nếu đã có APM, xác nhận đang dùng đúng agent JAR đó và sửa cấu hình theo cơ chế hiện có. Không thêm dependency runtime `dd-java-agent` vào application classpath để thay cho option nạp agent của JVM. [Hướng dẫn Tracing Java Applications](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
+If APM is already present, confirm the same agent JAR is in use and update configuration via the existing mechanism. Do not add `dd-java-agent` as a runtime dependency on the application classpath to replace the JVM agent flag. [Tracing Java Applications guide](https://docs.datadoghq.com/tracing/trace_collection/dd_libraries/java/).
 
-## 5. Cấu hình tối thiểu bằng biến môi trường
+## 5. Minimal Configuration via Environment Variables
 
-Ví dụ Bash khi JVM và Agent có thể liên lạc qua loopback cùng host:
+Bash example when the JVM and Agent can communicate over loopback on the same host:
 
 ```bash
 DD_SERVICE=orders-api \
@@ -102,25 +102,25 @@ java -javaagent:/opt/datadog/dd-java-agent.jar \
   -jar /opt/orders/orders-api.jar
 ```
 
-Các biến được đặt cho lần chạy trong ví dụ. Chúng có vai trò:
+The variables are set for the invocation in the example. Their roles:
 
-| Biến | Mục đích |
+| Variable | Purpose |
 | --- | --- |
-| `DD_SERVICE` | Danh tính logic của service |
-| `DD_ENV` | Môi trường để lọc dữ liệu |
-| `DD_VERSION` | Phiên bản ứng dụng đang chạy |
-| `DD_PROFILING_ENABLED` | Yêu cầu bật profiler |
-| `DD_TRACE_AGENT_URL` | Endpoint Agent theo mô hình kết nối đã chọn |
+| `DD_SERVICE` | Logical identity of the service |
+| `DD_ENV` | Environment for filtering data |
+| `DD_VERSION` | Version of the running application |
+| `DD_PROFILING_ENABLED` | Requests enabling the profiler |
+| `DD_TRACE_AGENT_URL` | Agent endpoint matching the chosen connection model |
 
-`DD_VERSION` là application version, không phải tracer version. Không dùng pod ID hoặc timestamp startup làm tên service, vì sẽ làm mỗi lần chạy xuất hiện như một service khác.
+`DD_VERSION` is the application version, not the tracer version. Do not use a pod ID or startup timestamp as the service name, as doing so makes every run appear as a separate service.
 
-Địa chỉ `127.0.0.1` chỉ là ví dụ. Trong container ứng dụng riêng, loopback không tự trỏ tới container Agent hoặc host. Dùng endpoint thực sự có thể truy cập từ JVM và bảo đảm Agent được cấu hình nhận dữ liệu phù hợp.
+The `127.0.0.1` address is only an example. In a separate application container, loopback does not automatically point to the Agent container or host. Use an endpoint actually reachable from the JVM and ensure the Agent is configured to receive the data.
 
-Nếu có cấu hình profiling/upload riêng từ trước, đối chiếu giá trị hiệu lực với tài liệu của SDK đang dùng. Không giả định một biến vừa thêm luôn ghi đè tất cả nguồn cấu hình khác.
+If prior profiling/upload settings exist, verify effective values against the documentation of the SDK in use. Do not assume a newly added variable always overrides every other configuration source.
 
-## 6. Cấu hình tương đương bằng JVM system properties
+## 6. Equivalent Configuration via JVM System Properties
 
-Có thể dùng system properties:
+System properties can be used instead:
 
 ```bash
 java \
@@ -134,15 +134,15 @@ java \
   --server.port=8080
 ```
 
-`-javaagent` và `-Ddd.*` là JVM options, nên nằm trước `-jar`. `--server.port=8080` trong ví dụ là Spring Boot argument, nên ở sau application JAR.
+`-javaagent` and `-Ddd.*` are JVM options, so they belong before `-jar`. `--server.port=8080` in the example is a Spring Boot argument, so it goes after the application JAR.
 
-Khi cùng key có cả system property và biến môi trường, Java SDK ưu tiên system property. Ví dụ script còn `-Ddd.profiling.enabled=false` thì chỉ đặt `DD_PROFILING_ENABLED=true` ở một lớp ngoài có thể không đạt ý định. [Tài liệu Configuring the Java SDK](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
+When the same key has both a system property and an environment variable, the Java SDK prioritizes the system property. For example, if a script still has `-Ddd.profiling.enabled=false`, setting `DD_PROFILING_ENABLED=true` in an outer layer may not have the intended effect. [Configuring the Java SDK documentation](https://docs.datadoghq.com/tracing/trace_collection/library_config/java/).
 
-Chọn một nơi quản lý chính cho mỗi cấu hình. Ghi rõ ai sở hữu JVM command, ai cấp biến môi trường và nền tảng có inject option hay không. Điều này giúp tránh trạng thái “file cấu hình ghi true nhưng JVM thực tế đang chạy false”.
+Choose one primary place to manage each setting. Document who owns the JVM command, who supplies environment variables, and whether the platform injects options. This prevents the “config file says true while the running JVM uses false” state.
 
-## 7. Ví dụ PowerShell
+## 7. PowerShell Example
 
-Với ứng dụng Windows chạy bằng JVM phù hợp và Agent trên cùng host:
+For a Windows application running on a supported JVM with the Agent on the same host:
 
 ```powershell
 $jvmArguments = @(
@@ -159,29 +159,29 @@ $jvmArguments = @(
 & java @jvmArguments
 ```
 
-Mảng arguments giúp giữ ranh giới từng option và đường dẫn có dấu cách. Nếu ứng dụng chạy qua Windows service wrapper, cấu hình JVM options và môi trường trong đúng service wrapper; sửa session PowerShell không tự sửa tiến trình service đang chạy.
+An argument array preserves boundaries for each option and paths containing spaces. If the application runs via a Windows service wrapper, configure JVM options and environment inside that service wrapper; editing a PowerShell session does not automatically update a running service process.
 
-Lệnh bật có thể giống nhau về ý định, nhưng không nên kỳ vọng mọi profile type hoặc tích hợp trace có trên mọi OS. Datadog sử dụng các engine khác nhau tùy nền tảng và runtime; kiểm tra profile types thực sự được hỗ trợ cho máy đang chạy.
+Activation commands may look similar in intent, yet you should not expect every profile type or trace integration to exist on every OS. Datadog uses different engines depending on platform and runtime; verify which profile types are actually supported on the machine running the app.
 
-Không thấy một loại profile không đồng nghĩa profiler hoàn toàn không hoạt động. Trước tiên phân biệt “không có profile nào” với “có profile cơ bản nhưng thiếu loại cần dùng”.
+Not seeing one profile type does not mean the profiler is completely inactive. First distinguish “no profiles at all” from “basic profiles present, but missing the desired type.”
 
-## 8. IDE, startup script và container
+## 8. IDE, Startup Scripts, and Containers
 
 ### IDE
 
-Đặt `-javaagent` và system properties vào VM options của cấu hình chạy ứng dụng. Các biến môi trường đặt trong cùng cấu hình. Không đặt chúng vào Program arguments rồi kỳ vọng JVM nạp agent.
+Place `-javaagent` and system properties in the VM options of the run configuration. Place environment variables in the same configuration. Do not put them in Program arguments and expect the JVM to load the agent.
 
-Nếu IDE chạy bằng Maven/Gradle, xác định JVM nào thật sự chạy Spring Boot. Option đặt cho JVM build chưa chắc đã đến JVM ứng dụng được fork. Xác nhận command và log khởi tạo của ứng dụng.
+If the IDE runs via Maven/Gradle, check which JVM actually runs Spring Boot. Options passed to the build JVM may not reach a forked application JVM. Verify the command and application startup logs.
 
-### Startup script hoặc service manager
+### Startup Script or Service Manager
 
-Đưa cấu hình vào nơi quản lý tiến trình hiện có và restart/rollout theo quy trình. `JAVA_OPTS` chỉ có tác dụng nếu launcher đọc nó; nó không phải cam kết rằng `java -jar` thuần sẽ tự dùng biến này.
+Add the configuration in the existing process manager and restart/roll out according to standard procedure. `JAVA_OPTS` only takes effect if the launcher reads it; plain `java -jar` does not automatically consume it.
 
-Nếu dùng `JAVA_TOOL_OPTIONS` để nạp agent, kiểm tra agent đã xuất hiện ở command hoặc nền tảng inject hay chưa. Không nạp hai lần. Giới hạn biến vào đúng service để tránh profiler chạy ngoài ý định trong JVM con hoặc công cụ build.
+If using `JAVA_TOOL_OPTIONS` to load the agent, check whether the agent is already present in the command or injected by the platform. Do not load it twice. Scope the variable to the intended service to avoid unexpectedly running the profiler in child JVMs or build tools.
 
 ### Container
 
-Artifact phải tồn tại trong filesystem của container ứng dụng. Ví dụ đoạn Dockerfile:
+The artifact must exist inside the application container's filesystem. Example Dockerfile snippet:
 
 ```dockerfile
 ARG JAVA_RUNTIME_IMAGE
@@ -194,213 +194,213 @@ COPY observability/dd-java-agent.jar /opt/datadog/dd-java-agent.jar
 ENTRYPOINT ["java", "-javaagent:/opt/datadog/dd-java-agent.jar", "-jar", "/app/orders-api.jar"]
 ```
 
-Truyền base image Java đã được duyệt qua `JAVA_RUNTIME_IMAGE` khi build. `observability/dd-java-agent.jar` là artifact đã chốt trong build context. User runtime cần đọc được cả hai JAR và có các quyền/thư mục runtime mà profiler sử dụng.
+Pass an approved Java base image via `JAVA_RUNTIME_IMAGE` at build time. `observability/dd-java-agent.jar` is a pinned artifact in the build context. The runtime user needs read permissions on both JARs and access to runtime permissions/directories used by the profiler.
 
-Khi triển khai, cấp `DD_PROFILING_ENABLED=true`, service/env/version và endpoint Agent từ cấu hình runtime. Với exec-form `ENTRYPOINT`, không giả định `$JAVA_OPTS` trong một phần tử JSON tự được shell nội suy.
+At deployment, provide `DD_PROFILING_ENABLED=true`, service/env/version, and the Agent endpoint via runtime configuration. With exec-form `ENTRYPOINT`, do not assume `$JAVA_OPTS` inside a JSON element is interpolated by a shell.
 
-## 9. Hiểu profiler engine mà không bật mọi cờ nâng cao
+## 9. Understand Profiler Engines Without Enabling Every Advanced Flag
 
-Cờ `DD_PROFILING_ENABLED=true` là điểm khởi đầu. Sau đó SDK chọn cơ chế thu phù hợp theo phiên bản và nền tảng. Datadog có engine profiler riêng và đường thu dựa trên JFR, với khả năng khác nhau.
+`DD_PROFILING_ENABLED=true` is the starting point. The SDK then selects an appropriate collection mechanism based on version and platform. Datadog has its own profiler engine as well as a JFR-based collection path, with different capabilities.
 
-Các yếu tố có thể ảnh hưởng dữ liệu thu được:
+Factors that can influence collected data:
 
-| Yếu tố | Cần xem gì |
+| Factor | What to examine |
 | --- | --- |
-| JDK distribution và patch | Profile type và tính ổn định được hỗ trợ |
-| OS/kiến trúc | Native engine có khả dụng không |
-| Collector và runtime behavior | Dữ liệu allocation/live heap và cách diễn giải |
-| Chính sách container/host | Native library, cơ chế sampling và thư mục runtime |
-| Tracer version | Engine, mặc định và các thay đổi đã phát hành |
+| JDK distribution and patch | Supported profile types and stability |
+| OS/architecture | Whether the native engine is available |
+| Collector and runtime behavior | Allocation/live heap data and interpretation |
+| Container/host policies | Native libraries, sampling mechanisms, and runtime directories |
+| Tracer version | Engine, defaults, and released changes |
 
-Tài liệu troubleshooting Java mô tả engine, fallback và các tùy chọn thu chi tiết. Không bật tất cả allocation events hoặc cấu hình comprehensive trước khi kiểm chứng cấu hình cơ bản; mức chi tiết cao hơn có thể tăng overhead và kích thước dữ liệu. [Tài liệu Troubleshooting the Java Profiler](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
+Java troubleshooting docs describe engines, fallbacks, and detailed collection options. Do not enable all allocation events or comprehensive configurations before verifying the baseline setup; higher detail can raise overhead and data size. [Troubleshooting the Java Profiler](https://docs.datadoghq.com/profiler/profiler_troubleshooting/java/).
 
-Nếu có cảnh báo engine không dùng được một cơ chế sampling, đọc thông điệp để biết ảnh hưởng là mất toàn bộ profiler, fallback hay giảm chất lượng một loại profile. Không đổi cấu hình kernel hoặc cấp quyền rộng cho mọi container chỉ vì thấy một cảnh báo chưa được phân loại.
+If there is a warning that the engine cannot use a sampling mechanism, read the message to see whether the impact is losing the entire profiler, falling back, or degrading a single profile type's quality. Do not relax kernel settings or grant broad permissions to every container just because of an unclassified warning.
 
-## 10. Kiểm tra bốn tầng sau khi bật
+## 10. Verify Across Four Layers After Enabling
 
-### Tầng 1: Cấu hình đã tới đúng JVM
+### Layer 1: Configuration Reached the Intended JVM
 
-Xác nhận tiến trình ứng dụng thực sự có Java agent, application identity và cờ profiling hiệu lực. Ghi tracer version từ nguồn runtime đáng tin cậy, không chỉ từ tên file.
+Confirm the application process actually has the Java agent, application identity, and effective profiling flag. Record the tracer version from a reliable runtime source, not solely from the filename.
 
-Một biến được đặt trong manifest hoặc terminal là cấu hình mong muốn. Bằng chứng runtime phải cho thấy JVM đang chạy đúng bản triển khai đã nhận cấu hình.
+A variable set in a manifest or terminal is intended configuration. Runtime evidence must show the running JVM of the target deployment received the configuration.
 
-### Tầng 2: Profiler khởi tạo được
+### Layer 2: Profiler Initialized
 
-Quan sát startup log và các cảnh báo liên quan profiler. Câu chữ log thay đổi theo SDK, nên không dùng một dòng log duy nhất làm tiêu chí cho mọi phiên bản.
+Inspect startup logs and profiler-related warnings. Log wording changes across SDK versions, so do not rely on a single log line across every version.
 
-Nếu ứng dụng không khởi động, kiểm tra artifact, JVM compatibility và native/runtime prerequisites trước. Nếu ứng dụng chạy nhưng profiler không khởi tạo, tách lỗi này khỏi HTTP/JDBC instrumentation.
+If the application fails to start, check the artifact, JVM compatibility, and native/runtime prerequisites first. If the application runs yet the profiler fails to initialize, isolate that issue from HTTP/JDBC instrumentation.
 
-### Tầng 3: Có hoạt động để profile và gửi dữ liệu
+### Layer 3: There Is Activity to Profile and Upload
 
-Chạy một luồng thử an toàn đã có trong ứng dụng. Giữ tiến trình sống đủ lâu để vượt giai đoạn khởi tạo, thu mẫu và upload. Một process chạy rất ngắn rồi thoát có thể chưa tạo ra dữ liệu mà người học đang kỳ vọng.
+Run a safe test flow already present in the application. Keep the process alive long enough to pass initialization, sampling, and upload. A process that runs very briefly and exits may not produce the data you expect.
 
-Không cần gây CPU 100% hoặc tạo memory leak để kiểm tra profiler. Tải đại diện, có giới hạn và có mốc thời gian rõ sẽ hữu ích hơn một vòng lặp không kiểm soát.
+There is no need to drive CPU to 100% or create a memory leak to verify the profiler. A bounded, representative load with clear timestamps is more useful than an uncontrolled loop.
 
-### Tầng 4: Tìm được profile trên Datadog
+### Layer 4: Locate the Profile in Datadog
 
-Chọn đúng site, thời gian, service, môi trường và version. Giao diện Profiles cho phép tìm dữ liệu theo các chiều này và xem profile cụ thể. [Tài liệu Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/).
+Select the right site, time range, service, environment, and version. The Profiles UI lets you search data along these dimensions and inspect specific profiles. [Profile Visualizations documentation](https://docs.datadoghq.com/profiler/profile_visualizations/).
 
-Mở profile, kiểm tra metadata tương ứng với tiến trình thử và tìm một stack thuộc ứng dụng. “Có một profile cùng tên service” chưa chứng minh chính instance mới triển khai đã upload thành công nếu còn các instance khác.
+Open the profile, verify metadata matching the test process, and locate a stack belonging to the application. “Seeing a profile under the same service name” does not prove the newly deployed instance uploaded successfully if other instances also exist.
 
-## 11. Tạo workload xác minh có thể giải thích
+## 11. Build an Explainable Verification Workload
 
-Giả sử ứng dụng đã có một endpoint đọc dữ liệu demo không gây thay đổi trạng thái:
+Suppose the application already exposes a read-only demo endpoint that does not mutate state:
 
 ```bash
 curl --fail http://127.0.0.1:8080/api/catalog/demo
 ```
 
-Endpoint trên là ví dụ, phải thay bằng route thật của môi trường học tập. Gọi một số lần có kiểm soát hoặc dùng công cụ tạo tải đã được nhóm chọn, ghi lại cửa sổ chạy.
+The endpoint above is an example and must be replaced with a real route from your learning environment. Invoke it a controlled number of times or use the team's chosen load tool, recording the execution window.
 
-Một kế hoạch xác minh đơn giản:
+A simple verification plan:
 
-| Giai đoạn | Mục đích |
+| Phase | Purpose |
 | --- | --- |
-| Khởi động và chờ sẵn sàng | Phân biệt startup với steady state |
-| Tải nhẹ nền | Xác nhận ứng dụng hoạt động và profile về |
-| Luồng nghiệp vụ đại diện | Tìm stack có ý nghĩa trong profile |
-| Ngừng tải thử | So sánh phần có và không có hoạt động |
+| Startup and readiness wait | Separate startup from steady state |
+| Light baseline load | Confirm the app runs and profiles arrive |
+| Representative business flow | Locate meaningful stacks in the profile |
+| Stop test load | Compare periods with and without activity |
 
-Chọn khoảng thử đủ để thu mẫu. Một phương thức rất ngắn, chỉ chạy một lần, có thể không nổi bật trong profile sampling. Việc không thấy riêng phương thức đó chưa chứng minh profiler hỏng.
+Choose a test window long enough to collect samples. A very short method called only once may not stand out in a sampling profile. Not seeing that specific method does not prove the profiler is broken.
 
-Nếu muốn xác minh đường cấp phát bộ nhớ, trước hết biết runtime đang hỗ trợ profile type tương ứng. Đừng viết kịch bản allocation nặng rồi kết luận mất dữ liệu khi nền tảng chưa thu loại profile đó.
+If you want to verify memory allocation paths, first confirm the runtime supports the corresponding profile type. Do not write a heavy allocation scenario and conclude data is missing when the platform does not collect that profile type.
 
-## 12. Đọc profile đầu tiên ở mức đủ để xác nhận
+## 12. Read the First Profile Just Enough to Confirm
 
-Sau khi profile xuất hiện, chưa cần tối ưu ngay. Hãy xác nhận:
+Once profiles appear, do not optimize right away. Confirm:
 
-- Service/env/version và host/container/process đúng với lần triển khai.
-- Khoảng thời gian có giao với workload đã chạy.
-- Có profile type được môi trường hỗ trợ.
-- Stack có thể giải thích theo code hoặc thư viện thật.
-- Không có dấu hiệu dữ liệu chỉ đến từ startup hoặc một process khác.
+- `service`/`env`/`version` and host/container/process match the deployment.
+- The time range overlaps with the executed workload.
+- The profile types supported by the environment are present.
+- Stacks can be explained against real application or library code.
+- There is no sign the data came solely from startup or another process.
 
-Các loại dữ liệu trả lời những câu hỏi khác nhau:
+Different data types answer different questions:
 
-| Loại profile | Câu hỏi minh họa |
+| Profile type | Illustrative question |
 | --- | --- |
-| CPU | Những đường gọi nào chiếm tài nguyên CPU được thu mẫu? |
-| Allocation/allocated memory | Code nào tạo đối tượng/bộ nhớ trong cửa sổ quan sát? |
-| Live heap khi được hỗ trợ | Những đối tượng được theo dõi nào còn sống sau thu gom? |
-| Wall time khi được hỗ trợ | Những đường gọi nào hiện diện trong thời gian chạy/chờ của thao tác? |
+| CPU | Which call paths consume sampled CPU resources? |
+| Allocation/allocated memory | Which code creates objects/memory during the observation window? |
+| Live heap when supported | Which tracked objects remain alive after collection? |
+| Wall time when supported | Which call paths appear during execution/waiting of operations? |
 
-Allocation không đồng nghĩa retained heap; cấp phát nhiều chưa chứng minh leak. CPU profile cũng không mô tả đầy đủ thời gian chờ I/O của một request. Kiểm tra định nghĩa loại profile đang chọn trước khi đọc độ rộng frame. [Tài liệu Profile Types](https://docs.datadoghq.com/profiler/profile_types/).
+Allocation does not equal retained heap; high allocation does not prove a leak. A CPU profile also does not fully capture a request's I/O wait time. Check the definition of the selected profile type before interpreting frame widths. [Profile Types documentation](https://docs.datadoghq.com/profiler/profile_types/).
 
-Flame graph profile gộp các stack tương tự, không phải timeline chạy từ trái sang phải. Vì vậy, vị trí ngang không chứng minh phương thức A chạy trước B. [Hướng dẫn đọc profile đầu tiên](https://docs.datadoghq.com/getting_started/profiler/).
+A profile flame graph aggregates similar stacks; it is not a left-to-right timeline. Horizontal position therefore does not prove method A ran before B. [Getting Started with Profiler](https://docs.datadoghq.com/getting_started/profiler/).
 
-## 13. Nối profile với APM traces khi được hỗ trợ
+## 13. Connect Profiles to APM Traces When Supported
 
-Bật profiling cùng APM trên cùng tiến trình tạo cơ sở để đi từ span chậm tới dữ liệu code của tiến trình. Tuy nhiên, hỗ trợ correlation phụ thuộc nền tảng, engine, JDK và tracer.
+Enabling profiling alongside APM on the same process lays the groundwork to move from a slow span to in-process code data. However, correlation support depends on the platform, engine, JDK, and tracer.
 
-Một ca kiểm tra:
+A verification check:
 
-1. Gọi endpoint thử trong cửa sổ đã có profile.
-2. Tìm request tương ứng trong APM.
-3. Mở phần profiling của span nếu tính năng được hỗ trợ.
-4. Xác nhận profile/process cùng service và đúng khoảng thời gian.
-5. Phân biệt dữ liệu chỉ của span với profile toàn tiến trình hoặc toàn khoảng thời gian được chọn.
+1. Call the test endpoint during a window that already has profiles.
+2. Locate the corresponding request in APM.
+3. Open the span's profiling section if the feature is supported.
+4. Confirm the profile/process matches the service and time window.
+5. Distinguish span-only data from the full process profile or the entire selected time window.
 
-Datadog mô tả các scope như span, span cùng children, khoảng thời gian span và full profile; chúng không có cùng phạm vi. Một phương thức có trong full profile có thể thuộc request khác chạy đồng thời. [Tài liệu Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
+Datadog describes scopes such as span, span with children, span time range, and full profile; they do not cover the same scope. A method appearing in the full profile may belong to a different concurrent request. [Investigate Slow Traces or Endpoints](https://docs.datadoghq.com/profiler/connect_traces_and_profiles/).
 
-Với custom span, cần scope activation/context đúng để profiler có thể gắn hoạt động với span theo cơ chế tích hợp. Một span chỉ được tạo rồi end mà không được activate trong khối công việc có thể thiếu quan hệ mong muốn.
+For custom spans, proper scope activation/context management is required so the profiler can associate work with the span via the integration mechanism. A span that is created and ended without being activated around the work block may lack the expected relationship.
 
-Không bảo đảm Windows hoặc một engine fallback có cùng trace-to-profile workflow như Linux với engine phù hợp. Có profile cơ bản và có correlation sâu là hai tiêu chí cần xác minh riêng.
+Do not assume Windows or a fallback engine provides the same trace-to-profile workflow as Linux with the appropriate engine. Having basic profiles and having deep correlation are two criteria that must be verified separately.
 
-## 14. Đánh giá overhead bằng baseline và nhóm thử
+## 14. Evaluate Overhead with Baselines and Test Groups
 
-Continuous Profiling được thiết kế để dùng liên tục trong môi trường được hỗ trợ, nhưng overhead thực tế phụ thuộc workload, runtime, engine và mức thu. Đo trên ứng dụng thay vì coi một tỷ lệ quảng bá là cam kết cho mọi hệ thống.
+Continuous Profiling is designed for continuous use in supported environments, yet actual overhead depends on workload, runtime, engine, and collection level. Measure on your application instead of treating a published percentage as a guarantee for every system.
 
-Trước khi bật rộng, ghi baseline:
+Before rolling out broadly, record a baseline:
 
-| Nhóm số liệu | Ví dụ |
+| Metric group | Examples |
 | --- | --- |
-| Ứng dụng | Request rate, latency, error/timeout |
-| CPU | Process/container CPU và throttling |
-| Bộ nhớ | Heap, RSS/container memory và GC |
-| Startup | Thời gian sẵn sàng, lỗi hoặc restart |
-| Dữ liệu | Profile có về đều và đáp ứng câu hỏi điều tra không |
+| Application | Request rate, latency, errors/timeouts |
+| CPU | Process/container CPU and throttling |
+| Memory | Heap, RSS/container memory, and GC |
+| Startup | Time to readiness, errors, or restarts |
+| Data | Whether profiles arrive steadily and answer investigation questions |
 
-So sánh trong điều kiện traffic tương đương và sau warmup phù hợp. Nếu nhóm được bật profiler nhận nhiều request hơn nhóm đối chứng, CPU cao hơn không tự chứng minh profiler tạo ra toàn bộ chênh lệch.
+Compare under equivalent traffic conditions and after appropriate warm-up. If the profiler-enabled group receives more requests than the control group, higher CPU does not prove the profiler caused the entire difference.
 
-Một phép chuẩn hóa có thể dùng trong ca thử:
+A normalization calculation usable in tests:
 
 ```text
-CPU time trên request = CPU time của phạm vi đo / request count tương ứng
+CPU time per request = CPU time of measured scope / corresponding request count
 ```
 
-Chỉ dùng khi nguồn CPU và request cùng phạm vi, cửa sổ cùng được thu đủ và đơn vị đã xác nhận. Vẫn giữ cả số tuyệt đối, vì tài nguyên tổng thể quyết định giới hạn vận hành.
+Use this only when CPU and request sources share the same scope, the window is fully captured, and units are verified. Still keep absolute figures, because total resource consumption determines operational limits.
 
-Điều kiện mở rộng cần gồm hai phần: tác động ứng dụng chấp nhận được và profile có bằng chứng hữu ích. Một cấu hình ít overhead nhưng không có stack hoặc loại dữ liệu cần điều tra chưa đáp ứng mục tiêu.
+Rollout criteria should have two parts: acceptable application impact and profiles containing useful evidence. A low-overhead configuration lacking the stacks or data types needed for investigation has not met the objective.
 
-## 15. Chẩn đoán khi chưa thấy profile
+## 15. Troubleshooting When Profiles Are Not Visible
 
-| Dấu hiệu | Điều nên kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Không có trace lẫn profile | Agent JAR, JVM options, endpoint và trạng thái Agent |
-| Có trace nhưng không có profile | Cờ profiling hiệu lực, compatibility, lỗi khởi tạo/upload |
-| Profile xuất hiện dưới service/env khác | Các nguồn identity và system property ghi đè env |
-| Chỉ một số instance có profile | Rollout, image, JDK, artifact và cấu hình theo từng nhóm |
-| Có profile nhưng thiếu allocation/live heap/wall time | Profile type và engine có hỗ trợ trong môi trường đó không |
-| Có profile cơ bản nhưng không liên kết trace | Prerequisites của correlation và context activation |
-| Profile rất ít dữ liệu ứng dụng | Workload quá ngắn, process không nhận traffic hoặc filter thời gian sai |
-| Lỗi native library/runtime file | Quyền, đường dẫn runtime, mount policy và khả năng engine |
-| Cảnh báo perf/sampling trên Linux | Ảnh hưởng cụ thể, cơ chế fallback và chất lượng loại profile |
-| Ứng dụng tăng overhead ngoài dự kiến | Event/template tùy chỉnh, workload và phiên bản SDK |
+| Neither traces nor profiles | Agent JAR, JVM options, endpoint, and Agent status |
+| Traces present, no profiles | Effective profiling flag, compatibility, initialization/upload errors |
+| Profiles appear under wrong service/env | Identity sources and system properties overriding env |
+| Only some instances have profiles | Rollout, image, JDK, artifact, and per-group configuration |
+| Profiles exist but lack allocation/live heap/wall time | Whether that profile type and engine are supported in that environment |
+| Basic profiles exist, no trace correlation | Correlation prerequisites and context activation |
+| Profiles have very little application data | Workload too short, process receiving no traffic, or wrong time filter |
+| Native library/runtime file errors | Permissions, runtime path, mount policy, and engine capabilities |
+| Linux perf/sampling warnings | Specific impact, fallback mechanism, and profile type quality |
+| Unexpected overhead increase | Custom events/templates, workload, and SDK version |
 
-Nếu cần debug, bật trong phạm vi và khoảng thời gian đủ để lấy thông tin lỗi, rồi trở lại mức log vận hành. Không bật debug dài hạn trên mọi instance để thay cho việc khoanh vùng.
+If debugging is needed, enable it for a scope and duration sufficient to capture error details, then return to operational log levels. Do not leave debug logging on permanently across all instances in place of narrowing down the issue.
 
-Chỉ thay một nhóm cấu hình mỗi lần khi có thể. Đổi JDK, tracer, profiler engine và toàn bộ event settings cùng lúc làm khó xác định nguyên nhân thành công hoặc thất bại.
+Change only one configuration group at a time whenever possible. Changing the JDK, tracer, profiler engine, and all event settings simultaneously makes it hard to identify why something succeeded or failed.
 
-## 16. Quản lý dữ liệu và cấu hình nâng cao
+## 16. Data Management and Advanced Configuration
 
-Profile có thể chứa tên phương thức, lớp, thread, metadata runtime và các thông tin khác tùy engine/event. Xem xét metadata mà ứng dụng đưa vào tên thread, system properties hoặc exception trước khi triển khai rộng.
+Profiles can contain method names, classes, threads, runtime metadata, and other details depending on engine/events. Review metadata that the application puts into thread names, system properties, or exceptions before broad rollout.
 
-Khi có yêu cầu giảm dữ liệu cụ thể, dùng cấu hình được hỗ trợ cho loại dữ liệu đó và xác minh profile sau thay đổi. Không coi tắt một event JFR là đã loại mọi metadata tương tự từ mọi engine.
+When required to reduce specific data, use supported settings for that data type and verify profiles afterward. Do not assume disabling one JFR event removes all similar metadata from every engine.
 
-Giữ bản cấu hình tối thiểu dễ hiểu:
+Keep a clear minimal configuration record:
 
 ```text
-Bật/tắt profiling
-Identity service/env/version
-Artifact SDK đã chốt
-Topology gửi tới Agent
-Các override có lý do và chủ sở hữu
-Phạm vi rollout và tiêu chí khôi phục
+Profiling enable/disable toggle
+service/env/version identity
+Pinned SDK artifact
+Agent delivery topology
+Documented overrides with reasons and owners
+Rollout scope and rollback criteria
 ```
 
-Tránh sao chép một template comprehensive từ ví dụ khác vào mọi ứng dụng. Bắt đầu từ cấu hình chuẩn phù hợp SDK, chỉ tăng mức chi tiết khi câu hỏi điều tra thực sự cần và có kiểm tra tác động.
+Avoid copying a comprehensive template from another example into every application. Start from the standard configuration suitable for the SDK, increasing detail only when investigation questions genuinely require it and impact has been tested.
 
-## 17. Triển khai dần và khôi phục
+## 17. Gradual Rollout and Rollback
 
-Một quy trình thực tế:
+A practical sequence:
 
-1. Xác nhận compatibility và cấu hình trên môi trường thử.
-2. Bật trên một nhóm instance có traffic đại diện.
-3. Chứng minh profile về đúng process và đọc được stack nghiệp vụ.
-4. Đo baseline/overhead, kiểm tra startup và lỗi ứng dụng.
-5. Xác nhận trace correlation hoặc profile type chuyên biệt nếu chúng là mục tiêu.
-6. Mở rộng từng nhóm và quan sát qua chu kỳ tải quan trọng.
-7. Lưu artifact, cấu hình cùng bằng chứng để phục vụ lần nâng cấp tiếp theo.
+1. Verify compatibility and configuration in a test environment.
+2. Enable on a small group of instances with representative traffic.
+3. Confirm profiles arrive from the right process and business stacks are readable.
+4. Measure baseline/overhead, checking startup and application errors.
+5. Confirm trace correlation or specialized profile types if those are goals.
+6. Expand in stages and observe through critical load cycles.
+7. Save the artifact, configuration, and evidence for the next upgrade.
 
-Nếu cần tắt trong mô hình startup của bài, đổi `DD_PROFILING_ENABLED=false` hoặc system property tương ứng tại nguồn cấu hình có hiệu lực rồi restart/rollout theo quy trình. Giữ Java agent nếu vẫn cần tracing; tắt profiler và bỏ toàn bộ Java agent là hai thay đổi có phạm vi khác nhau.
+To disable in this lesson's startup model, change `DD_PROFILING_ENABLED=false` or the corresponding system property at the effective configuration source and restart/roll out per procedure. Keep the Java agent if tracing is still needed; disabling the profiler and removing the entire Java agent are changes with different scopes.
 
-Sau khôi phục, xác nhận ứng dụng và APM còn hoạt động đúng, profile mới không tiếp tục phát sinh ngoài ý định. Profile lịch sử vẫn có thể xuất hiện trong cửa sổ tìm kiếm, nên dùng thời điểm process mới chạy để phân biệt dữ liệu cũ với dữ liệu mới.
+After rolling back, verify the application and APM still function properly and that new profiles stop appearing unexpectedly. Historical profiles can still appear in search windows, so use the new process's start time to distinguish old data from new.
 
-## 18. Bài thực hành
+## 18. Lab Exercise
 
-Chuẩn bị một Spring Boot application JAR đã chạy được với Datadog Java agent và một Agent có đường kết nối phù hợp.
+Prepare a Spring Boot application JAR already running with the Datadog Java agent and an Agent with a working connection path.
 
-Thực hiện:
+Perform:
 
-1. Ghi đầy đủ JDK distribution/patch, OS/kiến trúc, tracer và Agent version.
-2. Chọn một profile type cần xác minh và kiểm tra compatibility.
-3. Bật profiler bằng env hoặc system property, cùng service/env/version rõ ràng.
-4. Khởi động lại đúng JVM, xác nhận cấu hình và trạng thái khởi tạo.
-5. Tạo workload có giới hạn từ một route nghiệp vụ thử đã có.
-6. Tìm profile theo đúng process, thời gian và danh tính ứng dụng.
-7. Nhận diện một stack thuộc code hoặc thư viện của luồng thử.
-8. Nếu môi trường hỗ trợ, đi từ một span APM tới profile và giải thích phạm vi đang xem.
-9. So sánh CPU/memory/latency với baseline, ghi giới hạn của phép thử.
-10. Thực hành tắt profiling theo nguồn cấu hình đã chọn và xác nhận tracing vẫn hoạt động nếu được giữ lại.
+1. Record full JDK distribution/patch, OS/architecture, tracer, and Agent versions.
+2. Choose one profile type to verify and check compatibility.
+3. Enable the profiler via env or system property, with explicit `service`/`env`/`version`.
+4. Restart the target JVM, verify configuration and initialization status.
+5. Generate a bounded workload using an existing test business route.
+6. Locate the profile by the right process, time window, and application identity.
+7. Identify a stack belonging to application code or a library in the test flow.
+8. If supported by the environment, navigate from an APM span to the profile and explain the scope shown.
+9. Compare CPU/memory/latency against baseline, noting test limitations.
+10. Practice disabling profiling at the chosen config source and confirm tracing still works if retained.
 
-Hoàn thành bài khi có thể chứng minh profiler đã được bật trong đúng tiến trình, dữ liệu tới Datadog đúng danh tính, profile có ích cho một câu hỏi cụ thể và tác động vận hành đã được đo trong phạm vi thử.
+You complete the exercise when you can prove the profiler was enabled in the intended process, data reached Datadog under the right identity, profiles help answer a concrete question, and operational impact was measured within the test scope.

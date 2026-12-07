@@ -1,62 +1,62 @@
-# Set, timer và cách ánh xạ từ StatsD/DogStatsD
+# Set, timer, and mapping from StatsD/DogStatsD
 
-Bạn muốn biết có bao nhiêu giá trị khác nhau xuất hiện trong một khoảng và một thao tác mất bao lâu. StatsD/DogStatsD có kiểu gửi phù hợp cho hai nhu cầu này: **Set** và **timer**. Tuy nhiên, kết quả trong Datadog thường đã được tổng hợp, không còn là danh sách mọi phần tử hoặc mọi lần đo ban đầu.
+You want to know how many distinct values appear within an interval and how long an operation takes. StatsD/DogStatsD provides submission types suited for these two needs: **Set** and **timer**. However, results in Datadog are usually already aggregated, no longer a list of every element or every individual measurement.
 
-Set có thể trở thành một gauge đếm distinct trong phạm vi thu thập. Timer trong DogStatsD đi theo cơ chế histogram và có thể sinh nhiều metric tổng hợp. Hiểu đường ánh xạ giúp bạn tránh cộng sai số người dùng, đọc sai đơn vị hoặc lấy trung bình các phân vị cục bộ.
+A Set can become a gauge counting distinct values within the collection scope. A timer in DogStatsD follows the histogram mechanism and can generate multiple aggregated metrics. Understanding the mapping path helps you avoid mis-summing user counts, misreading units, or averaging local percentiles.
 
-Bài học sử dụng các cửa sổ và số liệu minh họa. Cấu hình tổng hợp, danh sách kết quả và cách xuất metrics có thể khác giữa server StatsD, DogStatsD và những exporter khác.
+This lesson uses illustrative windows and numbers. Aggregation configuration, output lists, and metric export behavior can vary across StatsD servers, DogStatsD, and other exporters.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đọc payload Set và timer trong StatsD/DogStatsD.
-- Giải thích Set đang đếm distinct theo phạm vi nào.
-- Phân biệt phần tử của Set với tag của metric.
-- Giải thích timer DogStatsD được ánh xạ sang histogram và các metric dẫn xuất.
-- Chọn đơn vị thời gian và ranh giới thao tác nhất quán.
-- Nhận diện giới hạn của distinct và phân vị đã tổng hợp cục bộ.
-- Thiết kế một phép thử nhỏ để xác nhận dữ liệu từ client tới giao diện.
+- Read Set and timer payloads in StatsD/DogStatsD.
+- Explain over which scope Set counts distinct values.
+- Distinguish Set elements from metric tags.
+- Explain how DogStatsD timers map to histograms and derived metrics.
+- Choose consistent time units and operation boundaries.
+- Recognize the limitations of locally aggregated distinct counts and percentiles.
+- Design a small test to verify data from client to UI.
 
-Bạn nên biết tên metric, tag và cửa sổ thu thập. Chưa cần gửi dữ liệu vào organization thật để thực hiện bài tập.
+You should already know metric names, tags, and collection windows. You do not need to send data to a real organization to complete the exercises.
 
-## 2. StatsD và DogStatsD: cùng nền tảng cú pháp, cần kiểm tra phần mở rộng
+## 2. StatsD and DogStatsD: shared syntax foundation, inspect extensions
 
-Một payload metric thường có hình dạng cơ bản:
+A metric payload typically has the basic shape:
 
 ```text
 <metric_name>:<value>|<type>
 ```
 
-Ví dụ:
+For example:
 
 ```text
 lab.unique_members:member-a|s
 lab.operation_duration_ms:120|ms
 ```
 
-DogStatsD bổ sung những khả năng như tag theo cú pháp được hỗ trợ:
+DogStatsD adds capabilities such as tags using supported syntax:
 
 ```text
 lab.unique_members:member-a|s|#env:lab,service:type-demo
 lab.operation_duration_ms:120|ms|#env:lab,service:type-demo
 ```
 
-Trong bài:
+In this lesson:
 
-- `s` chỉ Set.
-- `ms` chỉ timer với giá trị thời lượng theo mili giây.
-- Phần `|#...` là các tag của ngữ cảnh metric trong DogStatsD.
+- `s` indicates Set.
+- `ms` indicates timer with a duration value in milliseconds.
+- The `|#...` portion contains tags for the metric context in DogStatsD.
 
-Không mặc định mọi server tự gọi là StatsD đều xử lý mọi phần mở rộng DogStatsD. Một exporter có thể đổi tên, hậu tố, loại metric hoặc cách tổng hợp.
+Do not assume every server calling itself StatsD processes every DogStatsD extension. An exporter may alter names, suffixes, metric types, or aggregation behavior.
 
-Trước khi đọc kết quả, xác định client đang gửi tới DogStatsD của Datadog Agent, một server StatsD khác hay một bộ chuyển đổi trung gian.
+Before reading results, determine whether the client is sending to the Datadog Agent's DogStatsD, another StatsD server, or an intermediary converter.
 
-## 3. Set đếm những giá trị khác nhau đã nhận
+## 3. Set counts the distinct values received
 
-Set thu nhận các phần tử và tạo kết quả về số giá trị khác nhau trong ngữ cảnh cùng cửa sổ xử lý.
+A Set collects elements and produces a result for the number of distinct values within the context and processing window.
 
-Giả sử một DogStatsD nhận:
+Suppose a DogStatsD instance receives:
 
 ```text
 lab.unique_members:member-a|s|#env:lab
@@ -65,146 +65,146 @@ lab.unique_members:member-b|s|#env:lab
 lab.unique_members:member-c|s|#env:lab
 ```
 
-Có bốn lần gửi nhưng chỉ ba phần tử khác nhau. Trong cửa sổ và ngữ cảnh đang xét, kết quả distinct là 3.
+There are four submissions, yet only three distinct elements. Within the window and context under consideration, the distinct result is 3.
 
-Với luồng Set DogStatsD, kết quả được biểu diễn như một giá trị gauge về số distinct theo cơ chế thu thập. Nó không trở thành bốn sự kiện counter chỉ vì có bốn payload.
+With the DogStatsD Set pipeline, the result is represented as a gauge value for the distinct count per the collection mechanism. It does not become four counter events just because there were four payloads.
 
-### Set khác counter
+### Set differs from counter
 
 ```text
 Counter:
-Đếm số lần xuất hiện hoặc lượng increment.
+Counts the number of occurrences or increment volume.
 
 Set:
-Đếm số giá trị khác nhau đã quan sát được trong phạm vi.
+Counts the number of distinct values observed within the scope.
 ```
 
-Nếu cùng request ID được gửi hai lần, counter có thể ghi nhận hai lần gửi, còn Set có thể chỉ ghi một ID trong cùng phạm vi. Hai số trả lời hai câu hỏi khác nhau.
+If the same request ID is sent twice, a counter may record two submissions, while a Set may record only one ID within the same scope. The two numbers answer two different questions.
 
-Không dùng Set thay counter chỉ để “loại trùng” nếu chưa xác định ID có thực sự đại diện cùng một sự kiện và phạm vi khử trùng có đáp ứng nhu cầu hay không.
+Do not use Set instead of counter merely to "deduplicate" unless you have verified that the ID genuinely represents the same event and that the deduplication scope meets the requirement.
 
-## 4. Phần tử Set khác tag metric
+## 4. Set elements differ from metric tags
 
-So sánh:
+Compare:
 
 ```text
 lab.unique_members:member-a|s|#env:lab,service:type-demo
 lab.unique_members:member-b|s|#env:lab,service:type-demo
 ```
 
-`member-a` và `member-b` là hai giá trị đưa vào cùng Set. Các tag giống nhau nên chúng thuộc cùng ngữ cảnh theo mô hình ví dụ.
+`member-a` and `member-b` are two values fed into the same Set. The tags are identical, so they belong to the same context in the example model.
 
-Nếu đổi thành:
+If changed to:
 
 ```text
 lab.unique_members:member-a|s|#env:lab,service:type-demo,user_id:member-a
 lab.unique_members:member-b|s|#env:lab,service:type-demo,user_id:member-b
 ```
 
-Bạn đã tách dữ liệu thành hai ngữ cảnh tag. Mỗi Set có thể chỉ thấy một phần tử, còn số chuỗi metric tăng theo người dùng.
+You have split the data into two tag contexts. Each Set may see only one element, while the number of metric series grows with users.
 
-### Hai loại cardinality khác nhau
+### Two different types of cardinality
 
-| Phạm vi | Điều đang tăng | Tác động cần đánh giá |
+| Scope | What grows | Impact to evaluate |
 | --- | --- | --- |
-| Các phần tử trong một Set | Số giá trị distinct đầu vào | Bộ nhớ hoặc tài nguyên tổng hợp, lưu lượng và dữ liệu nhạy cảm ở nơi thu nhận |
-| Các tổ hợp tag | Số ngữ cảnh hoặc chuỗi metric | Mức sử dụng metrics, truy vấn và khả năng quản lý |
+| Elements in a Set | Number of distinct input values | Memory or aggregation resources, traffic, and sensitive data at the receiver |
+| Tag combinations | Number of contexts or metric series | Metrics usage, querying, and manageability |
 
-Một Set có nhiều phần tử không tự tạo một tag metric cho từng phần tử nếu tag được giữ cố định. Tuy vậy, bộ thu thập vẫn phải xử lý dữ liệu đầu vào đó theo implementation.
+A Set with many elements does not automatically create a metric tag per element if tags are kept fixed. Nevertheless, the collector must still process that input data according to its implementation.
 
-Không đưa ID vào tag chỉ vì đang muốn đếm ID bằng Set.
+Do not put IDs into tags just because you want to count IDs with a Set.
 
-## 5. Distinct cục bộ không tự thành distinct toàn hệ thống
+## 5. Local distinct counts do not automatically become system-wide distinct counts
 
-Giả sử hai Agent nhận dữ liệu:
+Suppose two Agents receive data:
 
-| Agent | Các phần tử đã thấy | Số distinct cục bộ |
+| Agent | Elements seen | Local distinct count |
 | --- | --- | --- |
 | A | `member-a`, `member-b` | 2 |
 | B | `member-b`, `member-c` | 2 |
 
-Toàn hệ thống có ba phần tử khác nhau. Cộng hai gauge cho ra 4 vì `member-b` bị đếm ở cả hai nơi.
+System-wide there are three distinct elements. Summing the two gauges yields 4 because `member-b` is counted in both places.
 
-Lấy trung bình cho ra 2, lấy lớn nhất cũng cho ra 2. Không phép nào trong ba phép đó khôi phục đúng tập hợp toàn cục trong ví dụ.
+Taking the average yields 2, and taking the max also yields 2. None of those three operations recovers the true global set in the example.
 
-### Cửa sổ thời gian cũng là một ranh giới
+### Time windows are also a boundary
 
-Một Agent thấy `member-a`, `member-b` trong cửa sổ đầu và `member-b`, `member-c` trong cửa sổ tiếp theo. Cộng số distinct hai cửa sổ cho ra 4, trong khi distinct của cả hai cửa sổ là 3.
+One Agent sees `member-a`, `member-b` in the first window and `member-b`, `member-c` in the next window. Summing the distinct counts of the two windows yields 4, whereas the distinct count across both windows is 3.
 
-Khi chỉ còn số đếm mỗi cửa sổ, bạn đã không còn tập phần tử để thực hiện phép hợp đầy đủ.
+Once only per-window counts remain, you no longer have the element sets to perform a full union.
 
-### Cần chọn công cụ theo câu hỏi
+### Choose the tool based on the question
 
-Nếu cần số distinct chính xác hoặc một ước lượng hợp nhất được qua nhiều nguồn và khoảng thời gian, chọn giải pháp dữ liệu có khả năng tương ứng. Có thể cần dữ liệu sự kiện hoặc cấu trúc tổng hợp được thiết kế để hợp nhất distinct, cùng chính sách lưu và quyền phù hợp.
+If you need an exact distinct count or an estimate mergeable across multiple sources and time intervals, choose a data solution with corresponding capabilities. You may need event data or an aggregation structure designed to merge distincts, along with appropriate retention and permission policies.
 
-Không gọi một tổng gauge Set là “người dùng duy nhất mỗi ngày toàn hệ thống” nếu chưa chứng minh phạm vi và phép hợp là đúng.
+Do not call a sum of Set gauges "system-wide daily unique users" without proving the scope and union are valid.
 
-## 6. Độ đầy đủ và quyền riêng tư của Set
+## 6. Completeness and privacy of Sets
 
-Set chỉ biết những giá trị thực sự đến nơi tổng hợp. Nếu payload mất trên đường, lọc hoặc chọn mẫu, kết quả có thể khác distinct thật.
+A Set only knows the values that actually reach the aggregation point. If payloads are lost in transit, filtered, or sampled, the result can differ from the true distinct count.
 
-Không sampling tùy tiện dữ liệu Set rồi kỳ vọng số distinct không thay đổi. Muốn ước lượng distinct từ dữ liệu chọn lọc cần một phương pháp và giả định phù hợp, không chỉ nhân kết quả bằng một hệ số chung.
+Do not arbitrarily sample Set data and expect the distinct count to remain unchanged. Estimating distinct counts from selective data requires a suitable method and assumptions, not merely multiplying the result by a generic factor.
 
-Các phần tử cũng có thể là định danh nhạy cảm. Việc metric đầu ra chỉ là một số không có nghĩa các ID chưa từng được gửi tới bộ thu nhận.
+Elements can also be sensitive identifiers. The fact that the output metric is just a number does not mean the IDs were never sent to the collector.
 
-Hash một ID có thể thay đổi biểu diễn nhưng không tự giảm số phần tử khác nhau hoặc loại bỏ mọi yêu cầu bảo vệ dữ liệu. Nếu không cần danh tính người dùng, chọn dữ liệu đầu vào khác đáp ứng câu hỏi mà hạn chế thông tin cá nhân.
+Hashing an ID can change its representation, yet does not automatically reduce the number of distinct elements or eliminate all data protection requirements. If user identities are not needed, pick other input data that answers the question while limiting personal information.
 
-## 7. Timer đo thời lượng một thao tác
+## 7. Timers measure the duration of an operation
 
-Payload timer minh họa:
+Illustrative timer payload:
 
 ```text
 lab.operation_duration_ms:120|ms|#env:lab,service:type-demo,operation:checkout
 ```
 
-Trong ngữ cảnh này, 120 là một quan sát thời lượng 120 mili giây. Nó không có nghĩa 120 lần checkout.
+In this context, 120 is a duration observation of 120 milliseconds. It does not mean 120 checkouts.
 
-Timer cần một ranh giới đo rõ:
-
-```text
-Bắt đầu:
-Trước thao tác cần đo.
-
-Kết thúc:
-Khi thao tác đã hoàn tất theo định nghĩa.
-```
-
-Ví dụ, đo thời gian đưa việc vào hàng đợi khác với đo thời gian việc được worker xử lý xong. Cả hai đều có ích nếu được đặt tên và diễn giải đúng.
-
-### Dùng đồng hồ phù hợp để đo elapsed time
-
-Khi đo thời lượng trong một tiến trình, ưu tiên đồng hồ đơn điệu mà runtime cung cấp. Chênh lệch thời gian theo đồng hồ lịch có thể bị ảnh hưởng bởi điều chỉnh đồng hồ.
-
-Mô hình tính:
+A timer needs clear measurement boundaries:
 
 ```text
-elapsed_ms = (monotonic_end - monotonic_start) × hệ số đổi sang mili giây
+Start:
+Before the operation to be measured.
+
+End:
+When the operation has completed per definition.
 ```
 
-Hệ số phụ thuộc đơn vị API nguồn. Java `System.nanoTime()` trả độ đo ở thang nano giây; một API khác có thể trả giây. Không dùng cùng một hệ số cho mọi thư viện.
+For example, measuring the time to enqueue a job differs from measuring the time for a worker to finish processing it. Both are useful if named and interpreted properly.
 
-## 8. Đơn vị của client phải được kiểm tra
+### Use a suitable clock to measure elapsed time
 
-Timer wire type `ms` biểu diễn mili giây trong luồng đang xét. Nhưng phương thức ở thư viện client có thể nhận giá trị hoặc đối tượng thời lượng theo cách riêng.
+When measuring duration within a process, prefer a monotonic clock provided by the runtime. Wall-clock time differences can be affected by clock adjustments.
 
-Ví dụ một helper có thể tự đo giây rồi đổi sang ms trước khi gửi; một hàm khác có thể yêu cầu caller đã truyền ms.
+Calculation model:
 
-Trước khi sử dụng client:
+```text
+elapsed_ms = (monotonic_end - monotonic_start) × conversion factor to milliseconds
+```
 
-- Tham số đầu vào có đơn vị gì?
-- Helper có tự chuyển đơn vị không?
-- Payload cuối cùng dùng kiểu nào?
-- Tên metric và metadata có khớp giá trị không?
+The factor depends on the source API's units. Java's `System.nanoTime()` returns measurements at nanosecond scale; another API may return seconds. Do not use the same factor for every library.
 
-Đo một thao tác khoảng 100 ms nhưng gửi 0,1 với type `ms` sẽ tạo dữ liệu nhỏ hơn dự kiến nếu 0,1 vốn là số giây chưa được đổi.
+## 8. Client units must be verified
 
-Đổi tên metric hoặc gán đơn vị trên biểu đồ không tự sửa giá trị số gửi sai.
+The timer wire type `ms` represents milliseconds in the pipeline under consideration. However, a client library method may accept a value or duration object in its own way.
 
-## 9. Timer DogStatsD được xử lý theo histogram
+For example, one helper might measure seconds and convert to ms before sending; another function might require the caller to pass ms directly.
 
-Trong DogStatsD, timer đi theo cơ chế histogram cho các quan sát thời lượng. Bộ thu thập có thể tạo nhiều metric tổng hợp thay vì lưu mọi lần đo như một event riêng.
+Before using a client:
 
-Giả sử trong một cửa sổ 10 giây nhận:
+- What unit does the input parameter have?
+- Does the helper automatically convert units?
+- What type does the final payload use?
+- Do the metric name and metadata match the value?
+
+Measuring an operation around 100 ms yet sending 0.1 with type `ms` will create smaller data than expected if 0.1 was unconverted seconds.
+
+Renaming the metric or assigning a unit on a graph does not automatically fix an incorrectly submitted numeric value.
+
+## 9. DogStatsD timers are processed as histograms
+
+In DogStatsD, timers follow the histogram mechanism for duration observations. The collector can produce multiple aggregated metrics instead of storing every measurement as a separate event.
+
+Suppose within a 10-second window it receives:
 
 ```text
 lab.operation_duration_ms:100|ms
@@ -212,206 +212,206 @@ lab.operation_duration_ms:200|ms
 lab.operation_duration_ms:300|ms
 ```
 
-Có ba quan sát, với trung bình 200 ms và lớn nhất 300 ms.
+There are three observations, with an average of 200 ms and maximum of 300 ms.
 
-Các kết quả có thể gồm những hậu tố như `.avg`, `.count`, `.max` và phân vị tùy cấu hình hỗ trợ. Danh sách thực tế phải được kiểm tra trên pipeline đang dùng.
+Outputs may include suffixes such as `.avg`, `.count`, `.max`, and percentiles depending on supported configuration. The actual list must be verified on the active pipeline.
 
-| Kết quả | Ý nghĩa minh họa | Cần đọc đúng |
+| Output | Illustrative meaning | Proper reading |
 | --- | --- | --- |
-| `.avg` | Trung bình thời lượng trong ngữ cảnh tổng hợp | Không phải tổng thời gian của mọi request |
-| `.max` | Thời lượng lớn nhất đã được tổng hợp | Không phải phân vị của toàn dịch vụ |
-| `.count` | Số quan sát, có thể được chuẩn hóa theo thời gian trong luồng DogStatsD | Không phải tổng các giá trị thời lượng |
-| Metric phân vị | Phân vị theo tập quan sát cục bộ và cấu hình | Không được trung bình tùy ý giữa nguồn |
+| `.avg` | Average duration in the aggregation context | Not the total time of all requests |
+| `.max` | Maximum aggregated duration | Not a service-wide percentile |
+| `.count` | Observation count, which may be time-normalized in the DogStatsD pipeline | Not the sum of duration values |
+| Percentile metric | Percentile per local observation set and configuration | Not to be arbitrarily averaged across sources |
 
-Trong cửa sổ ví dụ, phần số lượng liên quan ba quan sát. Nếu được biểu diễn như rate theo 10 giây, nó tương ứng khoảng 0,3 quan sát/giây. Nó không phải 600 ms hay ba quan sát mỗi giây.
+In the example window, the count portion relates to three observations. If represented as a rate over 10 seconds, it corresponds to about 0.3 observations/second. It is neither 600 ms nor three observations per second.
 
-### Timer không giữ ID từng request
+### Timers do not retain per-request IDs
 
-Sau tổng hợp, bạn có số liệu để theo dõi hành vi nhưng không mặc nhiên tìm lại được lần request cụ thể từ metric timer. Muốn điều tra một lần thực thi, sử dụng logs hoặc traces theo thiết kế và dữ liệu còn được giữ.
+After aggregation, you have metrics to track behavior, yet cannot inherently retrieve a specific request execution from timer metrics. To investigate a single execution, use logs or traces per your design and retained data.
 
-Không thêm request ID vào mọi tag timer để bù cho giới hạn này; cách đó có thể làm số tổ hợp metric tăng rất mạnh.
+Do not add request IDs to every timer tag to compensate for this limitation; doing so can cause metric combinations to grow sharply.
 
-## 10. Trung bình phân vị cục bộ không phải phân vị toàn cục
+## 10. Averaging local percentiles is not a global percentile
 
-Giả sử:
+Suppose:
 
-- Agent A nhận 1.000 quan sát, mỗi quan sát khoảng 10 ms.
-- Agent B nhận 10 quan sát, mỗi quan sát khoảng 1.000 ms.
+- Agent A receives 1,000 observations, each around 10 ms.
+- Agent B receives 10 observations, each around 1,000 ms.
 
-P95 cục bộ có thể gần 10 ms ở A và 1.000 ms ở B. Trung bình hai P95 là 505 ms.
+Local P95 may be near 10 ms on A and 1,000 ms on B. The average of the two P95s is 505 ms.
 
-Nhưng trong toàn bộ 1.010 quan sát, đại đa số có giá trị khoảng 10 ms. P95 toàn tập trong ví dụ gần 10 ms, không phải 505 ms.
+Yet across all 1,010 observations, the vast majority are around 10 ms. The P95 of the whole set in the example is near 10 ms, not 505 ms.
 
-Khi đã chỉ giữ phân vị cục bộ, thông tin cần để hợp nhất phân vị có thể không còn. Đây là giới hạn dữ liệu, không phải vấn đề có thể sửa bằng đổi kiểu biểu đồ.
+Once only local percentiles are kept, the information needed to merge percentiles may no longer exist. This is a data limitation, not an issue solvable by changing chart types.
 
-### Trung bình có thể cần trọng số
+### Averages may need weighting
 
-Nếu có trung bình và số lượng tương ứng đầy đủ trên cùng phạm vi, có thể tính trung bình có trọng số:
+If complete averages and corresponding counts are available over the same scope, a weighted average can be calculated:
 
 ```text
-(1.000 × 10 + 10 × 1.000) / 1.010 ≈ 19,8 ms
+(1,000 × 10 + 10 × 1,000) / 1,010 ≈ 19.8 ms
 ```
 
-Trung bình đơn giản hai giá trị trung bình cho ra 505 ms, khác hẳn kết quả trên.
+A simple average of the two averages yields 505 ms, completely different from the result above.
 
-Khi số lượng được biểu diễn dạng rate, cần đưa về cùng cửa sổ và đọc đúng ngữ nghĩa trước khi dùng làm trọng số. Không trộn số đếm một cửa sổ với rate của cửa sổ khác.
+When counts are represented as rates, bring them to the same window and read the semantics properly before using them as weights. Do not mix the count of one window with the rate of another.
 
-### Khi cần phân vị qua nhiều nguồn
+### When percentiles across multiple sources are needed
 
-Cân nhắc cách thu thập hỗ trợ tổng hợp phân bố phù hợp, chẳng hạn distribution theo khả năng Datadog đang dùng. Kiểm tra cấu hình phân vị, tập tag và mức sử dụng liên quan.
+Consider a collection method supporting suitable distribution aggregation, such as distribution per your active Datadog capabilities. Check percentile configuration, tag sets, and associated usage.
 
-Chuyển loại thu thập chỉ ảnh hưởng dữ liệu được tạo theo cơ chế mới; nó không khôi phục mọi quan sát từ những histogram cũ đã tổng hợp.
+Switching collection types only affects data generated under the new mechanism; it does not recover all observations from previously aggregated histograms.
 
-## 11. Ranh giới thời gian thay đổi ý nghĩa của timer
+## 11. Time boundaries change timer meaning
 
-Một số câu hỏi dễ bị trộn:
+Several questions are easily mixed up:
 
-| Phép đo | Ranh giới |
+| Measurement | Boundary |
 | --- | --- |
-| Thời gian tiếp nhận | Từ lúc vào handler tới lúc chấp nhận công việc |
-| Thời gian xử lý | Từ lúc worker bắt đầu tới khi xử lý xong |
-| Thời gian chờ hàng đợi | Từ lúc xếp hàng tới khi bắt đầu xử lý |
-| Thời gian toàn hành trình | Từ điểm bắt đầu đã định nghĩa tới kết quả cuối cần quan sát |
+| Intake time | From entering the handler until the job is accepted |
+| Processing time | From when the worker starts until processing finishes |
+| Queue wait time | From enqueuing until processing begins |
+| End-to-end duration | From a defined start point to the final outcome to observe |
 
-Một timer kết thúc khi enqueue không phản ánh thời gian xử lý nền. Với công việc bất đồng bộ, cần kết thúc phép đo ở đúng thời điểm hoặc thiết kế dữ liệu cho các giai đoạn riêng.
+A timer that stops on enqueue does not reflect background processing time. For asynchronous work, end the measurement at the proper point or design data for separate stages.
 
-Elapsed time cũng không phải CPU time. Một thao tác chờ mạng hoặc `sleep` có thể kéo dài trong khi CPU thấp.
+Elapsed time is also not CPU time. An operation waiting on network or `sleep` can take a long time while CPU remains low.
 
-Nếu nhiều thao tác chạy song song hoặc lồng nhau, cộng tất cả thời lượng không tự bằng thời gian người dùng chờ. Traces có thể bổ sung cấu trúc thực thi để giải thích.
+If multiple operations run in parallel or nested, summing all durations does not automatically equal the time the user waited. Traces can supplement execution structure to explain this.
 
-### Đo cả đường thành công và thất bại
+### Measure both success and failure paths
 
-Nếu chỉ ghi timer sau khi thành công, những request lỗi hoặc exception có thể biến mất khỏi tập thời lượng. Khi nhu cầu yêu cầu bao phủ cả hai, thiết kế ghi nhận theo ranh giới phù hợp, chẳng hạn cơ chế hoàn tất hoặc `finally` của ngôn ngữ.
+If timers are only recorded after success, failed or exception-throwing requests can vanish from the duration set. When requirements call for covering both, design recording at appropriate boundaries, such as a language's completion hook or `finally` block.
 
-Tag kết quả nên là tập hữu hạn, không dùng toàn bộ thông báo lỗi động. Khi so sánh, biết tập timer có gồm lỗi và timeout hay không.
+Outcome tags should be a bounded set, not entire dynamic error messages. When comparing, know whether the timer set includes errors and timeouts.
 
-## 12. Ánh xạ qua một server StatsD khác cần được xác nhận
+## 12. Mapping through another StatsD server must be confirmed
 
-Một ứng dụng có thể gửi `|ms` tới server StatsD rồi server đó xuất dữ liệu sang backend. Đường này có thể có cấu hình tên, đơn vị và bộ tổng hợp riêng.
+An application may send `|ms` to a StatsD server, which then exports data to a backend. This path may have its own naming, unit, and aggregator configuration.
 
-Không giả định các metric sẽ có đúng tên và kiểu như khi gửi trực tiếp tới DogStatsD của Agent.
+Do not assume metrics will have the exact same names and types as when sent directly to the Agent's DogStatsD.
 
-Kiểm tra:
+Check:
 
 ```text
-Client và đơn vị đầu vào
-→ Payload wire
-→ Server nhận
-→ Cửa sổ và phép tổng hợp
+Client and input unit
+→ Wire payload
+→ Receiving server
+→ Window and aggregation
 → Exporter / backend mapping
-→ Tên, kiểu, đơn vị metric tại Datadog
-→ Truy vấn đang sử dụng
+→ Metric name, type, and unit in Datadog
+→ Active query
 ```
 
-Một metric có hậu tố `.count` có thể đang biểu diễn số quan sát mỗi giây trong một luồng, nhưng luồng khác có thể xuất theo cách khác. Phải đọc hợp đồng dữ liệu của nguồn.
+A metric with a `.count` suffix may represent observations per second in one pipeline, yet another pipeline may export it differently. You must read the source's data contract.
 
-Cùng tên metric nhưng thay đường xuất là một thay đổi cần đánh giá lại, không chỉ đổi địa chỉ đích.
+Keeping the same metric name while changing the export path is a change that requires re-evaluation, not just changing a destination address.
 
-## 13. Phép thử nhỏ để xác nhận ánh xạ
+## 13. Small test to confirm mapping
 
-Dùng tên metric lab riêng và một tập tag cố định. Không thử thay đổi kiểu của metric production đang được monitor sử dụng.
+Use a dedicated lab metric name and a fixed tag set. Do not test changing the type of a production metric used by monitors.
 
-### Thử Set
+### Testing Set
 
-Trong một khoảng thu thập được kiểm soát, gửi các phần tử:
+In a controlled collection interval, send elements:
 
 ```text
 member-a, member-a, member-b
 ```
 
-Kỳ vọng khái niệm: ba payload, hai phần tử khác nhau trong cùng ngữ cảnh và cửa sổ. Kiểm tra kết quả gauge cùng ranh giới xử lý thực tế.
+Conceptual expectation: three payloads, two distinct elements in the same context and window. Check the gauge output along with actual processing boundaries.
 
-### Thử timer
+### Testing timer
 
-Gửi ba quan sát được biết trước:
+Send three known observations:
 
 ```text
 100 ms, 200 ms, 300 ms
 ```
 
-Kỳ vọng khái niệm: ba quan sát, trung bình 200 ms, max 300 ms trong cùng tập tổng hợp. Phần số lượng phải được đọc theo đơn vị và cửa sổ.
+Conceptual expectation: three observations, average 200 ms, max 300 ms in the same aggregation set. The count portion must be read according to unit and window.
 
-### Ghi bằng chứng
+### Record evidence
 
-- Thời gian gửi và múi giờ.
-- Agent hoặc server nhận.
-- Cấu hình tổng hợp liên quan.
-- Tên metric đầu vào và đầu ra.
-- Kiểu trong Datadog và đơn vị.
-- Truy vấn, rollup và tập tag.
+- Send time and timezone.
+- Receiving Agent or server.
+- Relevant aggregation configuration.
+- Input and output metric names.
+- Type in Datadog and unit.
+- Query, rollup, and tag set.
 
-Các payload có thể rơi qua ranh giới flush nên kết quả có thể bị chia thành nhiều cửa sổ. Nếu vậy, giải thích bằng thời gian và cơ chế xử lý trước khi kết luận sai kiểu.
+Payloads can land across flush boundaries, so results may be split across multiple windows. If so, explain via timing and processing mechanism before concluding the type is wrong.
 
-Không tăng tải hoặc lặp vô hạn. Một tập nhỏ có dấu mốc đủ rõ thường hữu ích hơn nhiều dữ liệu khó kiểm soát.
+Do not increase load or loop indefinitely. A small set with clear timestamps is usually more useful than large volumes of hard-to-control data.
 
-## 14. Cardinality, chi phí và dữ liệu nhạy cảm
+## 14. Cardinality, cost, and sensitive data
 
-Set và timer có các loại chi phí khác nhau ở từng chặng:
+Set and timer have different types of cost at each stage:
 
-- Set cần xử lý các phần tử distinct trong phạm vi tổng hợp.
-- Timer/histogram có thể sinh nhiều metric dẫn xuất.
-- Mọi tổ hợp tag bổ sung có thể tăng số ngữ cảnh metric.
-- Logs hoặc traces giữ chi tiết riêng có mức sử dụng và thời gian lưu riêng.
+- Set must process distinct elements within the aggregation scope.
+- Timer/histogram can generate multiple derived metrics.
+- Every additional tag combination can increase the number of metric contexts.
+- Logs or traces holding individual details have their own usage and retention periods.
 
-Không suy ra chi phí chỉ từ số tên metric trong mã nguồn. Cần xem dữ liệu đầu ra, loại metric, tag và mô hình sử dụng của sản phẩm.
+Do not infer cost solely from the number of metric names in source code. Inspect output data, metric types, tags, and the product's usage model.
 
-Tránh đặt user ID, session ID hoặc request ID vào tag mặc định của mọi timer. Với Set, việc ID nằm ở giá trị thay vì tag cũng vẫn cần đánh giá dữ liệu được truyền tới nơi thu nhận.
+Avoid placing user IDs, session IDs, or request IDs in default tags of every timer. For Set, having IDs in the value rather than tags still requires evaluating the data transmitted to the receiver.
 
-Các giá trị trong bài là dữ liệu giả. Không dùng token, email hoặc thông tin nhạy cảm làm phần tử lab.
+Values in this lesson are dummy data. Do not use tokens, emails, or sensitive information as lab elements.
 
-## 15. Bảng lỗi diễn giải thường gặp
+## 15. Common interpretation mistakes table
 
-| Nhận định | Vì sao chưa đúng? | Cách kiểm tra |
+| Statement | Why is it not quite right? | How to verify |
 | --- | --- | --- |
-| Set đếm số payload | Set đếm phần tử khác nhau trong phạm vi | Gửi phần tử lặp và so sánh |
-| Cộng Set nhiều Agent là distinct toàn hệ thống | Một phần tử có thể xuất hiện ở nhiều nơi | Kiểm tra tập hợp và mô hình hợp nhất |
-| Set không ảnh hưởng cardinality | Tag và phần tử là hai phạm vi khác nhau | Kiểm tra cả tài nguyên tổng hợp lẫn số tổ hợp tag |
-| Timer 120 nghĩa là 120 request | 120 là một giá trị thời lượng | Xem kiểu `ms` và đơn vị |
-| `.count` của timer là tổng thời lượng | Nó liên quan số quan sát theo mapping | Đọc metadata và truy vấn |
-| Trung bình P95 từng Agent là P95 dịch vụ | Phân vị không hợp nhất như vậy | Dùng dữ liệu phân bố phù hợp |
-| Đổi tên sang `_ms` là đổi đơn vị | Giá trị số chưa được chuyển | Kiểm tra client và payload |
-| Logs có cùng tên service nên tự tìm được request từ timer | Timer không giữ danh tính từng lần thực thi | Thiết kế logs/traces và correlation phù hợp |
+| Set counts payloads | Set counts distinct elements in scope | Send duplicate elements and compare |
+| Summing Sets across Agents is global distinct | One element can appear in multiple places | Inspect sets and merging model |
+| Set does not affect cardinality | Tags and elements are two different scopes | Check both aggregation resources and tag combination count |
+| Timer 120 means 120 requests | 120 is a duration value | Inspect `ms` type and unit |
+| Timer `.count` is total duration | It relates to observation count per mapping | Read metadata and query |
+| Averaging per-Agent P95 is service P95 | Percentiles do not merge that way | Use appropriate distribution data |
+| Renaming to `_ms` changes the unit | Numeric values were not converted | Check client and payload |
+| Logs share service name so request can be found from timer | Timer does not retain individual execution identity | Design logs/traces and proper correlation |
 
-## 16. Bài tập thực hành tư duy
+## 16. Thought-practice exercise
 
-Hai Agent nhận dữ liệu trong hai cửa sổ:
+Two Agents receive data across two windows:
 
 ```text
-Cửa sổ 1:
+Window 1:
 Agent A: user-a, user-b
 Agent B: user-b, user-c
 
-Cửa sổ 2:
+Window 2:
 Agent A: user-a
 Agent B: user-c, user-d
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Số distinct cục bộ ở từng Agent và cửa sổ là bao nhiêu?
-2. Distinct của toàn tập phần tử là bao nhiêu?
-3. Vì sao chỉ cộng các gauge cục bộ không khôi phục được distinct đó?
-4. Điều gì thay đổi nếu thêm mỗi user ID làm tag của Set?
+1. What is the local distinct count at each Agent and window?
+2. What is the distinct count of the entire element set?
+3. Why does merely summing local gauges fail to recover that distinct count?
+4. What changes if each user ID is added as a Set tag?
 
-Tiếp theo, một client đo 0,2 giây nhưng gửi payload timer `0.2|ms`:
+Next, a client measures 0.2 seconds yet sends the timer payload `0.2|ms`:
 
-5. Sai lệch đơn vị là gì?
-6. Payload phải biểu diễn giá trị nào nếu dùng ms?
-7. Cần kiểm tra metric dẫn xuất nào và đọc phần số lượng ra sao?
-8. Nếu chỉ ghi timer cho request thành công, tập dữ liệu có giới hạn gì?
+5. What is the unit discrepancy?
+6. What value should the payload represent if using ms?
+7. Which derived metrics should be inspected and how should the count portion be read?
+8. If timers are recorded only for successful requests, what limitation does the dataset have?
 
-Bài làm đạt yêu cầu khi phân biệt phạm vi distinct, giá trị với tag, đơn vị wire và số quan sát với tổng thời lượng.
+An answer is satisfactory when it distinguishes distinct scope, values vs. tags, wire units, and observation counts vs. total duration.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. Set và counter trả lời hai câu hỏi khác nhau nào?
-2. Vì sao Set đầu ra là một số không có nghĩa collector chưa từng nhận ID?
-3. Distinct cục bộ bị giới hạn bởi Agent, tag và cửa sổ như thế nào?
-4. Timer DogStatsD có quan hệ gì với histogram?
-5. Vì sao timer có thể xuất hiện thành nhiều metric trong giao diện?
-6. Một client helper có thể làm bạn nhầm đơn vị ở bước nào?
-7. Vì sao trung bình P95 không phải P95 toàn tập?
-8. Ranh giới đo bất đồng bộ cần được thiết kế ra sao?
-9. Khi chuyển từ server StatsD này sang DogStatsD, cần kiểm tra lại những lớp ánh xạ nào?
+1. What two different questions do Set and counter answer?
+2. Why does a Set outputting a single number not mean the collector never received IDs?
+3. How are local distinct counts bounded by Agent, tags, and windows?
+4. How does a DogStatsD timer relate to a histogram?
+5. Why can a timer appear as multiple metrics in the UI?
+6. At what step can a client helper cause you to confuse units?
+7. Why is an average of P95s not the P95 of the entire set?
+8. How should asynchronous measurement boundaries be designed?
+9. When migrating from another StatsD server to DogStatsD, which mapping layers must be re-verified?
 
-Hãy trả lời bằng một tập đầu vào cụ thể, phạm vi tổng hợp và dữ liệu đầu ra mong đợi. Cách này giúp Set và timer trở thành công cụ đo có ý nghĩa thay vì chỉ là những ký hiệu trong payload.
+Answer using a concrete input set, aggregation scope, and expected output data. This approach makes Sets and timers meaningful measurement tools rather than mere symbols in a payload.

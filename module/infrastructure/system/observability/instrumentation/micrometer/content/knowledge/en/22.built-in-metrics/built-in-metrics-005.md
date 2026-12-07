@@ -1,50 +1,50 @@
-# Giám sát cache: tỷ lệ truy cập, dung lượng và loại bỏ phần tử
+# Monitoring Caches: Hit Ratio, Capacity, and Entry Eviction
 
-Cache giảm độ trễ và tải cho database hoặc dịch vụ phía sau bằng cách giữ lại kết quả để tái sử dụng. Hiệu quả của cache phụ thuộc vào workload, chính sách lưu trữ và cách ứng dụng truy cập key. Một cache có hit ratio thấp có thể làm tăng số lần truy vấn nguồn; cache tăng kích thước liên tục có thể vượt ngân sách bộ nhớ; eviction tăng nhanh có thể cho thấy working set lớn hơn sức chứa hoặc chính sách hết hạn chưa phù hợp.
+Caches reduce latency and load on backing databases or downstream services by retaining results for reuse. Cache effectiveness depends on workload, storage policies, and how the application accesses keys. A cache with a low hit ratio can increase backend queries; a cache that grows continuously can exceed memory budgets; rapidly rising evictions can indicate that the working set exceeds capacity or that expiration policies are poorly tuned.
 
-Micrometer cung cấp các binder để quan sát hành vi cache. Bộ metric cơ bản thường gồm số lần hit/miss, số entry hiện tại và số entry bị eviction. Từ hit và miss, có thể tính hit ratio theo một khoảng thời gian. Size cho biết số entry hiện tại nếu provider hỗ trợ; eviction count cho biết số entry đã bị loại bỏ theo cơ chế của cache. Cần đọc những số đo này cùng nhau và hiểu giới hạn của từng cache provider.
+Micrometer provides binders to observe cache behavior. The baseline metric set typically includes hit/miss counts, current entry count, and evicted entry count. From hits and misses, you can calculate the hit ratio over a time window. Size indicates current entries if supported by the provider; eviction count shows how many entries were evicted under the cache's mechanisms. Read these measurements together and understand each cache provider's limitations.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích các metric cache phổ biến do Micrometer binder tạo ra.
-- Bật thống kê của cache provider và đăng ký cache với MeterRegistry.
-- Tính hit ratio và miss ratio từ số lần hit/miss trong một khoảng thời gian.
-- Theo dõi số entry hiện tại và tốc độ eviction.
-- Phân biệt eviction, expiration, invalidation và thao tác remove.
-- Hiểu vì sao một số provider không cung cấp đủ size, miss hoặc eviction statistics.
-- Tích hợp cache metrics với Spring Boot Actuator.
-- Dùng metrics để đánh giá hiệu quả cache mà không tạo tag cardinality cao.
+- Explain common cache metrics produced by Micrometer binders.
+- Enable cache provider statistics and register caches with a `MeterRegistry`.
+- Calculate hit ratio and miss ratio from hits and misses over a time interval.
+- Monitor current entry counts and eviction rates.
+- Distinguish between eviction, expiration, invalidation, and explicit removal.
+- Understand why some providers do not expose full size, miss, or eviction statistics.
+- Integrate cache metrics with Spring Boot Actuator.
+- Use metrics to evaluate cache effectiveness without introducing high tag cardinality.
 
-## Cache metrics trả lời những câu hỏi nào?
+## What Questions Do Cache Metrics Answer?
 
-Một cache thường cần được quan sát theo ba nhóm:
+A cache typically needs to be observed across three dimensions:
 
-1. **Hiệu quả truy cập:** bao nhiêu lần lookup trả về entry có sẵn (hit), bao nhiêu lần phải tải hoặc tính lại giá trị (miss)?
-2. **Dung lượng hiện tại:** cache đang giữ bao nhiêu entry? Con số này có tiến gần giới hạn cấu hình không?
-3. **Loại bỏ entry:** cache đã eviction bao nhiêu entry và tốc độ eviction có tăng bất thường không?
+1. **Access efficiency:** how many lookups return an existing entry (hit), and how many require loading or recomputing the value (miss)?
+2. **Current capacity:** how many entries is the cache holding? Is this approaching the configured limit?
+3. **Entry eviction:** how many entries has the cache evicted, and is the eviction rate rising abnormally?
 
-Micrometer cung cấp một bộ metric cơ bản dùng chung cho nhiều cache implementation. Một số provider còn có metric riêng về load duration, eviction weight, transaction hoặc storage.
+Micrometer provides a common baseline metric set across many cache implementations. Some providers also expose provider-specific metrics such as load duration, eviction weight, transactions, or storage capacity.
 
-| Meter canonical | Loại thường gặp | Ý nghĩa |
+| Canonical Meter | Common Type | Meaning |
 |---|---|---|
-| `cache.gets` | Function-tracking counter | Số lần lookup, có tag `result=hit` hoặc `result=miss` |
-| `cache.puts` | Function-tracking counter | Số entry được thêm theo thống kê mà provider cung cấp |
-| `cache.evictions` | Function-tracking counter | Số entry bị eviction |
-| `cache.size` | Gauge | Số entry hiện tại hoặc ước lượng |
-| Metric riêng của provider | Tùy provider | Load duration, eviction weight, dung lượng storage hoặc thống kê bổ sung |
+| `cache.gets` | Function-tracking counter | Number of lookups, tagged with `result=hit` or `result=miss` |
+| `cache.puts` | Function-tracking counter | Number of entries added according to statistics exposed by the provider |
+| `cache.evictions` | Function-tracking counter | Number of evicted entries |
+| `cache.size` | Gauge | Current or estimated entry count |
+| Provider-specific metrics | Varies by provider | Load duration, eviction weight, storage capacity, or additional statistics |
 
-Các meter được gắn tag nhận diện cache, thường gồm tên cache và có thể có tên CacheManager. Tên và tập tag thực tế phụ thuộc binder, Spring Boot và provider. Hãy kiểm tra registry hoặc endpoint Actuator để biết các tag đang có.
+Meters are tagged to identify the cache, typically including the cache name and potentially the `CacheManager` name. Exact names and tag sets depend on the binder, Spring Boot, and provider. Check the registry or Actuator endpoint to see the available tags.
 
-### Hiểu đúng hit và miss
+### Understanding hits and misses accurately
 
-- **Hit:** thao tác lookup tìm thấy entry có thể sử dụng trong cache.
-- **Miss:** thao tác lookup không tìm thấy entry; ứng dụng thường phải tải dữ liệu từ nguồn hoặc tính toán lại.
-- **Hit ratio:** tỷ lệ lookup thành công trên tổng lookup trong một khoảng.
-- **Miss ratio:** tỷ lệ lookup thất bại trên tổng lookup trong một khoảng.
+- **Hit:** a lookup operation that finds a usable entry in the cache.
+- **Miss:** a lookup operation that does not find an entry; the application typically must load data from the source or recompute it.
+- **Hit ratio:** proportion of successful lookups out of total lookups over an interval.
+- **Miss ratio:** proportion of failed lookups out of total lookups over an interval.
 
-Công thức:
+Formulas:
 
 \[
 \text{hit ratio} = \frac{\text{hits}}{\text{hits}+\text{misses}}
@@ -54,21 +54,21 @@ Công thức:
 \text{miss ratio} = \frac{\text{misses}}{\text{hits}+\text{misses}}
 \]
 
-Nếu có 900 hit và 100 miss trong cùng khoảng thời gian, hit ratio là 90% và miss ratio là 10%.
+If there are 900 hits and 100 misses in the same interval, the hit ratio is 90% and the miss ratio is 10%.
 
-Hit ratio nên được tính theo một cửa sổ thời gian, chẳng hạn 5 phút, để phản ánh hành vi gần đây. Dùng tổng hit/miss từ lúc process khởi động có thể che khuất sự suy giảm vừa xảy ra. Micrometer dùng function-tracking counter cho các thống kê tích lũy; backend có thể tính tốc độ tăng của chúng trong từng cửa sổ.
+Hit ratio should be calculated over a time window, such as 5 minutes, to reflect recent behavior. Using total hits/misses since process startup can mask recent degradation. Micrometer uses function-tracking counters for cumulative statistics; backends can compute their rate of change within each window.
 
-## Binder cache của Micrometer
+## Micrometer Cache Binders
 
-Micrometer có các binder cho nhiều cache phổ biến như Caffeine, Ehcache, Guava, Hazelcast và JCache. Spring Boot cũng có auto-configuration để đăng ký metrics cho các cache tương thích với phiên bản Boot đang dùng. Danh sách hỗ trợ và mức chi tiết thay đổi theo provider, phiên bản Micrometer và phiên bản Spring Boot.
+Micrometer includes binders for popular caches such as Caffeine, Ehcache, Guava, Hazelcast, and JCache. Spring Boot also provides auto-configuration to register metrics for caches compatible with your Boot version. Supported providers and level of detail vary by provider, Micrometer version, and Spring Boot version.
 
-Tài liệu Spring Boot hiện hành liệt kê Cache2k, Caffeine, Hazelcast, JCache và Redis cho auto-configuration cache metrics. Danh sách binder trực tiếp của Micrometer có thể khác, chẳng hạn có Ehcache và Guava. Vì vậy, hãy đối chiếu đúng danh sách của integration mà dự án đang sử dụng; việc một provider xuất hiện trong danh sách Micrometer không tự động có nghĩa Spring Boot sẽ auto-bind nó trong mọi phiên bản.
+Current Spring Boot documentation lists Cache2k, Caffeine, Hazelcast, JCache, and Redis for cache metrics auto-configuration. Micrometer's direct binder list may differ—for example, including Ehcache and Guava. Always verify against the exact list for the integration your project uses; a provider appearing in Micrometer does not automatically mean Spring Boot auto-binds it in every version.
 
-Các binder kế thừa mô hình chung từ `CacheMeterBinder`. Binder đọc thống kê từ cache provider và đưa các giá trị tích lũy vào registry. Một số giá trị có thể không được provider hỗ trợ; khi đó meter tương ứng có thể không được tạo hoặc không có số liệu hữu ích.
+Binders extend the common model from `CacheMeterBinder`. A binder reads statistics from the cache provider and exposes cumulative values to the registry. Certain values may not be supported by a provider; in those cases, the corresponding meter may not be created or may lack useful measurements.
 
-### Ví dụ với Caffeine
+### Caffeine Example
 
-Caffeine cần bật thống kê trước khi tạo cache. Nếu bỏ `recordStats()`, các số liệu hit/miss có thể không được ghi nhận và Micrometer không thể cung cấp thống kê đúng:
+Caffeine requires enabling statistics before building the cache. If `recordStats()` is omitted, hit/miss statistics may not be recorded and Micrometer cannot report accurate metrics:
 
 ~~~java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -131,71 +131,71 @@ public class CacheMetricsDemo {
 }
 ~~~
 
-`CaffeineCacheMetrics.monitor(...)` đăng ký meter cho cache hiện có và trả lại chính cache đó. Phương thức không bọc cache bằng proxy và không thay đổi cách ứng dụng gọi cache. Binder đọc thống kê do Caffeine cung cấp.
+`CaffeineCacheMetrics.monitor(...)` registers meters for an existing cache and returns that same cache instance. It does not wrap the cache in a proxy or alter how the application invokes the cache. The binder reads statistics exposed by Caffeine.
 
-Trong ví dụ, hai lần lookup đầu tiên là miss và lần lookup sau khi put là hit. Caffeine thống kê thao tác dựa trên API được gọi; nếu ứng dụng sử dụng loading cache, async cache hoặc các phương thức khác, hãy xác nhận chính xác cách provider phân loại một lần lookup.
+In the example, the first two lookups are misses and the lookup after `put` is a hit. Caffeine tracks operations based on the API called; if your application uses loading caches, async caches, or other methods, verify exactly how the provider classifies a lookup.
 
-Nếu muốn tạo binder riêng rồi gọi `bindTo(registry)`, có thể dùng constructor của `CaffeineCacheMetrics`. Phương thức tĩnh `monitor` thường ngắn gọn hơn khi chỉ cần đăng ký một cache.
+If you prefer to construct the binder separately and call `bindTo(registry)`, you can use the `CaffeineCacheMetrics` constructor. The static `monitor` method is usually more concise when registering a single cache.
 
 ### CaffeineStatsCounter
 
-Micrometer còn cung cấp `CaffeineStatsCounter` như một lựa chọn để gắn thống kê trực tiếp vào Caffeine `StatsCounter`. Cách này hữu ích khi muốn dùng cơ chế thống kê của Caffeine với registry ngay từ lúc xây cache. Chọn một cách instrumentation rõ ràng để tránh cùng một cache bị đăng ký meter hai lần.
+Micrometer also provides `CaffeineStatsCounter` as an option to wire statistics directly into Caffeine's `StatsCounter`. This is helpful when you want Caffeine's stats mechanism connected to the registry right from cache construction. Pick one explicit instrumentation approach so the same cache is not registered twice.
 
-## Dung lượng cache: size không đồng nghĩa với bộ nhớ byte
+## Cache Capacity: size Does Not Equal Bytes of Memory
 
-`cache.size` thường biểu diễn số entry đang có trong cache. Nó không mặc định cho biết số byte heap mà cache chiếm dụng.
+`cache.size` typically represents the number of entries currently in the cache. By default, it does not report how many bytes of heap the cache consumes.
 
-Ví dụ, hai cache cùng có 10.000 entry nhưng kích thước value có thể rất khác nhau. Cache chứa mã quốc gia và cache chứa object kết quả tìm kiếm lớn không thể so sánh mức tiêu thụ bộ nhớ chỉ bằng số entry.
+For example, two caches each holding 10,000 entries can have vastly different value sizes. A cache of country codes and a cache of large search result objects cannot be compared for memory consumption by entry count alone.
 
-| Số đo | Ý nghĩa |
+| Measurement | Meaning |
 |---|---|
-| Entry count | Số phần tử đang được cache giữ |
-| Maximum size | Giới hạn số entry theo cấu hình, nếu provider dùng giới hạn này |
-| Weighted size | Tổng trọng số entry theo chính sách provider, nếu có |
-| Heap/storage bytes | Dung lượng bộ nhớ hoặc storage thực tế; cần provider metric riêng hoặc công cụ khác |
+| Entry count | Number of items currently held by the cache |
+| Maximum size | Configured entry count limit, if the provider uses entry-based bounds |
+| Weighted size | Total entry weight under provider policy, if applicable |
+| Heap/storage bytes | Actual memory or storage footprint; requires provider-specific metrics or external tools |
 
-Với Caffeine, `estimatedSize()` trả về số entry ước lượng. Việc lấy size có thể có tính chất gần đúng tùy implementation và thời điểm cập nhật. Với một số distributed cache hoặc JCache implementation, size có thể không được hỗ trợ hoặc không có ý nghĩa tương đương giữa các provider.
+With Caffeine, `estimatedSize()` returns an estimated entry count. Size retrieval can be approximate depending on the implementation and update timing. For some distributed caches or JCache implementations, size may be unsupported or carry different semantics across providers.
 
-Không diễn giải gauge không tồn tại hoặc luôn bằng 0 là cache chắc chắn rỗng. Hãy kiểm tra tài liệu provider và dữ liệu thực tế trước khi dùng size làm alert.
+Do not interpret a missing gauge or a constant zero as proving the cache is empty. Check provider documentation and actual runtime data before using size in alerts.
 
-### So sánh size với capacity
+### Comparing size against capacity
 
-Nếu cache có giới hạn `maximumSize=10_000` và `cache.size` hiện khoảng 9.500, cache đang gần giới hạn entry. Tuy nhiên, chỉ có thể tính phần trăm sử dụng khi biết capacity thực tế và size có cùng ngữ nghĩa:
+If a cache has `maximumSize=10_000` and `cache.size` is around 9,500, the cache is near its entry limit. However, you can only compute percentage utilization when actual capacity is known and `size` shares the same semantics:
 
 \[
 \text{capacity utilization} =
 \frac{\text{current entries}}{\text{maximum entries}}\times 100\%
 \]
 
-Không áp dụng công thức này cho cache giới hạn theo weight nếu gauge size chỉ đếm entry. Cũng không áp dụng cho cache không có giới hạn cứng.
+Do not apply this formula to weight-bounded caches when the size gauge counts entries. Nor should you apply it to caches without a hard limit.
 
-## Eviction và các kiểu loại bỏ entry
+## Eviction and Entry Removal Types
 
-Eviction xảy ra khi cache tự loại bỏ entry theo chính sách quản lý dung lượng hoặc thuật toán của provider. Ví dụ, Caffeine có thể loại bỏ entry khi vượt maximum size/weight hoặc khi chính sách expiration yêu cầu loại bỏ entry hết hạn trong quá trình bảo trì.
+Eviction occurs when the cache automatically removes entries under its capacity management policy or algorithm. For instance, Caffeine may evict entries when exceeding maximum size/weight or when an expiration policy requires removing expired entries during maintenance.
 
-Cần phân biệt các hoạt động:
+Distinguish these operations:
 
-- **Eviction:** cache tự loại bỏ entry theo chính sách quản lý.
-- **Expiration:** entry hết thời hạn cấu hình; provider có thể loại bỏ ngay hoặc loại bỏ khi hoạt động bảo trì diễn ra.
-- **Invalidation:** ứng dụng chủ động vô hiệu hóa một key hoặc một nhóm key.
-- **Removal:** thao tác xóa do ứng dụng hoặc API cache yêu cầu.
+- **Eviction:** the cache automatically removes entries under its management policy.
+- **Expiration:** an entry exceeds its configured TTL/TTI; the provider may remove it immediately or during maintenance cycles.
+- **Invalidation:** the application explicitly invalidates a key or group of keys.
+- **Removal:** explicit deletion requested by the application or cache API.
 
-Không phải provider nào cũng tính các hoạt động này vào cùng một thống kê. `cache.evictions` không nhất thiết bằng tổng số entry bị xóa vì mọi nguyên nhân. Nếu cần phân biệt expiration, invalidation và removal, hãy dùng metric riêng của provider hoặc instrumentation nghiệp vụ phù hợp.
+Not all providers roll all of these operations into the same counter. `cache.evictions` does not necessarily equal the total number of entries removed for all reasons. If you need to distinguish expiration, invalidation, and removal, use provider-specific metrics or appropriate business instrumentation.
 
-Eviction count thường là bộ đếm tích lũy. Tốc độ eviction trong một khoảng giúp nhận diện thay đổi hành vi:
+Eviction count is typically a cumulative counter. Measuring eviction rate over a window helps spot behavioral shifts:
 
-- Eviction tăng cùng size chạm capacity và miss ratio tăng: working set có thể lớn hơn cache.
-- Eviction tăng nhưng hit ratio vẫn cao: cache có thể đang luân chuyển entry ít được dùng mà không ảnh hưởng nhiều đến workload.
-- Eviction tăng cùng load duration hoặc backend latency: nhiều request có thể phải tải lại dữ liệu.
-- Eviction tăng đột ngột sau deploy: kiểm tra thay đổi maximum size, expiration, key distribution hoặc lưu lượng.
+- Rising evictions while size hits capacity and miss ratio climbs: the working set may exceed cache capacity.
+- Rising evictions while hit ratio stays high: the cache may simply be rotating out infrequently used entries without hurting the workload.
+- Rising evictions alongside load duration or backend latency: many requests may be forced to reload data.
+- Sudden spike in evictions after deployment: check changes to maximum size, expiration, key distribution, or traffic.
 
-Eviction cao không tự động có nghĩa cấu hình sai. Một cache bounded cần eviction để giữ giới hạn dung lượng. Hãy đánh giá eviction cùng hit/miss, size, load latency và chi phí truy vấn nguồn.
+High eviction rates do not automatically indicate misconfiguration. A bounded cache relies on eviction to stay within its capacity limit. Evaluate evictions alongside hits/misses, size, load latency, and backend query cost.
 
-## Đọc các metric trong Spring Boot
+## Reading Metrics in Spring Boot
 
-Khi dùng Spring Boot Actuator với cache provider được hỗ trợ, auto-configuration có thể tự đăng ký metrics cho các cache đã tồn tại lúc ứng dụng khởi động. Các metric được chuẩn hóa ở mức cơ bản và có thể bổ sung thống kê riêng theo provider.
+When using Spring Boot Actuator with a supported cache provider, auto-configuration can automatically register metrics for caches that exist at startup. Metrics are normalized at a baseline level and may include provider-specific statistics.
 
-Ví dụ cấu hình Spring Cache dùng Caffeine:
+Example Spring Cache configuration using Caffeine:
 
 ~~~yaml
 spring:
@@ -206,9 +206,9 @@ spring:
       spec: maximumSize=10000,expireAfterWrite=10m,recordStats
 ~~~
 
-`recordStats` trong Caffeine spec bật thống kê để binder có thể đọc hit/miss. `cache-names` khai báo các cache được tạo sẵn; auto-configuration có thể phát hiện và bind chúng trong quá trình khởi động.
+`recordStats` in the Caffeine spec enables statistics so the binder can read hits/misses. `cache-names` declares pre-created caches; auto-configuration can detect and bind them during startup.
 
-Một service có thể sử dụng Spring Cache abstraction:
+A service can use the Spring Cache abstraction:
 
 ~~~java
 @Service
@@ -222,13 +222,13 @@ public class ProductService {
 }
 ~~~
 
-Khi phương thức được gọi với cùng key, Spring Cache sẽ kiểm tra cache theo cấu hình. Binder quan sát thống kê của cache provider; nó không cần sửa từng phương thức có annotation.
+When the method is called with the same key, Spring Cache checks the configured cache. The binder observes the cache provider's statistics; it does not need to modify each annotated method.
 
-### Cache tạo động sau khi khởi động
+### Caches created dynamically after startup
 
-Spring Boot thường bind các cache có thể phát hiện khi ứng dụng khởi động. Cache được tạo động hoặc tạo bằng code sau giai đoạn auto-configuration có thể cần đăng ký tường minh.
+Spring Boot generally binds caches discoverable at startup. Caches created dynamically or programmatically after auto-configuration finishes may need explicit registration.
 
-Spring Boot cung cấp `CacheMetricsRegistrar` để bind cache tương thích vào registry. API vẫn là `bindCacheToRegistry(cache, tags...)`, nhưng package có thể thay đổi theo major version của Spring Boot. Ví dụ:
+Spring Boot provides `CacheMetricsRegistrar` to bind compatible caches to the registry. The method remains `bindCacheToRegistry(cache, tags...)`, though its package may vary across major Spring Boot versions. Example:
 
 ~~~java
 boolean bound = cacheMetricsRegistrar.bindCacheToRegistry(
@@ -237,35 +237,35 @@ boolean bound = cacheMetricsRegistrar.bindCacheToRegistry(
 );
 ~~~
 
-Giá trị trả về cho biết cache có được hỗ trợ và bind thành công hay không. Hãy dùng đúng package import theo phiên bản Spring Boot của dự án. Với cache provider không có binder tương ứng, cần tích hợp binder của Micrometer hoặc viết instrumentation riêng.
+The return value indicates whether the cache is supported and bound successfully. Use the package import matching your project's Spring Boot version. For cache providers without a corresponding binder, integrate a Micrometer binder directly or write custom instrumentation.
 
-## Kiểm tra cache metrics qua Actuator
+## Inspecting Cache Metrics via Actuator
 
-Endpoint metrics của Spring Boot hữu ích để chẩn đoán meter đang được đăng ký. Ví dụ:
+Spring Boot's metrics endpoint is useful for diagnosing registered meters. Example:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics/cache.gets
 ~~~
 
-Response cung cấp tên metric, mô tả, measurement và các tag có thể dùng để drill down. Kiểm tra danh sách tag trước khi truy vấn một cache cụ thể; tag key có thể là `cache`, `name`, `cacheManager` hoặc khác tùy cấu hình/provider.
+The response provides the metric name, description, measurements, and available tags for drilling down. Inspect the tag list before querying a specific cache; tag keys may be `cache`, `name`, `cacheManager`, or others depending on configuration and provider.
 
-Ví dụ truy vấn theo tag sau khi xác nhận key thực tế:
+Example querying by tag after confirming the actual tag key:
 
 ~~~bash
 curl -s "http://localhost:8080/actuator/metrics/cache.gets?tag=result:hit"
 ~~~
 
-Có thể dùng endpoint caches để xem cache manager và tên cache:
+You can use the caches endpoint to inspect cache managers and cache names:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/caches
 ~~~
 
-Endpoint metrics và caches phục vụ chẩn đoán ứng dụng. Trong production, hệ thống giám sát nên thu thập từ registry export như Prometheus hoặc OTLP thay vì scrape endpoint chẩn đoán này làm backend metrics.
+The `metrics` and `caches` endpoints are for application diagnostics. In production, monitoring systems should ingest from registry exports such as Prometheus or OTLP rather than scraping diagnostic endpoints as a metrics backend.
 
-## Tính hit ratio và miss ratio trong Prometheus
+## Calculating Hit Ratio and Miss Ratio in Prometheus
 
-Giả sử cache binder export meter `cache.gets` thành counter `cache_gets_total`, với tag `result=hit` hoặc `result=miss`. Hit ratio trong năm phút:
+Assuming the cache binder exports `cache.gets` as counter `cache_gets_total`, tagged with `result=hit` or `result=miss`. Five-minute hit ratio:
 
 ~~~promql
 sum by (cache) (
@@ -289,15 +289,15 @@ sum by (cache) (
 )
 ~~~
 
-Tên label `cache` chỉ là ví dụ. Với Spring Boot hoặc provider khác, label có thể mang tên khác; hãy thay theo output thực tế của endpoint và backend.
+The `cache` label name is illustrative only. With Spring Boot or another provider, the label name may differ; substitute according to actual endpoint and backend output.
 
-Dùng `rate` để tính tốc độ tăng của counter trong cửa sổ, sau đó chia tốc độ hit cho tổng tốc độ lookup. Điều này cho hit ratio của khoảng gần đây, thay vì tỷ lệ tích lũy từ lúc ứng dụng khởi động.
+Use `rate` to compute each counter's rate of increase over the window, then divide hit rate by total lookup rate. This gives the recent window's hit ratio rather than a cumulative ratio since application startup.
 
-Khi không có lookup trong cửa sổ, mẫu số bằng 0 và biểu thức có thể không tạo giá trị hữu ích. Không nên diễn giải no traffic là hit ratio 0% hoặc 100%. Dashboard có thể hiển thị no data; alert cần xử lý trường hợp không có hoạt động riêng với trường hợp miss ratio cao.
+When there are no lookups in the window, the denominator is 0 and the expression may produce no usable value. Do not interpret no traffic as a 0% or 100% hit ratio. Dashboards may show no data; alerts should handle idle periods separately from high miss ratios.
 
-### Đếm tốc độ eviction
+### Counting eviction rate
 
-Tốc độ eviction theo cache:
+Eviction rate by cache:
 
 ~~~promql
 sum by (cache) (
@@ -305,86 +305,86 @@ sum by (cache) (
 )
 ~~~
 
-Kết quả biểu thị số entry bị eviction mỗi giây. Có thể so sánh với tốc độ lookup hoặc put, nhưng cần xem xét semantics của provider và chính sách cache.
+The result indicates entries evicted per second. It can be compared against lookup or put rates, keeping provider semantics and cache policies in mind.
 
-### Theo dõi size
+### Monitoring size
 
-Nếu provider export `cache.size` thành gauge `cache_size`:
+If the provider exports `cache.size` as gauge `cache_size`:
 
 ~~~promql
 cache_size
 ~~~
 
-Khi muốn so sánh với capacity cố định 10.000 entry:
+To compare against a fixed capacity of 10,000 entries:
 
 ~~~promql
 cache_size / 10000
 ~~~
 
-Biểu thức chỉ phù hợp khi size thực sự là số entry và capacity được cấu hình là 10.000 cho cache tương ứng. Nếu có nhiều cache với capacity khác nhau, hãy dùng metric/configuration riêng để tránh áp một hằng số sai cho tất cả.
+This expression is appropriate only when size is actually an entry count and configured capacity is 10,000 for that cache. When multiple caches have different capacities, use separate metrics/configurations to avoid applying the wrong constant across all of them.
 
-## Dashboard và cảnh báo có ý nghĩa
+## Meaningful Dashboards and Alerts
 
-Một dashboard cache nên hiển thị các đại lượng có thể giải thích cùng nhau:
+A cache dashboard should present quantities that can be interpreted together:
 
-| Panel | Metric hoặc phép tính | Câu hỏi |
+| Panel | Metric or Calculation | Question |
 |---|---|---|
-| Hit ratio | Hit rate / total lookup rate | Cache có phục vụ lại dữ liệu hiệu quả không? |
-| Miss rate | Miss rate / total lookup rate | Tần suất phải tải dữ liệu từ nguồn là bao nhiêu? |
-| Lookup throughput | Rate của cache.gets | Cache đang nhận bao nhiêu lookup? |
-| Current size | cache.size | Cache đang giữ bao nhiêu entry? |
-| Eviction rate | Rate của cache.evictions | Entry đang bị loại bỏ nhanh đến mức nào? |
-| Load duration/failure | Metric riêng provider | Miss có làm request chậm hoặc load thất bại không? |
+| Hit ratio | Hit rate / total lookup rate | Is the cache reusing data effectively? |
+| Miss rate | Miss rate / total lookup rate | How often must data be fetched from the origin? |
+| Lookup throughput | Rate of `cache.gets` | How many lookups is the cache receiving? |
+| Current size | `cache.size` | How many entries is the cache holding? |
+| Eviction rate | Rate of `cache.evictions` | How quickly are entries being evicted? |
+| Load duration/failure | Provider-specific metric | Are misses slowing requests or failing loads? |
 
-Không có một ngưỡng hit ratio phù hợp cho mọi cache. Cache chứa dữ liệu tham chiếu ổn định có thể kỳ vọng hit ratio cao; cache lưu kết quả truy vấn theo key duy nhất hoặc dữ liệu ngắn hạn có thể có hit ratio thấp mà vẫn đúng thiết kế.
+No single hit ratio threshold fits every cache. Caches holding stable reference data may expect a high hit ratio; caches storing query results by unique keys or short-lived data may have a low hit ratio by design.
 
-Có thể cân nhắc cảnh báo khi:
+Consider alerting when:
 
-- Miss ratio tăng vượt ngưỡng trong một khoảng có đủ traffic.
-- Eviction rate tăng đột biến đồng thời với miss rate hoặc load latency.
-- Size liên tục ở sát capacity trong khi workload vẫn tăng.
-- Load failure tăng hoặc load duration vượt mục tiêu.
-- Metrics cache biến mất khỏi backend, cho thấy binder/provider hoặc pipeline thu thập có vấn đề.
+- Miss ratio exceeds a threshold over an interval with sufficient traffic.
+- Eviction rate spikes simultaneously with miss rate or load latency.
+- Size stays pinned near capacity while workload continues growing.
+- Load failures increase or load duration exceeds target.
+- Cache metrics disappear from the backend, indicating binder/provider or collection pipeline issues.
 
-Nên ưu tiên cảnh báo miss ratio cao hơn hit ratio thấp khi muốn phát hiện cache làm tăng tải nguồn. Tuy nhiên, cả hai cần xử lý trường hợp không có traffic. Một cache ít được dùng không nên phát cảnh báo hiệu quả chỉ vì hit ratio không xác định.
+Prefer alerting on high miss ratio rather than low hit ratio when trying to detect increased backend load. However, both must account for zero-traffic periods. A rarely accessed cache should not fire efficiency alerts simply because hit ratio is undefined.
 
-## Cardinality và tag của cache
+## Cache Cardinality and Tags
 
-Tên cache là chiều phân tích hữu ích và thường có số lượng hữu hạn. Các tag bổ sung nên mô tả vai trò hoặc loại cache, chẳng hạn `tier=local` hoặc `purpose=product-catalog`, nếu các giá trị được kiểm soát.
+Cache name is a useful analytical dimension and typically has a bounded set of values. Additional tags should describe cache role or tier, such as `tier=local` or `purpose=product-catalog`, provided values are controlled.
 
-Không gắn các dữ liệu sau vào tag:
+Do not place the following into tags:
 
-- Cache key.
-- User ID hoặc session ID.
-- Request ID.
-- Product ID hoặc order ID.
-- URL hoặc chuỗi truy vấn động.
+- Cache keys.
+- User IDs or session IDs.
+- Request IDs.
+- Product IDs or order IDs.
+- URLs or dynamic query strings.
 
-Mỗi giá trị tag mới có thể tạo một meter ID/time series mới. Cache key thường có số lượng rất lớn; đưa key vào tag sẽ làm cardinality tăng nhanh và có thể làm lộ dữ liệu nghiệp vụ.
+Every new tag value can create a new meter ID/time series. Cache keys are typically vast in number; putting keys in tags explodes cardinality and can expose business data.
 
-Khi có nhiều CacheManager, giữ tag nhận diện manager để phân biệt cache cùng tên. Trước khi thêm tag mới, xác định câu hỏi dashboard cần trả lời và ước lượng số tổ hợp.
+When multiple `CacheManager` instances exist, keep a tag identifying the manager to distinguish caches sharing the same name. Before adding a new tag, clarify the dashboard question it answers and estimate the total combinations.
 
-## Giới hạn và khác biệt giữa cache provider
+## Limitations and Differences Between Cache Providers
 
-Không nên giả định mọi provider đều cung cấp cùng một bộ thống kê:
+Do not assume every provider exposes the exact same set of statistics:
 
-| Thống kê | Khả năng hỗ trợ |
+| Statistic | Supportability |
 |---|---|
-| Hit count | Nhiều provider hỗ trợ; semantics phụ thuộc thao tác lookup |
-| Miss count | Có thể không có ở một số distributed cache |
-| Put count | Một số provider chỉ đếm entry được thêm qua loading mechanism; manual put có thể không được tính |
-| Eviction count | Có thể không được provider hỗ trợ hoặc không phân biệt mọi nguyên nhân loại bỏ |
-| Size | Có thể là ước lượng, không hỗ trợ hoặc mang semantics riêng |
-| Load duration | Thường là metric riêng của provider có loading statistics |
-| Eviction weight | Chỉ có ý nghĩa với provider/chính sách dùng trọng số |
+| Hit count | Supported by many providers; semantics depend on lookup operation |
+| Miss count | May be unavailable on some distributed caches |
+| Put count | Some providers count only entries added via loading mechanisms; manual puts may not be counted |
+| Eviction count | May not be supported by the provider or may not distinguish all removal causes |
+| Size | May be an estimate, unsupported, or carry provider-specific semantics |
+| Load duration | Typically a provider-specific metric where loading statistics exist |
+| Eviction weight | Meaningful only for weight-based providers/policies |
 
-Ví dụ, tài liệu `CacheMeterBinder` ghi nhận `missCount`, `evictionCount` và `size` có thể không có nếu implementation không cung cấp. Với Guava và Caffeine, put count không nhất thiết đếm các lệnh manual put; nó phản ánh entry được thêm qua cơ chế load theo semantics của binder/provider.
+For example, `CacheMeterBinder` documentation notes that `missCount`, `evictionCount`, and `size` may be absent if the implementation does not provide them. With Guava and Caffeine, put count does not necessarily count manual put calls; it reflects entries added via loading mechanisms per binder/provider semantics.
 
-Một số distributed cache không thể biết chính xác mọi miss hoặc size trên toàn cụm mà không tạo thêm chi phí. Nếu metric bị thiếu, hãy xác định provider có hỗ trợ hay không trước khi coi đó là lỗi instrumentation.
+Some distributed caches cannot determine exact cluster-wide misses or sizes without incurring extra overhead. If a metric is missing, confirm whether the provider supports it before treating it as an instrumentation bug.
 
-## Kiểm thử instrumentation với SimpleMeterRegistry
+## Testing Instrumentation with SimpleMeterRegistry
 
-Có thể kiểm thử cache binder mà không cần backend:
+You can test cache binders without a metrics backend:
 
 ~~~java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -436,60 +436,59 @@ public class CacheMetricsTest {
 }
 ~~~
 
-Kiểm thử này xác nhận binder đọc được hit/miss statistics từ Caffeine sau khi bật `recordStats()`. Nếu dùng JUnit, chuyển các điều kiện assert sang assertion của framework để test runner quản lý kết quả.
+This test verifies that the binder reads hit/miss statistics from Caffeine after enabling `recordStats()`. When using JUnit, convert the assertion checks to your framework's assertions so the test runner manages results.
 
-Để kiểm tra eviction, tạo cache có maximum size nhỏ, chèn nhiều key và gọi thao tác maintenance phù hợp với provider trước khi đọc eviction count. Eviction có thể xảy ra bất đồng bộ hoặc theo maintenance cycle; không nên giả định count thay đổi đồng bộ ngay tại câu lệnh put.
+To test eviction, construct a cache with a small maximum size, insert multiple keys, and trigger the provider's maintenance operation before reading eviction count. Eviction can run asynchronously or on maintenance cycles; do not assume the count updates synchronously immediately upon `put`.
 
-`SimpleMeterRegistry` kiểm tra logic instrumentation tại process. Cần kiểm thử tích hợp riêng để xác nhận tên metric, tag, đơn vị và dữ liệu export trên Prometheus hoặc OTLP.
+`SimpleMeterRegistry` verifies instrumentation logic in-process. Separate integration tests are needed to confirm metric names, tags, units, and exported payloads on Prometheus or OTLP.
 
-## Quy trình điều tra khi cache hoạt động kém
+## Investigation Workflow When Cache Performance Degrades
 
-Khi hit ratio giảm hoặc eviction tăng, điều tra theo thứ tự:
+When hit ratio drops or evictions climb, investigate in order:
 
-1. **Xác minh dữ liệu:** cache.gets, size và eviction metrics có hiện diện, cập nhật và mang đúng tag không?
-2. **Kiểm tra lưu lượng:** lookup rate có tăng hoặc thay đổi phân bố theo cache không?
-3. **Kiểm tra miss:** miss tăng ở cache nào, vào thời điểm nào và có làm backend/database tăng tải không?
-4. **Kiểm tra size/capacity:** cache có chạm maximum size/weight không? Size gauge có đúng semantics không?
-5. **Kiểm tra eviction:** eviction do giới hạn dung lượng, expiration hay thao tác khác theo provider?
-6. **Kiểm tra load:** load duration và failure có tăng không?
-7. **Đối chiếu cấu hình:** TTL, maximum size, maximum weight, refresh policy và key distribution có thay đổi không?
-8. **Đánh giá tính đúng đắn:** invalidation có đảm bảo dữ liệu mới không? Hit ratio cao không chứng minh dữ liệu luôn fresh.
+1. **Verify telemetry:** are `cache.gets`, `size`, and eviction metrics present, updating, and carrying the expected tags?
+2. **Check traffic:** did lookup rate spike or did distribution shift across caches?
+3. **Check misses:** which cache saw rising misses, when did it start, and did backend/database load increase?
+4. **Check size/capacity:** is the cache hitting maximum size/weight? Does the size gauge have the expected semantics?
+5. **Check evictions:** are evictions driven by capacity limits, expiration, or another provider action?
+6. **Check loads:** did load duration or load failures increase?
+7. **Review configuration:** did TTL, maximum size, maximum weight, refresh policy, or key distribution change?
+8. **Evaluate correctness:** does invalidation keep data sufficiently fresh? A high hit ratio does not prove data is always fresh.
 
-Không tăng cache capacity chỉ vì eviction tăng. Nếu working set quá lớn, tăng capacity có thể tiêu tốn bộ nhớ mà không cải thiện đáng kể hit ratio. Hãy đo tác động lên backend load, latency, heap và độ mới dữ liệu trước khi điều chỉnh.
+Do not increase cache capacity simply because evictions rise. If the working set is huge, raising capacity can burn memory without meaningfully improving hit ratio. Measure impact on backend load, latency, heap, and data freshness before tuning.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Hit/miss luôn bằng 0 | Caffeine chưa bật `recordStats()` hoặc provider không cung cấp statistics | Bật thống kê trước khi tạo cache; kiểm tra hỗ trợ provider |
-| Không thấy cache metrics | Cache không được bind, tạo sau startup hoặc provider không tương thích | Kiểm tra auto-configuration và đăng ký tường minh |
-| Size bằng 0 nhưng cache có dữ liệu | Provider không hỗ trợ size hoặc metric có semantics khác | Kiểm tra tài liệu provider và API native |
-| Put count thấp hơn số lệnh put | Binder chỉ đếm entry theo loading mechanism | Đối chiếu semantics của provider |
-| Eviction tăng nhưng hit ratio ổn định | Cache đang luân chuyển entry không còn hữu ích | Đọc cùng miss rate, load latency và capacity |
-| Hit ratio không có dữ liệu | Không có lookup trong cửa sổ hoặc thiếu hit/miss meter | Phân biệt no traffic với lỗi thu thập |
-| Dashboard có nhiều series | Tag động hoặc nhiều tên cache không kiểm soát | Dùng cache name và tag hữu hạn |
-| Hit ratio cao nhưng dữ liệu cũ | Invalidation/expiration chưa đúng | Theo dõi freshness và kiểm thử tính đúng đắn riêng |
+| Hits/misses stay at 0 | Caffeine missing `recordStats()` or provider does not supply stats | Enable statistics before building cache; check provider support |
+| Cache metrics missing | Cache not bound, created after startup, or incompatible provider | Check auto-configuration and explicit registration |
+| Size is 0 despite cached data | Provider does not support size or metric has different semantics | Check provider docs and native API |
+| Put count lower than `put` calls | Binder counts only entries added via loading mechanism | Verify provider semantics |
+| Evictions rise while hit ratio is steady | Cache is rotating out entries no longer useful | Read together with miss rate, load latency, and capacity |
+| Hit ratio shows no data | Zero lookups in window or missing hit/miss meters | Distinguish no traffic from collection failure |
+| Dashboard has too many series | Dynamic tags or uncontrolled cache names | Use cache name and bounded tags |
+| High hit ratio yet stale data | Invalidation/expiration misconfigured | Monitor freshness and test correctness separately |
 
-## Ghi nhớ
+## Takeaways
 
-- Cache metrics giúp quan sát hiệu quả lookup, số entry hiện tại và tốc độ eviction.
-- `cache.gets` thường có tag `result=hit` hoặc `result=miss`; tính ratio bằng rate trong cùng cửa sổ.
-- `cache.size` là số entry hoặc ước lượng, không mặc định là số byte bộ nhớ.
-- `cache.evictions` là thống kê eviction theo provider, không nhất thiết gồm mọi expiration, invalidation hoặc remove.
-- Với Caffeine, bật `recordStats()` trước khi tạo cache.
-- `CaffeineCacheMetrics.monitor(...)` đăng ký meter cho cache hiện có mà không bọc cache.
-- Spring Boot tự bind các cache tương thích được phát hiện khi startup; cache tạo động có thể cần `CacheMetricsRegistrar`.
-- Put, miss, size và eviction statistics có thể khác nhau hoặc không được hỗ trợ giữa provider.
-- Không dùng cache key, user ID hoặc request ID làm tag.
-- Đọc hit/miss, size, eviction, load latency và backend load cùng nhau trước khi thay đổi capacity hoặc TTL.
+- Cache metrics provide visibility into lookup efficiency, current entry counts, and eviction rates.
+- `cache.gets` typically carries `result=hit` or `result=miss`; compute ratios using rates over the same window.
+- `cache.size` is an entry count or estimate, not memory bytes by default.
+- `cache.evictions` reflects provider-reported evictions and does not necessarily include every expiration, invalidation, or removal.
+- With Caffeine, enable `recordStats()` before building the cache.
+- `CaffeineCacheMetrics.monitor(...)` registers meters for an existing cache without wrapping it.
+- Spring Boot auto-binds compatible caches discovered at startup; dynamically created caches may require `CacheMetricsRegistrar`.
+- Put, miss, size, and eviction statistics can vary or be unsupported across providers.
+- Never use cache keys, user IDs, or request IDs as tags.
+- Read hits/misses, size, evictions, load latency, and backend load together before changing capacity or TTL.
 
-Khi kết hợp hit ratio, size và eviction với lưu lượng lookup cùng thời gian tải dữ liệu, nhóm có thể đánh giá cache đang giảm tải cho hệ thống phía sau hay chỉ chuyển chi phí sang bộ nhớ và quá trình làm mới entry. Những số đo này giúp đưa ra quyết định cấu hình dựa trên hành vi thực tế của cache provider.
+By combining hit ratio, size, and eviction metrics with lookup throughput and load duration, teams can evaluate whether a cache is genuinely offloading downstream systems or merely shifting cost to memory and entry refreshes. These measurements ground configuration decisions in the actual runtime behavior of the cache provider.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer: Cache Instrumentations](https://docs.micrometer.io/micrometer/reference/reference/cache.html) — binder cho Caffeine, Ehcache, Guava, Hazelcast và JCache; cách tính hit ratio theo khoảng thời gian.
-- [Micrometer Core: CacheMeterBinder API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/binder/cache/CacheMeterBinder.html) — thống kê chung, khả năng không hỗ trợ size/miss/eviction và semantics của put count.
-- [Micrometer Core: CaffeineCacheMetrics API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/binder/cache/CaffeineCacheMetrics.html) — đăng ký metrics cho Caffeine và yêu cầu recordStats().
-- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — cache auto-configuration, provider được hỗ trợ, cache manager tags và đăng ký cache động.
-- [Spring Boot: Metrics endpoint](https://docs.spring.io/spring-boot/api/rest/actuator/metrics.html) — xem tên meter, measurement, base unit và các tag khả dụng.
-
+- [Micrometer: Cache Instrumentations](https://docs.micrometer.io/micrometer/reference/reference/cache.html) — binders for Caffeine, Ehcache, Guava, Hazelcast, and JCache; calculating hit ratio over a time interval.
+- [Micrometer Core: CacheMeterBinder API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/binder/cache/CacheMeterBinder.html) — common statistics, potential lack of size/miss/eviction support, and put count semantics.
+- [Micrometer Core: CaffeineCacheMetrics API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/binder/cache/CaffeineCacheMetrics.html) — registering metrics for Caffeine and `recordStats()` requirement.
+- [Spring Boot: Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — cache auto-configuration, supported providers, cache manager tags, and dynamic cache registration.
+- [Spring Boot: Metrics endpoint](https://docs.spring.io/spring-boot/api/rest/actuator/metrics.html) — inspecting meter names, measurements, base units, and available tags.

@@ -1,466 +1,466 @@
-# Ghi lại truy vấn, mốc thời gian và giới hạn dữ liệu điều tra
+# Recording Queries, Timestamps, and Investigation Data Limitations
 
-Một người điều tra tìm thấy nhóm request lỗi, chụp biểu đồ rồi gửi link “last 15 minutes”. Hai giờ sau, đồng nghiệp mở link và thấy dữ liệu bình thường. Kết quả ban đầu chưa chắc sai; phạm vi thời gian đã trượt sang khoảng khác. Nếu ghi thêm query, thời gian tuyệt đối, nguồn dữ liệu và cách đếm, nhóm có thể kiểm tra lại lập luận thay vì lặp lại toàn bộ cuộc tìm kiếm.
+An investigator finds a set of failed requests, takes a screenshot of a chart, and sends a “last 15 minutes” link. Two hours later, a colleague opens the link and sees normal data. The original finding was not necessarily wrong; the time window slid onto a different interval. Recording the query, absolute timestamps, data source, and counting method lets the team re-verify the reasoning instead of repeating the entire search.
 
-Ghi chép điều tra là một phần của việc sử dụng Datadog dựa trên dữ liệu. Nó giữ quan hệ giữa câu hỏi, phép truy vấn, quan sát và giới hạn; đồng thời giúp bàn giao giữa người trực ca, phát triển ứng dụng và đội nền tảng. Mục tiêu không phải chép mọi thao tác, mà là giữ đủ thông tin để người khác hiểu vì sao một kết luận được đưa ra và điều gì chưa được chứng minh.
+Investigation note-taking is part of data-driven Datadog usage. It preserves links between questions, queries, observations, and limitations, while enabling smooth handoffs between on-call engineers, application developers, and platform teams. The goal is not logging every click, but retaining enough detail so others understand why a conclusion was reached and what remains unproven.
 
-Ví dụ xuyên suốt là `checkout-api` gọi `inventory-api` trong môi trường `prod`, với phản ánh đặt hàng chậm. Mọi thời điểm, ID và số liệu bên dưới là minh họa tự xây, không phải bằng chứng của một hệ thống thật.
+The running example is `checkout-api` calling `inventory-api` in `prod`, following a report of slow order placement. All timestamps, IDs, and numbers below are constructed illustrations, not evidence from a real system.
 
-## 1. Xác định một bản ghi điều tra cần giữ điều gì
+## 1. Define What an Investigation Record Must Keep
 
-Mỗi bằng chứng quan trọng nên có bốn phần gắn liền nhau:
+Each key piece of evidence should connect four parts:
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi"] --> S["Nguồn + query + thời gian"]
-    S --> O["Quan sát"]
-    O --> L["Giới hạn và cách diễn giải"]
-    L --> N["Kết luận hiện tại / bước tiếp theo"]
+    Q["Question"] --> S["Source + query + time"]
+    S --> O["Observation"]
+    O --> L["Limitations and interpretation"]
+    L --> N["Current conclusion / next step"]
 ```
 
-Ví dụ câu “inventory gây checkout chậm” chưa đủ để bàn giao. Bản ghi có thể tiến thêm một bước:
+For example, “inventory makes checkout slow” is insufficient for handoff. A record can step further:
 
-| Phần | Nội dung minh họa |
+| Part | Illustrative content |
 | --- | --- |
-| Câu hỏi | Trong request lỗi mẫu, checkout chờ ở đâu? |
-| Phạm vi | Một trace đã liên kết với thao tác đặt hàng, env prod |
-| Quan sát | Client span gọi inventory chiếm phần lớn khoảng xử lý checkout |
-| Giới hạn | Chưa có server span inventory trong trace mẫu |
-| Kết luận hiện tại | Ưu tiên kiểm tra đường gọi inventory; chưa xác nhận cơ chế chậm bên trong |
-| Bước tiếp theo | Tìm log hoặc trace phía inventory bằng context đã xác minh |
+| Question | In the sample failed request, where did checkout wait? |
+| Scope | A trace linked to the order-placement action, env prod |
+| Observation | Client span calling inventory takes up most of checkout's handling interval |
+| Limitation | No inventory server span present in sample trace |
+| Current conclusion | Prioritize inspecting inventory call path; internal slowness mechanism unconfirmed |
+| Next step | Find inventory logs or traces using verified context |
 
-Bản ghi này không chỉ lưu kết quả. Nó cho người tiếp nhận biết kết luận nằm ở mức nào và dữ liệu nào cần bổ sung.
+This record does more than store a result. It tells the recipient what level the conclusion sits at and which data must be added.
 
-Một gói bàn giao tối thiểu thường cần:
+A minimal handoff package typically needs:
 
-- Phản ánh hoặc mục tiêu điều tra và phạm vi nghiệp vụ.
-- Organization/site, application hoặc service, env cùng các lát cắt liên quan.
-- Cửa sổ thời gian tuyệt đối, múi giờ và thời điểm thực hiện truy vấn.
-- Query chính xác, loại dữ liệu và cách hiển thị/tổng hợp.
-- Một vài record hoặc trace mẫu có định danh và link được tạo từ giao diện.
-- Quan sát, giả thuyết, kết luận đã xác nhận và những giới hạn riêng biệt.
-- Câu hỏi còn mở, người hoặc nhóm tiếp tục và điều kiện kiểm tra tiếp.
+- Reported symptom or investigation goal and business scope.
+- Organization/site, application or service, env, and relevant slices.
+- Absolute time window, timezone, and query execution timestamp.
+- Exact queries, data types, and display/aggregation settings.
+- A few sample records or traces with identifiers and UI-generated links.
+- Observations, hypotheses, confirmed conclusions, and distinct limitations.
+- Open questions, next owner/team, and conditions for next verification.
 
-Không cần lưu tất cả query thử sai. Giữ những query hỗ trợ một quan sát quan trọng, loại trừ một giả thuyết hoặc giải thích vì sao phạm vi được thay đổi.
+You do not need to save every trial-and-error query. Keep queries that back a major observation, rule out a hypothesis, or explain why scope shifted.
 
-## 2. Ghi đầy đủ thời gian, không chỉ ghi “lúc có lỗi”
+## 2. Record Complete Time Context, Not Just “When Errors Happened”
 
-Có ít nhất ba loại thời điểm cần phân biệt:
+At least three types of timestamps must be distinguished:
 
-| Loại thời điểm | Ví dụ | Dùng để làm gì? |
+| Timestamp type | Example | What is it used for? |
 | --- | --- | --- |
-| Thời điểm sự kiện | Request kết thúc lúc 07:10:31 UTC | Xếp diễn biến của hệ thống |
-| Thời điểm dữ liệu đến/được tìm thấy | Record xuất hiện sau khi buffer gửi | Hiểu độ trễ thu thập và kết quả khác nhau giữa các lần đọc |
-| Thời điểm người điều tra hành động | Query được chạy lúc 07:18 UTC | Ghi diễn biến của quá trình điều tra |
+| Event time | Request ended at 07:10:31 UTC | Ordering system progression |
+| Data arrival / discovery time | Record appeared after buffer flush | Understanding ingestion delay and differences across reads |
+| Investigator action time | Query executed at 07:18 UTC | Recording progression of the investigation |
 
-Không dùng thời điểm người điều tra phát hiện làm thời điểm bắt đầu sự cố nếu chưa có bằng chứng. Tương tự, thao tác rollback bắt đầu và lúc traffic phục hồi là hai mốc khác nhau.
+Do not use discovery time by the investigator as the incident start time without supporting evidence. Similarly, when rollback starts and when traffic recovers are two distinct timestamps.
 
-### 2.1. Lưu cửa sổ tuyệt đối và múi giờ
+### 2.1. Save Absolute Windows and Timezones
 
-Một cách ghi rõ ràng:
-
-```text
-Ngày: 2026-11-29
-Cửa sổ sự cố: 07:05:00Z đến 07:20:00Z
-Tương ứng local: 14:05:00+07:00 đến 14:20:00+07:00
-Múi giờ tham chiếu: UTC
-Cửa sổ so sánh trước đó: 06:50:00Z đến 07:05:00Z
-```
-
-Giữ một dạng chuẩn xuyên suốt, chẳng hạn ISO 8601 có `Z` hoặc offset. Có thể thêm giờ địa phương để người trực ca đọc nhanh, nhưng không để hai cách ghi không rõ múi giờ cạnh nhau.
-
-Datadog phân biệt time frame trượt, tăng dần tới hiện tại và cố định. Ở dashboard, query chạy theo UTC còn lựa chọn thời gian gắn với múi giờ trình duyệt; cần kiểm tra thiết lập hiển thị khi chia sẻ. [Custom Time Frames](https://docs.datadoghq.com/dashboards/guide/custom_time_frames/).
-
-“Past hour” phù hợp theo dõi trực tiếp, nhưng một bằng chứng sự cố cần mốc bắt đầu/kết thúc đã dùng tại lúc kiểm tra. Nếu đang quan sát liên tục, ghi cả thời gian chạy query và chuyển bản ghi quan trọng sang cửa sổ cố định trước khi bàn giao.
-
-### 2.2. Tách cửa sổ dữ liệu khỏi thời điểm được xác nhận
-
-Ví dụ lúc 07:12, người điều tra chưa thấy log kết thúc request; lúc 07:16 record mới xuất hiện do trễ chuyển dữ liệu. Không sửa ghi chép cũ thành “record luôn có ở đó”. Ghi bổ sung:
+A clear format:
 
 ```text
-07:12Z — Q2 chưa trả về event kết thúc trong phạm vi đã chọn.
-07:16Z — Chạy lại Q2, thấy record có event timestamp 07:10:31Z.
-Diễn giải — Kết quả ban đầu chưa đầy đủ do dữ liệu đến trễ; nguyên nhân trễ chưa xác định.
+Date: 2026-11-29
+Incident window: 07:05:00Z to 07:20:00Z
+Local equivalent: 14:05:00+07:00 to 14:20:00+07:00
+Reference timezone: UTC
+Prior comparison window: 06:50:00Z to 07:05:00Z
 ```
 
-Điều này giữ được sự khác biệt giữa trạng thái hệ thống và trạng thái hiểu biết của nhóm.
+Keep one standard format throughout, such as ISO 8601 with `Z` or an offset. You can add local time for quick reading by on-call responders, but never place two timezone-ambiguous notations side by side.
 
-### 2.3. Ghi độ chính xác của mốc
+Datadog distinguishes sliding, growing-to-now, and fixed time frames. On dashboards, queries run in UTC while time selection ties to the browser timezone; check display settings when sharing. [Custom Time Frames](https://docs.datadoghq.com/dashboards/guide/custom_time_frames/).
 
-Một người dùng nói “khoảng 14 giờ” chỉ cho một mốc ước lượng. Graph rollup một phút có thể chỉ cho thấy thay đổi bắt đầu trong một bucket, không cho phép khẳng định giây chính xác. Log có millisecond vẫn có thể chịu clock skew giữa các máy.
+“Past hour” suits live monitoring, yet incident evidence requires the exact start/end bounds used at inspection time. If watching live, record the query execution time and convert critical records to fixed windows before handoff.
 
-| Bằng chứng | Cách ghi phù hợp |
+### 2.2. Separate the Data Window from When It Was Confirmed
+
+For example, at 07:12 the investigator does not yet see request completion logs; at 07:16 the record appears due to transport delay. Do not edit the old note to pretend “the record was always there.” Append instead:
+
+```text
+07:12Z — Q2 returned no completion events in the selected scope.
+07:16Z — Re-ran Q2, saw record with event timestamp 07:10:31Z.
+Interpretation — Initial result was incomplete due to late-arriving data; delay cause undetermined.
+```
+
+This preserves the distinction between system state and the team's state of knowledge.
+
+### 2.3. Record Timestamp Precision
+
+A user saying “around 2 PM” gives only an estimated timestamp. A one-minute rollup graph may only show a shift starting in one bucket, not allowing exact-second claims. Millisecond logs can still suffer clock skew across hosts.
+
+| Evidence | Appropriate notation |
 | --- | --- |
-| Phản ánh ước lượng | Khoảng 14:00–14:10, chưa có request ID |
-| Bucket metrics một phút | Bắt đầu tăng ở bucket 07:08Z, chưa xác định giây |
-| Event cụ thể | Timestamp của event, nguồn và ID |
-| Hành động vận hành | Thời gian bắt đầu/kết thúc được hệ thống điều phối ghi |
+| Estimated user report | Around 14:00–14:10, no request ID yet |
+| One-minute metric bucket | Started rising in bucket 07:08Z, exact second undetermined |
+| Specific event | Event timestamp, source, and ID |
+| Operational action | Start/end time logged by orchestration system |
 
-Đừng tạo cảm giác chính xác bằng cách điền giây `00` cho mọi sự kiện rồi coi chúng là thời điểm đo được.
+Do not manufacture precision by appending `:00` seconds to every event and treating them as measured timestamps.
 
-## 3. Giữ query như một phép kiểm tra có ngữ cảnh
+## 3. Preserve Queries as Context-Bound Checks
 
-Chuỗi query chỉ là một phần của phạm vi. Một người có thể sao chép đúng query nhưng chọn sai loại event, index, service operation hoặc application nên nhận kết quả khác.
+The query string is only part of the scope. Someone can copy the exact string yet select a different event type, index, service operation, or application and get different results.
 
-Mẫu ghi một query:
+Template for recording a query:
 
 ```text
-Mã tham chiếu: Q1
-Câu hỏi: Có những event kết thúc giữ hàng lỗi nào trong cửa sổ sự cố?
-Sản phẩm: Logs Explorer
-Scope: organization/site đã xác nhận, env prod, service checkout-api
-Thời gian: 2026-11-29 07:05:00Z → 07:20:00Z
+Reference ID: Q1
+Question: Which failed stock-reservation completion events occurred in the incident window?
+Product: Logs Explorer
+Scope: verified organization/site, env prod, service checkout-api
+Time: 2026-11-29 07:05:00Z → 07:20:00Z
 Query: env:prod service:checkout-api @event:inventory_reservation_failed
-Nguồn tìm: tập index đã chọn trong giao diện
-Hiển thị: danh sách; sắp xếp theo thời gian tăng dần
-Thực hiện lúc: 2026-11-29 07:24:00Z
-Kết quả cần ghi: số record trong phạm vi và một log mẫu đã kiểm tra
+Search source: selected index set in UI
+Display: list; sorted ascending by time
+Executed at: 2026-11-29 07:24:00Z
+Output to record: record count in scope and one inspected sample log
 ```
 
-`event` trong ví dụ là attribute do ứng dụng giả định cung cấp, không phải field bắt buộc mọi log tự có. Tên index, số record và link thật phải lấy từ hệ thống đang điều tra; không điền giả để mẫu trông hoàn chỉnh.
+`event` in the example is an attribute emitted by the hypothetical app, not a mandatory field on every log. Real index names, record counts, and links must come from the investigated system; never fabricate entries to make templates look complete.
 
-### 3.1. Giữ nguyên cú pháp đã chạy
+### 3.1. Keep Executed Syntax Exact
 
-Dùng code block để giữ dấu ngoặc, dấu quote và tên attribute chính xác:
+Use code blocks to preserve brackets, quotes, and exact attribute names:
 
 ```text
 env:prod service:checkout-api @request_id:"req-demo-42"
 ```
 
-Trong Logs Explorer, reserved attributes và attributes tùy chỉnh có cách tìm khác nhau; full-text và free-text cũng khác phạm vi. Vì vậy lưu đúng sản phẩm và query đã thực thi, không chỉ ghi “tìm timeout ở checkout”. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
+In Logs Explorer, reserved attributes and custom attributes are queried differently; full-text and free-text also differ in scope. Therefore save the exact product and executed query, rather than writing “searched timeouts in checkout.” [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/).
 
-Nếu phải thay ID bằng placeholder trong tài liệu dùng rộng rãi, nói rõ đây là query mẫu và lưu liên hệ tới bằng chứng gốc ở nơi có quyền phù hợp. Query đã ẩn định danh có thể hữu ích cho runbook nhưng không tự tái tạo đúng một request lịch sử.
+If IDs must be replaced with placeholders in broadly shared docs, state clearly it is a template query and store references to original evidence where access permits. Redacted queries help runbooks yet do not reproduce a specific historical request on their own.
 
-### 3.2. Đặt tên query theo câu hỏi
+### 3.2. Name Queries by Question
 
-Một nhóm query nhỏ giúp người tiếp nhận hiểu quá trình thu hẹp:
+A small numbered query set helps recipients follow the narrowing path:
 
-| Mã | Mục đích | Phạm vi minh họa |
+| ID | Purpose | Illustrative scope |
 | --- | --- | --- |
-| Q1 | Tìm event kết thúc lỗi | Service checkout, cửa sổ sự cố, event lỗi cụ thể |
-| Q2 | Dựng diễn biến một request | Cùng env/service, ID của log mẫu, bỏ filter mức lỗi |
-| Q3 | Kiểm tra dependency liên quan | Service inventory, ID/context đã xác minh, cùng thời gian |
-| Q4 | So sánh nhóm bình thường | Cùng operation nhưng kết quả thành công, điều kiện gần tương đương |
+| Q1 | Find error completion events | Checkout service, incident window, specific error event |
+| Q2 | Reconstruct one request | Same env/service, sample log ID, drop error-level filter |
+| Q3 | Check related dependency | Inventory service, verified ID/context, same time |
+| Q4 | Compare normal cohort | Same operation with success outcome, roughly similar conditions |
 
-Khi đổi query, ghi thay đổi mang ý nghĩa gì. Ví dụ bỏ `status:error` không phải nới lỏng tùy tiện; đó là bước để thấy log info/warn trước và sau lỗi. Chuyển từ một request sang toàn service là mở rộng đơn vị phân tích; không dùng số record của hai query như cùng một phép đếm.
+When changing a query, note what the change means. For instance, removing `status:error` is not arbitrary loosening; it is a deliberate step to see info/warn logs before and after the error. Shifting from one request to the whole service widens the unit of analysis; do not compare record counts from those two queries as the same measurement.
 
-Không cần giữ mọi lần gõ sai. Một query rỗng vẫn nên được lưu nếu nó làm rõ giới hạn, chẳng hạn “không tìm được log dependency bằng ID này; chưa xác nhận ID có được truyền sang dependency”. Điều đó ngăn người sau lặp lại cùng phép thử với kỳ vọng sai.
+You do not need to keep every typo. An empty query should still be saved if it clarifies a boundary, such as “no dependency logs found using this ID; unconfirmed whether ID propagates to dependency.” That stops the next person from repeating the same test expecting results.
 
-### 3.3. Ghi cả các bộ lọc ngoài thanh query
+### 3.3. Record Filters Outside the Search Bar
 
-Những thành phần sau có thể làm tập dữ liệu khác đi dù chuỗi query giống nhau:
+These settings can alter the dataset even with an identical query string:
 
-- Application hoặc loại RUM event đang được chọn.
-- Log index, storage tier hoặc nguồn tìm kiếm được giao diện chọn.
-- Chế độ live hoặc tìm kiếm dữ liệu được lưu của sản phẩm.
-- Loại span, service/resource, primary tag và các lựa chọn trên APM.
-- Template variables của dashboard/notebook và giá trị cụ thể đã chọn.
-- Top N, sort order, group by và điều kiện loại một nhóm khỏi biểu đồ.
+- Selected application or RUM event type.
+- Log index, storage tier, or search source selected in UI.
+- Live mode vs stored-data search in the product.
+- Span kind, service/resource, primary tag, and APM options.
+- Dashboard/notebook template variables and exact chosen values.
+- Top N, sort order, group by, and series exclusions on charts.
 
-Chỉ ghi các lựa chọn thực sự có trong màn hình đang dùng. Không thêm một cấu hình sampling giả định vào ghi chép nếu chưa kiểm tra được; dùng “chưa xác nhận” và nêu ảnh hưởng tới suy luận.
+Only record options actually active on the screen used. Do not add an assumed sampling setting to notes if unverified; write “unconfirmed” and state its impact on reasoning.
 
-## 4. Ghi cách tổng hợp, đơn vị và mẫu số
+## 4. Record Aggregation, Units, and Denominators
 
-Một biểu đồ có tên “latency” chưa đủ để so sánh. Cần biết metric hoặc nguồn nào được đo, aggregation gì, nhóm nào, đơn vị gì và khoảng gộp thời gian.
+A chart titled “latency” is insufficient for comparison. State which metric or source is measured, aggregation, grouping, units, and time rollup.
 
-| Thành phần | Ví dụ câu hỏi cần trả lời |
+| Component | Example question to answer |
 | --- | --- |
-| Đơn vị quan sát | Request, span, log record, session hay user? |
-| Không gian tổng hợp | Tổng/avg/max theo tất cả instance hay theo một host? |
-| Thời gian tổng hợp | Bucket một phút, năm phút hay giá trị cả cửa sổ? |
-| Statistic | Average, p95, count hay rate? |
-| Đơn vị | Mili giây, giây, byte, phần trăm hay request/giây? |
-| Mẫu số | Lỗi trên toàn service hay chỉ endpoint đặt hàng? |
-| Trường hợp thiếu | Điểm không có dữ liệu được hiển thị như nào, có fill không? |
+| Observation unit | Requests, spans, log records, sessions, or users? |
+| Space aggregation | Sum/avg/max across all instances or per host? |
+| Time aggregation | One-minute buckets, five-minute buckets, or full-window value? |
+| Statistic | Average, p95, count, or rate? |
+| Unit | Milliseconds, seconds, bytes, percent, or requests/second? |
+| Denominator | Errors across whole service or order-placement endpoint only? |
+| Missing intervals | How missing points are displayed—any fill applied? |
 
-Datadog metric queries có aggregation; rollup xác định cách gộp các điểm theo thời gian và interval biểu diễn. Một cửa sổ rộng hơn có thể có độ phân giải khác. Vì thế lưu query cùng cấu hình tổng hợp, thay vì chỉ giữ hình dạng graph. [Rollup trong Datadog](https://docs.datadoghq.com/dashboards/functions/rollup/).
+Datadog metric queries have aggregation; rollup determines how points are combined over time and the display interval. A wider window can switch to coarser resolution. Thus save queries alongside aggregation configs rather than keeping only graph shapes. [Rollup in Datadog](https://docs.datadoghq.com/dashboards/functions/rollup/).
 
-### 4.1. Ví dụ hai tỷ lệ cùng đúng nhưng khác câu hỏi
+### 4.1. Example of Two Correct Rates Answering Different Questions
 
-Giả sử trong một cửa sổ đã xác nhận:
+Suppose in a confirmed window:
 
 ```text
-Toàn service: 10.000 request, trong đó 40 lỗi.
-Endpoint đặt hàng: 100 request, trong đó 40 lỗi.
+Whole service: 10,000 requests, of which 40 failed.
+Order-placement endpoint: 100 requests, of which 40 failed.
 ```
 
-Tỷ lệ toàn service là 0,4%, còn tỷ lệ ở endpoint đặt hàng là 40%. Bản ghi cần nói rõ đang dùng mẫu số nào. “Lỗi 40%” mà không có endpoint và nguồn đếm dễ khiến người đọc nghĩ toàn hệ thống bị ảnh hưởng ở mức đó.
+The service-wide rate is 0.4%, while the order-placement endpoint rate is 40%. The record must specify which denominator is used. Saying “40% errors” without endpoint and counting source easily misleads readers into thinking the entire system failed at that level.
 
-Tương tự, 40 log lỗi không tự thành 40 request lỗi. Một request retry có thể tạo nhiều log; một request khác có thể không được giữ log. Khi dùng count, ghi rõ count của cái gì và các điều kiện khiến nó không đại diện cho toàn bộ traffic.
+Similarly, 40 error logs do not automatically equal 40 failed requests. One retried request can emit multiple logs; another request might not retain logs. When citing counts, state what is counted and conditions preventing it from representing all traffic.
 
-### 4.2. Không so những phép đo khác nhau như một phép đo
+### 4.2. Do Not Compare Different Measurements as One
 
-Một trace có duration 8 giây là bằng chứng cho thực thi mẫu. P95 của request trong mười phút là mô tả phân bố của một tập dữ liệu. Average của CPU theo nhiều host là tín hiệu tài nguyên khác nữa. Chúng có thể hỗ trợ cùng cuộc điều tra, nhưng không được đổi tên thành “latency” rồi đặt cạnh nhau như các số có cùng ý nghĩa.
+A trace with an 8-second duration is evidence for a sample execution. Request p95 over ten minutes describes a dataset's distribution. Average CPU across hosts is yet another resource signal. They can support the same investigation, but never relabel them all “latency” and place them side by side as identical quantities.
 
-Khi so trước/sau, giữ cùng query, scope, đơn vị và cách tổng hợp nếu mục tiêu là so tác động của thời gian. Nếu cần thay scope để điều tra một nhóm cụ thể, ghi rõ thay đổi và đừng coi chênh lệch mới là chỉ do thời gian.
+When comparing before/after, keep the same query, scope, units, and aggregation if evaluating the effect of time. If scope must change to inspect a specific cohort, note the change and do not attribute the new difference solely to time.
 
-APM trace metrics và tập span tìm kiếm có cơ chế tính khác nhau. Hướng dẫn Datadog cũng lưu ý sampling ở OpenTelemetry SDK có thể ảnh hưởng dữ liệu dùng để tính metrics. Không suy ra mẫu số traffic chỉ từ số trace tìm thấy khi chưa biết đường thu thập. [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
+APM trace metrics and searchable span sets use different calculation paths. Datadog docs also note sampling in OpenTelemetry SDKs can affect data used for metrics. Never infer traffic denominators solely from found trace counts without knowing the collection pipeline. [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
 
-## 5. Xây timeline bằng chứng và timeline hành động
+## 5. Build an Evidence Timeline and Action Timeline
 
-Một bảng timeline chung có thể chứa cả hai loại mốc, miễn là cột loại nêu rõ. Đừng để việc “đã thấy lỗi” bị đọc thành “lỗi bắt đầu”.
+A shared timeline table can include both milestone types, provided a type column distinguishes them. Never let “saw error” be read as “error started.”
 
-| Thời gian UTC | Loại | Nội dung minh họa | Bằng chứng | Giới hạn |
+| UTC Time | Type | Illustrative content | Evidence | Limitation |
 | --- | --- | --- | --- | --- |
-| 07:05–07:06 | Quan sát hệ thống | Error rate endpoint bắt đầu tăng trong bucket | Graph với query và rollup đã ghi | Chưa xác định giây đầu tiên |
-| 07:08 | Hành động vận hành | Rollout bắt đầu theo dữ liệu deployment | Event/hồ sơ phát hành | Chưa chứng minh rollout gây tăng lỗi trước đó |
-| 07:10:31.890 | Quan sát hệ thống | Request mẫu kết thúc timeout | Log mẫu và context | Chỉ một request |
-| 07:14 | Hành động điều tra | Q1 được chạy, chọn log mẫu | Bản ghi query | Là lúc kiểm tra, không phải lúc lỗi bắt đầu |
-| 07:19 | Nhận định | Ưu tiên xem inventory | Q2/Q3 và trace mẫu | Chưa xác nhận nguyên nhân nội bộ |
-| 07:25 | Hành động vận hành | Thay đổi giảm tải theo quy trình | Mã thay đổi hoặc event thực tế | Thời gian bắt đầu khác lúc hiệu quả |
+| 07:05–07:06 | System observation | Endpoint error rate starts rising in bucket | Graph with recorded query and rollup | Exact first second undetermined |
+| 07:08 | Operational action | Rollout started per deployment data | Event/release record | Does not prove rollout caused earlier error rise |
+| 07:10:31.890 | System observation | Sample request ended in timeout | Sample log and context | Single request only |
+| 07:14 | Investigation action | Q1 run, sample log selected | Query record | Inspection time, not error onset |
+| 07:19 | Assessment | Prioritize inspecting inventory | Q2/Q3 and sample trace | Internal cause unconfirmed |
+| 07:25 | Operational action | Load-reduction change per procedure | Change ID or actual event | Start time differs from effective time |
 
-Các mốc ở đây được cố ý dựng để chỉ ra một ràng buộc: error rate đã tăng trước rollout, nên không thể dùng riêng sự gần nhau về thời gian để kết luận rollout khởi phát lỗi. Nếu có nhiều thay đổi liên tiếp, giữ lại trình tự gốc thay vì chỉ lưu thay đổi vừa nhớ nhất.
+These timestamps are intentionally constructed to highlight a constraint: error rate had already risen before the rollout, so temporal proximity alone cannot claim the rollout triggered the errors. When multiple changes happen sequentially, preserve original order instead of noting only the most recent change remembered.
 
-### 5.1. Ghi các khoảng chưa biết
+### 5.1. Record Unknown Intervals
 
-Có thể dùng khoảng thay cho một timestamp khi bằng chứng chưa cho phép chính xác hơn:
+Use ranges instead of a single timestamp when evidence does not permit greater precision:
 
 ```text
-Khởi phát: nằm trong 07:05–07:06Z theo graph 60 giây.
-Log đầu tiên đã tìm thấy: 07:05:42.100Z trong tập index hiện tại.
-Chưa biết: có lỗi trước mốc log đó nhưng không được giữ hay không.
+Onset: falls within 07:05–07:06Z per 60-second graph.
+First log found: 07:05:42.100Z in current index set.
+Unknown: whether earlier unretained errors occurred before that log timestamp.
 ```
 
-“Log đầu tiên tìm thấy” khác “lỗi đầu tiên xảy ra”. Cách ghi này đặc biệt cần thiết khi query đã lọc theo service hoặc loại lỗi, vì loại khác có thể xuất hiện sớm hơn.
+“First log found” differs from “first error occurred.” This distinction is vital when queries filter by service or error type, as other types may appear earlier.
 
-### 5.2. Không xếp mọi thứ thành chuỗi nhân quả
+### 5.2. Do Not Force Everything into a Causal Chain
 
-Hai log từ hai máy có timestamp gần nhau chưa đủ để tạo quan hệ A gây B. Trace context, message ID, parent-child relation hoặc một quy tắc điều phối đã biết giúp nối diễn biến. Ghi bằng chứng của phép nối, không chỉ timestamp.
+Two logs on two machines with close timestamps do not establish A caused B. Trace context, message IDs, parent-child relations, or known orchestration rules connect progression. Record the linking evidence, not just timestamps.
 
-Nếu clock skew chưa được xác nhận, đánh dấu độ bất định khi thứ tự rất sát nhau. Không sửa timestamp gốc để làm timeline “đẹp”; có thể thêm cột thời gian chuẩn hóa hoặc chú thích cách quy đổi mà vẫn giữ thời gian nguồn.
+If clock skew is unverified, flag uncertainty when events sit very close together. Never edit raw timestamps to make a timeline look “tidy”; you can add a normalized-time column or conversion note while preserving source timestamps.
 
-## 6. Lưu link, graph và mẫu dữ liệu đúng vai trò
+## 6. Save Links, Graphs, and Data Samples in Their Proper Roles
 
-Bốn hình thức thường bổ sung cho nhau:
+Four formats typically complement one another:
 
-| Hình thức | Giá trị | Giới hạn |
+| Format | Value | Limitation |
 | --- | --- | --- |
-| Link tới event/trace hoặc query | Cho phép đi sâu và kiểm tra dữ liệu | Phụ thuộc thời gian, quyền và dữ liệu còn được giữ |
-| Query kèm scope bằng văn bản | Có thể hiểu và dựng lại cách tìm | Kết quả có thể thay đổi khi dữ liệu đến trễ hoặc hết retention |
-| Ảnh/ảnh chụp graph phù hợp | Giữ hình dạng và trạng thái tại lúc xem | Không thay cho query hoặc dữ liệu chi tiết |
-| Ghi nhận mẫu có ID và thuộc tính tối thiểu | Giữ bằng chứng được trích dẫn trong lập luận | Chỉ đại diện mẫu, cần phạm vi và nguồn gốc |
+| Link to event/trace or query | Enables drilling in and checking data | Depends on time, permissions, and data still retained |
+| Text query with scope | Readable and reconstructible | Results can shift when data arrives late or retention expires |
+| Relevant graph image/snapshot | Preserves shape and state at view time | Does not replace queries or granular data |
+| Sample notes with IDs and minimal attributes | Preserves cited evidence in arguments | Represents samples only; requires scope and provenance |
 
-Dùng link được tạo từ giao diện thay vì tự ghép một URL chưa kiểm tra. Với trace, Datadog hướng dẫn mở **Open Full Page** để lấy permalink; header có ID và thời gian để đối chiếu. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
+Use UI-generated links instead of assembling untested URLs by hand. For traces, Datadog advises opening **Open Full Page** to get a permalink; the header displays ID and timestamp for cross-checking. [Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Sau khi lưu, mở lại link và kiểm tra organization, thời gian, query, event cùng những filter quan trọng. Chia sẻ một link không làm thay đổi quyền truy cập của người nhận và không kéo dài retention của dữ liệu.
+After saving, re-open the link and confirm organization, time range, query, events, and key filters. Sharing a link does not alter recipient permissions and does not extend data retention.
 
-### 6.1. Saved View không phải bản chụp lịch sử cố định
+### 6.1. Saved Views Are Not Fixed Historical Snapshots
 
-Saved Views của Logs Explorer giữ query, hiển thị và các facet để quay lại ngữ cảnh. Tài liệu Datadog nêu chúng hướng tới live time ranges; fixed time ranges được chuyển khi lưu. Vì vậy không chỉ lưu tên Saved View để đại diện cho cửa sổ sự cố. [Logs Saved Views](https://docs.datadoghq.com/logs/explorer/saved_views/).
+Logs Explorer Saved Views store queries, display settings, and facets to return to a context. Datadog docs note they target live time ranges; fixed time ranges are converted upon saving. Therefore never save just a Saved View name to represent an incident window. [Logs Saved Views](https://docs.datadoghq.com/logs/explorer/saved_views/).
 
-Có thể dùng Saved View làm lối tắt thao tác thường dùng, nhưng bản ghi điều tra vẫn phải có thời gian tuyệt đối và query của quan sát lịch sử. Kiểm tra link thực tế bằng lần mở lại để biết nó đang giữ hay trượt thời gian.
+You can use Saved Views as workflow shortcuts, yet investigation records still require absolute timestamps and historical queries. Test real links by re-opening them to see whether time stays fixed or slides.
 
-### 6.2. Notebook kết hợp lập luận với graph
+### 6.2. Notebooks Combine Reasoning with Graphs
 
-Datadog Notebooks hỗ trợ văn bản, code block và graph cho investigation hoặc postmortem. Graph có thể dùng thời gian cục bộ hoặc liên kết thời gian chung của notebook; cần kiểm tra cấu hình này khi đặt nhiều nguồn cạnh nhau. [Datadog Notebooks](https://docs.datadoghq.com/notebooks/).
+Datadog Notebooks support text, code blocks, and graphs for investigations or postmortems. Graphs can use local time or sync to the notebook's global time; check this setting when placing sources side by side. [Datadog Notebooks](https://docs.datadoghq.com/notebooks/).
 
-Ví dụ một bố cục phù hợp là: câu hỏi → scope → graph → quan sát → giới hạn → link mẫu. Nếu hai graph có local time frame khác nhau, phải ghi rõ trước khi so sánh. Một notebook chứa live graphs vẫn không tự trở thành bản sao lưu vĩnh viễn của tất cả record nguồn.
+A clean layout is: question → scope → graph → observation → limitations → sample links. If two graphs use different local time frames, state so before comparing. A notebook holding live graphs still does not become a permanent backup of all underlying records.
 
-## 7. Ghi giới hạn dữ liệu ngay cạnh kết quả
+## 7. Place Data Limitations Right Next to Results
 
-Một đoạn “có thể chưa đủ dữ liệu” ở cuối tài liệu thường quá mơ hồ. Giới hạn nên nằm cạnh quan sát mà nó ảnh hưởng và nói rõ điều gì không được suy ra.
+A generic line like “data may be incomplete” at the bottom of a document is usually too vague. Limitations belong next to the observation they affect and should specify what must not be inferred.
 
-| Loại giới hạn | Ví dụ cách ghi | Ảnh hưởng tới kết luận |
+| Limitation type | Example notation | Impact on conclusion |
 | --- | --- | --- |
-| Sampling | Tập trace tìm kiếm không được xác nhận là toàn bộ traffic | Không suy ra error rate toàn service từ số trace mẫu |
-| Retention/indexing | Chỉ tìm trong tập log được lưu ở phạm vi đã chọn | Không xem kết quả rỗng là không từng có log |
-| Instrumentation | Client span có, server span dependency chưa có | Chưa giải thích đầy đủ thời gian bên trong dependency |
-| Quyền truy cập | Người điều tra chỉ thấy các index được cấp | Chưa kiểm tra phần dữ liệu ngoài quyền hiện tại |
-| Parsing | Request ID còn trong message, chưa có attribute tương ứng | Query theo attribute chưa kiểm tra đúng tập mong muốn |
-| Thời gian | Hai máy có độ lệch đồng hồ chưa xác nhận | Chưa chốt thứ tự sự kiện cách nhau rất ngắn |
-| Cardinality/hiển thị | Bảng đang hiển thị Top N nhóm | Các nhóm không hiển thị chưa được loại trừ |
-| Kết quả xuất/tải về | Chỉ giữ một trang hoặc một phần kết quả | Không gọi tập đó là toàn bộ record khớp |
+| Sampling | Searchable traces not confirmed as all traffic | Do not infer service error rate from sample trace count |
+| Retention/indexing | Searched only retained logs in selected scope | Do not treat empty results as zero logs ever emitted |
+| Instrumentation | Client span present, dependency server span absent | Cannot fully explain time inside dependency |
+| Access rights | Investigator sees only granted indexes | Data outside current permissions uninspected |
+| Parsing | Request ID remains in message text, no attribute | Attribute query has not checked intended set |
+| Timing | Clock skew between two machines unconfirmed | Cannot settle ordering of closely spaced events |
+| Cardinality/display | Table displays Top N groups | Unshown groups are not excluded |
+| Export/download | Keeps only one page or subset of results | Do not call that set all matching records |
 
-### 7.1. Phân biệt dữ liệu được tạo, được nhận và được giữ
+### 7.1. Distinguish Generated, Ingested, and Retained Data
 
-Với tracing, retention filters chọn dữ liệu giữ để tìm kiếm sau ingestion; chúng không thay thế cấu hình ingestion. Khi ghi kết quả trace search, xác nhận phạm vi dữ liệu đang tìm và cơ chế retention có liên quan. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+For tracing, retention filters choose which ingested data stays searchable; they do not replace ingestion settings. When recording trace search results, confirm searched data scope and applicable retention rules. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Một log có trace ID nhưng không có trace để mở có thể do trace không được nhận hoặc không được giữ. Bản ghi nên nói “chưa mở được trace tương ứng trong phạm vi hiện tại”, không viết “ứng dụng không tạo trace” khi chưa kiểm tra nguồn.
+A log having a trace ID with no openable trace may result from the trace not being ingested or not retained. Notes should say “could not open corresponding trace in current scope,” rather than “application did not emit traces” without checking the source.
 
-Với logs, index có retention và quota riêng. Ghi tập index đã chọn và khoảng lưu giữ được xác minh; không điền một retention mặc định chung cho mọi nguồn. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
+For logs, indexes have distinct retention and quotas. Record selected indexes and verified retention periods; do not fill in one generic default retention across all sources. [Log Indexes](https://docs.datadoghq.com/logs/log_configuration/indexes/).
 
-Nếu chưa xác định chính sách cho thời điểm sự cố, ghi đó là câu hỏi còn mở. Cấu hình hiện tại không luôn chứng minh cấu hình lịch sử; một thay đổi retention sau sự cố cũng không tạo lại dữ liệu chưa từng được giữ.
+If policy at incident time is unknown, log it as an open question. Current config does not always prove historical config; raising retention post-incident also cannot recreate data never retained.
 
-### 7.2. Phân biệt live stream với dữ liệu lịch sử
+### 7.2. Distinguish Live Streams from Historical Data
 
-Live Tail hiển thị logs đang đi vào Datadog, gồm cả log không được index, và có thể sampling phần hiển thị khi lượng khớp lớn. Quan sát ở Live Tail cần được ghi đúng là một quan sát streaming, không phải phép truy vấn đầy đủ lịch sử. [Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
+Live Tail displays logs streaming into Datadog, including unindexed logs, and may sample display under high match volumes. Observations in Live Tail must be logged specifically as streaming observations, not complete historical queries. [Live Tail](https://docs.datadoghq.com/logs/explorer/live_tail/).
 
-Ví dụ:
-
-```text
-L1 — Live Tail lúc 07:30–07:32Z thấy event dependency_timeout từ checkout-api.
-Giới hạn — Chưa xác nhận mọi event trong luồng đều hiển thị; chưa chứng minh dữ liệu 07:10Z còn được lưu.
-```
-
-Đây là bằng chứng đường gửi hiện tại có hoạt động với mẫu đã thấy. Nó không phủ định khoảng trống thu thập lúc 07:10Z.
-
-### 7.3. Ghi kết quả rỗng như một phép thử có điều kiện
-
-Cách ghi quá mức:
+Example:
 
 ```text
-Inventory không có lỗi.
+L1 — Live Tail at 07:30–07:32Z showed dependency_timeout events from checkout-api.
+Limitation — Not confirmed all events in stream appeared; does not prove 07:10Z data was retained.
 ```
 
-Cách ghi có thể kiểm tra:
+This proves the current shipping path works for observed samples. It does not disprove a collection gap at 07:10Z.
+
+### 7.3. Record Empty Results as Conditional Checks
+
+Overstated phrasing:
 
 ```text
-Q3 không trả log status:error của inventory-api trong 07:05–07:20Z,
-ở tập index và quyền hiện tại. Chưa xác nhận service có ghi mức error
-cho loại timeout này, và chưa kiểm tra log ngoài tập index đó.
+Inventory had no errors.
 ```
 
-Không cần liệt kê mọi khả năng lý thuyết. Ghi những giới hạn thực sự chưa được kiểm tra và có ảnh hưởng tới câu hỏi. Nếu đã xác nhận logging policy và độ bao phủ, bổ sung bằng chứng rồi thu hẹp giới hạn cho chính xác.
+Verifiable phrasing:
 
-Datadog nêu restriction queries, quyền theo index, quota và timestamp là các nguyên nhân có thể làm log không xuất hiện. Dùng các hướng này để khoanh vùng khi cần, không mặc định một query rỗng là sự cố quyền. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
+```text
+Q3 returned zero status:error logs for inventory-api during 07:05–07:20Z
+under current index set and permissions. Unconfirmed whether the service logs
+error level for this timeout type, and logs outside those indexes were not checked.
+```
 
-### 7.4. Không so số lượng giữa các nguồn có mẫu khác nhau
+You do not need to list every theoretical possibility. Record limitations that genuinely remain unchecked and impact the question. Once logging policy and coverage are verified, append that evidence and narrow the limitation accurately.
 
-RUM session, APM request, span và log record là các đơn vị khác nhau. Retention của session chi tiết có thể khác phạm vi metrics được tạo từ dữ liệu nhận; với RUM without Limits, Datadog tách ingestion khỏi indexing. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
+Datadog cites restriction queries, index permissions, quotas, and timestamps as potential reasons logs do not show up. Use those leads to troubleshoot when needed instead of assuming every empty query is a permissions issue. [Logs Troubleshooting](https://docs.datadoghq.com/logs/troubleshooting/).
 
-Một session có thể có nhiều request và mỗi request nhiều logs. Nếu nói “tìm được 20 session và 80 request lỗi”, cần giữ cả hai đơn vị, không đổi thành “100 người bị ảnh hưởng”. Chỉ ước tính phạm vi người dùng khi có phương pháp và dữ liệu phù hợp, kèm giới hạn của phép ước tính.
+### 7.4. Do Not Compare Counts Across Differently Sampled Sources
 
-## 8. Tách quan sát, giả thuyết và quyết định
+RUM sessions, APM requests, spans, and log records are different units. Detailed session retention can differ from metrics generated from ingested data; with RUM without Limits, Datadog separates ingestion from indexing. [RUM without Limits](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
 
-Ghi chép có thể chứa cả dữ liệu lẫn phán đoán, miễn là người đọc nhận biết được lớp nào đang được nói tới.
+One session can span many requests and each request many logs. If stating “found 20 sessions and 80 failed requests,” keep both units intact instead of converting to “100 affected people.” Only estimate user scope with an appropriate method and dataset, along with estimation limits.
 
-| Loại ghi nhận | Ví dụ | Điều cần kèm |
+## 8. Separate Observations, Hypotheses, and Decisions
+
+Notes can contain both data and judgment, provided readers can tell which layer is speaking.
+
+| Entry type | Example | What must accompany |
 | --- | --- | --- |
-| Quan sát | Trace mẫu có hai client spans gọi inventory | ID/link và scope |
-| Suy luận | Retry đóng góp vào duration của request mẫu | Timeline và phần thời gian liên quan |
-| Giả thuyết | Pool chờ có thể làm inventory phản hồi chậm | Phép kiểm tra tiếp và bằng chứng có thể bác bỏ |
-| Quyết định | Chọn kiểm tra pool metrics trước | Người phụ trách và lý do ưu tiên |
-| Hành động | Thay đổi cấu hình đã được áp dụng | Mốc thời gian và hồ sơ thay đổi thực tế |
-| Kết quả xác minh | Tập request sau thay đổi giảm lỗi trong phạm vi đã xét | Query trước/sau, thời gian và giới hạn |
+| Observation | Sample trace has two client spans calling inventory | ID/link and scope |
+| Inference | Retries contribute to sample request's duration | Timeline and related intervals |
+| Hypothesis | Pool waiting may cause inventory to respond slowly | Next check and refuting evidence |
+| Decision | Chose to check pool metrics first | Owner and rationale for priority |
+| Action | Config change applied | Timestamp and real change record |
+| Verification result | Post-change requests show fewer errors in inspected scope | Pre/post queries, time, and limitations |
 
-Nếu giả thuyết bị bác bỏ, giữ lại kết quả đủ ngắn để tránh lặp lại. Ví dụ: “H1 chưa được hỗ trợ: trong cùng region và operation, version cũ cũng có latency tương tự; chuyển sang kiểm tra dependency dùng chung.” Không xóa mọi dấu vết của H1 rồi để người mới thử lại từ đầu.
+If a hypothesis is refuted, keep a brief record to prevent repetition. Example: “H1 unsupported: within the same region and operation, old version showed similar latency; pivoting to shared dependency.” Never erase all trace of H1 and let newcomers retry from scratch.
 
-Khi kết luận thay đổi, ghi thời điểm và bằng chứng mới. Bản ghi trước có thể được đánh dấu đã thay thế, thay vì sửa nó như thể nhóm luôn biết kết quả cuối. Cách này giữ được diễn biến của quyết định và giúp tìm khoảng thiếu dữ liệu đã làm chậm điều tra.
+When conclusions change, note timestamps and new evidence. Prior entries can be marked superseded rather than silently rewritten as if the team always knew the final answer. This preserves decision progression and surfaces missing telemetry that slowed investigation.
 
-### Phục hồi quan sát được khác nguyên nhân đã xác nhận
+### Observed Recovery Differs from Confirmed Cause
 
-Sau một hành động, error rate có thể giảm cùng lúc traffic giảm hoặc một dependency tự hồi phục. Ghi “sau thay đổi, tỷ lệ lỗi giảm trong cửa sổ này” là quan sát; “thay đổi đã sửa nguyên nhân” cần chuỗi bằng chứng mạnh hơn.
+After an action, error rate may drop at the same time traffic drops or a dependency recovers on its own. Recording “post-change, error rate dropped in this window” is an observation; “change fixed the cause” needs a stronger chain of evidence.
 
-Bàn giao phải phân biệt:
+Handoffs must distinguish:
 
 ```text
-Tình trạng hiện tại: tín hiệu tác động đã giảm theo query Q5.
-Nguyên nhân: chưa xác nhận hoàn toàn.
-Việc còn lại: kiểm tra cơ chế chờ và điều kiện tái diễn.
+Current status: impact signal dropped per query Q5.
+Cause: not yet fully confirmed.
+Remaining work: verify waiting mechanism and recurrence conditions.
 ```
 
-Như vậy nhóm có thể kết thúc phần khẩn cấp mà vẫn giữ công việc điều tra nguyên nhân cần thiết.
+That lets the team close emergency mitigation while keeping necessary causal follow-up alive.
 
-## 9. Mẫu bản ghi điều tra có thể dùng lại
+## 9. Reusable Investigation Record Template
 
-Mẫu dưới là cấu trúc nội dung, có thể đưa vào công cụ ghi chép được nhóm sử dụng. Nó không phải payload API hay cấu hình Datadog tự thực thi.
+The template below is a content structure adaptable to whatever note-taking tool your team uses. It is not an API payload or executable Datadog config.
 
 ```text
-Tên điều tra:
-  [triệu chứng + service hoặc luồng nghiệp vụ]
+Investigation title:
+  [symptom + service or business flow]
 
-Phạm vi:
+Scope:
   Organization/site:
   Application/service/env:
-  Resource, version, region hoặc instance nếu đã xác định:
+  Resource, version, region, or instance if identified:
 
-Thời gian:
-  Cửa sổ sự cố tuyệt đối và múi giờ:
-  Cửa sổ so sánh:
-  Thời điểm cập nhật bản ghi:
+Timing:
+  Absolute incident window and timezone:
+  Comparison window:
+  Note update timestamp:
 
-Câu hỏi chính:
-  [điều cần xác minh]
+Primary question:
+  [what needs verifying]
 
-Bằng chứng E1:
-  Nguồn/sản phẩm và loại dữ liệu:
-  Query cùng các lựa chọn ngoài thanh tìm kiếm:
-  Thời gian đã chọn:
-  Aggregation/group by/rollup/đơn vị nếu có:
-  Quan sát:
-  Link và ID mẫu:
-  Giới hạn ảnh hưởng tới quan sát:
+Evidence E1:
+  Source/product and data type:
+  Query and filters outside the search bar:
+  Selected time range:
+  Aggregation/group by/rollup/unit if applicable:
+  Observation:
+  Sample links and IDs:
+  Limitations affecting observation:
 
 Timeline:
-  [thời điểm] [loại: sự kiện/hành động/nhận định] [nguồn bằng chứng]
+  [timestamp] [type: event/action/assessment] [evidence source]
 
-Giả thuyết:
+Hypotheses:
   H1:
-  Bằng chứng hỗ trợ:
-  Phép kiểm tra hoặc điều có thể bác bỏ:
-  Trạng thái hiện tại:
+  Supporting evidence:
+  Check or refuting condition:
+  Current status:
 
-Kết luận:
-  Đã xác nhận:
-  Chưa xác nhận:
-  Phạm vi không được suy rộng:
+Conclusion:
+  Confirmed:
+  Unconfirmed:
+  Scopes not to generalize to:
 
-Bàn giao:
-  Câu hỏi/bước tiếp theo:
-  Người hoặc nhóm sở hữu:
-  Dữ liệu có nguy cơ hết lưu giữ cần xử lý theo quy trình:
+Handoff:
+  Next question/step:
+  Owning person or team:
+  Data at risk of retention expiry needing procedural handling:
 ```
 
-Một cuộc điều tra nhỏ không cần điền hàng chục trường không liên quan. Có thể gộp scope dùng chung ở đầu rồi chỉ ghi khác biệt trong mỗi bằng chứng. Khi có nhiều service, mỗi service vẫn có version và resource riêng; không dùng scope chung để vô tình áp một version frontend lên backend.
+A small investigation does not need dozens of irrelevant fields filled out. You can place shared scope at the top and list only differences per evidence item. With multiple services, each service still has its own version and resource; do not let a shared header accidentally apply a frontend version onto the backend.
 
-### Ví dụ một kết luận ngắn nhưng đầy đủ
+### Example Short Yet Complete Conclusion
 
 ```text
-Trong 07:05–07:20Z, ở endpoint đặt hàng của checkout-api/prod,
-Q1 tìm thấy nhóm event kết thúc timeout. E1 là một log mẫu, E2 là
-trace liên quan đã đối chiếu bằng context. Request mẫu có hai attempt
-chờ inventory trước khi thất bại.
+During 07:05–07:20Z, on the order-placement endpoint of checkout-api/prod,
+Q1 found a cohort of timeout completion events. E1 is a sample log, E2 is
+the linked trace verified by context. The sample request made two attempts
+waiting on inventory before failing.
 
-Chưa xác nhận server-side diễn biến của inventory vì E2 chưa có server span.
-Số log của Q1 không được dùng làm số người dùng lỗi. Bước tiếp theo:
-nhóm sở hữu inventory kiểm tra operation tương ứng bằng context đã ghi.
+Inventory's server-side progression is unconfirmed as E2 lacks a server span.
+Q1 log count must not be used as failed user count. Next step:
+inventory owners inspect the matching operation using the recorded context.
 ```
 
-Trong thực tế, bổ sung query, mốc thời gian, ID và link ở E1/E2. Đoạn kết luận giữ ngắn vì bằng chứng đã được mô tả ở phần tương ứng; không buộc người nhận đoán từ một ảnh hoặc một tên service.
+In real practice, attach queries, timestamps, IDs, and links in E1/E2. The conclusion stays crisp because evidence sits in its dedicated section; recipients are never forced to guess from a screenshot or a lone service name.
 
-## 10. Kiểm tra bản ghi trước khi bàn giao
+## 10. Check the Record Before Handing Off
 
-Thực hiện một lần mở lại ở chế độ và quyền phù hợp, rồi kiểm tra khả năng đọc và truy vết. Đây là kiểm tra gói bằng chứng, không phải chạy lại vô hạn toàn bộ điều tra.
+Perform one re-open check under appropriate mode and permissions to verify readability and traceability. This tests the evidence package, not an endless re-run of the entire investigation.
 
-| Kiểm tra | Dấu hiệu đạt |
+| Check | Passing sign |
 | --- | --- |
-| Thời gian | Mở lại vẫn là cửa sổ sự cố đã ghi, múi giờ không mơ hồ |
-| Scope | Service/env/application và nguồn tìm đúng |
-| Query | Sao chép giữ nguyên cú pháp và thấy rõ field tùy chỉnh |
-| Graph | Có đơn vị, statistic, group by và cách gộp cần thiết |
-| Mẫu dữ liệu | Link/ID trỏ đúng record được viện dẫn, nếu dữ liệu còn được giữ |
-| Lập luận | Quan sát và giả thuyết được phân biệt |
-| Giới hạn | Không biến mẫu thành toàn bộ, không xem rỗng là bằng chứng tuyệt đối |
-| Tiếp nhận | Bước tiếp theo và owner rõ, không chỉ ghi “tiếp tục theo dõi” |
+| Time | Re-opening preserves recorded incident window; timezone unambiguous |
+| Scope | Service/env/application and search sources right |
+| Query | Copy-pastes cleanly preserving syntax and custom fields |
+| Graph | Includes units, statistics, group by, and rollup details |
+| Data samples | Links/IDs resolve to cited records, if still retained |
+| Reasoning | Observations and hypotheses separated |
+| Limitations | Samples not inflated into totals; empty queries not treated as absolute proof |
+| Handoff | Next step and owner clear, beyond just “continue monitoring” |
 
-Khi người nhận không mở được nguồn do quyền, giữ phạm vi chia sẻ theo quy trình của tổ chức. Chia sẻ một trích đoạn tối thiểu phù hợp hoặc đề nghị owner kiểm tra phần dữ liệu đó; không sao chép toàn bộ log nhạy cảm sang một nơi rộng quyền chỉ để vượt giới hạn truy cập.
+When recipients cannot open a source due to permissions, keep sharing within organizational policy. Share a minimal appropriate excerpt or ask the owner to inspect that data; never copy entire sensitive logs to a broad-access location just to bypass access controls.
 
-Bản ghi điều tra thường chỉ cần service, timestamp, định danh kỹ thuật và thuộc tính liên quan. Không đưa API key, token, payload thanh toán hoặc dữ liệu cá nhân không phục vụ lập luận vào ví dụ chia sẻ. Nếu phải ẩn một giá trị, ghi rõ bằng chứng đã được rút gọn để người đọc biết giới hạn tái hiện.
+Investigation records usually need only services, timestamps, technical identifiers, and relevant attributes. Never put API keys, tokens, payment payloads, or unrelated personal data into shared examples. If a value must be redacted, note the redaction clearly so readers understand reproducibility limits.
 
-## 11. Bài thực hành: để một người khác mở lại cuộc điều tra
+## 11. Exercise: Let Someone Else Re-open the Investigation
 
-Chọn dữ liệu thực hành hoặc một sự cố lịch sử có quyền truy cập. Không cần gây lỗi mới để thực hành ghi chép.
+Pick practice data or a historical incident you have permission to access. No new fault injection is needed to practice documentation.
 
-1. Chọn một câu hỏi hẹp, chẳng hạn một request timeout có retry hay không.
-2. Ghi query, scope, thời gian tuyệt đối và thời điểm thực hiện.
-3. Chọn một log hoặc trace mẫu, giữ ID cùng link từ giao diện.
-4. Thêm một graph liên quan nếu nó giúp xác định phạm vi; ghi đơn vị và cách tổng hợp.
-5. Viết một quan sát, một giả thuyết và ít nhất một giới hạn thực sự còn tồn tại.
-6. Đổi trình duyệt/tab hoặc nhờ người khác có quyền phù hợp mở lại bằng bản ghi.
-7. Ghi phần nào tái hiện được và điều gì khiến kết quả khác.
+1. Pick a narrow question, such as whether a timed-out request retried.
+2. Record queries, scope, absolute time range, and execution time.
+3. Pick a sample log or trace, keeping ID and UI-generated link.
+4. Add a related graph if it clarifies scope; record units and aggregation.
+5. Write one observation, one hypothesis, and at least one real remaining limitation.
+6. Switch browser/tab or ask a colleague with proper access to re-open using the record.
+7. Note what reproduced cleanly and what caused differences.
 
-Thử thêm ba tình huống:
+Try three more situations:
 
-| Tình huống | Điều người học cần phát hiện |
+| Situation | What learners should catch |
 | --- | --- |
-| Link dùng last 15 minutes | Thời gian trượt không còn đại diện cửa sổ cũ |
-| Graph và log dùng timezone khác | Cần quy đổi, không kết luận thứ tự từ giờ hiển thị mơ hồ |
-| Query chỉ giữ error khi tìm timeline | Các bước info/warn bị loại, cần ghi thay đổi scope |
+| Link uses last 15 minutes | Sliding window no longer represents the old window |
+| Graph and logs use different timezones | Must convert rather than inferring order from ambiguous local hours |
+| Query keeps only errors while tracing timeline | Info/warn steps excluded; scope shift must be noted |
 
-Nếu dữ liệu đã hết retention, mục tiêu không phải ép query cũ có kết quả. Kiểm tra bản ghi có còn cho biết đã quan sát gì, trên nguồn nào, bằng cách nào và kết luận bị giới hạn ra sao. Đây là lý do lập luận bằng văn bản cần đi cùng link.
+If data has already aged out of retention, the goal is not forcing old queries to return hits. Check whether the record still states what was observed, in which source, how, and how conclusions were bounded. This is why written reasoning must accompany links.
 
-## 12. Điều kiện hoàn tất việc ghi nhận
+## 12. Completion Criteria for Documentation
 
-Có thể bàn giao khi người đọc hiểu được câu hỏi, dựng lại được phạm vi khi dữ liệu còn có sẵn, tìm được các mẫu được viện dẫn và biết phần nào chưa được xác nhận. Không cần một tài liệu dài nếu các thông tin cốt lõi đã rõ.
+You are ready to hand off when a reader understands the question, can reconstruct scope while data remains available, can locate cited samples, and knows what remains unconfirmed. A document does not need to be long if core details are clear.
 
-Một bản ghi hữu ích giữ đủ dấu vết để nối truy vấn với quan sát và nối quan sát với quyết định. Nó cũng giữ được giới hạn khi sampling, retention, quyền truy cập hoặc instrumentation chưa cho phép trả lời trọn vẹn. Nhờ vậy, điều tra tiếp theo bắt đầu từ bằng chứng đã biết thay vì từ sự tự tin không có nguồn gốc.
+A useful record preserves enough trail to connect queries to observations and observations to decisions. It also preserves limitations when sampling, retention, permissions, or instrumentation prevent a complete answer. That way, the next investigation begins from verified evidence rather than ungrounded confidence.

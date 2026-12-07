@@ -1,416 +1,416 @@
-# Gỡ probe sau điều tra và kiểm chứng mức dùng tài nguyên
+# Removing Probes After Investigation and Verifying Resource Usage
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Một probe tạm thời có thể trả lời câu hỏi rất nhanh, nhưng công việc điều tra chưa kết thúc ngay khi đã có dữ liệu. Bạn còn phải dừng phần thu không cần thiết, xác nhận thay đổi đã tới đúng process và đánh giá tài nguyên sau đó.
+A temporary probe can answer an investigative question quickly, yet the job does not end as soon as data arrives. You must also stop unnecessary collection, verify the change reached the right processes, and evaluate resource usage afterward.
 
-Nếu chỉ xóa một dòng cấu hình trên giao diện, bạn có thể bỏ sót instance chưa nhận thay đổi, probe khác cùng mục tiêu hoặc dữ liệu đang chờ gửi. Nếu chỉ nhìn CPU giảm, bạn có thể nhầm tác động của việc gỡ probe với traffic đang giảm.
+If you merely delete a line of config in the UI, you may miss instances that never received the update, other probes on the same target, or buffered data still in flight. If you look only at dropping CPU, you may mistake traffic falling for probe removal impact.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vô hiệu hóa probe, xóa cấu hình, tắt capability và gỡ thành phần instrumentation.
-- Xác nhận việc dừng thu trên nhiều process và trong môi trường có rollout hoặc autoscaling.
-- Phân biệt dữ liệu được capture trước khi gỡ với dữ liệu mới phát sinh sau đó.
-- So sánh CPU, bộ nhớ, GC, latency, throughput và lượng telemetry theo workload phù hợp.
-- Điều tra trường hợp tài nguyên chưa về baseline mà không vội quy tất cả cho probe.
-- Lưu lại kết luận, giới hạn và instrumentation chính thức cần bổ sung sau điều tra.
+- Distinguish disabling a probe, deleting probe config, turning off the capability, and removing instrumentation components.
+- Verify collection stopped across multiple processes and in environments with rollouts or autoscaling.
+- Distinguish records captured before removal from newly generated records afterward.
+- Compare CPU, memory, GC, latency, throughput, and telemetry volume against appropriate workloads.
+- Investigate cases where resources have not returned to baseline without blaming everything on the probe.
+- Document conclusions, limitations, and formal instrumentation to add after the investigation.
 
-Cơ chế gỡ, trạng thái báo cáo và thời điểm có hiệu lực phụ thuộc loại probe, runtime, tracer cùng cấu hình Dynamic Instrumentation đang dùng trong Datadog. Bài mô tả các bước cần kiểm chứng, không khẳng định mọi runtime có cùng cách hoàn nguyên.
+Removal mechanics, reported statuses, and effective timestamps depend on the probe type, runtime, tracer, and Dynamic Instrumentation setup in Datadog. This lesson describes verification steps without claiming every runtime reverts identically.
 
-## 2. Gỡ probe là một phần của vòng đời điều tra
+## 2. Probe Removal Is Part of the Investigation Lifecycle
 
-Một vòng đời quan sát động có thể là:
+A dynamic observation lifecycle can look like:
 
 ```mermaid
 flowchart LR
-    A[Câu hỏi và giả thuyết] --> B[Probe có phạm vi và giới hạn]
-    B --> C[Thu dữ liệu]
-    C --> D[Đủ bằng chứng hoặc cần dừng]
-    D --> E[Vô hiệu hóa hoặc xóa theo cơ chế hỗ trợ]
-    E --> F[Kiểm tra process và dữ liệu mới]
-    F --> G[Đánh giá tài nguyên]
-    G --> H[Ghi kết luận và thay đổi lâu dài]
+    A[Question and hypothesis] --> B[Scoped and bounded probe]
+    B --> C[Collect data]
+    C --> D[Enough evidence or need to stop]
+    D --> E[Disable or delete via supported mechanism]
+    E --> F[Verify processes and new data]
+    F --> G[Evaluate resources]
+    G --> H[Record conclusions and lasting changes]
 ```
 
-Có nhiều lý do để kết thúc probe:
+There are many reasons to end a probe:
 
-- Đã đủ dữ liệu xác nhận hoặc bác bỏ giả thuyết.
-- Vị trí hoặc nội dung thu không hữu ích.
-- Probe có dấu hiệu ảnh hưởng latency, bộ nhớ hoặc lượng dữ liệu.
-- Phạm vi điều tra thay đổi, version cũ không còn phù hợp.
-- Hết cửa sổ quan sát đã thống nhất.
+- Enough data has been gathered to confirm or refute the hypothesis.
+- Target location or captured content proved unhelpful.
+- The probe shows signs of affecting latency, memory, or data volume.
+- Investigation scope shifted; the old version is no longer relevant.
+- The agreed observation window expired.
 
-Không cần giữ probe đến hết một thời hạn dài nếu câu hỏi đã được trả lời. Ngược lại, đừng xóa ngay mọi dữ liệu và ghi nhận điều tra trước khi lưu kết luận cần thiết; dữ liệu lịch sử và cấu hình probe có vòng đời khác nhau.
+You do not need to leave a probe active until a long deadline expires if the question is already answered. Conversely, do not wipe out investigation records and notes before saving required conclusions; historical data and probe configurations have separate lifecycles.
 
-## 3. Bốn thao tác dễ bị gọi chung là “gỡ”
+## 3. Four Operations Often Lumped Together as "Removing"
 
-| Thao tác | Ý nghĩa cần xác nhận | Không tự đồng nghĩa với |
+| Operation | Meaning to Verify | Not Automatically Equivalent To |
 |---|---|---|
-| Vô hiệu hóa probe | Yêu cầu probe không tiếp tục thu theo cơ chế hỗ trợ | Mọi process đã áp dụng ngay |
-| Xóa cấu hình probe | Bỏ đối tượng cấu hình ở nguồn quản lý | Xóa toàn bộ dữ liệu lịch sử |
-| Tắt capability Dynamic Instrumentation | Thay đổi khả năng nhận hoặc áp dụng quan sát động của process | Gỡ tracer hay tắt APM nói chung |
-| Gỡ/nâng thành phần instrumentation | Thay đổi thư viện hoặc cách khởi động ứng dụng | Bước mặc định cần làm sau mọi cuộc điều tra |
+| Disable probe | Requests the probe stop capturing via supported mechanism | Every process applying it instantly |
+| Delete probe config | Removes config object from management source | Deleting all historical captured data |
+| Disable Dynamic Instrumentation capability | Changes process capability to receive or apply dynamic probes | Uninstalling tracer or turning off APM entirely |
+| Remove/upgrade instrumentation component | Changes libraries or application startup setup | Default cleanup step after every investigation |
 
-Sau một điều tra thông thường, mục tiêu có thể chỉ là không còn probe tạm thời hoạt động. Không cần suy ra phải tháo Java tracer hoặc tắt mọi telemetry.
+After a routine investigation, the goal may simply be zero remaining active temporary probes. Do not assume you must strip the Java tracer or disable all telemetry.
 
-Việc tắt capability có thể cần restart hoặc thay đổi triển khai theo runtime. Chỉ thực hiện khi có mục tiêu rõ và hiểu tác động tới các probe khác. Không dùng nó như cách bỏ qua việc xác định probe nào còn tồn tại.
+Disabling the capability altogether may require a restart or deployment change depending on runtime. Do so only with clear intent and awareness of impact on other probes—never as a shortcut to avoid identifying which probes still exist.
 
-## 4. Kiểm kê trước khi dừng
+## 4. Inventory Before Stopping
 
-Trước khi thay đổi, ghi lại phạm vi thực tế:
-
-```text
-Probe hoặc nhóm probe nào phục vụ cuộc điều tra?
-Service / env / version nào được nhắm tới?
-Method, line hoặc vị trí nào đang được quan sát?
-Loại probe, điều kiện, rate và dữ liệu capture là gì?
-Có bao nhiêu process hoặc nhóm workload liên quan?
-Ai sở hữu probe và câu hỏi nào còn chưa trả lời?
-Có probe khác tại cùng vị trí không?
-```
-
-Một phiên điều tra có thể tạo vài probe thử nghiệm rồi chỉ dùng một probe cuối. Nếu chỉ nhớ probe cuối, các probe thử có thể bị bỏ lại. Cùng một method còn có thể được người khác quan sát cho một mục tiêu khác.
-
-Gỡ đúng phạm vi của mình hoặc phạm vi đã được giao. Không tắt toàn bộ tính năng của service khi chỉ cần dừng một điểm quan sát. Kiểm kê giúp tránh cả bỏ sót lẫn ảnh hưởng một cuộc điều tra còn hiệu lực.
-
-Trong môi trường có cấu hình được quản lý từ nguồn khác, xác nhận nguồn trạng thái mong muốn. Một thay đổi thủ công có thể bị cơ chế đồng bộ đưa trở lại nếu nguồn quản lý vẫn khai báo probe đó.
-
-## 5. Giữ kết luận trước khi bỏ cấu hình
-
-Ghi lại những gì đã học được:
-
-- Câu hỏi ban đầu và phiên bản ứng dụng được quan sát.
-- Vị trí probe cùng điều kiện đã dùng.
-- Dữ liệu nào xác nhận hoặc bác bỏ giả thuyết.
-- Liên hệ với traces, logs và metrics phù hợp.
-- Điều còn chưa chứng minh.
-- Sửa lỗi hoặc thay đổi instrumentation lâu dài cần làm.
-
-Không cần giữ bản sao payload nhạy cảm để chứng minh kết luận. Dùng tham chiếu được phép, mô tả trạng thái và dữ liệu tối thiểu phù hợp với chính sách truy cập/lưu giữ.
-
-Nếu một thông tin thu từ probe đã trở thành điều kiện vận hành thường xuyên, hãy cân nhắc bổ sung log, metric hoặc span chính thức có thiết kế rõ. Không để quy trình phụ thuộc âm thầm vào một probe được tạo tạm trong sự cố.
-
-## 6. Từ yêu cầu gỡ tới trạng thái ở process
-
-Một mô hình kiểm chứng là:
+Before making changes, document the actual scope:
 
 ```text
-Yêu cầu vô hiệu hóa/xóa đã được chấp nhận
-    → cấu hình mới được phân phối
-    → các process liên quan nhận thay đổi
-    → instrumentation được xử lý theo cơ chế runtime
-    → không còn capture mới từ probe đó
+Which probe or probe group serves this investigation?
+Which service / env / version is targeted?
+Which method, line, or location is under observation?
+What are the probe type, condition, rate, and captured data?
+How many processes or workload groups are involved?
+Who owns the probe and which questions remain unanswered?
+Are other probes targeting the same location?
 ```
 
-Đây là mô hình khái niệm, không phải tên trạng thái chính xác trong mọi giao diện Datadog. Cần đọc trạng thái và dữ liệu chẩn đoán được hỗ trợ của đúng triển khai.
+An investigation session might spawn several experimental probes and end up relying on just the final one. Remembering only the final probe leaves test probes behind. Another engineer might also be observing the same method for a separate goal.
 
-Độ trễ phân phối có thể khác giữa process. Một process mất kết nối hoặc version tracer khác có thể chưa phản ánh cùng trạng thái. Một cấu hình đã biến mất ở phía quản lý chưa đủ chứng minh toàn fleet đã dừng.
+Remove only your own scope or assigned scope. Do not disable the entire service's capability when only one observation point needs stopping. Inventorying prevents both leftovers and disrupting another valid investigation.
 
-Cũng không nên tự sửa bytecode hoặc cấu trúc runtime để ép hoàn nguyên. Dùng cơ chế được hỗ trợ. Nếu cần thêm bước như thay cấu hình capability hoặc restart, xác định lý do và tác động theo môi trường, thay vì coi đó là bước bắt buộc cho mọi probe.
+In environments managed via external config sources, verify the desired-state source of truth. Manual deletion may be reverted by automation if the managed source still declares that probe.
 
-## 7. Xác nhận không còn capture mới
+## 5. Preserve Conclusions Before Dropping Configuration
 
-Có thể kết hợp ba lớp bằng chứng:
+Record what was learned:
 
-| Lớp | Ví dụ bằng chứng cần tìm |
+- Initial question and observed application version.
+- Probe location and conditions used.
+- Which data confirmed or refuted the hypothesis.
+- Links to supporting traces, logs, and metrics.
+- What remains unproven.
+- Fixes or lasting instrumentation changes required.
+
+You do not need to retain copies of sensitive payloads to prove conclusions. Use permitted references, state summaries, and minimal data compliant with access/retention policies.
+
+If information gathered from a probe becomes an ongoing operational need, consider adding a formal log, metric, or span by design. Never leave operations silently dependent on a temporary incident probe.
+
+## 6. From Removal Request to Process State
+
+A verification model:
+
+```text
+Disable/delete request accepted
+    → new config distributed
+    → relevant processes receive change
+    → instrumentation handled per runtime mechanism
+    → no further new captures from that probe
+```
+
+This is a conceptual model, not exact status names across every Datadog UI. Inspect statuses and diagnostic info supported by your actual deployment.
+
+Distribution lag can vary across processes. Disconnected processes or differing tracer versions may not reflect the same status. A configuration disappearing from the control UI does not by itself prove the entire fleet stopped.
+
+Also never patch bytecode or runtime structures manually to force reversion. Use supported mechanisms. If extra steps like toggling capability config or restarting are needed, document the reason and environmental impact rather than treating it as mandatory for every probe.
+
+## 7. Confirming No New Captures Occur
+
+Combine three layers of evidence:
+
+| Layer | Example Evidence to Look For |
 |---|---|
-| Trạng thái điều khiển | Probe đã vô hiệu hóa hoặc bị xóa theo nguồn quản lý |
-| Trạng thái process | Process liên quan đã nhận và áp dụng thay đổi theo khả năng báo cáo |
-| Hành vi sau thay đổi | Khi code đi qua, không còn dữ liệu capture mới của probe trong điều kiện kiểm chứng |
+| Control state | Probe is disabled or deleted in management source |
+| Process state | Relevant processes received and applied the change per reporting capability |
+| Post-change behavior | When code executes the path, no new captures arrive under verification checks |
 
-Không có dữ liệu mới khi không có traffic là bằng chứng yếu. Nếu phù hợp, dùng một số lần gọi lab có kiểm soát qua đúng code path; hoặc quan sát workload thật đủ để biết vị trí đó vẫn được thực thi.
+Seeing zero new records during zero traffic is weak evidence. Where appropriate, send a few controlled lab calls along that code path, or observe enough production workload to confirm the location still executes.
 
-Đối với điều kiện rất hiếm, việc không thấy capture không chứng minh probe đã dừng. Trạng thái process và cấu hình có vai trò quan trọng hơn trong trường hợp này.
+For very rare conditions, seeing no captures does not prove the probe stopped. Process status and configuration state carry greater weight in such cases.
 
-Không mặc định có một bộ đếm tên cố định cho mọi runtime. Tìm bằng chứng từ khả năng chẩn đoán, trạng thái probe hoặc dữ liệu được hỗ trợ. Ghi rõ mức độ xác nhận nếu một phần fleet chưa quan sát được.
+Do not assume a single fixed counter name exists across every runtime. Look for evidence via supported diagnostics, probe statuses, or telemetry. State clearly what remains unverified if part of the fleet could not be observed.
 
-## 8. Dữ liệu gửi muộn khác capture mới
+## 8. Late-Arriving Data Differs From New Captures
 
-Sau khi gỡ, vẫn có thể thấy bản ghi xuất hiện. Cần tách thời gian code được quan sát với thời gian dữ liệu tới backend hoặc được truy vấn.
+Records can keep showing up after removal. Separate when code was observed from when data reached the backend or query UI.
 
-Timeline minh họa:
+Illustrative timeline:
 
 ```text
-10:00:00  capture A xảy ra
-10:00:02  yêu cầu tắt probe
-10:00:05  process áp dụng thay đổi
-10:00:08  capture A xuất hiện ở nơi xem do gửi chậm
+10:00:00  capture A occurs
+10:00:02  probe disable requested
+10:00:05  process applies change
+10:00:08  capture A appears in viewer due to shipping delay
 ```
 
-Trong ví dụ, bản ghi xuất hiện lúc 10:00:08 không chứng minh probe còn capture lúc đó. Cần xem timestamp sự kiện, process và thông tin liên quan.
+In this example, a record appearing at `10:00:08` does not prove the probe was still capturing then. Inspect the event timestamp, process, and related metadata.
 
-Một bản ghi có thời gian capture sau khi process đã xác nhận áp dụng lại cần được kiểm tra thêm: có đúng probe không, clock/cửa sổ có rõ không, có process khác chưa gỡ không hoặc có cấu hình được đưa trở lại không?
+Any record with a capture timestamp *after* processes confirmed applying the stop requires deeper inspection: is it the same probe, are clocks/windows clear, did another process miss the update, or did config get re-applied?
 
-Không dùng duy nhất thời gian ingestion để kết luận. Đồng thời, không quy mọi dữ liệu muộn cho buffer nếu chưa đối chiếu nguồn và thời gian thực tế.
+Never rely solely on ingestion time to conclude. Equally, never dismiss all late records as buffering without verifying source and event timestamps.
 
-## 9. Xóa probe không xóa dữ liệu đã lưu
+## 9. Deleting a Probe Does Not Delete Stored Data
 
-Cấu hình thu thập và dữ liệu lịch sử là hai đối tượng khác nhau. Vô hiệu hóa hoặc xóa probe thường nhằm dừng quan sát tiếp theo theo cơ chế hỗ trợ; dữ liệu đã gửi vẫn theo chính sách lưu giữ và truy cập áp dụng.
+Collection config and historical data are separate entities. Disabling or deleting a probe stops future observation per supported mechanisms; previously shipped records remain governed by active retention and access policies.
 
-Nếu cần quản lý dữ liệu đã thu, dùng cơ chế dữ liệu phù hợp với sản phẩm và chính sách tổ chức. Không tự xóa file buffer hoặc dữ liệu cục bộ của Agent như một bước dọn thông thường; cách đó có thể làm mất telemetry khác hoặc gây trạng thái khó chẩn đoán.
+To manage already captured data, use data-lifecycle mechanisms aligned with product features and organizational policy. Never delete Agent buffer files or local Agent state as a routine cleanup step; doing so can drop other telemetry or leave state hard to diagnose.
 
-Gỡ probe cũng không tự hoàn tác mọi dữ liệu đã được log hoặc liên kết tới công cụ khác. Vì vậy việc chọn dữ liệu tối thiểu từ đầu vẫn quan trọng.
+Removing a probe also does not undo records already routed into logs or external tools. That is why choosing minimal data upfront remains critical.
 
-Trong báo cáo kết thúc, ghi rõ “đã dừng capture mới” và “dữ liệu lịch sử còn theo retention” khi phù hợp. Đừng dùng từ “đã dọn sạch” nếu phạm vi thực tế chỉ là xóa cấu hình.
+In wrap-up reports, explicitly state "stopped new captures" and "historical data remains per retention" where appropriate. Never say "cleaned up completely" when the actual scope was only removing configuration.
 
-## 10. Kiểm tra fleet có rollout và autoscaling
+## 10. Checking Fleets With Rollouts and Autoscaling
 
-Một fleet có thể có process cũ, process mới, nhiều version và cấu hình không đồng nhất. Kiểm tra theo nhóm:
+A fleet may mix old processes, new processes, multiple versions, and inconsistent configs. Verify by cohort:
 
 ```text
 Service/env:
-Version ứng dụng:
-Version tracer hoặc thành phần liên quan:
-Nhóm instance/process:
-Trạng thái nhận cấu hình:
-Bằng chứng đã ngừng capture:
+Application version:
+Tracer or related component version:
+Instance/process group:
+Config receipt status:
+Evidence captures stopped:
 ```
 
-Sau thao tác gỡ, process mới được tạo phải nhận trạng thái mong muốn hiện tại theo cơ chế triển khai. Kiểm tra nguồn cấu hình không còn tái tạo probe và không có automation còn giữ nó.
+After removal, newly spawned processes must inherit the current desired state per deployment setup. Confirm no config source recreates the probe and no automation preserves it.
 
-Nếu process cũ đã chết, trạng thái cũ trong giao diện có thể chỉ là lịch sử; xác nhận vòng đời instance để tránh chờ một tiến trình không còn tồn tại. Ngược lại, một process còn phục vụ request nhưng chưa có trạng thái mới không nên bị bỏ qua chỉ vì phần lớn fleet đã gỡ.
+If an old process died, stale status in the UI may just be history; verify instance lifecycles so you do not wait endlessly on a terminated process. Conversely, a live serving process lacking the updated status must not be ignored merely because most of the fleet updated.
 
-Không suy ra toàn bộ fleet hoàn tất từ một pod đại diện nếu fleet có nhiều tổ hợp cấu hình. Chọn nhóm đại diện phù hợp hoặc ghi phạm vi chưa kiểm chứng.
+Never infer fleet-wide completion from a single pod if the fleet spans multiple configuration mixes. Check representative groups or record unverified scope.
 
-## 11. Xây dựng ba giai đoạn so sánh tài nguyên
+## 11. Build Three Phases for Resource Comparison
 
-Nếu có dữ liệu, chia thành:
+When data exists, split into:
 
-- **Trước probe:** baseline của workload và phiên bản phù hợp.
-- **Trong khi probe hoạt động:** khoảng đã có bằng chứng probe thực sự áp dụng và có hit/capture.
-- **Sau khi gỡ có hiệu lực:** khoảng các process đã áp dụng thay đổi, đủ ổn định để đánh giá.
+- **Before probe:** baseline for the matching workload and version.
+- **During active probe:** window with evidence the probe was applied and hitting/capturing.
+- **After removal took effect:** window once processes applied the change and stabilized for evaluation.
 
-Không chỉ dùng thời điểm bấm bật/tắt làm ranh giới thực thi. Phân phối cấu hình và dữ liệu trễ có thể làm mép cửa sổ lẫn nhau.
+Do not use UI button-click timestamps alone as execution boundaries. Config propagation and delayed telemetry can blur window edges.
 
-Giữ càng nhiều điều kiện tương đương càng tốt:
+Hold as many variables comparable as possible:
 
-| Điều kiện | Vì sao quan trọng |
+| Condition | Why It Matters |
 |---|---|
-| Version/artifact | Code mới có thể tự thay đổi CPU hoặc allocation |
-| Request mix | Endpoint và payload khác nhau dùng tài nguyên khác nhau |
-| Throughput/concurrency | Tải khác làm tổng CPU và queue khác |
-| Cache/warm-up | Process mới có hành vi khác process ổn định |
-| Quota và số instance | Thay đổi năng lực làm tỷ lệ tài nguyên đổi |
-| Dependency | Downstream chậm có thể giữ worker lâu hơn |
-| Probe khác | Probe còn lại có thể tiếp tục tạo chi phí |
+| Version/artifact | Code changes themselves alter CPU or allocation |
+| Request mix | Different endpoints and payloads consume different resources |
+| Throughput/concurrency | Differing load shifts total CPU and queues |
+| Warm-up/cache | Fresh processes behave differently from warmed ones |
+| Quotas and instance count | Capacity shifts alter per-instance resource ratios |
+| Dependencies | Slow downstreams hold workers longer |
+| Other probes | Remaining probes still incur cost |
 
-Nếu không có baseline trước probe, đừng tự tạo kết luận “đã về mức cũ”. Có thể xác nhận dừng thu, xem xu hướng sau gỡ và so với nhóm tương đương, đồng thời ghi rõ giới hạn.
+Without a pre-probe baseline, never claim resources "returned to normal." You can confirm collection stopped, examine post-removal trends, and compare against equivalent peers while noting limitations.
 
-## 12. Những tài nguyên cần theo dõi
+## 12. Resources to Monitor
 
-Các tên dưới đây là nhóm khái niệm, không phải cam kết metric mặc định có cùng tên ở mọi integration.
+The labels below are conceptual categories, not guarantees of identical metric names across every integration.
 
-| Nhóm | Câu hỏi kiểm chứng |
+| Category | Verification Question |
 |---|---|
-| Latency và tail latency | Đường xử lý bị quan sát có cải thiện hoặc còn bất thường không? |
-| Lỗi và timeout | Có ảnh hưởng đến kết quả người dùng không? |
-| Throughput | Số công việc hoàn tất có tương đương để so sánh không? |
-| CPU process/container | Công việc kiểm tra, capture và serialize còn đáng kể không? |
-| Heap và allocation | Lượng đối tượng tạm có giảm, bộ nhớ sống có ổn định không? |
-| Non-heap/native/RSS | Bộ nhớ process rộng hơn heap thay đổi thế nào? |
-| GC | Tần suất, thời gian hoặc pause có còn tăng không? |
-| Queue/pool | Có backlog hoặc worker bị giữ do tác động trước đó không? |
-| Network và telemetry | Dữ liệu capture mới và lượng gửi có giảm theo kỳ vọng không? |
-| Buffer/storage nếu có | Có dữ liệu đang thoát dần hoặc lỗi gửi kéo dài không? |
+| Latency and tail latency | Did the observed execution path improve or remain abnormal? |
+| Errors and timeouts | Is there ongoing impact on user outcomes? |
+| Throughput | Is completed work comparable enough for a fair comparison? |
+| Process/container CPU | Is checking, capturing, and serialization work still notable? |
+| Heap and allocations | Did transient object creation drop and live memory stabilize? |
+| Non-heap/native/RSS | How did broader process memory behave? |
+| GC | Are GC frequency, duration, or pauses still elevated? |
+| Queues/pools | Is backlog or worker retention lingering from prior impact? |
+| Network and telemetry | Did new capture counts and shipping volume drop as expected? |
+| Buffers/storage if any | Is old data draining or are send errors persisting? |
 
-Đọc nhiều góc nhìn cùng nhau. CPU ổn nhưng P99 tăng hoặc GC xấu hơn vẫn cần xem xét. Lượng telemetry giảm không đủ chứng minh ứng dụng hết overhead.
+Read multiple dimensions together. Flat CPU alongside rising P99 or degraded GC still warrants review. Lower telemetry volume alone does not prove application overhead vanished.
 
-## 13. Chuẩn hóa tài nguyên theo workload
+## 13. Normalizing Resources by Workload
 
-Giả sử ba khoảng có cùng phạm vi đo và workload tương đương:
+Suppose three windows share identical measurement scope and comparable workloads:
 
-| Giai đoạn | Throughput hoàn tất | CPU trung bình | Tỷ lệ CPU/throughput đơn giản |
+| Phase | Completed Throughput | Average CPU | Simple CPU/Throughput Ratio |
 |---|---:|---:|---:|
-| Trước probe | 100 request/giây | 1 CPU-second/giây | 10 ms CPU/request |
-| Trong probe | 100 request/giây | 1,25 CPU-seconds/giây | 12,5 ms CPU/request |
-| Sau gỡ | 100 request/giây | 1,02 CPU-seconds/giây | 10,2 ms CPU/request |
+| Before probe | 100 req/s | 1 CPU-second/s | 10 ms CPU/request |
+| During probe | 100 req/s | 1.25 CPU-seconds/s | 12.5 ms CPU/request |
+| After removal | 100 req/s | 1.02 CPU-seconds/s | 10.2 ms CPU/request |
 
-Dữ liệu minh họa phù hợp với giả thuyết chi phí thêm đã giảm sau gỡ. Nó chưa phải chứng minh tuyệt đối nếu còn khác biệt workload, GC hoặc công việc nền.
+This illustrative data fits the hypothesis that added cost dropped after removal. It is not absolute proof if workload mix, GC, or background jobs still differed.
 
-Tỷ lệ trên là phép chuẩn hóa tổng hợp: CPU có thể gồm nhiều hoạt động ngoài request, và số request hoàn tất trong cửa sổ không phải luôn cùng tập công việc tiêu thụ CPU. Dùng cửa sổ ổn định và cùng phạm vi.
+That ratio is a coarse normalization: CPU covers work outside requests, and requests completed in a window do not always align perfectly with CPU consumed during that exact window. Use steady windows and matching scopes.
 
-Nếu sau gỡ throughput giảm một nửa còn CPU giảm 20%, chỉ nhìn CPU tổng có thể gây hiểu nhầm. Phải xem request mix, tài nguyên trên đơn vị công việc và latency/lỗi cùng lúc.
+If throughput halves after removal while CPU drops 20%, looking only at total CPU misleads. Examine request mix, resource per unit work, and latency/errors together.
 
-Không có ngưỡng chênh lệch duy nhất phù hợp mọi dịch vụ. Đánh giá theo biến thiên baseline, yêu cầu vận hành và mức độ tin cậy của phép so sánh.
+No single difference threshold fits all services. Evaluate against baseline variance, operational needs, and comparison confidence.
 
-## 14. Vì sao bộ nhớ chưa giảm ngay?
+## 14. Why Memory Might Not Drop Immediately
 
-Một probe có thể tạo đối tượng tạm, buffer hoặc dữ liệu phục vụ instrumentation. Khi dừng capture, không phải mọi loại số đo bộ nhớ đều giảm ngay lập tức.
+A probe can allocate temporary objects, buffers, or instrumentation metadata. Once capture stops, not every memory metric drops instantly.
 
-Cần phân biệt:
+Distinguish:
 
-- Bytes được cấp phát trong một khoảng.
-- Bộ nhớ heap đang sử dụng.
-- Bộ nhớ còn sống sau các chu kỳ thu gom phù hợp.
-- Dung lượng heap/runtime đang giữ.
-- RSS hoặc bộ nhớ process nhìn từ hệ điều hành.
+- Bytes allocated over an interval.
+- Heap memory currently in use.
+- Live memory surviving appropriate GC cycles.
+- Total heap/runtime capacity retained.
+- RSS or OS-level process memory.
 
-Allocator hoặc runtime có thể giữ vùng nhớ để dùng lại. Vì vậy RSS chưa về ngay baseline không đủ kết luận còn probe hoạt động hoặc có leak. Ngược lại, cũng không được bỏ qua xu hướng live memory tăng kéo dài chỉ vì “runtime thường giữ bộ nhớ”.
+Allocators or runtimes often keep freed regions cached for reuse. Thus RSS not returning immediately to baseline does not prove a probe is still running or a leak exists. Conversely, never dismiss steadily climbing live memory simply because "runtimes hold onto memory."
 
-Xem allocation, GC, heap và RSS theo thời gian, cùng workload. Không ép GC hoặc restart chỉ để làm biểu đồ giảm trước khi hiểu nguyên nhân; những thao tác đó có thể làm thay đổi trạng thái ứng dụng và che mất bằng chứng.
+Watch allocation, GC, heap, and RSS over time under matching workloads. Never force manual GC or restart processes just to make charts drop before understanding the cause; those actions alter state and destroy evidence.
 
-Nếu dữ liệu cho thấy retention bất thường, tiếp tục bằng công cụ bộ nhớ phù hợp và giới hạn đã xác định. Allocation profile chỉ cho nơi tạo đối tượng theo phạm vi thu, chưa tự chứng minh đối tượng nào đang bị giữ.
+If data indicates abnormal retention, continue with appropriate memory tools and bounded diagnostics. Allocation profiles show where objects are created within sampled scope, not automatically which objects remain pinned.
 
-## 15. Backlog và dữ liệu đang thoát dần
+## 15. Backlogs and Draining Data
 
-Sau khi gỡ probe, một số ảnh hưởng có thể cần thời gian để hệ thống ổn định:
+After removing a probe, some effects take time to settle:
 
 ```text
-Buffer telemetry còn dữ liệu cũ cần gửi.
-Queue ứng dụng còn tác vụ đã bị chậm trước đó.
-Các request timeout vẫn để lại công việc downstream.
-GC hoặc cache đang ở trạng thái khác baseline.
+Telemetry buffers still hold earlier captured data to ship.
+Application queues still hold previously slowed tasks.
+Timed-out requests leave downstream work running.
+GC or caches remain in a state different from baseline.
 ```
 
-Những yếu tố này là giả thuyết cần kiểm tra, không phải lý do mặc định để chờ vô hạn. Theo dõi xu hướng, trạng thái buffer/queue và lỗi gửi trong phạm vi dữ liệu hỗ trợ.
+These are hypotheses to test, not excuses to wait indefinitely. Watch trends, buffer/queue states, and shipping errors within supported data.
 
-Nếu capture mới đã dừng nhưng network vẫn cao, xác định nguồn lưu lượng: dữ liệu cũ, probe khác, logs hoặc một workload khác. Không tự quy mọi byte còn lại cho Dynamic Instrumentation.
+If new captures stopped yet network remains high, identify the traffic source: draining records, another probe, logs, or a different workload. Never attribute all remaining bytes to Dynamic Instrumentation.
 
-Nếu queue không giảm dù throughput mới bình thường, kiểm tra năng lực xử lý và công việc quá hạn. Gỡ probe không tự hủy mọi tác vụ đã được tạo hoặc giải quyết một bottleneck vốn đã tồn tại.
+If queues fail to drain despite normal incoming throughput, check processing capacity and overdue tasks. Removing a probe does not cancel already queued work or resolve pre-existing bottlenecks.
 
-## 16. Dùng traces và profiles để hỗ trợ kiểm chứng
+## 16. Using Traces and Profiles to Support Verification
 
-APM giúp xem đường xử lý từng bị probe tác động còn có duration bất thường không. Continuous Profiler có thể giúp tìm phần CPU hoặc allocation liên quan nếu có đủ dữ liệu và loại profile phù hợp.
+APM shows whether execution paths once touched by the probe still show unusual duration. Continuous Profiler can surface related CPU or allocation hotspots if enough data and matching profile types exist.
 
-Tuy nhiên:
+However:
 
-- Không thấy frame instrumentation trong profile không chứng minh chi phí bằng không.
-- Stack có thể được gộp, thiếu symbol hoặc quá ngắn để được lấy mẫu.
-- Profile process có cả workload khác.
-- Một trace sau gỡ nhanh hơn có thể do request đơn giản hơn hoặc dependency đã hồi phục.
+- Missing instrumentation frames in a profile does not prove zero cost.
+- Stacks may be folded, lack symbols, or be too brief for sampling.
+- Process profiles mix in unrelated workloads.
+- A faster trace after removal might simply reflect a simpler request or recovered dependency.
 
-Dùng profiles như bằng chứng bổ sung cùng metrics và trạng thái process. Chọn service/env/version, thời gian và workload nhất quán. Đừng chỉ so chiều rộng tương đối của một frame mà bỏ qua tổng tài nguyên.
+Use profiles as complementary evidence alongside metrics and process status. Keep `service`/`env`/`version`, timeframe, and workload consistent. Never compare only relative frame widths while ignoring total resource usage.
 
-Nếu một nhánh giảm từ 20% xuống 5%, cần biết tổng CPU hoặc trọng số đã đổi thế nào. Phần trăm nhỏ hơn không tự có nghĩa chi phí tuyệt đối nhỏ hơn.
+If a branch drops from 20% to 5%, check how total CPU or sample weight shifted. A smaller percentage does not automatically mean lower absolute cost.
 
-## 17. Tình huống: gỡ một probe nhưng CPU vẫn cao
+## 17. Scenario: Removed One Probe, Yet CPU Remains High
 
-Một service có ba probe phục vụ cùng cuộc điều tra. Người vận hành xóa probe mới nhất rồi thấy CPU chưa giảm.
+A service ran three probes for the same investigation. An operator deletes the newest probe and sees CPU stay elevated.
 
-Kiểm kê cho thấy:
+An inventory reveals:
 
-1. Một probe cũ vẫn capture ở method rất nóng.
-2. Một nhóm instance chưa nhận trạng thái mới.
-3. Traffic trong khoảng sau gỡ tăng.
-4. Một background job cũng bắt đầu cùng thời điểm.
+1. An older probe is still capturing on a very hot method.
+2. One group of instances never received the updated state.
+3. Traffic rose in the post-removal window.
+4. A background job also kicked off at the same time.
 
-Có nhiều yếu tố cần tách. Không thể từ CPU chưa giảm kết luận thao tác xóa không hoạt động. Cũng không thể từ một probe đã xóa kết luận toàn bộ quan sát tạm đã dừng.
+Multiple factors must be separated. You cannot conclude deletion failed solely from high CPU, nor conclude all temporary observation stopped just because one probe was deleted.
 
-Hướng xử lý là kiểm kê đúng phạm vi, xác nhận từng nhóm process, so sánh theo workload và xem công việc nền. Nếu còn probe thuộc mục tiêu khác, ghi nó là điều kiện so sánh thay vì tự gỡ.
+Remediate by inventorying exact scope, verifying each process cohort, normalizing by workload, and inspecting background work. If another probe belongs to a separate investigation, note it as a comparison condition rather than deleting someone else's probe blindly.
 
-## 18. Tình huống: UI không còn probe nhưng vẫn có bản ghi
+## 18. Scenario: UI Shows No Probes, Yet Records Still Appear
 
-Một probe bị xóa khỏi nguồn quản lý. Vài phút sau vẫn thấy dữ liệu liên quan. Có ba giả thuyết chính cần phân biệt:
+A probe is deleted from the management source. Minutes later, related records still appear. Three main hypotheses must be distinguished:
 
-- Bản ghi đã capture trước đó, nay mới được gửi hoặc truy vấn thấy.
-- Một process chưa nhận thay đổi vẫn capture mới.
-- Cấu hình khác hoặc probe khác tạo dữ liệu tương tự.
+- Records were captured earlier and only just shipped or became queryable.
+- A process that never received the update is still capturing.
+- Another configuration or different probe generates similar output.
 
-Bắt đầu bằng định danh probe nếu có, service/env/version, process và timestamp. Đối chiếu thời điểm process nhận thay đổi, không chỉ thời điểm xóa ở giao diện.
+Start with probe ID if available, `service`/`env`/`version`, process, and timestamps. Compare against when processes received the update, not just when the UI delete happened.
 
-Nếu dữ liệu thuộc trước khi gỡ, ghi rõ đó là dữ liệu lịch sử đến muộn. Nếu có capture mới sau hiệu lực đã xác nhận, thu thập thông tin chẩn đoán phù hợp và kiểm tra cấu hình/tracer theo cơ chế hỗ trợ.
+If timestamps fall prior to removal, label them late-arriving historical data. If new captures occur after confirmed process application, gather supported diagnostics and inspect config/tracer per supported mechanisms.
 
-Không xử lý bằng cách xóa hàng loạt logs, buffer hoặc tắt APM. Những thao tác đó không trả lời nguyên nhân và có thể làm mất bằng chứng khác.
+Never respond by bulk-deleting logs, wiping buffers, or turning off APM. Those actions hide causes and can destroy other evidence.
 
-## 19. Tình huống: CPU giảm nhưng chưa thể kết luận thành công
+## 19. Scenario: CPU Dropped, Yet Success Remains Inconclusive
 
-Sau khi gỡ probe, CPU giảm từ 70% xuống 40%. Người vận hành muốn kết luận overhead đã hết. Tuy nhiên cùng thời điểm, hệ thống scale out và traffic trên mỗi instance giảm mạnh.
+After removing a probe, CPU falls from 70% to 40%. The operator wants to declare overhead gone. At the same time, however, the service scaled out and per-instance traffic dropped sharply.
 
-Dữ liệu cần xem thêm:
+Additional data needed:
 
 ```text
-Tổng số instance và CPU toàn service.
-Quota và cách chuẩn hóa phần trăm.
-Throughput trên instance và toàn service.
-Request mix cùng kích thước dữ liệu.
-Latency, lỗi và kết quả nghiệp vụ.
-Trạng thái capture mới của probe.
+Total instance count and service-wide CPU.
+Quotas and how percentages are normalized.
+Throughput per instance and service-wide.
+Request mix and payload sizes.
+Latency, errors, and business outcomes.
+New-capture status of the probe.
 ```
 
-Có thể việc gỡ đã giúp, nhưng CPU per-instance giảm còn do chia tải. Kết luận hợp lý phải nói mức bằng chứng: đã xác nhận dừng capture, tài nguyên đang ổn định, nhưng tác động CPU riêng của probe chưa được tách hoàn toàn.
+Removal may have helped, yet lower per-instance CPU also stems from load spreading. An accurate conclusion states the level of proof: new captures confirmed stopped, resources stabilizing, but the probe's isolated CPU contribution was not fully separated.
 
-Báo cáo giới hạn rõ tốt hơn một con số chính xác nhưng quy sai nguyên nhân.
+Reporting clear limits beats an exact-looking number tied to the wrong cause.
 
-## 20. Khi tài nguyên còn bất thường
+## 20. When Resources Remain Abnormal
 
-Nếu đã xác nhận probe dừng nhưng tài nguyên vẫn khác baseline, tiếp tục điều tra theo bằng chứng:
+If the probe is confirmed stopped yet resources stay off baseline, keep investigating by evidence:
 
-1. Kiểm tra probe khác và phạm vi process chưa đồng nhất.
-2. Xem traffic, version, quota và dependency có đổi không.
-3. Kiểm tra backlog hoặc dữ liệu cũ đang thoát.
-4. Đối chiếu allocation, GC, heap/RSS và profile phù hợp.
-5. Xem runtime/tracer có thông tin chẩn đoán hoặc giới hạn hoàn nguyên liên quan không.
-6. Chọn bước xử lý được hỗ trợ, ghi rõ tác động và cách kiểm chứng.
+1. Check other probes and inconsistent process cohorts.
+2. Check whether traffic, version, quotas, or dependencies shifted.
+3. Inspect backlogs or draining data.
+4. Cross-check allocations, GC, heap/RSS, and relevant profiles.
+5. Check whether the runtime/tracer reports diagnostic info or reversion limits.
+6. Choose supported remediation steps, recording impact and verification plans.
 
-Một số tình huống có thể cần thay cấu hình hoặc restart theo quy trình vận hành, nhưng đó là quyết định có căn cứ, không phải bước dọn mặc định. Nếu restart được dùng, phân biệt tác động của restart, warm-up và việc gỡ probe khi đánh giá sau đó.
+Some situations may call for config changes or restarts per operational runbooks, but as evidence-based decisions—not default cleanup chores. If a restart is used, separate restart/warm-up effects from probe removal when evaluating afterward.
 
-Đừng kết luận “không có overhead” chỉ vì không còn cách quan sát chi tiết. Có thể kết luận hẹp hơn: không còn capture mới theo bằng chứng hiện có, các chỉ số người dùng trong giới hạn, và phần chênh lệch tài nguyên vẫn cần điều tra.
+Never conclude "zero overhead" just because detailed visibility ended. Conclude more narrowly: no new captures per available evidence, user metrics within bounds, and remaining resource deltas still under investigation.
 
-## 21. Bài thực hành đóng một phiên quan sát
+## 21. Hands-On Exercise: Closing an Observation Session
 
-Dùng lab với dữ liệu giả, một probe nhỏ và tải giới hạn. Giữ cùng version cùng request mix để dễ đối chiếu.
+Use a lab with synthetic data, one small probe, and bounded load. Hold `version` and request mix steady for clean comparisons.
 
-Thực hiện:
+Steps:
 
-1. Ghi baseline CPU, bộ nhớ/GC, latency, lỗi và throughput trong khoảng ổn định.
-2. Bật probe theo điều kiện và giới hạn nhỏ, xác nhận thực sự có capture.
-3. Ghi thời điểm có hiệu lực và dữ liệu đại diện.
-4. Khi đủ bằng chứng, vô hiệu hóa hoặc xóa theo cơ chế hỗ trợ.
-5. Xác nhận process nhận thay đổi; gửi một số case qua đúng code path nếu phù hợp.
-6. Kiểm tra không còn capture mới, đồng thời phân biệt dữ liệu đến trễ.
-7. Quan sát một khoảng sau gỡ với workload tương đương.
-8. So sánh tài nguyên và ghi khác biệt còn lại.
-9. Kiểm tra không còn probe thử nghiệm khác của phiên lab.
+1. Record baseline CPU, memory/GC, latency, errors, and throughput over a stable interval.
+2. Enable a small conditional, rate-limited probe and confirm captures actually occur.
+3. Record effective timestamps and representative records.
+4. Once evidence suffices, disable or delete via supported mechanism.
+5. Confirm processes applied the change; run a few cases through the target code path if appropriate.
+6. Confirm zero new captures while distinguishing delayed records.
+7. Observe a post-removal window under equivalent workload.
+8. Compare resources and note any remaining differences.
+9. Verify no other experimental probes from the lab session remain.
 
-Không cần tạo overhead lớn để bài thực hành có ý nghĩa. Nếu chênh lệch tài nguyên nhỏ hơn độ biến thiên, ghi “chưa tách được ảnh hưởng trong phép đo này”. Việc xác nhận vòng đời probe vẫn có thể hoàn thành.
+You do not need massive overhead for the exercise to succeed. If resource deltas fall within baseline noise, record "impact could not be separated within this measurement." Lifecycle verification can still pass completely.
 
-## 22. Mẫu báo cáo kết thúc điều tra
+## 22. Investigation Wrap-Up Report Template
 
 ```text
-Câu hỏi và kết luận:
+Question and conclusion:
 Service / env / version:
-Probe hoặc nhóm probe thuộc phiên điều tra:
-Phạm vi process/instance:
+Probe or probe group in session:
+Process/instance scope:
 
-Dừng thu:
-Thao tác và thời điểm yêu cầu:
-Nguồn cấu hình mong muốn:
-Bằng chứng process đã áp dụng:
-Bằng chứng không còn capture mới:
-Process chưa xác nhận nếu có:
-Dữ liệu đến trễ/historic được phân biệt thế nào:
+Stopping collection:
+Action taken and request timestamp:
+Desired-state config source:
+Evidence processes applied change:
+Evidence of no new captures:
+Unverified processes if any:
+How late-arriving/historical data was distinguished:
 
-Tài nguyên:
-Baseline / during / after và ranh giới có hiệu lực:
-Throughput, request mix, quota và số instance:
-CPU và cách chuẩn hóa:
+Resources:
+Baseline / during / after windows and effective boundaries:
+Throughput, request mix, quotas, and instance counts:
+CPU and normalization method:
 Heap / allocation / GC / RSS:
-Latency / lỗi / kết quả nghiệp vụ:
-Queue, network hoặc buffer liên quan:
-Probe/workload khác còn tác động:
+Latency / errors / business outcomes:
+Related queues, network, or buffers:
+Other active probes/workloads affecting comparison:
 
-Kết thúc:
-Dữ liệu lịch sử theo chính sách nào:
-Instrumentation chính thức cần bổ sung:
-Việc còn tồn tại và người phụ trách:
-Giới hạn của phép so sánh:
+Wrap-up:
+Policy governing historical data:
+Formal instrumentation to add:
+Remaining follow-up items and owners:
+Comparison limitations:
 ```
 
-Mẫu này tách trạng thái cấu hình, hành vi capture và tác động tài nguyên. Một phần hoàn tất không nên che phần còn chưa có đủ bằng chứng.
+This template separates config state, capture behavior, and resource impact. One finished section should never hide another section lacking evidence.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Xóa probe ở giao diện có đủ chứng minh mọi process đã dừng capture không?
-2. Vô hiệu hóa probe khác tắt capability và gỡ tracer như thế nào?
-3. Vì sao cần kiểm kê cả các probe thử nghiệm cũ của một phiên điều tra?
-4. Dữ liệu xuất hiện sau thao tác gỡ có những cách giải thích nào?
-5. Cần xem timestamp nào để phân biệt capture mới với gửi muộn?
-6. Không có dữ liệu mới trong lúc không có traffic là bằng chứng mạnh hay yếu?
-7. Vì sao phải tách thời điểm yêu cầu gỡ với thời điểm process áp dụng?
-8. CPU per-instance giảm sau scale out có đủ chứng minh overhead probe đã hết không?
-9. Vì sao RSS chưa giảm ngay không tự chứng minh leak hoặc probe còn active?
-10. Có thể dùng việc không thấy frame instrumentation trong CPU profile để kết luận chi phí bằng không không?
-11. Nếu không có baseline, bạn nên giới hạn kết luận tài nguyên thế nào?
-12. Khi nào thông tin thu từ probe nên được chuyển thành instrumentation chính thức?
+1. Does deleting a probe in the UI prove every process stopped capturing?
+2. How does disabling a probe differ from disabling the capability and removing the tracer?
+3. Why must you inventory older experimental probes from the same session?
+4. What explanations exist for records appearing after a removal action?
+5. Which timestamps must be inspected to distinguish new captures from late delivery?
+6. Is having zero new records during zero traffic strong or weak evidence?
+7. Why must you separate removal request time from process application time?
+8. Does lower per-instance CPU after scale-out prove probe overhead disappeared?
+9. Why does RSS failing to drop immediately not automatically prove a leak or active probe?
+10. Can the absence of instrumentation frames in a CPU profile prove zero cost?
+11. Without a baseline, how should you bound resource conclusions?
+12. When should insights from a probe be converted into formal instrumentation?
 
-Kết thúc một phiên quan sát cần ba bằng chứng riêng: cấu hình tạm đã được xử lý đúng phạm vi, capture mới đã dừng theo cơ chế được hỗ trợ và tài nguyên được đánh giá trong bối cảnh workload. Giữ rõ các bằng chứng cùng giới hạn giúp việc gỡ probe trở thành một bước vận hành có thể kiểm chứng.
+Closing an observation session requires three separate pieces of evidence: temporary configuration handled across scope, new captures stopped per supported mechanisms, and resources evaluated in workload context. Keeping evidence and limits clear turns probe removal into a verifiable operational step.

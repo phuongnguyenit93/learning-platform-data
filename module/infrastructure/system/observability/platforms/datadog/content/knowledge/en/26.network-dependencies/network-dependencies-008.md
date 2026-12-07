@@ -1,247 +1,247 @@
-# Thu thập thiết bị mạng qua SNMP khi cần
+# Collecting Network Devices via SNMP When Needed
 
-Một ứng dụng có thể giao tiếp chậm dù các host vẫn khỏe. Điểm cần điều tra đôi khi nằm ở switch, router, firewall hoặc đường uplink mà ứng dụng đi qua. Metrics trong tiến trình không trực tiếp cho biết một cổng mạng vật lý có lỗi, đang gần giới hạn hay thiết bị gặp vấn đề phần cứng.
+An application can communicate slowly even when hosts look healthy. The bottleneck to investigate sometimes lies in a switch, router, firewall, or uplink path traversed by the application. Process-level metrics do not directly reveal whether a physical network port is throwing errors, nearing capacity, or experiencing hardware issues.
 
-SNMP là một đường thu dữ liệu phù hợp khi thiết bị cung cấp các đối tượng quản lý cần thiết. Trong Datadog, **Network Device Monitoring**, viết tắt là **NDM**, giúp đưa dữ liệu thiết bị vào cùng ngữ cảnh vận hành với hạ tầng và ứng dụng.
+SNMP is an appropriate collection path when devices expose required management objects. In Datadog, **Network Device Monitoring**, abbreviated **NDM**, brings device data into the same operational context as infrastructure and applications.
 
-Bài học thuộc phần **Mạng và phụ thuộc** của chương trình học Datadog. Bạn sẽ chọn phạm vi thu SNMP, đặt collector, cấu hình xác thực, kiểm tra profile và đọc dữ liệu interface đúng ý nghĩa. Mục tiêu là bổ sung bằng chứng khi cần điều tra thiết bị mạng, thay vì thu mọi OID chỉ vì có thể đọc được.
+This lesson belongs to the **Network and Dependencies** section of the Datadog curriculum. You will scope SNMP collection, place collectors, configure authentication, check profiles, and read interface data accurately. The goal is adding evidence when network device investigation is needed, rather than polling every OID simply because it can be read.
 
-Các chi tiết sản phẩm được đối chiếu tại mốc **29/11/2026**. Trước triển khai, kiểm tra lại Agent, firmware và hướng dẫn tương ứng với thiết bị thực tế.
+Product details are referenced as of **2026-11-29**. Before deployment, re-check Agent, firmware, and documentation matching actual hardware.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định khi nào cần SNMP và khi nào cần tín hiệu khác.
-- Phân biệt SNMP agent trên thiết bị với Datadog Agent làm collector.
-- Lập đường kết nối polling từ collector đến thiết bị.
-- Chọn SNMP version, credential và quyền đọc phù hợp.
-- Hiểu OID, MIB, sysObjectID và vai trò của device profile.
-- Cấu hình một thiết bị trước khi mở rộng Autodiscovery.
-- Kiểm chứng interface identity, trạng thái, counters và rate.
-- Phân biệt thiết bị không phản hồi, sai xác thực, thiếu OID và lỗi profile.
-- Thiết kế monitor có chủ sở hữu cùng phạm vi thiết bị rõ ràng.
+- Determine when SNMP is needed versus when other signals are required.
+- Distinguish the SNMP agent on a device from the Datadog Agent acting as collector.
+- Plan the polling connectivity path from collector to device.
+- Select suitable SNMP versions, credentials, and read permissions.
+- Understand OIDs, MIBs, `sysObjectID`, and the role of device profiles.
+- Configure a single device before expanding Autodiscovery.
+- Verify interface identity, status, counters, and rates.
+- Distinguish unreachable devices, authentication errors, missing OIDs, and profile issues.
+- Design actionable monitors with clear owners and device scope.
 
-Không cần có thiết bị của mọi hãng. Một thiết bị thử nghiệm hoặc dữ liệu mô phỏng đủ để thực hành cách đọc và lập kế hoạch; kết quả chưa chạy trên thiết bị thật phải được ghi là chưa kiểm chứng.
+You do not need hardware from every vendor. A test device or simulated data suffices to practice reading and planning; results not run against real hardware must be recorded as unverified.
 
-## 2. Khi nào SNMP là đường dữ liệu phù hợp?
+## 2. When is SNMP the right data path?
 
-Bắt đầu bằng câu hỏi:
+Start by asking:
 
-> Tôi cần biết trạng thái hoặc phép đo nào của thiết bị, và thiết bị có cung cấp nó qua SNMP không?
+> Which device state or measurement do I need to know, and does the device expose it over SNMP?
 
-| Nhu cầu | SNMP có thể giúp theo hỗ trợ | Tín hiệu khác có thể cần |
+| Need | How SNMP can help per support | Other signals that may be needed |
 |---|---|---|
-| Biết trạng thái cổng uplink | Đọc trạng thái interface | Logs/traps cho thay đổi giữa hai lần polling |
-| Theo dõi lượng dữ liệu qua cổng | Đọc counters và rate tương ứng | Flow data để phân tích nguồn/đích đóng góp |
-| Xem lỗi hoặc discards | Đọc các counters interface | Logs và kiểm tra thiết bị để tìm nguyên nhân |
-| Theo dõi CPU, nhiệt độ hoặc nguồn điện thiết bị | OID vendor hỗ trợ và profile phù hợp | API hoặc công cụ quản lý của hãng |
-| Biết một request ứng dụng chậm ở đâu | SNMP bổ sung ngữ cảnh thiết bị | APM, logs, CNM hoặc network path |
-| Xem cấu hình thiết bị thay đổi thế nào | Không suy ra từ metrics polling | Cơ chế configuration management được hỗ trợ |
+| Know uplink port status | Read interface status | Logs/traps for transitions between polls |
+| Track data volume through a port | Read corresponding counters and rates | Flow data to break down contributing sources/targets |
+| Check errors or discards | Read interface counters | Logs and device inspection to find root cause |
+| Monitor device CPU, temperature, or power | Vendor-supported OIDs and fitting profile | Vendor APIs or management tools |
+| Know where an app request slowed down | SNMP adds device context | APM, logs, CNM, or Network Path |
+| See how device configuration changed | Cannot infer from polling metrics | Supported configuration management mechanisms |
 
-NDM dành cho quan sát thiết bị vật lý hoặc ảo như routers, switches và firewalls. Nó không đồng nghĩa đã có dữ liệu chi tiết của mọi request chạy qua thiết bị. [Network Device Monitoring](https://docs.datadoghq.com/network_monitoring/devices/).
+NDM is designed to observe physical or virtual appliances such as routers, switches, and firewalls. It does not mean you have granular details of every request crossing the device. [Network Device Monitoring](https://docs.datadoghq.com/network_monitoring/devices/).
 
-Một switch có thể chuyển rất nhiều loại traffic. Tổng byte trên interface giúp thấy tải chung, nhưng không tự chỉ ra service checkout đã tạo bao nhiêu byte trong tập đó.
+A switch may forward many types of traffic. Total bytes on an interface reveal aggregate load, yet cannot by themselves tell how many bytes the `checkout` service generated within that mix.
 
-### 2.1. Không thay mọi khả năng mạng bằng một giao thức
+### 2.1. Do not replace every network capability with one protocol
 
-Phân biệt:
+Distinguish:
 
-- **SNMP polling:** collector hỏi và đọc giá trị theo chu kỳ.
-- **SNMP traps:** thiết bị chủ động gửi thông báo.
-- **Flow data:** cung cấp góc nhìn traffic theo khả năng exporter và pipeline.
-- **Syslog:** chứa bản ghi thiết bị theo cấu hình.
-- **CNM/APM:** giúp quan sát kết nối hoặc hoạt động ứng dụng trong phạm vi hỗ trợ.
+- **SNMP polling:** collector queries and reads values periodically.
+- **SNMP traps:** device proactively sends notifications.
+- **Flow data:** provides traffic views based on exporter and pipeline capabilities.
+- **Syslog:** carries device logs per configuration.
+- **CNM/APM:** observes connections or application activity within supported scope.
 
-Những đường này có thể bổ sung nhau. Thiết lập polling thành công không chứng minh traps, flow hoặc syslog đã đến.
+These paths complement one another. Setting up polling cleanly does not prove traps, flows, or syslog are arriving.
 
-## 3. Kiến trúc thu: collector nằm gần mạng quản lý
+## 3. Collection architecture: collector sits near the management network
 
 ```mermaid
 flowchart LR
-    C[Datadog Agent làm collector] -->|SNMP request| D[SNMP agent trên thiết bị]
+    C[Datadog Agent as collector] -->|SNMP request| D[SNMP agent on device]
     D -->|SNMP response| C
-    C -->|Dữ liệu theo profile| O[Datadog NDM]
+    C -->|Data per profile| O[Datadog NDM]
 
-    D -->|Traps nếu cấu hình riêng| T[Trap listener]
+    D -->|Traps if configured separately| T[Trap listener]
     T --> O
 
-    A[Metrics và traces ứng dụng] --> I[Điều tra chung theo thời gian]
+    A[App metrics and traces] --> I[Joint investigation by time]
     O --> I
 ```
 
-Trong sơ đồ, từ “agent” xuất hiện với hai nghĩa:
+In the diagram, the word "agent" appears with two meanings:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| SNMP agent của thiết bị | Phần trên thiết bị cung cấp dữ liệu quản lý |
-| Datadog Agent | Collector đọc dữ liệu và gửi vào Datadog |
+| Device SNMP agent | Software on the device exposing management data |
+| Datadog Agent | Collector polling data and shipping to Datadog |
 
-Thông thường, bạn không cài Datadog Agent trực tiếp lên switch hoặc router chỉ để dùng SNMP. Bạn đặt collector ở nơi có đường kết nối tới địa chỉ quản lý của thiết bị.
+Typically, you do not install the Datadog Agent directly onto a switch or router just to use SNMP. You place a collector where it can reach the device's management address.
 
-Datadog mô tả SNMP polling trên cổng mặc định 161; collector gửi dữ liệu tới Datadog qua HTTPS. Có thể khai báo thiết bị riêng lẻ hoặc chọn discovery theo subnet. [SNMP Metrics](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/).
+Datadog documents SNMP polling on default port 161; the collector ships data to Datadog over HTTPS. Devices can be declared individually or discovered via subnets. [SNMP Metrics](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/).
 
-### 3.1. Vị trí collector quyết định điểm nhìn
+### 3.1. Collector placement determines vantage point
 
-Một collector tại trung tâm dữ liệu A và một collector ở cloud B có thể có khả năng truy cập khác nhau tới cùng thiết bị.
+A collector in data center A and one in cloud B may have differing reachability to the same device.
 
-Ghi:
+Record:
 
-- Collector thuộc site hoặc vùng nào.
-- IP nguồn thực tế mà thiết bị nhìn thấy.
-- Đường routing hoặc VPN cần thiết.
-- NAT nếu có.
-- Access control trên thiết bị.
-- Đường gửi từ collector tới Datadog.
+- Which site or region the collector belongs to.
+- Actual source IP seen by the device.
+- Required routing or VPN paths.
+- NAT if present.
+- Access controls on the device.
+- Egress path from collector to Datadog.
 
-Một lỗi polling có thể do đường quản lý bị gián đoạn, dù data plane của thiết bị vẫn chuyển traffic bình thường.
+A polling error can stem from an interrupted management path even while the device's data plane forwards traffic normally.
 
-Do đó, “collector không đọc được SNMP” chưa đủ để kết luận thiết bị đã ngừng chuyển tiếp dữ liệu.
+Therefore, "collector cannot read SNMP" is insufficient to conclude the device stopped forwarding traffic.
 
-### 3.2. Ba chiều kết nối khác nhau
+### 3.2. Three distinct connectivity paths
 
-| Đường | Chiều cần xem |
+| Path | Direction to check |
 |---|---|
-| Polling | Collector khởi tạo tới thiết bị và nhận response |
-| Traps | Thiết bị gửi tới listener được chọn |
-| Gửi Datadog | Collector chủ động gửi tới site/intake phù hợp |
+| Polling | Collector initiates to device and receives responses |
+| Traps | Device sends to chosen listener |
+| Datadog shipping | Collector initiates outbound to appropriate site/intake |
 
-Ping thành công không chứng minh UDP SNMP hoạt động. Kiểm tra TCP port cũng không chứng minh cổng UDP tương ứng phản hồi.
+Successful `ping` does not prove UDP SNMP works. Testing a TCP port also does not prove the corresponding UDP port responds.
 
-Khi container hóa collector, xác nhận source IP và network path thực tế của container/host. Không chỉ thử từ laptop quản trị rồi suy ra collector có cùng quyền truy cập.
+When containerizing collectors, verify actual source IP and network path from the container/host. Never test solely from an admin laptop and assume the collector holds identical access.
 
-## 4. Lập inventory và phạm vi đầu tiên
+## 4. Build an inventory and initial scope
 
-Chọn một nhóm nhỏ có mục đích vận hành rõ ràng.
+Pick a small group with a clear operational purpose.
 
-Ví dụ:
+Example:
 
-> Thu switch phân phối và uplink WAN của site A để theo dõi trạng thái cổng, tải và lỗi liên quan các ứng dụng nội bộ.
+> Poll distribution switches and WAN uplinks at site A to monitor port status, load, and errors affecting internal applications.
 
-Bảng inventory:
+Inventory table:
 
-| Thuộc tính | Ví dụ nội dung cần ghi |
+| Attribute | Example content to record |
 |---|---|
-| Thiết bị | Tên quản lý, model, serial nếu có |
-| Địa chỉ | IP quản lý và mạng chứa địa chỉ |
-| Firmware | Phiên bản thực tế |
-| Vai trò | Router biên, switch phân phối hoặc firewall |
-| Chủ sở hữu | Đội quản lý thiết bị |
-| SNMP | Version, user hoặc credential reference |
-| Collector | Instance phụ trách và điểm đặt |
-| Interfaces quan trọng | Tên cổng, alias, vai trò và băng thông |
-| Tín hiệu cần thu | Trạng thái, counters, CPU hoặc phần cứng theo nhu cầu |
-| Đối chứng | Thiết bị hoặc interface chưa đưa vào phạm vi |
+| Device | Managed name, model, serial if available |
+| Address | Management IP and containing network |
+| Firmware | Actual version |
+| Role | Edge router, distribution switch, or firewall |
+| Owner | Team managing the device |
+| SNMP | Version, user, or credential reference |
+| Collector | Assigned instance and placement |
+| Critical interfaces | Port name, alias, role, and bandwidth |
+| Signals to collect | Status, counters, CPU, or hardware per need |
+| Control group | Devices or interfaces excluded from scope |
 
-Không dùng IP làm định danh nghiệp vụ duy nhất. Địa chỉ có thể thay đổi hoặc bị trùng giữa các mạng độc lập.
+Do not use IP as a sole business identifier. Addresses can change or overlap across isolated networks.
 
-Cũng không dùng sysName làm khóa duy nhất nếu tổ chức có thiết bị cùng tên. Giữ cả ngữ cảnh site, identity thiết bị và thông tin quản lý.
+Also do not use `sysName` as a unique key if the organization has identically named devices. Retain site context, device identity, and management info together.
 
-### 4.1. Giới hạn discovery là một quyết định vận hành
+### 4.1. Limiting discovery is an operational decision
 
-Trước khi chọn CIDR, xác nhận:
+Before picking a CIDR, verify:
 
-- Dải đó thực sự thuộc phạm vi được giao.
-- Collector có thể route tới đúng mạng.
-- Credential dùng cho nhóm thiết bị nào.
-- Có thiết bị nhạy với số lượng truy vấn hay không.
-- Ai phụ trách kết quả được phát hiện thêm.
+- The range truly lies within assigned scope.
+- The collector can route to that exact network.
+- Which device group uses which credentials.
+- Whether any devices are sensitive to query volume.
+- Who owns any newly discovered targets.
 
-Một subnet lớn hơn không tự tạo coverage tốt hơn. Nó có thể tăng thời gian quét, số lần thử tới IP không cần thiết và độ khó tìm lỗi.
+A larger subnet does not automatically yield better coverage. It can lengthen scan times, hit unneeded IPs, and complicate troubleshooting.
 
-Bài thực hành nên đi từ một IP đã biết tới subnet nhỏ đã xác nhận, sau đó mới mở rộng.
+Exercises should progress from one known IP to a verified small subnet before expanding further.
 
-## 5. OID, MIB và sysObjectID
+## 5. OID, MIB, and sysObjectID
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| OID | Địa chỉ phân cấp của một đối tượng quản lý |
-| MIB | Định nghĩa tên, kiểu, ý nghĩa và cấu trúc của các đối tượng |
-| Scalar | Một đối tượng đơn với instance cụ thể |
-| Table | Tập hàng/cột, chẳng hạn dữ liệu nhiều interfaces |
-| sysObjectID | Định danh loại hệ thống do thiết bị công bố |
-| Profile | Cấu hình Datadog chọn dữ liệu, cách chuyển và tags |
+| OID | Hierarchical address of a managed object |
+| MIB | Defines names, types, meanings, and structure of objects |
+| Scalar | A single object with a specific instance |
+| Table | Collection of rows/columns, such as multiple interfaces |
+| sysObjectID | System type identifier advertised by the device |
+| Profile | Datadog config selecting data, conversions, and tags |
 
-Các đối tượng hệ thống như sysObjectID và sysName được mô tả trong SNMP MIB chuẩn. sysObjectID giúp nhận diện loại hệ thống, không phải serial duy nhất của từng thiết bị. [RFC 3418](https://www.rfc-editor.org/rfc/rfc3418).
+System objects like `sysObjectID` and `sysName` are defined in standard SNMP MIBs. `sysObjectID` identifies the system type, not the unique serial of an individual unit. [RFC 3418](https://www.rfc-editor.org/rfc/rfc3418).
 
-### 5.1. Đọc được một OID chưa có nghĩa đọc được tất cả
+### 5.1. Reading one OID does not mean reading all of them
 
-Một user/view có thể cho đọc thông tin hệ thống nhưng hạn chế những nhánh khác. Firmware hoặc model cũng có thể không cung cấp cùng bảng dữ liệu.
+A user/view may permit reading system info while restricting other branches. Firmware or models may also omit certain tables.
 
-Nếu sysName đọc được còn interface counters thiếu, kiểm tra:
+If `sysName` reads cleanly while interface counters are missing, check:
 
-- OID đó có trên thiết bị không?
-- View có cho phép đọc không?
-- Cần đúng context hay instance không?
-- Profile đang hỏi đúng bảng/cột không?
-- Kiểu trả về có đúng kỳ vọng không?
+- Does that OID exist on the device?
+- Does the view permit reading it?
+- Is a specific context or instance required?
+- Does the profile query the right table/column?
+- Does the returned type match expectations?
 
-Không coi mọi lỗi thiếu metric là lỗi network.
+Do not treat every missing-metric issue as a network failure.
 
-### 5.2. Table index phải gắn với interface đúng
+### 5.2. Table indexes must tie to the right interface
 
-Một counter trong bảng interface cần liên kết với hàng tương ứng. Tên cột thôi chưa đủ.
+A counter inside an interface table must link to its matching row. A column name alone is not enough.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 ifIndex = 12
 ifName  = uplink-1
 ifAlias = WAN site A
-counter = dữ liệu của hàng interface 12
+counter = data for interface row 12
 ```
 
-Khi firmware, reboot hoặc cấu hình thay đổi, xác nhận cách thiết bị duy trì interface identity. Không giả định một số index luôn đại diện cùng cổng trong mọi tình huống.
+Across firmware updates, reboots, or config changes, confirm how the device persists interface identity. Never assume a numeric index permanently maps to the same port in all situations.
 
-Giữ tên/alias có ý nghĩa để người trực nhận ra cổng, đồng thời giữ index và device identity cho điều tra.
+Keep meaningful names/aliases so on-call engineers recognize ports, while preserving index and device identity for investigation.
 
-## 6. Chọn xác thực và quyền đọc
+## 6. Choosing authentication and read permissions
 
-### 6.1. SNMP version không chỉ là một con số
+### 6.1. SNMP version is more than just a number
 
-SNMPv2c thường sử dụng community string. Với SNMPv3, cấu hình user có thể có xác thực và bảo vệ nội dung theo security level được chọn.
+SNMPv2c typically uses a community string. With SNMPv3, user configs can include authentication and payload protection according to the selected security level.
 
-SNMPv3 không tự có nghĩa traffic luôn được mã hóa. Phải xác nhận chế độ xác thực, privacy và thuật toán đã được hai phía cấu hình. User-based Security Model mô tả các khả năng bảo vệ thông điệp của SNMPv3. [RFC 3414](https://www.rfc-editor.org/rfc/rfc3414).
+SNMPv3 does not automatically imply encrypted traffic. You must verify authentication mode, privacy, and algorithms are configured on both sides. The User-based Security Model specifies SNMPv3 message protection capabilities. [RFC 3414](https://www.rfc-editor.org/rfc/rfc3414).
 
-Một bảng thiết kế:
+Design table:
 
-| Nội dung | Điều cần thống nhất |
+| Item | What to align |
 |---|---|
-| User/community | Tham chiếu credential đúng nhóm thiết bị |
-| Quyền | Các OID/view chỉ đọc cần cho mục tiêu |
-| Authentication | Có dùng, thuật toán và key tương ứng |
-| Privacy | Có dùng, thuật toán và key tương ứng |
-| Context | Giá trị yêu cầu bởi thiết bị nếu có |
-| IP nguồn | Collector nào được thiết bị cho phép |
-| Vòng đời | Người phụ trách thay đổi credential |
+| User/community | Credential reference for the right device group |
+| Permissions | Read-only OIDs/views needed for the goal |
+| Authentication | Whether used, algorithm, and matching key |
+| Privacy | Whether used, algorithm, and matching key |
+| Context | Device-required value if applicable |
+| Source IP | Which collectors the device permits |
+| Lifecycle | Who manages credential rotation |
 
-Không dùng ví dụ community mặc định như một credential cho triển khai thực. Không cần quyền ghi SNMP SET để hoàn thành bài thu metrics.
+Never use default example community strings in production deployments. Read-only metric collection never requires SNMP `SET` write permissions.
 
-### 6.2. Thuật toán phải khớp cả thiết bị và collector
+### 6.2. Algorithms must match on both device and collector
 
-Một chuỗi key đúng nhưng chọn sai authProtocol hoặc privProtocol vẫn có thể thất bại.
+A valid key with a mismatched `authProtocol` or `privProtocol` will still fail.
 
-Đừng xem các biến thể tên AES là tương đương chỉ vì cùng chứa “AES”. Đối chiếu tên và cách hỗ trợ trong firmware cùng Agent.
+Do not treat AES name variants as interchangeable simply because they contain "AES." Cross-check exact names and support in both firmware and Agent.
 
-Cấu hình nên ghi lựa chọn rõ ràng thay vì dựa vào default không được người triển khai biết.
+Configurations should state choices explicitly rather than relying on defaults unknown to the deployer.
 
-### 6.3. Credential không thuộc inventory công khai
+### 6.3. Credentials do not belong in public inventories
 
-Trong biên bản, ghi:
+In documentation, write:
 
 ```text
 Credential reference:
-  kho bí mật / mục quản lý do đội mạng phụ trách
+  secret vault / managed entry owned by the network team
 
-Không ghi:
-  community string hoặc auth/privacy keys thực tế
+Do not record:
+  actual community strings or auth/privacy keys
 ```
 
-Nếu sử dụng secret backend của Agent, xác nhận backend đã được cấu hình và user chạy Agent đọc được. Một chuỗi `ENC[...]` trong YAML chỉ hoạt động khi cơ chế giải quyết secret tương ứng đã có.
+If using the Agent's secret backend, confirm the backend is configured and readable by the Agent's user. An `ENC[...]` string in YAML works only when the corresponding secret resolution mechanism is present.
 
-## 7. Cấu hình một thiết bị trước
+## 7. Configure a single device first
 
-Một ví dụ SNMPv3 trong `conf.d/snmp.d/conf.yaml`:
+An SNMPv3 example in `conf.d/snmp.d/conf.yaml`:
 
 ```yaml
 init_config:
@@ -263,90 +263,90 @@ instances:
       - 'env:staging'
 ```
 
-Địa chỉ và tên secret chỉ minh họa. Thay bằng thiết bị được phép dùng, thuật toán được hai phía hỗ trợ và cơ chế credential đã chuẩn bị.
+Addresses and secret names are illustrative only. Substitute an authorized device, algorithms supported by both sides, and prepared credential handling.
 
-Schema và các tham số của check cần được đối chiếu theo phiên bản Agent. Cấu hình mẫu chính thức cũng mô tả lựa chọn loader, identity, timeout, retries và các tùy chọn liên quan. [SNMP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/snmp/datadog_checks/snmp/data/conf.yaml.example).
+Check schemas and parameters against your Agent version. Official sample configs also document loader choices, identity, timeouts, retries, and related options. [SNMP Check Configuration Example](https://github.com/DataDog/integrations-core/blob/master/snmp/datadog_checks/snmp/data/conf.yaml.example).
 
-### 7.1. Cấu hình trên collector chưa đủ
+### 7.1. Configuration on the collector alone is not enough
 
-Thiết bị cần có:
+The device needs:
 
-- SNMP được bật trên đúng đường quản lý.
-- User hoặc community đúng.
-- View cho các đối tượng cần đọc.
-- Access control phù hợp IP nguồn.
-- Context hoặc các yêu cầu riêng nếu model cần.
+- SNMP enabled on the right management interface.
+- Exact user or community.
+- Views covering objects to read.
+- Access controls matching collector source IP.
+- Context or special requirements if needed by the model.
 
-Collector cần có:
+The collector needs:
 
-- Đường mạng tới thiết bị.
-- Cấu hình check hợp lệ.
-- Credential có hiệu lực.
-- Profile phù hợp.
-- Đường gửi Datadog hoạt động.
+- Network reachability to the device.
+- Valid check configuration.
+- Active credentials.
+- Fitting profile.
+- Working egress path to Datadog.
 
-Đối chiếu từng phần để tránh chỉ chỉnh file collector khi lỗi nằm ở thiết bị.
+Verify each part to avoid tweaking collector files when the issue resides on the device.
 
-### 7.2. Không nhầm device hostname với collector hostname
+### 7.2. Do not confuse device hostname with collector hostname
 
-`use_device_id_as_hostname` giúp báo metrics/check theo identity thiết bị. Cấu hình chính thức mô tả device ID gồm namespace và IP trong mô hình tương ứng.
+`use_device_id_as_hostname` reports metrics/checks under device identity. Official configuration describes device IDs combining namespace and IP in that model.
 
-Với các mạng có IP chồng lấn, thiết kế namespace/identity có ngữ cảnh trước khi mở rộng. Không đổi namespace tùy tiện sau khi dashboard và monitor đã phụ thuộc identity.
+For networks with overlapping IPs, design contextual namespaces/identities before scaling out. Do not rename namespaces casually after dashboards and monitors rely on those identities.
 
-Việc đổi identity không làm thiết bị vật lý thay đổi, nhưng có thể làm dữ liệu xuất hiện như một đối tượng khác trong công cụ.
+Changing identity does not alter the physical device, yet makes data appear as a separate object in the tool.
 
-## 8. Profile quyết định dữ liệu được thu
+## 8. Profiles determine which data is collected
 
-Datadog dùng profiles để mô tả metrics, metadata và tags cần thu, thường chọn dựa trên sysObjectID của thiết bị. Một profile phù hợp giúp lấy dữ liệu có ý nghĩa mà không cần tự nhập mọi OID. [NDM Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/).
+Datadog uses profiles to describe metrics, metadata, and tags to collect, typically matched via the device's `sysObjectID`. A fitting profile captures meaningful data without manually entering every OID. [NDM Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/).
 
-### 8.1. Ba bước kiểm tra profile
+### 8.1. Three steps to check a profile
 
-1. Xác nhận thiết bị được nhận diện đúng vendor/model hoặc nhóm tương ứng.
-2. Xem profile đang được dùng.
-3. Đối chiếu ít nhất một metric và một interface với dữ liệu thiết bị.
+1. Verify the device is recognized under the right vendor/model or family.
+2. Inspect which profile is applied.
+3. Reconcile at least one metric and one interface against device data.
 
-Generic profile có thể cung cấp một tập cơ bản. Nó không bảo đảm mọi chỉ số phần cứng riêng của hãng đều có.
+A generic profile can provide a baseline set. It does not guarantee every vendor-specific hardware indicator is included.
 
-Nếu cần một OID vendor chưa được thu, xác định mục đích vận hành trước khi thêm.
+If an uncollected vendor OID is needed, state its operational purpose before adding it.
 
-### 8.2. MIB không phải file luôn phải biên dịch trên collector
+### 8.2. MIBs do not always need compiling on the collector
 
-Profile có thể tham chiếu numeric OIDs cùng định nghĩa chuyển đổi. Việc thu không đồng nghĩa mọi MIB vendor phải được cài và biên dịch vào Agent.
+Profiles can reference numeric OIDs alongside conversion rules. Collection does not require installing and compiling every vendor MIB onto the Agent.
 
-Tài liệu xây profile khuyến nghị nghiên cứu model, phiên bản và OID của thiết bị; MIB giúp hiểu đối tượng nhưng không phải lúc nào cũng cần mang theo như một artifact thu thập. [Advanced Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/advanced_profiles/).
+Profile-authoring docs recommend researching device models, versions, and OIDs; MIBs help understand objects yet do not always need bundling as collection artifacts. [Advanced Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/advanced_profiles/).
 
-Khi làm custom profile, giữ:
+When writing custom profiles, retain:
 
-- Nguồn định nghĩa OID của vendor.
-- Kiểu dữ liệu.
-- Đơn vị và scale.
-- Scalar/table và index.
-- Tags liên kết.
-- Những model/firmware đã thử.
+- Vendor OID definition source.
+- Data type.
+- Unit and scaling.
+- Scalar/table and index.
+- Associated tags.
+- Tested models/firmware versions.
 
-Tham chiếu chính thức về định dạng profile mô tả các trường metrics, table tagging và modifiers. [Profile Format Reference](https://datadoghq.dev/integrations-core/tutorials/snmp/profile-format/).
+Official profile format references document metrics fields, table tagging, and modifiers. [Profile Format Reference](https://datadoghq.dev/integrations-core/tutorials/snmp/profile-format/).
 
-### 8.3. Profile Manager là một phương án có điều kiện
+### 8.3. Profile Manager is a conditional option
 
-Datadog có SNMP Profile Manager với yêu cầu Agent, Remote Configuration và quyền quản lý tương ứng. Device scanning và triển khai profile qua UI là các khả năng riêng cần được chuẩn bị. [Getting Started with Device Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/device_profiles/).
+Datadog provides SNMP Profile Manager with corresponding Agent, Remote Configuration, and management permission requirements. Device scanning and UI-driven profile deployment are distinct capabilities requiring preparation. [Getting Started with Device Profiles](https://docs.datadoghq.com/network_monitoring/devices/profiles/device_profiles/).
 
-Không cần bật full device scan để chỉ chứng minh polling một thiết bị đã khai báo hoạt động.
+You do not need full device scanning merely to prove polling works for one declared device.
 
-Khi muốn dùng scanning hoặc thay đổi profile hàng loạt:
+When using scanning or bulk profile changes:
 
-1. Xem điều kiện và giới hạn firmware hiện hành.
-2. Chọn phạm vi thử.
-3. Xem danh sách thiết bị chịu tác động.
-4. Lưu và triển khai thay đổi.
-5. Kiểm tra collection cùng mức tải thiết bị.
+1. Check current firmware requirements and limits.
+2. Select a test scope.
+3. Review the list of affected devices.
+4. Save and deploy the change.
+5. Check collection alongside device load.
 
-Một thay đổi profile dùng chung có thể ảnh hưởng nhiều thiết bị. Đừng xem nó là thay đổi giao diện của một thiết bị duy nhất.
+Editing a shared profile can impact many devices. Do not treat it as a UI tweak on one single device.
 
-## 9. Mở rộng bằng Autodiscovery có kiểm soát
+## 9. Scaling out with controlled Autodiscovery
 
-Sau khi thiết bị đầu tiên đã được kiểm chứng, có thể chọn subnet nhỏ trong phạm vi đã xác nhận.
+Once the first device is validated, select a small subnet within confirmed scope.
 
-Ví dụ cho cú pháp Agent hiện hành phù hợp:
+Example for compatible current Agent syntax:
 
 ```yaml
 network_devices:
@@ -368,174 +368,174 @@ network_devices:
           - 'team:network'
 ```
 
-Đây là dải địa chỉ tài liệu minh họa. Cần thay CIDR, credential và lựa chọn concurrency theo môi trường.
+This uses an illustrative documentation IP range. Adjust CIDR, credentials, and concurrency for your environment.
 
-Phần Autodiscovery được đặt trong `datadog.yaml`, khác vị trí cấu hình thiết bị thủ công ở check. Cú pháp trong tài liệu có yêu cầu phiên bản; không dùng nguyên mẫu mới cho một Agent cũ chưa được đối chiếu. [SNMP Autodiscovery](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/#configuration).
+Autodiscovery belongs in `datadog.yaml`, differing from manual device check configuration. Syntax in documentation has version requirements; do not copy modern templates onto older unverified Agents. [SNMP Autodiscovery](https://docs.datadoghq.com/network_monitoring/devices/snmp_metrics/#configuration).
 
-### 9.1. Discovery interval khác polling interval
+### 9.1. Discovery interval differs from polling interval
 
-- Discovery interval quyết định lúc tìm lại thiết bị trong phạm vi.
-- Polling/collection interval quyết định nhịp đọc dữ liệu của check cho thiết bị.
-- Device scan/profile exploration là một hoạt động khác theo khả năng đang dùng.
+- Discovery interval controls how often the range is rescanned for devices.
+- Polling/collection interval controls the check's data-reading cadence for known devices.
+- Device scans/profile exploration are separate operations depending on enabled features.
 
-Giảm discovery interval không đồng nghĩa mọi interface metric sẽ cập nhật theo nhịp đó.
+Shortening the discovery interval does not make interface metrics update at that cadence.
 
-Khi chỉnh tần suất, ghi rõ bạn đang tác động tới hoạt động nào và vì sao.
+When adjusting frequencies, state clearly which operation is changing and why.
 
-### 9.2. Tránh thu trùng giữa manual và discovery
+### 9.2. Avoid duplicate collection across manual and discovery
 
-Nếu thiết bị A vừa có instance thủ công vừa nằm trong discovery, xác nhận cơ chế và cấu hình hiện tại có tránh trùng đúng ý định không.
+If device A has both a manual instance and sits inside a discovery range, verify current mechanisms and configs prevent unwanted duplication.
 
-Khi nhiều collector cùng truy cập một subnet, cũng cần thiết kế ownership. Không mặc định chúng tự phân chia thiết bị chỉ vì cùng dùng Datadog.
+When multiple collectors reach the same subnet, design ownership explicitly. Do not assume collectors automatically split devices simply because both ship to Datadog.
 
-Để có khả năng dự phòng, Datadog hỗ trợ các phương án active/standby cho SNMP theo điều kiện của tính năng HA. Dùng thiết kế được hỗ trợ thay vì vô tình để hai collectors cùng hoạt động như một cặp HA. [High Availability Support](https://docs.datadoghq.com/integrations/guide/high_availability/).
+For redundancy, Datadog supports SNMP active/standby options subject to HA feature requirements. Use a supported design rather than accidentally running two collectors as an unmanaged pair. [High Availability Support](https://docs.datadoghq.com/integrations/guide/high_availability/).
 
-## 10. Đọc interface counters đúng cách
+## 10. Reading interface counters accurately
 
-### 10.1. Counter khác gauge và trạng thái
+### 10.1. Counters differ from gauges and states
 
-| Loại | Ví dụ khái niệm | Cách hiểu |
+| Type | Conceptual example | Interpretation |
 |---|---|---|
-| Counter | Tổng octets đã nhận | Tích lũy trong vòng đời được định nghĩa |
-| Gauge | Nhiệt độ hoặc mức dùng hiện tại | Giá trị tại lúc quan sát |
-| Enum/status | Trạng thái interface | Mã trạng thái cần mapping |
-| Rate | Lượng tăng theo thời gian | Phải biết đơn vị và cách tính |
+| Counter | Total octets received | Cumulative over a defined lifetime |
+| Gauge | Temperature or current usage | Value at observation instant |
+| Enum/status | Interface state | Status code needing mapping |
+| Rate | Increase over time | Must know unit and calculation |
 
-Đừng lấy counter octets cộng qua từng điểm thời gian rồi gọi là tổng traffic trong khoảng. Đó là cộng nhiều lần các giá trị tích lũy.
+Never sum an octet counter across timestamps and call it total traffic in the interval. That repeatedly adds cumulative figures.
 
-Một số metrics Datadog đã có dạng rate. Trước khi thêm hàm rate nữa, kiểm tra metadata và ý nghĩa của metric.
+Some Datadog metrics already arrive as rates. Before wrapping another rate function, check metric metadata and meaning.
 
-Tài liệu NDM liệt kê các metrics như `snmp.ifHCInOctets`, `snmp.ifHCOutOctets`, các biến thể `.rate`, interface status và bandwidth usage theo profile. Không phải thiết bị nào cũng có mọi metric trong danh mục. [SNMP Metrics Reference](https://docs.datadoghq.com/network_monitoring/devices/data/).
+NDM documentation lists metrics such as `snmp.ifHCInOctets`, `snmp.ifHCOutOctets`, `.rate` variants, interface status, and bandwidth usage by profile. Not every device exposes every catalog metric. [SNMP Metrics Reference](https://docs.datadoghq.com/network_monitoring/devices/data/).
 
-### 10.2. Ví dụ tính từ raw counter
+### 10.2. Example calculating from raw counters
 
-Giả sử hai lần đọc cùng interface, counter liên tục và không có discontinuity:
+Suppose two reads of the same interface occur continuously without discontinuity:
 
 ```text
-10:00:00: 1.000.000 octets
-10:01:00: 61.000.000 octets
+10:00:00: 1,000,000 octets
+10:01:00: 61,000,000 octets
 
-Chênh lệch:
-  60.000.000 octets trong 60 giây
+Difference:
+  60,000,000 octets in 60 seconds
 
-Tốc độ trung bình:
-  1.000.000 octets/giây
-  = 8.000.000 bits/giây
-  ≈ 8 Mbps theo đơn vị thập phân
+Average rate:
+  1,000,000 octets/second
+  = 8,000,000 bits/second
+  ≈ 8 Mbps in decimal units
 ```
 
-Đây là ví dụ số học để hiểu ý nghĩa. Trong Datadog, profile/check có thể đã tạo metric rate; không nhân hoặc lấy rate thêm khi chưa biết giá trị đang hiển thị.
+This is an arithmetic example to build intuition. In Datadog, the profile/check may already emit a rate metric; do not multiply or apply rate again without checking what is displayed.
 
-Nếu một đường truyền có capacity phù hợp mẫu số là 100 Mbps, tốc độ 8 Mbps tương ứng 8% theo phép tính minh họa.
+If a link has a capacity denominator of 100 Mbps, 8 Mbps corresponds to 8% in this illustrative calculation.
 
-### 10.3. Counter reset và wrap
+### 10.3. Counter resets and wraps
 
-Counters có thể bị gián đoạn khi thiết bị hoặc thành phần quản lý khởi tạo lại. Counter có độ rộng giới hạn cũng có thể wrap.
+Counters can undergo discontinuity when a device or management entity reinitializes. Finite-width counters can also wrap.
 
-IF-MIB có thông tin về counter discontinuity; khi tính chênh lệch cần xét điều kiện đó cùng trạng thái nguồn. Counters 64-bit giúp mở rộng phạm vi so với loại 32-bit, nhưng không loại bỏ nhu cầu xử lý reset. [RFC 2863: Interfaces Group MIB](https://www.rfc-editor.org/rfc/rfc2863).
+`IF-MIB` includes counter discontinuity indicators; computing deltas must account for them alongside source state. 64-bit counters extend range over 32-bit counters, yet do not eliminate the need to handle resets. [RFC 2863: Interfaces Group MIB](https://www.rfc-editor.org/rfc/rfc2863).
 
-Nếu giá trị sau nhỏ hơn trước, không tự xem đó là traffic âm. Kiểm tra reboot, counter reset, wrap và cách check xử lý nguồn.
+If a later reading is smaller than an earlier one, do not treat it as negative traffic. Check reboots, counter resets, wraps, and how the check handles the source.
 
-### 10.4. Link speed khác băng thông được cung cấp
+### 10.4. Link speed differs from provisioned bandwidth
 
-Một cổng vật lý 1 Gbps có thể nối đường dịch vụ chỉ được cấp 100 Mbps. Nếu lấy mẫu số 1 Gbps, biểu đồ utilization có thể trông thấp dù đường dịch vụ gần đầy.
+A 1 Gbps physical port can connect a service circuit provisioned at only 100 Mbps. Using a 1 Gbps denominator makes utilization charts look low even as the circuit nears saturation.
 
-Ghi rõ:
+Document explicitly:
 
-- Tốc độ port.
-- Băng thông dịch vụ hoặc giới hạn thực sự cần theo dõi.
-- Chiều in/out theo góc nhìn interface.
-- Đơn vị và cách cấu hình override nếu dùng.
+- Physical port speed.
+- Provisioned service bandwidth or true threshold to track.
+- In/out direction from the interface's vantage point.
+- Units and any override settings used.
 
-Không sao chép một giá trị speed từ ví dụ mà bỏ qua đơn vị của schema.
+Never copy a speed value from an example while ignoring schema units.
 
-Với full duplex, không mặc định cộng in và out rồi chia một lần cho tốc độ port là cách đánh giá đúng. Hai chiều cần được hiểu theo capacity và câu hỏi vận hành.
+For full duplex, do not assume summing in and out and dividing once by port speed is always right. Both directions must be interpreted against capacity and the operational question.
 
-## 11. Trạng thái interface và lỗi phải có ý định quản trị
+## 11. Interface status and errors require administrative intent
 
-Một cổng administratively down theo kế hoạch khác cổng dự kiến hoạt động nhưng operational down.
+A planned `administratively down` port differs from an expected-active port going `operational down`.
 
-Khi thiết kế cảnh báo, ghi:
+When designing alerts, record:
 
-| Thông tin | Mục đích |
+| Info | Purpose |
 |---|---|
-| Trạng thái mong muốn | Có được phép down không? |
-| Vai trò cổng | Uplink quan trọng hay cổng chưa sử dụng? |
-| Trạng thái quan sát | Thiết bị hiện báo gì? |
-| Flapping | Có nhiều lần thay đổi trong khoảng không? |
-| Nhóm redundancy | Còn đường dự phòng nào hoạt động? |
+| Intended state | Is it allowed to be down? |
+| Port role | Critical uplink or unused access port? |
+| Observed state | What does the device currently report? |
+| Flapping | Are there repeated transitions in a window? |
+| Redundancy group | Are backup paths still active? |
 
-Không báo khẩn cho mọi interface down, kể cả cổng chưa cắm.
+Do not page urgently for every down interface, including unplugged ports.
 
-### 11.1. Errors và discards khác nhau
+### 11.1. Errors and discards differ
 
-Errors và discards được MIB định nghĩa với ý nghĩa riêng. Không tự gọi mọi discard là lỗi cáp hoặc mọi error là do cùng một nguyên nhân.
+Errors and discards carry distinct MIB definitions. Do not label every discard as a bad cable or every error as sharing one cause.
 
-Đối chiếu:
+Cross-check:
 
-- Interface và chiều.
-- Rate hoặc chênh lệch counters.
-- Tổng traffic trong cùng khoảng.
-- Queue/congestion và dữ liệu vendor nếu có.
-- Logs hoặc trạng thái vật lý liên quan.
-- Thay đổi cấu hình hoặc firmware.
+- Interface and direction.
+- Rate or counter delta.
+- Total traffic over the same interval.
+- Queuing/congestion and vendor data if available.
+- Related logs or physical link status.
+- Configuration or firmware changes.
 
-Một tỷ lệ nhỏ trên traffic rất cao và một counter tăng ít trên cổng nhàn rỗi có thể cần cách đánh giá khác.
+A tiny ratio on very high traffic versus a rising counter on an idle port require different evaluations.
 
-### 11.2. Không suy ra packet loss của request từ một counter chung
+### 11.2. Do not infer request packet loss from one aggregate counter
 
-Discard counter của một interface cho biết thiết bị báo theo định nghĩa OID đó. Nó không trực tiếp chứng minh request checkout cụ thể đã mất packet ở đó.
+An interface discard counter reports what the device counts under that OID definition. It does not directly prove a specific `checkout` request lost packets there.
 
-Muốn nối với tác động ứng dụng, cần topology, thời gian, đường traffic và các tín hiệu bổ sung phù hợp.
+Linking to application impact requires topology, timing, traffic paths, and fitting supplementary signals.
 
-SNMP giúp thu hẹp vùng điều tra, không tự cung cấp nội dung mọi packet.
+SNMP narrows the investigation area; it does not provide contents of every packet.
 
-## 12. Traps bổ sung khi polling có thể bỏ lỡ thay đổi ngắn
+## 12. Traps supplement when polling may miss brief transitions
 
-Giả sử cổng thay đổi trạng thái rồi trở lại giữa hai lần polling. Metrics được đọc theo chu kỳ có thể không thể hiện toàn bộ diễn biến.
+Suppose a port flaps down and back up between two polling runs. Periodic metrics may miss the full transition.
 
-Traps là thông báo do thiết bị gửi, cần listener và cấu hình riêng. Datadog chuyển SNMP traps thành logs, có thể tìm với `source:snmp-traps`. Không mặc định chúng là metric polling hoặc tự xuất hiện như mọi event chung của Datadog. [SNMP Traps](https://docs.datadoghq.com/network_monitoring/devices/snmp_traps/).
+Traps are device-emitted notifications requiring a separate listener and configuration. Datadog turns SNMP traps into logs, searchable via `source:snmp-traps`. Do not assume they are polling metrics or appear automatically like generic Datadog events. [SNMP Traps](https://docs.datadoghq.com/network_monitoring/devices/snmp_traps/).
 
-### 12.1. Thiết lập traps là một đợt riêng
+### 12.1. Setting up traps is a separate rollout
 
-Cần xác nhận:
+Verify:
 
-- Thiết bị được cấu hình gửi tới địa chỉ nào.
-- Port nhận thực tế.
-- Version, community hoặc user theo đường trap.
-- Firewall từ thiết bị tới listener.
-- Quyền bind port nếu cần.
-- Identity/namespace liên hệ với thiết bị.
-- Log kiểm chứng nhận được.
+- Which address the device is configured to target.
+- Actual listening port.
+- Version, community, or user on the trap path.
+- Firewall rules from device to listener.
+- Port-binding permissions if needed.
+- Device identity/namespace correlation.
+- Verification log received.
 
-Cổng SNMP polling 161 không phải cổng trap listener. Ví dụ Datadog có thể dùng listener 9162; nếu chọn cổng chuẩn dưới 1024 trên Linux, cần giải quyết quyền bind theo deployment. Không đổi toàn bộ collector sang root chỉ vì một lỗi bind chưa được phân tích.
+SNMP polling port 161 is not the trap listener port. For example, Datadog can use listener port 9162; choosing privileged ports below 1024 on Linux requires resolving bind privileges per deployment. Never switch the whole collector to `root` just over an unanalyzed port-bind error.
 
-### 12.2. Không có trap không luôn có nghĩa không có sự kiện
+### 12.2. Absence of traps does not always mean no event occurred
 
-Có thể thiết bị chưa gửi loại trap đó, cấu hình nguồn sai, đường mạng lỗi hoặc listener không nhận.
+The device might not emit that trap type, source config could be wrong, the path blocked, or the listener failed to receive.
 
-Traps cũng không thay polling để có xu hướng liên tục. Thiết kế hai đường theo mục tiêu và kiểm chứng độc lập.
+Traps also do not replace polling for continuous trends. Design both paths by objective and validate independently.
 
-Khi thu traps/logs, xem xét lượng dữ liệu và chính sách lưu phù hợp. Một đợt flapping có thể tạo nhiều thông báo.
+When ingesting traps/logs, account for volume and retention policies. A flapping link can generate bursts of notifications.
 
-## 13. Nghiệm thu từ nguồn đến Datadog
+## 13. Validating from source to Datadog
 
-### Bước 1: Xác nhận tại thiết bị
+### Step 1: Confirm at the device
 
-Đội mạng xác nhận:
+The network team confirms:
 
-- IP quản lý.
+- Management IP.
 - Model/firmware.
-- SNMP version và quyền đọc.
-- Một OID hoặc nhóm dữ liệu cần kiểm tra.
-- Interface đang được chọn.
-- Trạng thái hoặc số liệu tại thời điểm kiểm chứng.
+- SNMP version and read permissions.
+- One OID or data group to check.
+- Target interface.
+- Status or reading at verification time.
 
-Giữ bằng chứng không chứa credential.
+Keep evidence free of credentials.
 
-### Bước 2: Kiểm tra từ collector thật
+### Step 2: Check from the actual collector
 
-Dùng công cụ Agent tại đúng nơi collector chạy:
+Use Agent tools where the collector runs:
 
 ```bash
 sudo -u dd-agent datadog-agent status
@@ -543,283 +543,283 @@ sudo -u dd-agent datadog-agent status
 sudo -u dd-agent datadog-agent snmp walk 192.0.2.10
 ```
 
-Địa chỉ chỉ minh họa. Lệnh walk cần credential phù hợp; khi không truyền trực tiếp, Agent có thể tìm cấu hình đang chạy theo cách công cụ hỗ trợ. Xác nhận không vô tình dùng credential khác lần polling cần kiểm tra.
+Address is illustrative. The `walk` command needs matching credentials; when omitted directly, the Agent may look up running configs as supported by the tool. Ensure you do not inadvertently test with different credentials than polling uses.
 
-Hướng dẫn troubleshooting của Datadog có ví dụ theo OS/version cùng các tham số xác thực. Không chép key thực vào lịch sử lệnh hoặc báo cáo chia sẻ. [NDM Troubleshooting](https://docs.datadoghq.com/network_monitoring/devices/troubleshooting/).
+Datadog troubleshooting docs provide OS/version examples with authentication flags. Never copy real keys into shell histories or shared reports. [NDM Troubleshooting](https://docs.datadoghq.com/network_monitoring/devices/troubleshooting/).
 
-Không cần full walk lặp liên tục. Chọn phạm vi đọc và tần suất đủ để xác định lỗi.
+Avoid repeated full walks. Pick a read scope and cadence sufficient to isolate errors.
 
-### Bước 3: Xem check và profile
+### Step 3: Inspect check and profile
 
-Trong status, tìm check SNMP, instance, nguồn cấu hình và lỗi.
+In status output, inspect the SNMP check, instance, config source, and errors.
 
-`snmp.can_check` phân biệt trạng thái thu được, lỗi và trường hợp chỉ hoạt động một phần theo cấu hình. Đây là trạng thái collection từ collector, chưa phải chứng minh thiết bị khỏe theo mọi khía cạnh. [SNMP Service Checks](https://docs.datadoghq.com/network_monitoring/devices/data/#service-checks).
+`snmp.can_check` distinguishes full collection, failure, and partial operation per configuration. It reports collector-side collection health, not proof that the device is healthy in every aspect. [SNMP Service Checks](https://docs.datadoghq.com/network_monitoring/devices/data/#service-checks).
 
-Nếu check hoạt động một phần, xác định OID/metric nào thiếu thay vì đánh dấu toàn bộ bài thử thành công.
+If the check works partially, identify which OIDs/metrics are missing instead of marking the entire exercise successful.
 
-### Bước 4: Đối chiếu thiết bị và interface trong NDM
+### Step 4: Cross-check device and interface in NDM
 
-Xác nhận:
+Verify:
 
-- Thiết bị đúng site và model.
-- Không có đối tượng trùng ngoài dự kiến.
-- Interface name/alias/index đúng.
-- Có điểm dữ liệu mới.
-- Profile được nhận diện phù hợp.
-- Trạng thái và phép đo phù hợp nguồn.
+- Device matches site and model.
+- No unexpected duplicate objects.
+- Interface name/alias/index match.
+- Fresh data points arrive.
+- Appropriate profile matched.
+- Status and measurements match the source.
 
-Không dùng việc thiết bị xuất hiện trong inventory làm bằng chứng tất cả interfaces và metrics đã đúng.
+Do not use a device merely appearing in inventory as proof all interfaces and metrics are right.
 
-### Bước 5: So số liệu có cùng phạm vi
+### Step 5: Compare numbers with identical scope
 
-Khi so với công cụ của thiết bị:
+When comparing against device-native tools:
 
-- Cùng interface và chiều.
-- Cùng khoảng thời gian.
-- Cùng đơn vị.
-- Cùng cách tổng hợp.
-- Cùng mẫu số bandwidth.
-- Có xét độ trễ và chu kỳ polling.
+- Same interface and direction.
+- Same time range.
+- Same unit.
+- Same aggregation.
+- Same bandwidth denominator.
+- Account for delay and polling interval.
 
-Hai biểu đồ rate theo khoảng khác nhau không bắt buộc trùng từng điểm.
+Two rate charts over different intervals need not match point-for-point.
 
-### Bước 6: Kiểm tra phần bị loại
+### Step 6: Verify excluded items
 
-Chọn một thiết bị hoặc interface ngoài phạm vi đã thiết kế. Xác nhận nó không được thu qua đường mới.
+Pick a device or interface outside the designed scope. Confirm it is not collected via the new pipeline.
 
-Nếu vẫn thấy tên thiết bị, phân biệt dữ liệu cũ, thiết bị lân cận được phát hiện qua topology hoặc đường thu khác.
+If the device name still appears, distinguish stale data, neighbors discovered via topology, or another collection path.
 
-NDM topology có thể sử dụng thông tin LLDP/CDP; một thiết bị lân cận được biết tới không tự chứng minh nó đang được polling trực tiếp. [Device Topology Map](https://docs.datadoghq.com/network_monitoring/devices/topology/).
+NDM topology can use LLDP/CDP information; a known neighbor does not prove it is being polled directly. [Device Topology Map](https://docs.datadoghq.com/network_monitoring/devices/topology/).
 
-## 14. Phân loại lỗi trước khi thay đổi cấu hình
+## 14. Classify errors before editing configurations
 
-| Triệu chứng | Nhóm nguyên nhân cần xem |
+| Symptom | Cause group to inspect |
 |---|---|
-| Timeout, không có response | SNMP chưa bật, routing/ACL, version/credential, thiết bị quá tải |
-| Ping được nhưng SNMP không phản hồi | Đường UDP và quyền SNMP vẫn cần kiểm tra |
-| Wrong digest hoặc decryption error | User, auth/privacy protocol và keys không khớp |
-| Đọc hệ thống được nhưng thiếu một bảng | View, context, firmware, OID hoặc profile |
-| Không nhận đúng model | sysObjectID và profile matching |
-| Check OK nhưng interface lạ | Index/name mapping hoặc nguồn metadata |
-| Rate có spike bất thường | Reset/wrap, sample gap, đơn vị hoặc xử lý counter |
-| Utilization thấp hơn thực tế | Sai capacity mẫu số hoặc sai interface |
-| Hai đối tượng cho cùng thiết bị | Namespace/identity, manual và discovery hoặc nhiều collectors |
-| Polling có nhưng traps không có | Đường trap riêng chưa đạt |
-| Mọi thiết bị cùng mất dữ liệu | Collector, credential chung hoặc đường gửi là giả thuyết đáng kiểm tra |
+| Timeout, no response | SNMP disabled, routing/ACL, version/credentials, overloaded device |
+| Ping works yet SNMP silent | UDP path and SNMP permissions still need checking |
+| Wrong digest or decryption error | User, auth/privacy protocol, and keys mismatch |
+| System info reads yet table missing | View, context, firmware, OID, or profile |
+| Wrong model recognized | `sysObjectID` and profile matching |
+| Check OK yet unfamiliar interfaces | Index/name mapping or metadata source |
+| Rate shows odd spike | Reset/wrap, sample gap, units, or counter handling |
+| Utilization lower than reality | Wrong capacity denominator or wrong interface |
+| Two objects for same device | Namespace/identity, manual + discovery overlap, or multiple collectors |
+| Polling works yet traps missing | Separate trap path incomplete |
+| All devices lose data simultaneously | Collector, shared credentials, or shipping path worth checking |
 
-Một timeout không đủ để kết luận thiết bị đã down. Một profile mismatch không nên được giải quyết bằng cách mở rộng mọi quyền SNMP.
+One timeout is insufficient to conclude a device is down. A profile mismatch should not be "fixed" by opening up all SNMP permissions.
 
-### 14.1. Thay đổi một lớp theo bằng chứng
+### 14.1. Change one layer based on evidence
 
-Một quy trình ngắn:
+A short workflow:
 
-1. Xác nhận đúng IP và collector.
-2. Đọc lỗi check.
-3. Kiểm tra network path.
-4. Đối chiếu xác thực.
-5. Thử một đối tượng đã biết.
-6. Kiểm tra profile và mapping.
-7. Kiểm tra dữ liệu mới tại Datadog.
+1. Confirm exact IP and collector.
+2. Read check errors.
+3. Check network path.
+4. Verify authentication.
+5. Test one known object.
+6. Inspect profile and mapping.
+7. Check fresh data in Datadog.
 
-Không đồng thời đổi credential, CIDR, polling interval và profile. Nếu kết quả thay đổi, sẽ khó biết nguyên nhân.
+Do not change credentials, CIDRs, polling intervals, and profiles simultaneously. If results shift, attributing the cause becomes difficult.
 
-### 14.2. Collector cũng cần được giám sát
+### 14.2. Collectors also require monitoring
 
-Theo dõi:
+Track:
 
-- Agent/check còn chạy.
-- Thời gian collection.
-- Lỗi hoặc số request tăng ngoài dự kiến.
-- CPU/memory của collector.
-- Chu kỳ có bị kéo dài không.
-- Đường gửi tới Datadog.
-- Phạm vi devices được giao.
+- Agent/check still running.
+- Collection duration.
+- Errors or unexpected request spikes.
+- Collector CPU/memory.
+- Whether intervals overrun.
+- Shipping path to Datadog.
+- Assigned device scope.
 
-Check duration gần hoặc vượt nhịp kỳ vọng là đầu mối cần xem workload và cấu hình. Tăng concurrency có thể tăng áp lực lên collector hoặc thiết bị, không phải lời giải mặc định.
+Check duration approaching or exceeding the expected cadence points to workload and config review. Raising concurrency can increase pressure on collectors or devices and is not a default cure.
 
-## 15. Quản lý chi phí và tải thu thập
+## 15. Managing cost and collection load
 
-SNMP thường là các phép đọc, nhưng số lượng OID, interfaces, thiết bị và tần suất có thể tạo tải đáng kể.
+SNMP consists primarily of reads, yet large numbers of OIDs, interfaces, devices, and high frequencies can impose significant load.
 
-Một kế hoạch thu tốt gồm:
+A sound collection plan covers:
 
-| Quyết định | Lý do |
+| Decision | Rationale |
 |---|---|
-| Thiết bị ưu tiên | Bảo vệ những điểm có tác động vận hành |
-| Interface cần theo dõi | Tránh cảnh báo trên cổng không dùng |
-| Bộ metrics | Đủ trả lời câu hỏi |
-| Chu kỳ | Cân bằng độ mới và tải |
-| Discovery | Phạm vi và nhịp phù hợp |
-| Profile changes | Có kiểm chứng trước khi áp dụng rộng |
-| Collector ownership | Tránh thu trùng và khoảng trống |
-| Traps/logs | Có mục đích và chính sách dữ liệu riêng |
+| Priority devices | Protect operationally impactful points |
+| Monitored interfaces | Avoid alerts on unused ports |
+| Metric set | Sufficient to answer operational questions |
+| Cadence | Balance freshness and load |
+| Discovery | Appropriate range and frequency |
+| Profile changes | Validated before broad rollout |
+| Collector ownership | Prevent duplicate polling and blind spots |
+| Traps/logs | Dedicated purpose and data policies |
 
-Không giảm tần suất quá mức rồi mặc định vẫn phát hiện được sự cố ngắn. Cũng không polling cực nhanh để thay cho traps hoặc tín hiệu phù hợp hơn.
+Do not slow polling excessively and still expect to catch brief blips. Nor should you poll ultra-fast to substitute for traps or better-suited signals.
 
-Đánh giá mức sử dụng Datadog và tài nguyên collector theo scope thực tế. Không suy ra chi phí chỉ từ một phép đếm IP trong CIDR; phải biết thiết bị nào được phát hiện, dữ liệu nào đang thu và sản phẩm nào đang dùng.
+Evaluate Datadog usage and collector resources against actual scope. Never estimate costs from a raw IP count in a CIDR; know which devices are discovered, what data is collected, and which products apply.
 
-### 15.1. Thay đổi profile cần vòng đời
+### 15.1. Profile changes need a lifecycle
 
-Khi bổ sung metric vendor:
+When adding vendor metrics:
 
-1. Ghi câu hỏi cần trả lời.
-2. Xác nhận OID, unit và type.
-3. Kiểm tra một thiết bị đại diện.
-4. Xem mapping interface/tags.
-5. Đo thời gian check và tải.
-6. Áp dụng tới đúng nhóm thiết bị.
-7. Giữ cách hoàn nguyên cấu hình nếu có vấn đề.
+1. Record the question to answer.
+2. Confirm OID, unit, and type.
+3. Test on one representative device.
+4. Check interface/tag mapping.
+5. Measure check duration and load.
+6. Apply to the exact device group.
+7. Keep a rollback plan if issues arise.
 
-Không sửa trực tiếp các default profile có thể bị reset khi nâng Agent. Với phương án file, dùng vị trí custom profiles được hướng dẫn. [NDM Profile Configuration](https://docs.datadoghq.com/network_monitoring/devices/profiles/).
+Do not edit default profiles directly where Agent upgrades can overwrite them. For file-based setups, use the documented custom profiles directory. [NDM Profile Configuration](https://docs.datadoghq.com/network_monitoring/devices/profiles/).
 
-## 16. Dashboard và monitor có hành động cụ thể
+## 16. Dashboards and monitors with concrete actions
 
-Một dashboard tối thiểu cho site có thể gồm:
+A minimal site dashboard can include:
 
-- Trạng thái collection theo thiết bị.
-- Những interfaces quan trọng và trạng thái mong muốn.
-- In/out rate cùng capacity đúng.
-- Errors/discards theo hướng và interface.
-- Sức khỏe phần cứng theo khả năng thiết bị.
-- Traps/logs liên quan nếu đã cấu hình.
-- Link tới inventory và chủ sở hữu.
+- Collection status per device.
+- Critical interfaces and intended states.
+- In/out rates alongside right capacities.
+- Errors/discards by direction and interface.
+- Hardware health where device-supported.
+- Related traps/logs if configured.
+- Links to inventory and owners.
 
-Không dùng một tổng bandwidth toàn site để thay cho mọi uplink. Traffic có thể được đếm trên nhiều interface dọc đường, nên cộng không đúng topology có thể lặp cùng dữ liệu.
+Do not sum site-wide bandwidth across all ports to represent every uplink. Traffic may be counted across multiple interfaces along a path, so ignoring topology risks double counting.
 
-### 16.1. Các monitor cần phân biệt
+### 16.1. Monitors to keep distinct
 
-| Monitor | Ý nghĩa cần ghi |
+| Monitor | Meaning to convey |
 |---|---|
-| SNMP collection thất bại | Collector không đọc được từ thiết bị |
-| Interface quan trọng không hoạt động | Trạng thái quan sát lệch ý định quản trị |
-| Utilization cao kéo dài | Capacity có thể cần kiểm tra |
-| Error/discard bất thường | Cần điều tra interface cùng workload |
-| Phần cứng báo tình trạng xấu | Kiểm tra sensor/component và thiết bị |
-| Mất dữ liệu collector | Không đủ bằng chứng để đánh giá thiết bị |
+| SNMP collection failed | Collector cannot read from device |
+| Critical interface down | Observed status deviates from administrative intent |
+| Sustained high utilization | Capacity may need inspection |
+| Abnormal errors/discards | Inspect interface alongside workload |
+| Hardware reports degraded state | Inspect sensor/component and device |
+| Collector missing data | Insufficient evidence to judge the device |
 
-Ngưỡng phải dựa vào baseline, vai trò interface và khả năng phản ứng. Đừng paging cho mọi port down hoặc mọi lần counter lỗi tăng một đơn vị.
+Thresholds must reflect baselines, interface roles, and response capability. Do not page for every down port or every single error counter increment.
 
-### 16.2. Mất SNMP khác mất dịch vụ
+### 16.2. Losing SNMP differs from losing service
 
-Nếu management ACL sai sau thay đổi, SNMP có thể mất trong khi traffic ứng dụng vẫn đi qua.
+If a management ACL breaks after a change, SNMP may stop while application traffic continues flowing.
 
-Ngược lại, một thiết bị vẫn trả SNMP không chứng minh mọi đường chuyển tiếp và ứng dụng đều khỏe.
+Conversely, a device answering SNMP does not prove all forwarding paths and applications are healthy.
 
-Thông báo nên mô tả chính xác:
+Alerts should state precisely:
 
-> Collector site A không thu được SNMP từ thiết bị X trong cửa sổ kiểm tra.
+> Site A collector failed to collect SNMP from device X within the check window.
 
-Sau đó yêu cầu kiểm tra đường quản lý, thiết bị và tác động ứng dụng tương ứng.
+Then instruct checking the management path, device, and corresponding application impact.
 
-Không thêm thao tác reset hoặc thay đổi cấu hình thiết bị tự động vào cảnh báo chỉ vì collection thất bại.
+Never wire automated device resets or config changes onto alerts solely because polling failed.
 
-## 17. Tình huống: đường WAN gần đầy nhưng dashboard trông thấp
+## 17. Scenario: WAN link near saturation yet dashboard looks low
 
-Giả sử người dùng site A phản ánh ứng dụng chậm. CNM/APM cho thấy giao tiếp ra ngoài có vấn đề cần điều tra, nhưng chưa giải thích được trạng thái uplink.
+Suppose site A users report slow applications. CNM/APM reveal outbound communication issues needing investigation, yet do not explain uplink state.
 
-Nhóm bổ sung SNMP cho router biên.
+The team adds SNMP on the edge router.
 
-### 17.1. Kiểm tra identity và dữ liệu
+### 17.1. Verify identity and data
 
-Nhóm xác nhận:
+The team confirms:
 
-- Đúng thiết bị và interface WAN.
-- Counter rate được lấy đúng chiều.
-- Không bị reset trong cửa sổ.
-- Unit đã được hiểu.
-- Profile và timestamp đúng.
+- Exact device and WAN interface.
+- Counter rate read in the right direction.
+- No resets in the window.
+- Units understood.
+- Profile and timestamps accurate.
 
-Tốc độ quan sát khoảng 80 Mbps. Port vật lý được báo 1 Gbps, nhưng đường dịch vụ chỉ được cấp 100 Mbps.
+Observed speed is around 80 Mbps. The physical port reports 1 Gbps, yet the service circuit is provisioned for only 100 Mbps.
 
-### 17.2. Phân tích capacity đúng
+### 17.2. Analyze capacity accurately
 
-Với mẫu số port:
+With physical port denominator:
 
 ```text
-80 Mbps / 1.000 Mbps = 8%
+80 Mbps / 1,000 Mbps = 8%
 ```
 
-Với mẫu số dịch vụ đang đánh giá:
+With the evaluated service denominator:
 
 ```text
 80 Mbps / 100 Mbps = 80%
 ```
 
-Hai phép tính không mâu thuẫn; chúng trả lời hai câu hỏi khác nhau.
+The two calculations do not contradict; they answer two different questions.
 
-Nhóm ghi capacity và cấu hình hiển thị theo cách được hỗ trợ, rồi đối chiếu discards, queue hoặc dữ liệu vendor có sẵn. Họ không kết luận mọi lỗi đều do băng thông chỉ từ 80%.
+The team records true capacity and configures display appropriately, then checks discards, queues, or available vendor data. They do not conclude every error stems from bandwidth solely from the 80% figure.
 
-### 17.3. Kết hợp tín hiệu
+### 17.3. Combine signals
 
-| Nguồn | Vai trò |
+| Source | Role |
 |---|---|
-| SNMP | Tải và trạng thái interface thiết bị |
-| Traps/logs | Thay đổi ngắn hoặc thông báo của thiết bị |
-| Flow data nếu có | Những luồng góp phần vào traffic |
-| CNM | Giao tiếp và phụ thuộc được quan sát |
-| APM/logs ứng dụng | Tác động request và dependency |
+| SNMP | Device interface load and state |
+| Traps/logs | Brief transitions or device notifications |
+| Flow data if available | Flows contributing to traffic |
+| CNM | Observed communications and dependencies |
+| App APM/logs | Request and dependency impact |
 
-Sau điều chỉnh, nhóm kiểm tra request latency và kết quả nghiệp vụ, cùng tải interface. Một biểu đồ utilization đẹp hơn chưa tự chứng minh người dùng đã hết vấn đề.
+After tuning, the team monitors request latency and business outcomes alongside interface load. A cleaner utilization chart alone does not prove users are free of trouble.
 
-## 18. Bài thực hành và tiêu chí hoàn thành
+## 18. Practice exercise and completion criteria
 
-### Nhiệm vụ
+### Task
 
-Chọn một thiết bị mạng trong môi trường được phép dùng.
+Select a network device in an authorized environment.
 
-1. Viết câu hỏi vận hành cần SNMP trả lời.
-2. Ghi IP quản lý, model, firmware và chủ sở hữu.
-3. Chọn collector cùng đường mạng thực tế.
-4. Xác nhận version, user/view và credential reference.
-5. Cấu hình một instance thủ công.
-6. Kiểm tra check, profile và dữ liệu hệ thống.
-7. Chọn một interface, đối chiếu identity và trạng thái.
-8. Xem counters/rate với đúng đơn vị và khoảng.
-9. Ghi capacity dùng khi đánh giá utilization.
-10. Chỉ mở rộng discovery sau khi bài thử nhỏ đạt yêu cầu.
-11. Nếu cần traps, kiểm chứng đường riêng.
-12. Thiết kế dashboard/monitor và ghi những giới hạn còn lại.
+1. Write the operational question SNMP needs to answer.
+2. Record management IP, model, firmware, and owner.
+3. Choose the collector along with its real network path.
+4. Verify version, user/view, and credential reference.
+5. Configure one manual instance.
+6. Inspect check, profile, and system data.
+7. Pick an interface; cross-check identity and state.
+8. Read counters/rates with matching units and window.
+9. Record the capacity used when evaluating utilization.
+10. Expand discovery only after the small test meets requirements.
+11. If traps are needed, validate that path separately.
+12. Design dashboards/monitors and document remaining limits.
 
-Không phát tải lớn hoặc bật/tắt cổng sản xuất để tạo dữ liệu. Dùng trạng thái hiện có, thiết bị lab hoặc phép thử được môi trường cho phép.
+Do not generate heavy load or bounce production ports just to create data. Use existing state, lab hardware, or environment-approved tests.
 
-### Mẫu biên bản
+### Report template
 
 ```text
-Câu hỏi vận hành:
-Site và phạm vi:
-Thiết bị/model/firmware:
-Địa chỉ quản lý:
-Collector và IP nguồn:
+Operational question:
+Site and scope:
+Device/model/firmware:
+Management address:
+Collector and source IP:
 SNMP version:
-User/view và credential reference:
+User/view and credential reference:
 Profile:
 Device identity/namespace:
 Interface index/name/alias:
-Metric/OID đã kiểm chứng:
-Type và unit:
-Chu kỳ và khoảng thời gian:
-Capacity mẫu số:
-Counter reset/discontinuity đã xem:
-Traps nếu có:
-Nguồn đối chứng:
-Monitor và owner:
-Giới hạn/chưa kiểm chứng:
-Bước tiếp theo:
+Verified metric/OID:
+Type and unit:
+Interval and time window:
+Capacity denominator:
+Counter resets/discontinuities checked:
+Traps if applicable:
+Reconciliation sources:
+Monitor and owner:
+Limitations/unverified items:
+Next steps:
 ```
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Bài thực hành đạt yêu cầu khi:
+The exercise meets requirements when:
 
-- Có lý do rõ ràng để bổ sung SNMP.
-- Không nhầm collector với SNMP agent trên thiết bị.
-- Scope và IP nguồn được xác nhận từ collector thực tế.
-- Xác thực và quyền đọc được mô tả đúng.
-- Profile và OID được kiểm tra trên model/firmware đã ghi.
-- Một interface được đối chiếu đầy đủ identity, trạng thái và metric.
-- Không nhầm counter với rate hoặc byte với bit.
-- Capacity mẫu số phản ánh câu hỏi đang đánh giá.
-- Polling, traps và những đường khác có trạng thái nghiệm thu riêng.
-- Cảnh báo chỉ ra tác động cần kiểm tra cùng đội chịu trách nhiệm.
+- There is a clear rationale for adding SNMP.
+- The collector is not confused with the device's SNMP agent.
+- Scope and source IP are verified from the real collector.
+- Authentication and read permissions are described accurately.
+- Profiles and OIDs are checked on the documented model/firmware.
+- One interface is fully reconciled across identity, status, and metrics.
+- Counters are not confused with rates, nor bytes with bits.
+- The capacity denominator reflects the question under evaluation.
+- Polling, traps, and other paths track separate validation statuses.
+- Alerts point to impacts to inspect along with the responsible team.
 
-Kết quả là một đường thu thiết bị mạng có thể vận hành: đúng thiết bị, đúng phép đo, đúng phạm vi và đủ ngữ cảnh để kết nối với điều tra hạ tầng cùng ứng dụng.
+The outcome is an operable network device collection path: right device, right measurements, right scope, and enough context to connect with infrastructure and application investigations.

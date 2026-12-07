@@ -1,24 +1,24 @@
-# Tích hợp một dịch vụ OpenTelemetry và đối chiếu dữ liệu
+# Integrating an OpenTelemetry Service and Reconciling Data
 
-## Mục tiêu của bài thực hành
+## Lab objective
 
-Bài này đưa một dịch vụ Java Spring Boot dùng OpenTelemetry vào Datadog, rồi kiểm chứng dữ liệu bằng một lượt tải có kết quả biết trước. Kết quả cần đạt gồm ba việc: dữ liệu đi đúng đường, danh tính dịch vụ thống nhất giữa các tín hiệu, và số liệu trong Datadog giải thích được bằng hành vi của ứng dụng.
+This lab brings a Java Spring Boot service instrumented with OpenTelemetry into Datadog, then verifies the data using a test load with known expected outcomes. Success requires three things: data follows the right path, service identity stays consistent across signals, and Datadog figures can be explained by application behavior.
 
-Một màn hình có trace chưa đủ chứng minh tích hợp hoàn chỉnh. Metric có thể thiếu tag môi trường, log có thể chưa mang context, hoặc một tín hiệu đang được gửi hai lần. Vì vậy, bài thực hành đặt các điểm đối chiếu ở ứng dụng, Collector và Datadog.
+A screen showing traces alone does not prove a complete integration. Metrics might miss an environment tag, logs might lack trace context, or one signal might be emitted twice. Accordingly, this lab places reconciliation checkpoints at the application, the Collector, and Datadog.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-- Chọn một đường OTLP cho một dịch vụ, xác định nơi giữ API key và nơi áp dụng cấu hình.
-- Kiểm tra resource attributes, kiểu metric, temporality và context của log.
-- Đối chiếu request thực tế với custom counter, span nghiệp vụ và log hoàn tất.
-- Khoanh vùng sai lệch do thu thập, truyền dữ liệu, ánh xạ, truy vấn hoặc lưu giữ.
-- Ghi lại phạm vi tính năng đã xác minh cùng giới hạn về chi phí và độ đầy đủ.
+- Choose an OTLP path for a service, identify where to store the API key, and know where to apply configuration.
+- Inspect resource attributes, metric types, temporality, and log context.
+- Reconcile live requests against a custom counter, business span, and completion log.
+- Isolate discrepancies caused by collection, transport, mapping, querying, or retention.
+- Document verified feature scope along with cost and completeness limits.
 
-Các ví dụ bên dưới dành cho một lab riêng. Người học thực hiện trong môi trường của mình; nội dung bài không tự cài phần mềm hay gửi dữ liệu vào tài khoản Datadog.
+The examples below belong to an isolated lab. Learners execute them in their own environment; this text does not install software or send data into a Datadog account on its own.
 
-## 1. Chọn kiến trúc và xác định phạm vi
+## 1. Choosing the architecture and defining scope
 
-Dùng một ứng dụng và một OpenTelemetry Collector Contrib trên cùng máy hoặc cùng network namespace:
+Run one application and one OpenTelemetry Collector Contrib on the same machine or inside the same network namespace:
 
 ~~~text
 HTTP client
@@ -33,80 +33,80 @@ Collector 127.0.0.1:4318
     |
     | OTLP HTTP, HTTPS + API key
     v
-Datadog OTLP intake của đúng site
+Datadog OTLP intake for the right site
     |
-    +-- Traces: kiểm tra cấu trúc và độ trễ
-    +-- Metrics: kiểm tra tổng counter và tags
-    +-- Logs: kiểm tra sự kiện và context
+    +-- Traces: verify structure and latency
+    +-- Metrics: verify counter totals and tags
+    +-- Logs: verify events and context
 ~~~
 
-Đường Collector hiện được Datadog hướng dẫn cho cấu hình mới dùng exporter OTLP HTTP. Ví dụ chính thức tại thời điểm biên soạn dùng Collector Contrib 0.161.0 và yêu cầu từ 0.154.0. Bài chọn 0.161.0 làm mốc cho tên component bên dưới; khi đổi bản, phải kiểm tra lại cấu hình của đúng distribution. [Hướng dẫn Collector của Datadog](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/)
+The Collector path currently recommended by Datadog for new setups uses the `otlp_http` exporter. Official docs at the time of writing use Collector Contrib `0.161.0` and require at least `0.154.0`. This lab uses `0.161.0` as the reference for component names below; when changing versions, verify configs against that exact distribution. [Datadog Collector Setup Guide](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/)
 
-Mỗi process ứng dụng chỉ có một SDK chịu trách nhiệm instrumentation và mỗi tín hiệu chỉ có một đường gửi về backend. Không đồng thời gắn Datadog Java tracer, một OTel Java agent và một SDK tự khởi tạo vào cùng process. Datadog cũng nêu nguyên tắc một SDK trên mỗi process để tránh instrumentation trùng. [Instrumentation với OpenTelemetry](https://docs.datadoghq.com/opentelemetry/instrument/)
+Each application process should have only one SDK handling instrumentation and one transport path per signal to the backend. Never attach a Datadog Java tracer, an OTel Java agent, and a manually initialized SDK to the same process simultaneously. Datadog likewise emphasizes one SDK per process to avoid duplicate instrumentation. [Instrumenting with OpenTelemetry](https://docs.datadoghq.com/opentelemetry/instrument/)
 
-Phạm vi tối thiểu của bài gồm:
+Minimum scope for this lab:
 
-| Thành phần | Có trong lab | Chưa được suy ra từ lab |
+| Component | Included in lab | Not inferred from lab |
 |---|---|---|
-| HTTP server và span nghiệp vụ | Auto instrumentation HTTP, thêm một span trong mã | Mọi framework hoặc mọi lời gọi bất đồng bộ đều đã được instrument |
-| Custom metric | Counter số lần xử lý kết thúc | Toàn bộ APM RED metrics đã được cấu hình |
-| Log ứng dụng | Logback được chuyển thành OTel log record | Mọi dòng stdout đều được thu thập |
-| Collector | Nhận OTLP, batch, gửi một đích | Có durable queue, HA hoặc khả năng chịu tải production |
-| Hạ tầng và sản phẩm khác | Chỉ quan sát thông tin đã thực sự gửi | Host Monitoring, Kubernetes, Profiling, DSM đều tự xuất hiện |
+| HTTP server and business span | Auto HTTP instrumentation plus one span in code | That every framework or async call is instrumented |
+| Custom metric | Counter of completed executions | Complete APM RED metrics configured |
+| Application logs | Logback bridged into OTel log records | That every stdout line is collected |
+| Collector | Receives OTLP, batches, exports to one target | Durable queues, HA, or production scale capacity |
+| Infrastructure and other products | Observe only signals actually sent | That Host Monitoring, Kubernetes, Profiling, or DSM appear automatically |
 
-Không thêm host receiver, profiler hoặc một pipeline phụ chỉ để làm đầy giao diện. Nếu mục tiêu sau này cần chúng, mở rộng kiến trúc thành một thay đổi riêng và xác minh lại từng tín hiệu.
+Do not add host receivers, profilers, or extra pipelines just to fill UI pages. If later goals need them, expand the architecture in a separate change and re-verify every signal.
 
-## 2. Chuẩn bị trước khi sửa ứng dụng
+## 2. Preparing before modifying the application
 
-Cần có một ứng dụng Spring Boot chạy được, dùng SLF4J/Logback; một JDK tương thích; OpenTelemetry Java agent đã ghim phiên bản; Collector Contrib đúng phiên bản; và quyền xem traces, metrics, logs trong một tổ chức Datadog.
+You need a runnable Spring Boot app using SLF4J/Logback, a compatible JDK, a pinned OpenTelemetry Java agent, the right Collector Contrib version, and permissions to view traces, metrics, and logs in a Datadog organization.
 
-Ghi vào biên bản thực hành:
+Record in your lab logbook:
 
-| Mục | Giá trị cần ghi |
+| Item | Information to record |
 |---|---|
-| Datadog organization và site | Site thực tế, ví dụ datadoghq.com nếu tổ chức thuộc US1 |
-| Java agent | Phiên bản, nguồn tải, checksum hoặc dấu vết artifact |
-| Collector | Distribution, phiên bản và cách chạy |
-| Ứng dụng | Commit hoặc phiên bản build |
-| Dữ liệu mẫu | Chỉ dữ liệu giả, không có thông tin người dùng |
-| Thời gian | Múi giờ dùng khi đọc, thời điểm UTC của lượt chạy |
-| Danh tính | service=otel-checkout, env=lab, version=0.1.0 |
-| Giới hạn | Một instance, tải thấp, thời lượng ngắn |
+| Datadog organization and site | Actual site, e.g., `datadoghq.com` if org is on US1 |
+| Java agent | Version, download source, checksum or artifact details |
+| Collector | Distribution, version, and execution method |
+| Application | Commit or build version |
+| Sample data | Synthetic data only, zero personal info |
+| Time | Timezone used when reading, UTC timestamps of the run |
+| Identity | `service=otel-checkout`, `env=lab`, `version=0.1.0` |
+| Limits | Single instance, low load, short duration |
 
-API key nằm ở môi trường chạy Collector hoặc secret được cấp cho Collector. Ứng dụng chỉ biết địa chỉ Collector. Không đưa key vào repository, log khởi động, ảnh chụp hoặc lệnh tải HTTP của người học.
+The API key lives in the Collector's runtime environment or a secret granted to the Collector. The application knows only the Collector's address. Never put keys into repositories, startup logs, screenshots, or HTTP load commands.
 
-Ví dụ dùng Linux shell cho cấu hình môi trường và lệnh chạy. Với Windows hoặc một process supervisor, đặt các biến tương đương trong môi trường của đúng process. Biến đặt ở một cửa sổ terminal khác không tự truyền sang process đang chạy.
+Examples use Linux shell syntax for env vars and commands. On Windows or under a process supervisor, set equivalent variables in that exact process's environment. Variables exported in a different terminal window do not carry over to an already-running process.
 
-Nếu app và Collector ở hai container riêng, 127.0.0.1 trong app chỉ chính container app. Khi đó dùng DNS của Collector trong mạng riêng, đổi địa chỉ receiver thích hợp và giới hạn truy cập. Cấu hình loopback bên dưới chỉ đúng khi hai process chia sẻ cùng ngăn mạng.
+If the app and Collector run in separate containers, `127.0.0.1` inside the app refers to the app container itself. In that case, use the Collector's DNS name on a private network, adjust the receiver address, and restrict access. Loopback examples below assume both processes share a network stack.
 
-## 3. Khai báo danh tính trước khi phát sinh dữ liệu
+## 3. Declaring identity before generating data
 
-Đặt resource cho ứng dụng:
+Configure the application resource:
 
 ~~~bash
 export OTEL_SERVICE_NAME=otel-checkout
 export OTEL_RESOURCE_ATTRIBUTES='deployment.environment.name=lab,service.version=0.1.0,service.instance.id=otel-checkout-lab-1'
 ~~~
 
-Một instance của lab dùng một giá trị service.instance.id. Nếu chạy thêm replica, mỗi replica phải có định danh riêng ổn định trong vòng đời của nó. Không dùng chung chuỗi mẫu trên mọi replica.
+One lab instance uses one `service.instance.id` value. If running multiple replicas, each replica needs its own unique identifier stable for its lifetime. Never share one sample string across replicas.
 
-Các thuộc tính chính được đối chiếu như sau:
+Key attribute mappings:
 
-| Resource của OpenTelemetry | Danh tính cần thấy trong Datadog |
+| OpenTelemetry resource | Identity expected in Datadog |
 |---|---|
-| service.name | service:otel-checkout |
-| deployment.environment.name | env:lab |
-| service.version | version:0.1.0 |
+| `service.name` | `service:otel-checkout` |
+| `deployment.environment.name` | `env:lab` |
+| `service.version` | `version:0.1.0` |
 
-Datadog có ánh xạ ngữ nghĩa cho ba thuộc tính này. Tên deployment.environment.name thay cho deployment.environment đã bị deprecated; với một đường thu thập khác, cần kiểm tra khả năng hỗ trợ của phiên bản thành phần đang dùng. [Ánh xạ OpenTelemetry sang Datadog](https://docs.datadoghq.com/opentelemetry/mapping/semantic_mapping/)
+Datadog provides semantic mapping for these three attributes. `deployment.environment.name` replaces the deprecated `deployment.environment`; with different collection versions, check what your component versions support. [OpenTelemetry to Datadog Semantic Mapping](https://docs.datadoghq.com/opentelemetry/mapping/semantic_mapping/)
 
-Resource mô tả thực thể phát tín hiệu. Attribute của một span hoặc metric point mô tả hoạt động cụ thể. Bài dùng lab.mode trên span với ba giá trị normal, slow, error, và outcome trên metric với hai giá trị success, error.
+Resources describe the emitting entity. Attributes on a span or metric point describe specific operations. This lab uses `lab.mode` on spans (`normal`, `slow`, `error`) and `outcome` on metrics (`success`, `error`).
 
-Không đưa URL nguyên dạng, request ID, user ID, token hay nội dung request vào tag của counter. Một request ID có thể hữu ích khi điều tra log nhưng không phải chiều phân nhóm cần thiết cho bài đếm request này. Trước khi bật việc biến mọi resource attribute thành metric tag, chỉ giữ những resource đã kiểm soát.
+Never put raw URLs, request IDs, user IDs, tokens, or request payloads into counter tags. A request ID helps when investigating logs, not as a grouping dimension on this request counter. Keep resource attributes tightly controlled before enabling resource-to-tag mapping.
 
-## 4. Cấu hình Java agent và OTLP
+## 4. Configuring the Java agent and OTLP
 
-Đặt cấu hình xuất dữ liệu cho process ứng dụng:
+Set export configuration for the application process:
 
 ~~~bash
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
@@ -121,23 +121,23 @@ export OTEL_TRACES_SAMPLER=parentbased_always_on
 java -javaagent:/opt/otel/opentelemetry-javaagent.jar -jar app.jar
 ~~~
 
-Đường dẫn JAR là vị trí người học đã cài, không phải tên artifact cần tải bằng mọi giá. Ghim bản agent tương thích và kiểm tra agent được gắn vào đúng process Java.
+The JAR path reflects where the learner installed it, not a mandatory filename. Pin a compatible agent version and verify the agent attached to the right Java process.
 
-Địa chỉ chung OTEL_EXPORTER_OTLP_ENDPOINT là base URL. Với HTTP/protobuf, SDK xây dựng đường dẫn tín hiệu như /v1/traces, /v1/metrics và /v1/logs. Nếu dùng biến endpoint riêng cho một tín hiệu, cung cấp URL đúng cho tín hiệu đó; không nhân đôi phần đường dẫn. Cổng và giao thức phải trùng receiver đang mở. [Cấu hình OTLP exporter](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/)
+`OTEL_EXPORTER_OTLP_ENDPOINT` is a base URL. With `http/protobuf`, the SDK appends signal paths `/v1/traces`, `/v1/metrics`, and `/v1/logs`. If using per-signal endpoint variables instead, provide the full signal URL without duplicating paths. Port and protocol must match the open receiver. [OTLP Exporter Configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/)
 
-Khoảng xuất metric 5 giây giúp lab quan sát nhanh, không phải yêu cầu cho production. Sampler parentbased_always_on giữ các trace gốc do lượt tải trực tiếp tạo ra và tôn trọng quyết định của parent. Vì vậy, lượt tải trong bài không gửi một remote parent có quyết định không lấy mẫu. Các thuộc tính SDK, exporter và sampler phải được đọc theo phiên bản Java đang dùng. [Cấu hình SDK Java](https://opentelemetry.io/docs/languages/java/configuration/)
+A 5-second metric export interval speeds up lab feedback and is not a production requirement. `parentbased_always_on` retains root traces created by direct load calls while respecting parent decisions—so lab requests must not carry an unsampled remote parent header. Always read SDK, exporter, and sampler properties for your exact Java version. [Java SDK Configuration](https://opentelemetry.io/docs/languages/java/configuration/)
 
-Datadog OTLP metrics intake yêu cầu delta. Với counter trong bài, phải thấy monotonic sum có aggregation temporality DELTA ở đầu ra SDK hoặc Collector; việc đặt một biến môi trường chưa phải bằng chứng dữ liệu đã đổi. Cấu hình Java chọn delta không biến mọi loại instrument thành delta, nên không tự coi các JVM metric hoặc UpDownCounter bổ sung là hợp lệ cho đường này. Nếu nhận lỗi cumulative, xác định metric gây lỗi và dùng chuyển đổi được hỗ trợ hoặc tắt luồng bổ sung đó trong lab. [Yêu cầu của OTLP metrics intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/)
+Datadog's OTLP metrics intake requires `delta` temporality. For the counter in this lab, verify a monotonic sum with `DELTA` aggregation temporality leaving the SDK or Collector; setting an env var does not prove data changed on its own. Setting Java temporality preference to delta does not make every instrument type delta, so do not assume extra JVM metrics or `UpDownCounter`s work on this path automatically. If you hit cumulative errors, identify the offending metric and either convert it via a supported processor or disable that extra stream in the lab. [OTLP Metrics Intake Requirements](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/)
 
-Đặc biệt, OTEL_LOGS_EXPORTER=otlp chỉ chọn nơi xuất OTel log records. Nó không tự biến mọi dòng in ra console thành log record. Cần instrumentation/bridge Logback phù hợp với bản Java agent. Ghi một log thử trong active span và xác minh Collector nhận được log record trước khi chạy toàn bộ tải.
+Specifically, `OTEL_LOGS_EXPORTER=otlp` only selects where OTel log records are exported. It does not magically turn arbitrary console `println`s into log records. You need a working Logback bridge/instrumentation matching your Java agent version. Emit a test log inside an active span and verify the Collector receives a log record before running the full load.
 
-Các cấu hình bắt MDC hoặc structured attributes của Logback có phạm vi riêng và có thể thu thập dữ liệu nhạy cảm. Lab không bật capture toàn bộ MDC. [Cấu hình Logback Appender instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/blob/main/instrumentation/logback/logback-appender-1.0/javaagent/README.md)
+Options that capture all MDC or structured Logback attributes carry their own scope and can leak sensitive data. This lab keeps full-MDC capture disabled. [Logback Appender Instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/blob/main/instrumentation/logback/logback-appender-1.0/javaagent/README.md)
 
-## 5. Tạo một hoạt động có kết quả đối chiếu được
+## 5. Creating an operation with reconcilable outcomes
 
-Thêm endpoint lab vào ứng dụng có sẵn. Mã sau minh họa một controller hoàn chỉnh cho phần hành vi; đặt package đúng với cấu trúc của ứng dụng và thêm dependency API io.opentelemetry:opentelemetry-api với phiên bản được quản lý trong build của dự án.
+Add the lab endpoint to an existing application. The code below illustrates a complete controller for the test behavior; place it in your app's package structure and add `io.opentelemetry:opentelemetry-api` managed at your project's compatible version.
 
-Chỉ dùng API để lấy meter/tracer do agent cung cấp. Không thêm đoạn tạo SdkTracerProvider, SdkMeterProvider hoặc OpenTelemetrySdk thứ hai.
+Use only the API to obtain the agent-provided meter/tracer. Never initialize a second `SdkTracerProvider`, `SdkMeterProvider`, or `OpenTelemetrySdk`.
 
 ~~~java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -219,27 +219,27 @@ public class OtelLabController {
 }
 ~~~
 
-Trong lượt tải bình thường của bài, ứng dụng không bị ngắt và chỉ dùng ba mode hợp lệ. Mỗi request hợp lệ tạo đúng một span lab.work, một lần tăng counter và một log hoàn tất do controller phát ra. HTTP server span do auto instrumentation tạo riêng; vì thế tổng mọi span không bằng tổng request.
+During normal lab runs, the app is not interrupted and only the three valid modes are used. Each valid request creates one `lab.work` span, one counter increment, and one controller completion log. Auto-instrumentation creates HTTP server spans separately, so total spans across all operations will not equal request count.
 
-Đoạn mã đặt log trong scope của span nghiệp vụ. Nếu Logback bridge hoạt động, record có thể mang context của span đó. Body có chữ outcome=success chỉ là văn bản để tìm kiếm; nó chưa bảo đảm Datadog có một facet outcome được parse.
+The code logs inside the business span's active scope. When the Logback bridge works, the log record carries that span's context. Having `outcome=success` in the message body is just searchable text; it does not guarantee Datadog parses an `outcome` facet automatically.
 
-Mã không tạo một transaction thật, không gọi thanh toán, không cố tình làm chậm cơ sở dữ liệu. Đây là cơ chế tạo bằng chứng có giới hạn. Không triển khai endpoint gây lỗi có chủ đích này lên một dịch vụ đang nhận traffic thật.
+This code performs no real transactions, payment calls, or database slowdowns. It is a bounded evidence mechanism. Never deploy an intentional error endpoint onto a service handling live traffic.
 
-Nếu bật một framework instrumentation khác tự tạo thêm span quanh controller, vẫn giữ cùng quy ước: chỉ đếm span có tên lab.work do mã này tạo. Ghi nhận mọi span phụ thay vì xóa chúng chỉ để tổng span trùng số request.
+If another framework instrumentation emits extra spans around the controller, stick to the same rule: count only `lab.work` spans emitted by this code. Record any extra spans rather than trying to suppress them just to force total spans to match requests.
 
-## 6. Dựng Collector tối thiểu cho lab
+## 6. Setting up a minimal Collector for the lab
 
-Cấp hai biến cho process Collector:
+Supply two variables to the Collector process:
 
 ~~~bash
 export DD_SITE=datadoghq.com
-# DD_API_KEY được cấp từ secret của môi trường chạy Collector.
-# DD_SITE phải là site thực tế của tổ chức.
+# DD_API_KEY is supplied from the Collector runtime's secret store.
+# DD_SITE must match your organization's actual site.
 ~~~
 
-Không dùng giá trị site ví dụ nếu tổ chức thuộc một site khác. Xác minh endpoint khả dụng cho site của mình theo tài liệu trước khi gửi.
+Do not leave an example site if your organization lives on another site. Check the valid endpoint for your site per docs before sending.
 
-Nội dung cấu hình lab:
+Lab configuration:
 
 ~~~yaml
 receivers:
@@ -275,70 +275,70 @@ service:
       exporters: [otlp_http/datadog]
 ~~~
 
-Đây là cấu hình rút gọn do bài thực hành chọn, không phải toàn bộ cấu hình production chính thức. Cú pháp exporter, endpoint và header dựa trên đường OTLP HTTP được Datadog hướng dẫn. [Cấu hình Collector và OTLP HTTP exporter](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/)
+This is a stripped-down lab config, not a full production configuration. Exporter syntax, endpoint, and headers follow Datadog's OTLP HTTP exporter guide. [Collector Setup and OTLP HTTP Exporter](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/)
 
-Lưu cấu hình ở vị trí người học quản lý, rồi dùng binary đúng distribution, ví dụ:
+Save the file in a learner-managed path and run the exact distribution binary, for example:
 
 ~~~bash
 otelcol-contrib --config ./collector-lab.yaml
 ~~~
 
-Kiểm tra log khởi động xác nhận cả ba pipeline được khởi tạo, không có component không nhận diện, không có biến môi trường thiếu và không có lỗi xác thực. Nếu bản binary không hỗ trợ tên component này, đối chiếu phiên bản và distribution; không đổi hàng loạt tên từ một ví dụ cũ sang một bản mới bằng phỏng đoán.
+Check startup logs to confirm all three pipelines initialized without unknown components, missing env vars, or auth errors. If your binary rejects these component names, verify its version and distribution rather than renaming components by guesswork from stale examples.
 
-Receiver loopback không yêu cầu mở OTLP ra Internet. Khi chuyển sang mạng riêng nhiều máy, thiết kế lại TLS, xác thực và giới hạn nguồn truy cập. HTTPS từ Collector đến Datadog vẫn giữ kiểm tra chứng chỉ; không vô hiệu hóa TLS để bỏ qua lỗi cấu hình.
+A loopback receiver avoids exposing OTLP to the internet. Across multi-host private networks, design TLS, authentication, and source allowlists properly. Keep HTTPS certificate verification intact from Collector to Datadog; never disable TLS to bypass config issues.
 
-Header resource_attributes_as_tags bật ánh xạ resource thành metric tags cho luồng của bài. Vì vậy, nếu thêm resource có giá trị thay đổi theo request, chi phí và số chuỗi thời gian có thể tăng. Kiểm soát resource ở đầu nguồn thay vì để một pipeline chung thu mọi thuộc tính tùy ý.
+`resource_attributes_as_tags` maps resource attributes onto metric tags for this flow. Therefore, adding per-request values to resources will multiply time series and costs. Control resources at the source rather than letting a shared pipeline pass arbitrary attributes.
 
-Cấu hình này không có bước cumulativetodelta. Nó dựa vào counter nguồn đã là delta. Khi cần nhận thêm cumulative sums hoặc histogram từ nguồn khác, thiết kế chuyển đổi thích hợp rồi thử với chính metric đó. Chuyển cumulative sang delta cần giữ trạng thái theo chuỗi; việc đổi Collector xử lý một chuỗi hoặc restart có thể ảnh hưởng các điểm đầu tiên. [Delta temporality trong OpenTelemetry](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/)
+This config omits a `cumulativetodelta` processor because it expects delta counters from the source. When adding cumulative sums or histograms from other sources, design the conversion deliberately and test with that exact metric. Converting cumulative to delta is stateful per series; restarting or changing which Collector handles a series affects initial points. [Delta Temporality in OpenTelemetry](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/)
 
-### Giới hạn về trace metrics
+### Limits regarding trace metrics
 
-Một custom counter tên lab.otel.requests không thay thế cấu hình APM RED metrics. Cấu hình tối thiểu trên cũng không có connector tính RED trước sampling.
+A custom counter named `lab.otel.requests` does not replace APM RED metrics. Nor does this minimal config include a connector computing RED metrics before sampling.
 
-Nếu cần các số liệu tổng hợp phục vụ các trang APM, mở rộng theo cấu hình span_metrics connector đầy đủ trong hướng dẫn Datadog, đặt điểm tính trước bước giảm mẫu tại Collector và kiểm tra dữ liệu mà Collector thực sự nhận được. Không bật đồng thời hai cơ chế tính cùng bộ trace metrics. [Trace metrics từ OpenTelemetry](https://docs.datadoghq.com/opentelemetry/integrations/trace_metrics/)
+If you need aggregate metrics powering APM service pages, extend using Datadog's `span_metrics` connector guide, place calculation *before* Collector sampling, and inspect what the Collector actually receives. Never enable two parallel mechanisms computing the same trace metrics. [Trace Metrics from OpenTelemetry](https://docs.datadoghq.com/opentelemetry/integrations/trace_metrics/)
 
-Trong bài này, việc nghiệm thu traces dựa trên mẫu trace tìm được và span nghiệp vụ có context đúng. Không lấy một trang tổng hợp trống làm bằng chứng rằng Collector chưa gửi bất kỳ span nào.
+In this lab, trace verification relies on finding sample traces and business spans with accurate context. Do not treat an empty aggregate summary page as proof that the Collector sent zero spans.
 
-## 7. Kiểm tra từng chặng trước lượt tải chính
+## 7. Checking each hop before the main load run
 
-Khởi động Collector trước ứng dụng. Gọi một request normal, một slow và một error để làm nóng. Ghi lại khoảng thời gian làm nóng; không cộng các request này vào lượt đo chính.
+Start the Collector before the application. Send one `normal`, one `slow`, and one `error` request to warm up. Record the warm-up window and exclude those calls from the main test count.
 
-Xác minh theo thứ tự:
+Verify in order:
 
-1. Client nhận được HTTP status đúng.
-2. Ứng dụng có một log hoàn tất cho request thử.
-3. Collector nhận được dữ liệu của service otel-checkout cho từng tín hiệu.
-4. Collector không báo lỗi export liên tục, queue không tích tụ vô hạn.
-5. Datadog tìm được ít nhất một dữ liệu tương ứng trong đúng site, service, env và thời gian.
+1. Client receives expected HTTP statuses.
+2. App emits one completion log per test request.
+3. Collector receives data for service `otel-checkout` on every signal.
+4. Collector shows no continuous export errors or unbounded queue growth.
+5. Datadog surfaces at least one matching datapoint in the right site, service, env, and time range.
 
-Có thể tạm thêm debug exporter để xem một lượng nhỏ dữ liệu giả ngay trong lab. Nó là một nhánh xuất cục bộ để chẩn đoán, không phải một đường gửi thứ hai về Datadog. Không để verbosity cao chạy lâu hoặc xuất payload thật.
+You can temporarily add a `debug` exporter to inspect a tiny batch of synthetic data locally. It is a local diagnostic branch, never a second shipping path to Datadog. Never leave verbose debug logging running long or printing real payloads.
 
-Khi xem record ở Collector, ghi lại:
+When inspecting records at the Collector, record:
 
-| Tín hiệu | Những trường cần kiểm tra |
+| Signal | Fields to verify |
 |---|---|
-| Trace | service.name, deployment.environment.name, service.version, trace ID, span ID, parent span ID, tên lab.work, lab.mode |
-| Metric | Tên lab.otel.requests, unit, monotonic sum, DELTA, outcome, resource, thời gian điểm |
-| Log | Nội dung hoàn tất, severity, timestamp, resource, TraceId và SpanId có giá trị |
+| Trace | `service.name`, `deployment.environment.name`, `service.version`, trace ID, span ID, parent span ID, name `lab.work`, `lab.mode` |
+| Metric | Name `lab.otel.requests`, unit, monotonic sum, `DELTA`, `outcome`, resource, point timestamps |
+| Log | Completion text, severity, timestamp, resource, non-empty `TraceId` and `SpanId` |
 
-Không cần chép toàn bộ payload. Một mẫu đã lược dữ liệu nhạy cảm cùng tên phiên bản cấu hình đủ để minh họa cấu trúc.
+You do not need to copy full payloads. One sanitized sample alongside config versions suffices to illustrate structure.
 
-Collector có internal telemetry để xem lỗi nhận, lượng dữ liệu qua pipeline, lỗi export, queue và tài nguyên của process. Mặc định có endpoint Prometheus nội bộ ở cổng 8888; tên metric và cách cấu hình có thay đổi theo phiên bản, nên đọc danh sách đang được binary cung cấp thay vì chép tên từ một dashboard cũ. [Internal telemetry của Collector](https://opentelemetry.io/docs/collector/internal-telemetry/)
+The Collector exposes internal telemetry for receiver errors, pipeline throughput, export errors, queues, and process resources. By default, it exposes an internal Prometheus endpoint on port `8888`; exact metric names and configuration vary across versions, so check your binary's live metrics instead of copying names from old dashboards. [Collector Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/)
 
-Metric “accepted spans” đo span, không đo request; metric “accepted metric points” đo điểm xuất, không đo giá trị counter; metric “sent log records” có thể gồm nhiều logger. Chỉ so sánh các đơn vị giống nhau.
+`"accepted spans"` counts spans, not requests; `"accepted metric points"` counts points, not counter increments; `"sent log records"` may cover multiple loggers. Compare only matching units.
 
-## 8. Chạy lượt tải có kết quả biết trước
+## 8. Running a test load with known expected outcomes
 
-Dừng traffic khác vào endpoint lab. Sau warm-up, đợi các batch trước được xuất và chọn một mốc T0. Chạy tuần tự 35 request:
+Stop any other traffic to the lab endpoint. After warm-up, wait for prior batches to flush and record a start mark `T0`. Send 35 sequential requests:
 
-| Mode | Số request | HTTP mong đợi | Kết quả counter | Log hoàn tất |
+| Mode | Request count | Expected HTTP | Counter outcome | Completion logs |
 |---|---:|---|---|---:|
-| normal | 20 | 200 | success tăng 20 | 20 |
-| slow | 10 | 200 | success tăng 10 | 10 |
-| error | 5 | 503 | error tăng 5 | 5 |
-| Tổng | 35 | 30 thành công, 5 lỗi có chủ đích | success=30; error=5 | 35 |
+| normal | 20 | 200 | `success` +20 | 20 |
+| slow | 10 | 200 | `success` +10 | 10 |
+| error | 5 | 503 | `error` +5 | 5 |
+| Total | 35 | 30 successes, 5 intentional errors | `success=30`; `error=5` | 35 |
 
-Lệnh tải ví dụ:
+Example load commands:
 
 ~~~bash
 for i in $(seq 1 20); do
@@ -354,181 +354,181 @@ for i in $(seq 1 5); do
 done
 ~~~
 
-Không bật retry ở client. Mỗi lần retry thực sự đến handler là một lần xử lý khác và sẽ tăng counter. Không dùng curl --fail theo cách khiến một vòng lặp dừng ở lỗi 503 có chủ đích mà không ghi nhận đủ lượt.
+Disable client retries. Any retry hitting the handler executes again and increments the counter. Do not pass `curl --fail` in a way that aborts the loop on intentional 503 errors before sending all iterations.
 
-Ghi thời điểm kết thúc T1, sau đó chờ nhiều hơn một chu kỳ xuất metric, batch và độ trễ ingest quan sát được. Giữ ứng dụng chạy trong thời gian đó; kill process ngay khi curl kết thúc có thể bỏ dữ liệu còn trong bộ đệm.
+Record end time `T1`, then wait longer than one metric export cycle, batch delay, and observed ingestion lag. Keep the application running during this wait; killing the process right when `curl` finishes can discard buffered telemetry.
 
-Chọn khoảng truy vấn bao trùm đầy đủ các khoảng delta của lượt chạy và dữ liệu đến trễ, nhưng loại được warm-up. Với lab chỉ một instance, có thể để một khoảng yên lặng giữa warm-up và T0, rồi kiểm tra timestamp của điểm delta tại Collector. Nếu điểm đầu của cửa sổ còn chứa request warm-up, chưa đủ điều kiện đòi tổng đúng 35.
+Select a query window capturing all delta intervals of the run plus late arrivals while excluding warm-up. With a single instance, leave a quiet gap between warm-up and `T0`, then inspect delta point timestamps at the Collector. If the first bucket still contains warm-up calls, you cannot expect an exact total of 35.
 
-Để tránh nhầm lần chạy trước, ghi khoảng thời gian UTC rõ ràng hoặc dùng một giá trị version riêng cho mỗi phiên thử có kiểm soát. Không tạo tag run ID mới vô hạn trên metric chỉ để tiện lọc.
+To prevent mixing prior runs, record clear UTC intervals or assign a fresh `version` per controlled run. Never create unbounded `run_id` metric tags just for filtering convenience.
 
-## 9. Đối chiếu metrics trong Datadog
+## 9. Reconciling metrics in Datadog
 
-Tìm metric theo tên thực tế đã được ingest, mở metadata để kiểm tra kiểu, đơn vị và tags. Nếu tên bị chuẩn hóa, ghi cả tên tại nguồn và tên tìm thấy ở backend.
+Locate the metric by its actual ingested name, then open metadata to check type, unit, and tags. If the name was normalized, document both the source name and the backend name.
 
-Bộ lọc phải chỉ chọn service otel-checkout, env lab, version của phiên thử và instance đang đo nếu có nhiều instance. Dùng tổng trên các series phù hợp và tổng theo thời gian để đếm toàn bộ request trong cửa sổ.
+Filters must isolate `service:otel-checkout`, `env:lab`, the test `version`, and the measured instance if multiple exist. Sum across matching series and over time to total all requests inside the window.
 
-Một truy vấn có thể có dạng sau sau khi xác minh metric được backend biểu diễn như count và tên được giữ:
+An illustrative query once verified that the backend represents it as a count with preserved name:
 
 ~~~text
 sum:lab.otel.requests{service:otel-checkout,env:lab,version:0.1.0} by {outcome}.as_count()
 ~~~
 
-Truy vấn trên cho các bucket count theo thời gian; để kiểm tra lượt tải, lấy tổng các bucket trong cửa sổ. Điểm cao nhất trên đồ thị không phải tổng lượt chạy. Nếu giao diện hiển thị một loại khác, trước hết xác minh mapping và temporality; không thêm hàm chuyển đổi chỉ để ép biểu đồ ra số mong muốn.
+This query yields per-bucket counts over time; sum the buckets over the window to check the run total. The highest single spike on a chart is not the run total. If the UI displays another type, inspect mapping and temporality first rather than applying math modifiers to force expected numbers.
 
-Kết quả cần giải thích:
+Results to explain:
 
 ~~~text
 completed_success = 30
 completed_error   = 5
 completed_total   = 35
-error_fraction    = 5 / 35 ≈ 14,29%
+error_fraction    = 5 / 35 ≈ 14.29%
 ~~~
 
-Đây là tỷ lệ lỗi của lượt tải giả định, không phải một SLO production. Nếu query đang là requests/second, cần tích phân theo khoảng thời gian thích hợp hoặc chuyển sang cách đọc count đúng ngữ nghĩa. Không cộng trực tiếp các giá trị rate rồi gọi kết quả là số request.
+This is the error ratio of a synthetic run, not a production SLO. If a query plots requests/second, integrate over the matching interval or switch to count display. Never sum rate values directly and call it request count.
 
-Counter delta là số tăng trong từng khoảng xuất. Không lấy điểm delta sau trừ điểm delta trước. Với một nguồn cumulative, việc tính chênh lệch cần xét reset; hai phép đọc khác nhau này không được trộn.
+Delta counters report increments per export interval. Never subtract one delta point from the previous one. With cumulative sources, computing deltas requires handling counter resets; never mix those two models.
 
-Khi metric nhiều hơn 35, lần lượt kiểm tra:
+If the metric exceeds 35, check in order:
 
-- Cửa sổ còn chứa warm-up hoặc traffic ngoài lượt chạy.
-- Handler được gọi lại do retry.
-- Có hai instance cùng nhận tải.
-- Có SDK hoặc nhánh pipeline gửi trùng.
-- Tổng truy vấn cộng nhầm cả metric nghiệp vụ và metric HTTP tự động.
+- Window includes warm-up or stray traffic.
+- Handler ran extra times due to retries.
+- Two instances received load simultaneously.
+- Duplicate SDKs or pipeline branches double-sent data.
+- Query sums both business metrics and auto HTTP metrics accidentally.
 
-Khi metric ít hơn 35, kiểm tra dữ liệu đến trễ, lỗi export, cumulative bị từ chối, lọc thiếu series, cửa sổ cắt điểm delta hoặc process dừng trước lần xuất cuối.
+If the metric falls below 35, check late-arriving data, export errors, rejected cumulative points, overly narrow filters, window boundaries clipping delta buckets, or process shutdown before the final flush.
 
-Không kết luận “gửi trùng luôn làm số tăng gấp đôi”. Hành vi backend còn phụ thuộc danh tính series và timestamp. Cần chứng minh đường gửi và nội dung điểm dữ liệu, không suy ngược duy nhất từ một tỷ lệ trên dashboard.
+Do not assume "duplicate sending always doubles numbers." Backend behavior depends on series identity and timestamps. Prove submission paths and inspect point contents rather than guessing solely from a dashboard ratio.
 
-## 10. Đối chiếu traces và độ trễ
+## 10. Reconciling traces and latency
 
-Trong khoảng T0–T1 đã mở rộng thích hợp, tìm service/env của lab và mở các trace cho cả ba mode. Với từng mẫu, kiểm tra:
+In the appropriately padded `T0–T1` window, filter to the lab `service`/`env` and open traces for all three modes. For each sample, check:
 
-1. Có server span cho request HTTP khi framework instrumentation được hỗ trợ.
-2. Có span lab.work dưới context của request đó.
-3. lab.mode đúng với lời gọi.
-4. Request error có lỗi được đánh dấu trên span nghiệp vụ; HTTP server span phản ánh status 503.
-5. Span slow dài hơn normal, với khoảng chờ khoảng 250 ms trong hành vi thử.
-6. Timestamp và version phù hợp với lượt chạy.
+1. Server span exists for the HTTP request when framework instrumentation is supported.
+2. `lab.work` span sits under that request's context.
+3. `lab.mode` matches the invoked mode.
+4. Error requests mark errors on the business span; HTTP server span reflects status 503.
+5. `slow` spans run longer than `normal`, showing the ~250 ms test sleep.
+6. Timestamps and `version` match the run.
 
-Độ trễ HTTP gồm cả thời gian ngoài span nghiệp vụ, chẳng hạn xử lý framework và ghi phản hồi. Không yêu cầu thời lượng server span bằng chính xác 250 ms. Với chỉ 35 request, percentile là bằng chứng minh họa; kết luận tối ưu hiệu năng cần lượt tải lớn hơn và điều kiện ổn định hơn.
+HTTP latency includes time outside the business span, such as framework handling and response writing. Do not require the server span duration to equal 250 ms down to the millisecond. With only 35 requests, percentiles are illustrative; performance conclusions require larger, steadier runs.
 
-Nếu 35 request đều tạo một span lab.work ở Collector, có thể dùng 35 span này làm đối chiếu ở điểm thu thập. Tổng số span trên mọi operation có thể lớn hơn nhiều vì một request có server span và các child span khác.
+If all 35 requests produced one `lab.work` span at the Collector, those 35 spans serve as your collection-checkpoint reference. Total spans across all operations will be higher because each request has a server span and potential child spans.
 
-Tại backend, khả năng tìm lại toàn bộ span còn phụ thuộc lấy mẫu, ingest, indexing, retention và chế độ truy vấn. Ghi rõ đang xem dữ liệu nào. Không dùng số span tìm được trong một tập đã giảm mẫu để khẳng định counter nguồn sai.
+At the backend, retrieving every span depends on sampling, ingestion, indexing, retention, and query mode. State clearly which dataset you are viewing. Never use span counts from a sampled view to claim the source counter is wrong.
 
-Nếu có head sampling trước Collector, connector phía sau chỉ có thể tính từ những span Collector nhận được. Nếu thêm tail sampling, ghi vị trí của bước đó trong sơ đồ và đối chiếu trước/sau riêng. Không gọi tỷ lệ trace còn lại là tỷ lệ lỗi thực của hệ thống.
+If head sampling runs upstream of the Collector, downstream connectors only see spans the Collector received. If adding tail sampling, mark its position in the diagram and reconcile before/after separately. Never call the surviving sampled error ratio the system's true error rate.
 
-Đối với context, có trace ID giống nhau chưa đủ. Parent span ID phải trỏ đúng span cha và quan hệ thời gian phải hợp lý. Một span nghiệp vụ rời khỏi server span thường gợi ý scope/context bị mất hoặc một SDK khác đang phát dữ liệu.
+For context, matching trace IDs alone is insufficient. `parent_span_id` must point to the actual parent span with coherent timing. A business span detached from its server span usually signals lost scope/context or a second SDK emitting separately.
 
-## 11. Đối chiếu logs và liên kết với trace
+## 11. Reconciling logs and linking to traces
 
-Lọc log của service/env/version trong cùng khoảng thời gian, rồi chỉ đếm thông điệp “lab.work completed”. Không đếm mọi log của Spring Boot, access log, agent hoặc Collector.
+Filter logs by `service`/`env`/`version` over the same timeframe, then count *only* `"lab.work completed"` messages. Exclude Spring Boot startup logs, access logs, agent logs, or Collector logs.
 
-Mục tiêu của mã mẫu là 35 log hoàn tất: 30 success và 5 error. Điều này chỉ đạt ở Datadog khi log bridge, pipeline, bộ lọc và chính sách lưu giữ cho phép lưu toàn bộ tập nhỏ của lab.
+The sample code targets 35 completion logs: 30 `success` and 5 `error`. Datadog reaches 35 only when the log bridge, pipelines, filters, and retention keep the entire small lab batch.
 
-Chọn một log success và một log error:
+Inspect one `success` log and one `error` log:
 
-- Nội dung và timestamp phù hợp với request.
-- Resource cho ra service/env/version đúng.
-- Trace ID và span ID tồn tại trong trường context mà đường OTLP sử dụng.
-- Thao tác mở trace từ log dẫn đến đúng trace, đúng span nghiệp vụ hoặc context liên quan.
-- Từ trace, bộ lọc log liên quan tìm được sự kiện cùng request nếu tính năng và dữ liệu hỗ trợ.
+- Content and timestamp align with the request.
+- Resource produces accurate `service`/`env`/`version`.
+- Trace ID and span ID populate the context fields used by OTLP.
+- Jumping from log to trace opens the right trace, business span, or matching context.
+- From the trace, related-log filters surface the matching request's event where supported and retained.
 
-Một chuỗi trace ID trong message chưa chứng minh correlation đã hoạt động. Nếu không có liên kết, so sánh record OTLP ở Collector với trường backend nhận được. Không tự chuyển ID thành số dấu phẩy động hoặc cắt bớt ký tự để làm khớp hình thức hiển thị.
+A trace ID string inside a message body does not prove correlation works. When linking fails, compare the OTLP record at the Collector against fields received at the backend. Never cast IDs to floats or truncate characters to make displays look similar.
 
-Nếu log hoàn tất xuất hiện hai bản nhưng custom counter vẫn đúng 35, kiểm tra ứng dụng có vừa gửi OTLP logs vừa bị một Agent tail stdout/file hay không. Hai bản có thể có tag hoặc pipeline khác nhau. Xác định và giữ đúng một đường cho loại log này.
+If completion logs appear twice while the custom counter stays at 35, check whether the app sends OTLP logs *and* an Agent tails stdout/files simultaneously. Duplicates often show different tags or pipelines. Keep only one collection path for this log stream.
 
-Nếu log không có TraceId/SpanId ngay tại Collector, sửa điểm tạo log hoặc bridge/context trước. Một remapper ở backend không thể khôi phục context chưa từng được ghi.
+If logs lack `TraceId`/`SpanId` at the Collector, fix log creation or the bridge/context first. A backend remapper cannot invent context that was never recorded.
 
-Nếu Collector có đủ 35 log mà truy vấn chỉ có 30, kiểm tra bộ lọc severity, exclusion, indexing, retention, timezone và quyền truy cập. Chỉ đếm log đã index không nhất thiết đại diện mọi log được intake tiếp nhận.
+If the Collector saw 35 logs while queries return 30, check severity filters, exclusions, indexing, retention, timezones, and permissions. Counting indexed logs does not represent all logs accepted at intake.
 
-## 12. Lập bảng bằng chứng ba điểm
+## 12. Building a three-point evidence table
 
-Hoàn thành một bảng theo số đo thực tế, không điền “PASS” từ cấu hình dự định:
+Fill the table from actual measured numbers—never write `"PASS"` based on intended configs:
 
-| Điều cần chứng minh | Ứng dụng/client | Collector | Datadog |
+| What to prove | Application/client | Collector | Datadog |
 |---|---|---|---|
-| Request đã chạy | 30 HTTP 200; 5 HTTP 503 | Không dùng tổng span để suy số request | Mẫu trace phản ánh đúng các mode |
-| Counter hoàn tất | Mã tăng một lần mỗi request hợp lệ | Tổng delta success=30, error=5 | Tổng theo đúng cửa sổ và series tương ứng |
-| Log hoàn tất | 35 lần gọi logger trong handler | 35 record phù hợp nếu bridge không lọc | Số log và phạm vi truy vấn được giải thích |
-| Danh tính | Ba resource cấu hình | Ba resource trong payload | service/env/version cùng giá trị |
-| Context | Log nằm trong scope lab.work | TraceId/SpanId và parent đúng | Mở được liên kết phù hợp |
-| Pipeline | Một SDK, một đích OTLP | Một nhánh gửi Datadog cho mỗi tín hiệu | Không có bản sao do đường thu khác |
-| Độ trễ | Slow có chờ chủ đích | Duration tương ứng | Phân biệt được normal với slow |
+| Requests ran | 30 HTTP 200; 5 HTTP 503 | Do not infer requests from total spans | Sample traces reflect all modes |
+| Completion counter | Code increments once per valid call | Delta sums `success=30`, `error=5` | Totals match in the right window and series |
+| Completion logs | 35 logger calls in handler | 35 matching records if un-filtered by bridge | Log count and query scope explained |
+| Identity | Three configured resource attributes | All three attributes in payloads | Matching `service`/`env`/`version` |
+| Context | Logs emitted inside `lab.work` scope | Accurate `TraceId`/`SpanId` and parents | Correlation links open properly |
+| Pipeline | One SDK, one OTLP target | One Datadog export branch per signal | No duplicates from parallel collectors |
+| Latency | `slow` has intentional wait | Matching duration | `normal` distinguishable from `slow` |
 
-Nếu có sai lệch, thêm ba cột: giá trị đo, giả thuyết và bằng chứng bác bỏ/xác nhận. Ví dụ “log ít vì sampling” chưa đủ; cần chỉ ra bước sampling nào, đầu vào nào và số lượng tại hai phía.
+For any mismatch, add three columns: measured value, hypothesis, and confirming/disconfirming evidence. "Logs missing due to sampling" is too vague; name the exact sampling step, inputs, and counts on both sides.
 
-Chỉ kết luận theo phạm vi có bằng chứng. Ví dụ hợp lệ: “Custom counter của một instance đối chiếu đúng 35 request trong lượt thử; một log error liên kết được đến span lab.work; chưa xác minh toàn bộ trace retention.” Kết luận này hữu ích hơn câu “OpenTelemetry đã hoạt động” không có điều kiện.
+State conclusions strictly within evidenced bounds. Valid example: "The single instance's custom counter reconciled all 35 requests in the test run; one error log linked cleanly to its `lab.work` span; full long-term trace retention was not verified." That is far more useful than an unconditional "OpenTelemetry works."
 
-## 13. Thử một sai lệch có kiểm soát rồi phục hồi
+## 13. Testing one controlled mismatch and recovering
 
-Chọn một tình huống trong môi trường lab. Mỗi lần chỉ đổi một yếu tố, ghi trạng thái trước, chạy một lượt nhỏ, sửa về cấu hình tốt rồi chạy lại.
+Pick one scenario in the lab. Change one factor at a time, record the prior state, run a small batch, revert to the good config, and re-run.
 
-| Tình huống | Dấu hiệu dự kiến | Điểm phân biệt nguyên nhân |
+| Scenario | Expected symptom | Where to isolate root cause |
 |---|---|---|
-| App trỏ nhầm cổng/giao thức | Một hoặc nhiều tín hiệu không đến Collector | Exporter app lỗi, receiver không có dữ liệu tương ứng |
-| env của một nguồn khác lab | Dữ liệu vẫn đến nhưng truy vấn thiếu | Resource tại Collector khác bộ lọc backend |
-| Logback bridge không hoạt động | App có console log, Collector không có OTel log record | Chưa phải lỗi index Datadog |
-| Metric nguồn còn cumulative | Trace/log có thể đúng, metric lỗi | Temporality và lỗi phản hồi metrics |
-| Lọc nhầm version | Dữ liệu nằm ở bản khác | Tra rộng có kiểm soát rồi so resource |
-| Hai đường thu cùng log | Log nhiều hơn counter/traffic | Truy nguyên nguồn OTLP và nguồn tail |
+| App points to wrong port/protocol | One or more signals never reach Collector | App exporter errors; receiver shows zero data |
+| One source `env` != `lab` | Data arrives yet scoped queries miss it | Resource at Collector differs from backend filters |
+| Logback bridge inactive | Console shows logs; Collector gets zero OTel log records | Not a Datadog indexing issue |
+| Source metric stays cumulative | Traces/logs work; metrics fail | Temporality and metrics export error responses |
+| Filtering wrong `version` | Data lands under another version | Broaden query safely and compare resources |
+| Two pipelines collecting same logs | Logs outnumber counter and traffic | Trace origins of OTLP stream vs. file tailing |
 
-Không tạo lỗi mạng diện rộng hay đổi API key thật để diễn tập. Có thể kiểm tra giả thuyết bằng cách đọc cấu hình và mẫu payload trước; chỉ sửa một endpoint lab khi đã có cách phục hồi.
+Do not break network-wide routing or swap real API keys to drill. You can test hypotheses first by inspecting configs and sample payloads; edit a lab endpoint only when a rollback path is ready.
 
-Sau khi khôi phục, phải thấy dữ liệu của lượt mới, không chỉ thấy dữ liệu cũ còn trong một cửa sổ rộng. Ghi mốc thời gian mới và kiểm tra pipeline không còn lỗi liên tục.
+After recovery, verify fresh data from the new run—not stale data still sitting in a wide window. Record new timestamps and confirm pipeline error logs stopped.
 
-## 14. Nếu cần so sánh với một tích hợp Datadog đã có
+## 14. When comparing against an existing Datadog integration
 
-Có thể muốn biết dịch vụ dùng upstream OTel cho kết quả khác bản đang dùng Datadog SDK như thế nào. Thực hiện tuần tự trên cùng môi trường ổn định, hoặc dùng hai process tách biệt có version/instance phân biệt rõ. Không bật hai SDK trong cùng process để “so trực tiếp”.
+You may want to compare upstream OTel results against a Datadog SDK setup. Run them sequentially on the same stable host, or use two isolated processes with distinct versions/instances. Never run both SDKs inside one process to "compare side by side."
 
-Giữ giống nhau ở các yếu tố kiểm soát:
+Hold controlled variables constant:
 
-- Cùng commit hành vi nghiệp vụ và cùng 35 request.
-- Cùng tài nguyên, trạng thái warm-up và điều kiện phụ thuộc.
-- Cùng ý nghĩa của success/error và phạm vi tính latency.
-- Cùng khoảng thời gian quan sát hoàn chỉnh sau khi drain.
-- Ghi riêng sampling, pipeline, retention và chính sách log.
+- Identical business-logic commit and identical 35 requests.
+- Identical compute resources, warm-up state, and dependency conditions.
+- Identical definitions of success/error and latency boundaries.
+- Identical complete observation window after draining buffers.
+- Separate documentation of sampling, pipeline, retention, and log policies.
 
-So sánh ngữ nghĩa trước: 35 lần hoàn tất có được tính đủ không, lỗi có gắn đúng hoạt động không, context có xuyên được lời gọi cần theo dõi không. Sau đó mới so tên operation, resource name, metric name, số child span và trường log.
+Compare semantics first: were all 35 completions counted, were errors attached to the right operations, and did context propagate across tracked calls? Only then compare operation names, resource names, metric names, child span counts, and log fields.
 
-Hai SDK có thể tạo tập span hoặc metadata khác nhau. Bảng đối chiếu cần phân biệt “khác mô hình instrumentation” với “mất dữ liệu”. Không yêu cầu mọi tên metric, số span và thuộc tính giống từng byte.
+Two SDKs can produce different span trees or metadata. Reconciliation tables must separate "different instrumentation model" from "missing data." Never expect byte-for-byte identical metric names, span counts, and attributes.
 
-Với một tính năng sản phẩm như profiling, bảo mật runtime hoặc một phép phân tích đặc thù, chỉ đánh dấu có hỗ trợ sau khi kiểm tra đường thu thập và tài liệu của chính tính năng đó. Việc gửi OTLP ba tín hiệu không tự chứng minh các khả năng này.
+For product capabilities like profiling, runtime security, or specialized analytics, mark them supported only after checking that specific feature's collection path and documentation. Sending three OTLP signals does not automatically prove those features work.
 
-## 15. Ghi nhận chi phí và kết thúc lab
+## 15. Recording costs and wrapping up the lab
 
-Sau lượt thử, ghi ít nhất:
+After the run, record at least:
 
-| Nhóm | Điều cần quan sát |
+| Group | What to observe |
 |---|---|
-| Ứng dụng | CPU, bộ nhớ, latency và lỗi khi bật agent |
-| Collector | CPU/RSS, queue, lỗi export và lượng dữ liệu |
-| Metrics | Số metric phát sinh, số tổ hợp tags thực tế |
-| Logs | Số record và dung lượng, nguồn nào gửi nhiều |
-| Traces | Lượng span mỗi request và quyết định sampling |
-| Chẩn đoán | Debug exporter đã được tắt, payload mẫu đã được lược |
+| Application | CPU, memory, latency, and errors with agent attached |
+| Collector | CPU/RSS, queues, export errors, and throughput |
+| Metrics | Emitted metric count and actual tag combinations |
+| Logs | Record count and volume; which loggers emit most |
+| Traces | Spans per request and sampling decisions |
+| Diagnostics | Debug exporter disabled; sample payloads sanitized |
 
-Không quy chi phí chỉ từ số request. Một request có thể tạo nhiều span và log; một resource attribute mới có thể nhân số series của nhiều metric. Bài chọn bộ giá trị nhỏ để người học thấy mối quan hệ này trước khi mở rộng.
+Never estimate costs from request count alone. One request can generate many spans and logs; one new resource attribute can multiply series across many metrics. This lab uses small counts so learners see those multipliers before scaling up.
 
-Dừng bộ sinh tải, đợi dữ liệu cần thiết được xuất, tắt debug exporter và dừng các process lab theo cách có shutdown bình thường. Gỡ endpoint gây lỗi hoặc giữ nó chỉ trong profile lab. Thu hồi secret tạm theo quy trình của môi trường; không xóa dữ liệu hoặc cấu hình của các dịch vụ khác.
+Stop load drivers, wait for final data flushes, remove the debug exporter, and shut down lab processes cleanly. Remove error endpoints or restrict them to lab profiles. Revoke temporary secrets per environment policy; do not delete data or configs belonging to other services.
 
-Biên bản hoàn tất nên chứa phiên bản artifact, sơ đồ đường gửi, cấu hình đã lược secret, mốc thời gian lượt chạy, kết quả bảng ba điểm và các giới hạn chưa xác minh. Tài liệu này giúp người khác tái lập phép đối chiếu mà không cần biết mật khẩu hay đọc lại toàn bộ log.
+Final lab records should include artifact versions, pipeline diagram, secret-scrubbed configs, run timestamps, three-point reconciliation results, and unverified limits. That lets others reproduce the reconciliation without needing passwords or reading raw logs.
 
-## 16. Tiêu chí nghiệm thu bài thực hành
+## 16. Lab acceptance criteria
 
-Bài thực hành đạt khi người học trình bày được bằng chứng cho các mục sau:
+The lab passes when learners present evidence for:
 
-1. Một process ứng dụng dùng một SDK và một đường gửi mỗi tín hiệu về Datadog.
-2. Collector nhận đủ ba loại tín hiệu của dịch vụ; lỗi export nếu có đã được giải thích.
-3. service, env và version thống nhất giữa payload nguồn và dữ liệu backend.
-4. Counter hợp lệ có temporality đúng, tổng success=30 và error=5 trong cửa sổ đối chiếu đầy đủ.
-5. Có trace normal, slow và error với span lab.work, quan hệ parent hợp lý và độ trễ giải thích được.
-6. Có log phát trong active span, context tới Collector và ít nhất một liên kết log–trace được xác minh ở backend.
-7. Sai lệch do sampling, query, index hoặc dữ liệu đến trễ được phân biệt với mất dữ liệu ở đầu nguồn.
-8. Một tình huống sai lệch có kiểm soát đã được khoanh vùng và phục hồi.
-9. Các giới hạn về APM RED metrics, hạ tầng, tính năng bổ sung và chi phí được ghi rõ.
-10. Không còn debug exporter hoặc endpoint lỗi mở ngoài phạm vi lab.
+1. One application process runs one SDK and one export path per signal to Datadog.
+2. Collector receives all three signals for the service; any export errors are explained.
+3. `service`, `env`, and `version` match across source payloads and backend data.
+4. Valid counter uses proper temporality and reconciles `success=30`, `error=5` over a complete window.
+5. Traces exist for `normal`, `slow`, and `error` with `lab.work` spans, coherent parent links, and explained latency.
+6. Logs emit inside active spans, reach the Collector with context, and at least one log–trace link verifies in the backend.
+7. Gaps caused by sampling, queries, indexing, or delayed arrival are distinguished from source data loss.
+8. One controlled mismatch was localized and recovered.
+9. Limits regarding APM RED metrics, infrastructure, extra features, and costs are clearly stated.
+10. No debug exporters or error endpoints remain exposed outside lab scope.
 
-Nếu một mục chưa đạt, giữ nguyên kết quả đo và ghi việc cần làm tiếp. Không sửa số đếm, nới cửa sổ không kiểm soát hoặc bỏ một nguồn dữ liệu để tạo ra một kết quả “đẹp”. Giá trị của bài nằm ở khả năng giải thích đường đi của từng tín hiệu và kiểm chứng kết quả bằng dữ liệu.
+If an item fails, keep the honest measured figures and list next steps. Never alter counts, stretch windows arbitrarily, or omit a signal just to make results look clean. The value of this lab lies in explaining every signal's journey and proving outcomes with data.

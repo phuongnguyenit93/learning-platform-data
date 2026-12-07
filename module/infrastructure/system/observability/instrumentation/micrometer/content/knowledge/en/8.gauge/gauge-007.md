@@ -1,34 +1,34 @@
-# Đối tượng số bất biến và việc đăng ký lại cùng danh tính
+# Immutable Number Objects and Re-registering with the Same Identity
 
-Gauge trong Micrometer đo một giá trị tại thời điểm registry thu thập metrics. Khác với Counter tích lũy sự kiện, Gauge thường biểu diễn trạng thái có thể tăng hoặc giảm, chẳng hạn độ sâu hàng đợi, số kết nối đang mở hoặc số tác vụ đang hoạt động.
+A Gauge in Micrometer measures a value at the moment the registry collects metrics. Unlike a Counter that accumulates events, a Gauge typically represents state that can rise or fall, such as queue depth, open connection count, or active task count.
 
-Để Gauge phản ánh được trạng thái mới, đối tượng mà nó quan sát phải cung cấp giá trị có thể thay đổi trong suốt thời gian meter tồn tại. Một lỗi thường gặp là đăng ký Gauge với một đối tượng số bất biến như `Integer`, `Long` hoặc `Double`, sau đó tạo một đối tượng số mới và đăng ký lại cùng tên, cùng tag với hy vọng giá trị sẽ được thay thế. Registry quản lý meter theo danh tính của nó; khi cùng một meter đã tồn tại, lần đăng ký sau thường nhận lại meter cũ và không thay đối tượng đang được quan sát. Kết quả là Gauge vẫn đọc giá trị ban đầu.
+For a Gauge to reflect updated state, the object it observes must provide values that can change for as long as the meter exists. A common mistake is registering a Gauge with an immutable number object such as `Integer`, `Long`, or `Double`, then creating a new number object and re-registering with the same name and tags hoping the value will be replaced. A registry manages meters by identity; when the same meter already exists, a subsequent registration usually returns the existing meter and does not replace the observed object. As a result, the Gauge keeps reading the initial value.
 
-Bài này giải thích mối liên hệ giữa đối tượng được quan sát, tính bất biến của Number và việc registry tái sử dụng meter. Cách triển khai phù hợp là giữ một đối tượng mutable có vòng đời đủ dài, cập nhật trạng thái bên trong đối tượng đó và để Gauge đọc giá trị mới qua hàm truy xuất.
+This article explains the relationship between the observed object, the immutability of `Number`, and meter reuse in the registry. The proper implementation is to maintain a mutable object with a sufficiently long lifecycle, update state inside that object, and let the Gauge read the new value via a getter function.
 
-## 1. Gauge đọc trạng thái hiện tại
+## 1. A Gauge Reads Current State
 
-Gauge là meter dùng để quan sát một giá trị tại thời điểm lấy mẫu. Ví dụ:
+A Gauge is a meter used to observe a value at sampling time. Examples:
 
-- Số phần tử hiện có trong hàng đợi.
-- Số kết nối database đang mở.
-- Số tác vụ đang chạy.
-- Số luồng đang hoạt động.
-- Dung lượng bộ đệm hiện tại.
+- Number of elements currently in a queue.
+- Number of open database connections.
+- Number of running tasks.
+- Number of active threads.
+- Current buffer size.
 
-Giá trị Gauge có thể tăng hoặc giảm. Nếu hàng đợi nhận thêm công việc, độ sâu tăng; khi worker lấy công việc ra xử lý, độ sâu giảm. Vì vậy, Gauge phù hợp với trạng thái hiện tại của một tài nguyên.
+A Gauge value can increase or decrease. When a queue receives more work, depth increases; when a worker takes work to process, depth decreases. Therefore, a Gauge fits the current state of a resource.
 
-Gauge không ghi lại mọi thay đổi xảy ra giữa hai lần scrape. Nếu độ sâu hàng đợi tăng từ 10 lên 100 rồi giảm về 10 trước lần scrape tiếp theo, backend có thể chỉ quan sát giá trị 10 ở cả hai lần lấy mẫu. Nếu cần đếm số lần hàng đợi tăng, hãy ghi một Counter riêng; nếu cần phân bố thời gian một công việc chờ, cân nhắc Timer.
+A Gauge does not record every change occurring between two scrapes. If queue depth spikes from 10 to 100 and drops back to 10 before the next scrape, the backend may only observe the value 10 on both samples. If you need to count how many times the queue grew, record a separate Counter; if you need the distribution of how long a job waited, consider a Timer.
 
-## 2. Đối tượng được Gauge quan sát
+## 2. The Object Observed by a Gauge
 
-Khi đăng ký Gauge bằng builder, ứng dụng cung cấp:
+When registering a Gauge using the builder, the application supplies:
 
-1. Tên meter và các tag.
-2. Đối tượng cần quan sát.
-3. Hàm đọc một giá trị số từ đối tượng đó.
+1. The meter name and tags.
+2. The object to observe.
+3. A function that reads a numeric value from that object.
 
-Ví dụ với một đối tượng hàng đợi:
+Example with a queue object:
 
 ~~~java
 Gauge.builder("orders.queue.depth", queue, Queue::size)
@@ -36,17 +36,17 @@ Gauge.builder("orders.queue.depth", queue, Queue::size)
         .register(registry);
 ~~~
 
-Registry giữ Gauge đã đăng ký. Khi cần lấy giá trị, Gauge gọi hàm `Queue::size` trên đối tượng được cung cấp. Vì vậy, nếu chính đối tượng queue thay đổi nội dung, Gauge có thể đọc kích thước mới mà không cần đăng ký meter lần nữa.
+The registry retains the registered Gauge. When a value is needed, the Gauge calls `Queue::size` on the provided object. Thus, if the `queue` object itself changes contents, the Gauge can read the new size without registering the meter again.
 
-Hàm đọc nên nhẹ, nhanh và không có side effect. Không thực hiện truy vấn mạng, gọi database hoặc phép tính tốn kém trong hàm đọc Gauge, vì backend có thể lấy mẫu nhiều meter trong mỗi chu kỳ scrape.
+The reader function should be lightweight, fast, and free of side effects. Do not perform network queries, database calls, or expensive computations inside a Gauge reader function, as the backend may sample many meters on each scrape cycle.
 
-### Đối tượng cần có vòng đời đủ dài
+### The Object Needs a Sufficiently Long Lifecycle
 
-Micrometer Gauge thường giữ tham chiếu yếu đến đối tượng được quan sát. Cách này giúp registry không giữ mọi đối tượng ứng dụng sống mãi chỉ vì có một Gauge trỏ tới chúng.
+A Micrometer Gauge typically holds a weak reference to the observed object. This prevents the registry from keeping every application object alive forever just because a Gauge points to it.
 
-Do đó, ứng dụng phải giữ tham chiếu mạnh đến đối tượng cần đo trong suốt thời gian muốn quan sát. Nếu đối tượng bị garbage collector thu hồi, Gauge không còn dữ liệu để đọc và có thể trả về `NaN`.
+Consequently, the application must retain a strong reference to the measured object for as long as observation is desired. If the object is reclaimed by the garbage collector, the Gauge has no data left to read and may return `NaN`.
 
-Ví dụ nên giữ đối tượng queue trong một bean sống cùng ứng dụng:
+For example, keep the queue object in a bean that lives with the application:
 
 ~~~java
 @Component
@@ -63,22 +63,22 @@ final class OrderQueueMetrics {
 }
 ~~~
 
-Field `queue` giữ tham chiếu mạnh trong suốt vòng đời bean. Gauge có thể đọc kích thước hiện tại của chính queue đó.
+The `queue` field holds a strong reference throughout the bean's lifecycle. The Gauge can read the current size of that exact queue.
 
-## 3. Vì sao Number bất biến không phù hợp để cập nhật Gauge?
+## 3. Why Immutable Numbers Are Unsuitable for Updating a Gauge
 
-Các lớp như `Integer`, `Long`, `Double` và `BigDecimal` là bất biến: sau khi tạo, giá trị bên trong đối tượng không thay đổi. Một phép gán số mới không cập nhật đối tượng cũ; nó chỉ làm biến tham chiếu đến một đối tượng khác.
+Classes such as `Integer`, `Long`, `Double`, and `BigDecimal` are immutable: once created, the value inside the object never changes. Reassigning a new number does not update the old object; it merely makes the variable reference a different object.
 
-Ví dụ:
+Example:
 
 ~~~java
 Integer depth = Integer.valueOf(10);
 depth = Integer.valueOf(20);
 ~~~
 
-Sau phép gán, biến `depth` tham chiếu đến giá trị 20. Đối tượng Integer ban đầu vẫn có giá trị 10. Nếu Gauge đã đăng ký với đối tượng Integer ban đầu, thay đổi biến cục bộ không thay đổi đối tượng mà Gauge đang quan sát.
+After the assignment, the `depth` variable references the value 20. The original `Integer` object still holds the value 10. If a Gauge was registered with the original `Integer` object, reassigning a local variable does not change the object the Gauge is observing.
 
-Ví dụ đăng ký sai với một giá trị Integer:
+Example of incorrect registration with an `Integer` value:
 
 ~~~java
 Integer queueDepth = Integer.valueOf(10);
@@ -89,17 +89,17 @@ Gauge.builder("orders.queue.depth", queueDepth, Integer::doubleValue)
 queueDepth = Integer.valueOf(20);
 ~~~
 
-Gauge vẫn quan sát đối tượng Integer được truyền lúc đăng ký, có giá trị 10. Phép gán `queueDepth = Integer.valueOf(20)` chỉ thay đổi biến tham chiếu trong mã ứng dụng. Nó không thay đối tượng đã được gắn vào Gauge.
+The Gauge still observes the `Integer` object passed at registration time, which has the value 10. The assignment `queueDepth = Integer.valueOf(20)` only changes the reference variable in application code. It does not change the object bound to the Gauge.
 
-Vấn đề không nằm ở việc `Integer` không phải Number. Integer có thể cung cấp giá trị số cho Gauge, nhưng nó không thể thay đổi giá trị sau khi được tạo. Nếu trạng thái thay đổi theo thời gian, cần một đối tượng có thể cập nhật.
+The issue is not that `Integer` is not a `Number`. An `Integer` can supply a numeric value to a Gauge, but it cannot change its value after creation. If state changes over time, an updatable object is required.
 
-## 4. Đăng ký lại cùng danh tính không thay đối tượng được quan sát
+## 4. Re-registering with the Same Identity Does Not Replace the Observed Object
 
-MeterRegistry quản lý meter đã đăng ký theo định danh, thường được xác định bởi tên và bộ tag trong một registry. Khi ứng dụng đăng ký lại một Gauge có cùng tên và cùng tag, registry sẽ tái sử dụng meter hiện có thay vì tạo một meter mới cạnh tranh cùng danh tính.
+`MeterRegistry` manages registered meters by identity, typically determined by the name and tag set within a registry. When an application re-registers a Gauge with the same name and tags, the registry reuses the existing meter rather than creating a new competing meter with the same identity.
 
-Điều này có ích vì cùng một phép đo không bị nhân đôi mỗi khi nhiều thành phần yêu cầu nó. Tuy nhiên, điều đó cũng có nghĩa là đăng ký lại Gauge bằng một đối tượng mới không thay thế đối tượng mà Gauge cũ đang quan sát.
+This is helpful because the same measurement is not duplicated whenever multiple components request it. However, it also means that re-registering a Gauge with a new object does not replace the object the old Gauge is observing.
 
-Ví dụ:
+Example:
 
 ~~~java
 Gauge.builder("orders.queue.depth", Integer.valueOf(10), Integer::doubleValue)
@@ -109,9 +109,9 @@ Gauge.builder("orders.queue.depth", Integer.valueOf(20), Integer::doubleValue)
         .register(registry);
 ~~~
 
-Hai builder dùng cùng tên và cùng bộ tag rỗng trong cùng registry. Lần đăng ký thứ hai không thay Gauge cũ bằng đối tượng Integer mới. Meter đã đăng ký trước đó tiếp tục được dùng, vì thế giá trị quan sát vẫn gắn với đối tượng ban đầu.
+Both builders use the same name and the same empty tag set in the same registry. The second registration does not replace the old Gauge with the new `Integer` object. The previously registered meter continues to be used, so the observed value remains bound to the initial object.
 
-Điều tương tự xảy ra nếu đối tượng mới là một AtomicInteger khác:
+The same happens if the new object is another `AtomicInteger`:
 
 ~~~java
 AtomicInteger first = new AtomicInteger(10);
@@ -124,20 +124,20 @@ Gauge.builder("orders.queue.depth", second, AtomicInteger::get)
         .register(registry);
 ~~~
 
-Hai biến `first` và `second` được giữ tham chiếu mạnh trong phạm vi ví dụ. Điều này giúp minh họa riêng hành vi tái sử dụng meter mà không bị nhầm với việc đối tượng bị garbage collector thu hồi.
+Both `first` and `second` retain strong references within the example's scope. This isolates meter reuse behavior without confusing it with garbage collection of the object.
 
-Không nên kỳ vọng lần đăng ký thứ hai chuyển Gauge sang AtomicInteger mới. Registry nhận diện đây là cùng một meter theo tên và tag; object đã gắn với meter hiện có vẫn là object đầu tiên.
+Do not expect the second registration to switch the Gauge to the new `AtomicInteger`. The registry recognizes this as the same meter by name and tags; the object attached to the existing meter remains the first one.
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- Cùng registry, cùng tên và cùng tag: yêu cầu đăng ký lại thường trả về meter hiện có.
-- Khác tag: đó là một định danh meter khác và có thể tạo một chuỗi thời gian khác.
-- Registry khác: meter thuộc registry khác, không dùng chung đối tượng meter đã đăng ký ở registry đầu tiên.
-- Cùng tên và tag nhưng loại meter không tương thích: có thể phát sinh xung đột đăng ký; không dùng một định danh cho các ý nghĩa hoặc loại meter khác nhau.
+- Same registry, same name, and same tags: re-registration requests usually return the existing meter.
+- Different tags: that is a different meter identity and can create a separate time series.
+- Different registry: the meter belongs to another registry and does not share the meter object registered in the first registry.
+- Same name and tags but incompatible meter type: a registration conflict may occur; do not use one identity for different meanings or meter types.
 
-## 5. Cách đúng: giữ một đối tượng mutable và cập nhật chính đối tượng đó
+## 5. The Right Way: Keep a Mutable Object and Update That Same Object
 
-Một cách phổ biến là dùng `AtomicInteger` hoặc `AtomicLong`. Đây là các đối tượng mutable, có thể thay đổi giá trị bên trong mà không thay đổi tham chiếu đối tượng.
+A common approach is to use `AtomicInteger` or `AtomicLong`. These are mutable objects whose internal value can change without changing the object reference.
 
 ~~~java
 @Component
@@ -160,20 +160,20 @@ final class OrderQueueMetrics {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Gauge được đăng ký một lần trong constructor.
-- Field `queueDepth` giữ cùng một đối tượng AtomicInteger trong suốt vòng đời bean.
-- Các sự kiện enqueue/dequeue cập nhật giá trị bên trong đối tượng.
-- Gauge gọi `AtomicInteger::get` khi lấy mẫu và đọc giá trị mới nhất.
+- The Gauge is registered once in the constructor.
+- The `queueDepth` field holds the same `AtomicInteger` object throughout the bean's lifecycle.
+- Enqueue/dequeue events update the value inside the object.
+- The Gauge calls `AtomicInteger::get` when sampled and reads the latest value.
 
-Không cần gọi `Gauge.builder(...).register(registry)` sau mỗi lần queue thay đổi. Chỉ cập nhật đối tượng đang được quan sát.
+There is no need to call `Gauge.builder(...).register(registry)` after each queue change. Just update the observed object.
 
-Nếu trạng thái có thể thay đổi đồng thời từ nhiều thread, AtomicInteger cung cấp các thao tác cập nhật an toàn cho những trường hợp đơn giản. Với trạng thái phức tạp hơn, dùng cấu trúc đồng bộ phù hợp và bảo đảm hàm đọc trả về một giá trị nhất quán.
+If state can change concurrently from multiple threads, `AtomicInteger` provides safe update operations for simple cases. For more complex state, use appropriate synchronization structures and ensure the reader function returns a consistent value.
 
-## 6. Dùng một đối tượng trạng thái thay vì Number bất biến
+## 6. Using a State Object Instead of an Immutable Number
 
-Không phải lúc nào trạng thái cũng là một số nguyên đơn giản. Có thể tạo một đối tượng quản lý trạng thái và để Gauge đọc qua phương thức:
+State is not always a simple integer. You can create a state-managing object and let the Gauge read through a method:
 
 ~~~java
 final class WorkerPoolState {
@@ -193,7 +193,7 @@ final class WorkerPoolState {
 }
 ~~~
 
-Đăng ký Gauge trên chính đối tượng trạng thái:
+Register the Gauge on the state object itself:
 
 ~~~java
 final class WorkerPoolMetrics {
@@ -215,13 +215,13 @@ final class WorkerPoolMetrics {
 }
 ~~~
 
-Khi worker bắt đầu hoặc dừng, ứng dụng gọi các phương thức cập nhật trên `state`. Gauge luôn đọc từ cùng một đối tượng `WorkerPoolState`.
+When a worker starts or stops, the application invokes update methods on `state`. The Gauge always reads from the same `WorkerPoolState` object.
 
-Một cách khác là giữ tham chiếu đến AtomicInteger bên trong component sở hữu trạng thái. Không tạo một Integer mới cho mỗi lần cập nhật rồi hy vọng Gauge tự theo dõi biến tham chiếu mới.
+Another option is to keep a reference to `AtomicInteger` inside the state-owning component. Do not create a new `Integer` on each update and hope the Gauge automatically tracks the new reference variable.
 
-## 7. Dùng AtomicReference khi cần thay đổi giá trị tham chiếu
+## 7. Using AtomicReference When the Referenced Value Needs Replacement
 
-Nếu trạng thái cần giữ một giá trị Number có thể thay thế, có thể dùng `AtomicReference` làm đối tượng mutable ổn định:
+If state needs to hold a replaceable `Number` value, you can use `AtomicReference` as a stable mutable object:
 
 ~~~java
 final class QueueDepthGauge {
@@ -242,15 +242,15 @@ final class QueueDepthGauge {
 }
 ~~~
 
-Gauge quan sát đối tượng AtomicReference được giữ trong field của `QueueDepthGauge`. Đối tượng đó không bị thay thế; giá trị bên trong được thay bằng Integer mới. Hàm đọc gọi `get()` để lấy giá trị hiện tại rồi chuyển thành số double.
+The Gauge observes the `AtomicReference` object held in a field of `QueueDepthGauge`. That object is never replaced; the internal value is swapped for a new `Integer`. The reader function calls `get()` to retrieve the current value and converts it to a `double`.
 
-Cách này hữu ích khi giá trị được tính toán hoặc thay thế như một object. Với một bộ đếm số đơn giản, AtomicInteger hoặc AtomicLong thường rõ ràng hơn.
+This approach is useful when the value is computed or replaced as an object. For a simple numeric counter, `AtomicInteger` or `AtomicLong` is usually clearer.
 
-Nếu AtomicReference có thể chứa `null`, cần xác định hành vi khi đọc null. Không để hàm Gauge ném exception trong lúc scrape. Có thể giữ giá trị mặc định, hoặc dùng một kiểu trạng thái bảo đảm luôn có số hợp lệ.
+If `AtomicReference` can contain `null`, define behavior when reading `null`. Do not let the Gauge function throw an exception during a scrape. You can keep a default value, or use a state type that guarantees a valid number is always present.
 
-## 8. Đăng ký lại cùng meter trong nhiều thành phần
+## 8. Re-registering the Same Meter Across Multiple Components
 
-Có trường hợp nhiều bean cùng cần tham chiếu đến một Gauge. Hãy thống nhất một nơi sở hữu trạng thái và một nơi đăng ký meter, sau đó inject component đó vào các thành phần cần cập nhật.
+There are cases where multiple beans need to reference a single Gauge. Standardize on one place that owns the state and one place that registers the meter, then inject that component into the components that need to perform updates.
 
 ~~~java
 @Component
@@ -273,15 +273,15 @@ final class QueueState {
 }
 ~~~
 
-Các worker chỉ gọi `increment()` và `decrement()` trên bean `QueueState`. Chúng không cần tự đăng ký lại Gauge. Điều này tránh tình trạng mỗi worker tạo một đối tượng trạng thái riêng nhưng lại dùng cùng tên và tag, khiến registry chỉ giữ Gauge đầu tiên.
+Workers only call `increment()` and `decrement()` on the `QueueState` bean. They do not need to re-register the Gauge themselves. This prevents each worker from creating its own separate state object while using the same name and tags, causing the registry to keep only the first Gauge.
 
-Nếu thực sự cần một Gauge riêng cho từng nhóm có ý nghĩa, hãy biểu diễn nhóm bằng tag có tập giá trị hữu hạn, ví dụ `queue=priority` hoặc `queue=standard`. Mỗi nhóm cần có một đối tượng trạng thái sống đủ lâu. Không dùng ID ngẫu nhiên hoặc ID công việc làm tag để tạo Gauge riêng cho từng đối tượng.
+If you truly need a separate Gauge per meaningful group, represent the group with a tag having a bounded set of values, such as `queue=priority` or `queue=standard`. Each group needs a state object that lives long enough. Do not use random IDs or job IDs as tags to create a separate Gauge per object.
 
-## 9. Common tags và danh tính Gauge
+## 9. Common Tags and Gauge Identity
 
-Định danh Gauge có thể bao gồm cả common tags được áp dụng bởi registry. Vì vậy, hai lời gọi builder trông có cùng tên và tag riêng vẫn có thể trở thành hai meter khác nhau nếu registry bổ sung các common tags khác nhau trước khi đăng ký.
+Gauge identity can include common tags applied by the registry. Therefore, two builder calls that appear to have the same name and custom tags can still become two different meters if the registry adds different common tags before registration.
 
-Ví dụ:
+Example:
 
 ~~~java
 registry.config().commonTags("application", "order-service");
@@ -291,23 +291,23 @@ Gauge.builder("orders.queue.depth", queueDepth, AtomicInteger::get)
         .register(registry);
 ~~~
 
-Các tag chung như `application` và tag riêng `queue` cùng góp phần phân loại chuỗi thời gian. Hãy cấu hình common tags trước khi đăng ký meter và giữ tập giá trị ổn định.
+Common tags like `application` and specific tags like `queue` both contribute to classifying time series. Configure common tags before registering meters and keep the value set stable.
 
-Không thay đổi common tags theo từng request hoặc tenant nếu việc đó tạo ra cardinality không kiểm soát. Nếu cần quan sát nhiều queue, chọn một chiều phân loại có số lượng hữu hạn và quản lý các đối tượng trạng thái tương ứng.
+Do not vary common tags per request or per tenant if doing so creates uncontrolled cardinality. If you need to observe multiple queues, choose a classification dimension with a bounded count and manage the corresponding state objects.
 
-## 10. Gauge có thể trả về NaN hoặc giá trị không hữu ích
+## 10. A Gauge Can Return NaN or Unhelpful Values
 
-Vì Gauge có thể giữ tham chiếu yếu đến đối tượng, đối tượng bị thu hồi có thể khiến giá trị đo không còn hợp lệ. Một số hàm đọc cũng có thể trả về `NaN` khi không có dữ liệu hoặc khi đối tượng không còn tồn tại.
+Because a Gauge may hold a weak reference to an object, reclamation of the object can render the measured value invalid. Some reader functions can also return `NaN` when there is no data or when the object no longer exists.
 
-Khi thấy Gauge hiển thị `NaN` hoặc biến mất khỏi kết quả thu thập, hãy kiểm tra:
+When a Gauge shows `NaN` or disappears from collection results, check:
 
-1. Đối tượng được quan sát có còn được ứng dụng giữ tham chiếu mạnh không?
-2. Gauge có được đăng ký với đối tượng tạm thời chỉ sống trong một phương thức không?
-3. Hàm đọc có trả về giá trị hợp lệ và không ném exception không?
-4. Một Gauge khác cùng tên và tag có được đăng ký trước đó, khiến registry giữ object cũ không?
-5. Có filter hoặc cấu hình exporter nào làm meter không được xuất không?
+1. Does the application still retain a strong reference to the observed object?
+2. Was the Gauge registered with a temporary object living only inside a method?
+3. Does the reader function return a valid value without throwing exceptions?
+4. Was another Gauge with the same name and tags registered earlier, causing the registry to retain the old object?
+5. Is there any filter or exporter configuration preventing the meter from being exported?
 
-Ví dụ không nên dùng một đối tượng tạm thời:
+Example of avoiding a temporary object:
 
 ~~~java
 void registerQueueGauge(MeterRegistry registry) {
@@ -318,11 +318,11 @@ void registerQueueGauge(MeterRegistry registry) {
 }
 ~~~
 
-Khi phương thức kết thúc, nếu không có tham chiếu mạnh nào khác đến `temporaryDepth`, garbage collector có thể thu hồi nó. Hãy chuyển trạng thái thành field của bean sống lâu hơn.
+When the method finishes, if no other strong reference points to `temporaryDepth`, the garbage collector can reclaim it. Move the state into a field of a longer-lived bean.
 
-## 11. Kiểm thử Gauge và hành vi đăng ký trùng
+## 11. Testing Gauges and Duplicate Registration Behavior
 
-SimpleMeterRegistry giúp kiểm tra Gauge có đọc được giá trị mới từ cùng một đối tượng mutable hay không:
+`SimpleMeterRegistry` helps verify whether a Gauge reads updated values from the same mutable object:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -340,9 +340,9 @@ assertThat(registry.get("orders.queue.depth").gauge().value())
         .isEqualTo(25.0);
 ~~~
 
-Kiểm thử này xác nhận Gauge đọc giá trị mới từ cùng một AtomicInteger.
+This test confirms the Gauge reads the new value from the same `AtomicInteger`.
 
-Có thể kiểm tra hành vi đăng ký cùng danh tính bằng hai đối tượng khác nhau:
+You can test same-identity registration behavior using two different objects:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -360,62 +360,62 @@ assertThat(registry.get("orders.queue.depth").gauge().value())
         .isEqualTo(10.0);
 ~~~
 
-Ví dụ cho thấy lần đăng ký thứ hai không thay object đã gắn với Gauge hiện có. Nếu ứng dụng cần giá trị 20, phải cập nhật object `first` đang được quan sát hoặc thiết kế lại nơi sở hữu trạng thái; đăng ký object `second` với cùng danh tính không thực hiện việc thay thế.
+The example demonstrates that the second registration does not replace the object attached to the existing Gauge. If the application needs the value 20, it must update the `first` object being observed or redesign state ownership; registering the `second` object with the same identity does not perform a replacement.
 
-Một bộ kiểm thử đầy đủ nên xác minh:
+A complete test suite should verify:
 
-- Gauge đọc giá trị ban đầu đúng.
-- Cập nhật cùng đối tượng mutable làm giá trị Gauge thay đổi.
-- Đăng ký lại cùng tên và tag với object mới không được hiểu là thay object cũ.
-- Đối tượng được quan sát có vòng đời đủ dài.
-- Các tag phân biệt nhóm Gauge được giới hạn và chuẩn hóa.
-- Hàm đọc nhanh, an toàn khi được gọi từ luồng thu thập metrics.
+- The Gauge reads the right initial value.
+- Updating the same mutable object changes the Gauge value.
+- Re-registering the same name and tags with a new object is not assumed to replace the old object.
+- The observed object has a sufficiently long lifecycle.
+- Tags distinguishing Gauge groups are bounded and standardized.
+- The reader function is fast and safe when invoked from the metrics collection thread.
 
-## 12. Lựa chọn giữa Number, Atomic và đối tượng trạng thái
+## 12. Choosing Between Number, Atomic, and State Objects
 
-| Cách lưu trạng thái | Có thay đổi giá trị bên trong? | Phù hợp với Gauge cập nhật? | Ghi chú |
+| State storage approach | Mutates value internally? | Suitable for an updating Gauge? | Notes |
 |---|---|---|---|
-| `Integer`, `Long`, `Double` | Không | Không phù hợp nếu giá trị cần đổi | Đối tượng bất biến; đăng ký mới cùng danh tính không thay object cũ |
-| `AtomicInteger` | Có | Có | Phù hợp với số nguyên thay đổi đồng thời |
-| `AtomicLong` | Có | Có | Phù hợp với số lớn hoặc bộ đếm trạng thái dạng long |
-| `AtomicReference<Integer>` | Có thể thay giá trị tham chiếu | Có | Cần bảo đảm giá trị bên trong không null |
-| Đối tượng trạng thái riêng | Tùy cách triển khai | Có | Dùng hàm đọc để truy xuất trạng thái; giữ object sống đủ lâu |
-| Collection hoặc queue mutable | Có | Có | Hàm đọc có thể lấy size; cân nhắc chi phí và tính nhất quán |
+| `Integer`, `Long`, `Double` | No | Unsuitable if value needs to change | Immutable objects; re-registering same identity does not replace old object |
+| `AtomicInteger` | Yes | Yes | Suitable for concurrently changing integers |
+| `AtomicLong` | Yes | Yes | Suitable for large numbers or `long`-typed state counters |
+| `AtomicReference<Integer>` | Can replace referenced value | Yes | Must ensure inner value is non-null |
+| Custom state object | Depends on implementation | Yes | Use reader function to access state; keep object alive long enough |
+| Mutable collection or queue | Yes | Yes | Reader function can fetch size; consider cost and consistency |
 
-Không phải cứ dùng Atomic là tốt hơn trong mọi trường hợp. Hãy chọn cấu trúc phù hợp với cách trạng thái được cập nhật. Nếu trạng thái đã được quản lý bởi queue hoặc connection pool, có thể quan sát trực tiếp đối tượng đó thay vì tạo thêm một biến số độc lập dễ lệch với trạng thái thật.
+Using `Atomic` is not automatically better in every case. Choose the structure that matches how state is updated. If state is already managed by a queue or connection pool, you can observe that object directly instead of creating a separate numeric variable that can easily drift from true state.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**Đăng ký Gauge với Integer rồi gán biến sang Integer mới.** Gauge vẫn quan sát đối tượng ban đầu. Dùng AtomicInteger hoặc một object mutable và cập nhật object đó.
+**Registering a Gauge with an `Integer` and reassigning the variable to a new `Integer`.** The Gauge still observes the initial object. Use `AtomicInteger` or a mutable object and update that object.
 
-**Tạo AtomicInteger mới rồi đăng ký lại cùng tên và tag.** Registry có thể tái sử dụng Gauge cũ; object mới không tự thay object đang được quan sát. Giữ một object trạng thái ổn định.
+**Creating a new `AtomicInteger` and re-registering with the same name and tags.** The registry may reuse the old Gauge; the new object does not automatically replace the observed object. Keep one stable state object.
 
-**Đăng ký Gauge trong mỗi lần enqueue/dequeue.** Việc đăng ký lặp không phải cách cập nhật giá trị. Đăng ký một lần, sau đó thay đổi trạng thái.
+**Registering a Gauge on every enqueue/dequeue.** Repeated registration is not how values are updated. Register once, then mutate state.
 
-**Không giữ tham chiếu mạnh đến object.** Gauge có thể trả về NaN khi object bị garbage collector thu hồi. Để object trong field của bean hoặc thành phần có vòng đời phù hợp.
+**Not keeping a strong reference to the object.** The Gauge can return `NaN` when the object is reclaimed by the garbage collector. Keep the object in a field of a bean or component with an appropriate lifecycle.
 
-**Dùng Gauge để đếm tổng số sự kiện.** Gauge là snapshot của trạng thái hiện tại. Dùng Counter cho sự kiện tích lũy.
+**Using a Gauge to count total events.** A Gauge is a snapshot of current state. Use a Counter for cumulative events.
 
-**Đặt logic tốn kém trong hàm đọc.** Hàm đọc được gọi khi lấy mẫu metrics. Giữ nó nhanh, không có side effect và không phụ thuộc mạng.
+**Putting expensive logic in the reader function.** The reader function is called during metrics sampling. Keep it fast, side-effect-free, and free of network dependencies.
 
-**Tạo một Gauge cho mỗi ID động.** Cách này làm cardinality tăng nhanh. Dùng các tag có tập giá trị hữu hạn hoặc một số meter đại diện cho nhóm.
+**Creating a Gauge for every dynamic ID.** This causes cardinality to grow rapidly. Use tags with bounded value sets or a few representative group meters.
 
-## 14. Checklist khi đăng ký Gauge
+## 14. Checklist When Registering a Gauge
 
-Trước khi đưa Gauge vào ứng dụng, hãy xác minh:
+Before introducing a Gauge into the application, verify:
 
-- [ ] Giá trị cần đo là trạng thái hiện tại có thể tăng hoặc giảm.
-- [ ] Đối tượng được quan sát có thể cung cấp giá trị mới qua hàm đọc.
-- [ ] Nếu dùng Number, đối tượng có thể thay đổi giá trị bên trong; không dựa vào việc thay biến tham chiếu.
-- [ ] Cùng một meter được đăng ký một lần và object được quan sát được tái sử dụng.
-- [ ] Đã hiểu registry không thay object khi đăng ký lại cùng tên và tag.
-- [ ] Ứng dụng giữ tham chiếu mạnh đến object trong suốt thời gian cần đo.
-- [ ] Hàm đọc nhanh, an toàn và không có side effect.
-- [ ] Tag có cardinality thấp và mô tả nhóm trạng thái ổn định.
-- [ ] Unit test xác minh cả cập nhật object lẫn hành vi đăng ký trùng.
+- [ ] The measured value is a current state that can increase or decrease.
+- [ ] The observed object can provide new values via a reader function.
+- [ ] If using a `Number`, the object can mutate internally; do not rely on swapping a reference variable.
+- [ ] The same meter is registered once and the observed object is reused.
+- [ ] It is understood that the registry does not replace the object when re-registering the same name and tags.
+- [ ] The application keeps a strong reference to the object throughout the measurement period.
+- [ ] The reader function is fast, safe, and free of side effects.
+- [ ] Tags have low cardinality and describe stable state groups.
+- [ ] Unit tests verify both object updates and duplicate registration behavior.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Gauge đọc giá trị hiện tại từ một đối tượng được đăng ký cùng tên và tag. Khi dùng Number bất biến như Integer hoặc Long, Gauge chỉ nhìn thấy giá trị của đối tượng tại thời điểm đăng ký. Việc gán một Number mới vào biến hoặc đăng ký lại cùng danh tính không thay thế đối tượng mà registry đang giữ cho Gauge.
+A Gauge reads the current value from an object registered under a name and tags. When using an immutable `Number` like `Integer` or `Long`, the Gauge only sees the value of the object at registration time. Assigning a new `Number` to a variable or re-registering with the same identity does not replace the object the registry holds for the Gauge.
 
-Hãy giữ một đối tượng mutable có vòng đời đủ dài, ví dụ AtomicInteger, AtomicLong, AtomicReference hoặc một object trạng thái riêng. Đăng ký Gauge một lần, cập nhật chính đối tượng đó và để hàm đọc lấy giá trị mới. Cách làm này giữ danh tính meter ổn định, giúp Gauge phản ánh đúng trạng thái và tránh tạo meter trùng hoặc cardinality không cần thiết.
+Maintain a mutable object with a sufficiently long lifecycle, such as `AtomicInteger`, `AtomicLong`, `AtomicReference`, or a custom state object. Register the Gauge once, update that same object, and let the reader function fetch new values. This keeps meter identity stable, ensures the Gauge reflects accurate state, and avoids duplicate meters or unnecessary cardinality.

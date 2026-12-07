@@ -1,190 +1,190 @@
-# Network map và lần theo phụ thuộc chưa được instrument
+# Network Map and Tracing Uninstrumented Dependencies
 
-Một ứng dụng đã có APM vẫn có thể gọi tới dịch vụ legacy, endpoint đối tác hoặc database chưa có tracing. Khi request chậm ở ranh giới đó, Network Map giúp tìm xem bên gọi đang kết nối tới đâu và quan hệ ấy có tín hiệu mạng gì. Giá trị của bản đồ nằm ở việc mở rộng chuỗi bằng chứng, không phải biến mọi đường nối thành một distributed trace đầy đủ.
+An application that already has APM may still call legacy services, partner endpoints, or uninstrumented databases. When requests slow down at that boundary, Network Map helps reveal where the caller is connecting and which network signals accompany that relationship. The map's value lies in extending the chain of evidence, not turning every edge into a full distributed trace.
 
-Bài này hướng dẫn dùng Datadog Cloud Network Monitoring (CNM) để nhận diện dependency, xử lý node chưa phân giải và chọn bước quan sát tiếp theo. Lab tạo HTTP traffic tới một server không cài SDK trong code, rồi kiểm chứng phần nhìn được từ client và phần chưa thể biết ở bên trong server.
+This lesson guides using Datadog Cloud Network Monitoring (CNM) to identify dependencies, handle unresolved nodes, and pick the next observation step. The lab generates HTTP traffic to a server with no SDK installed in code, then verifies what is visible from the client versus what remains hidden inside the server.
 
-## 1. “Chưa instrument” có thể chỉ nhiều khoảng trống khác nhau
+## 1. "Uninstrumented" can refer to different gaps
 
-Trước khi tìm dependency, xác định bạn đang thiếu lớp nào:
+Before hunting for dependencies, identify which layer you are missing:
 
-| Trạng thái | Có thể còn nhìn được | Chưa tự có |
+| State | Still potentially visible | Not automatically present |
 |---|---|---|
-| Server chưa có APM SDK nhưng host có CNM | Kết nối và thông tin mạng theo coverage | Spans chi tiết trong handler |
-| Server không có Agent, client có CNM | Traffic tại phía client tới endpoint | Nội bộ host/server và chặng đi tiếp của nó |
-| Endpoint là managed service | Ngữ cảnh từ client, cloud integration hoặc resolution được hỗ trợ | Khả năng cài Agent vào phần hạ tầng nhà cung cấp |
-| Hai bên có tracing nhưng thiếu propagation | Traces riêng ở mỗi bên | Quan hệ parent-child xuyên chặng |
-| IP có traffic nhưng thiếu tag | Dữ liệu kết nối gốc | Tên service và owner đáng tin cậy |
-| Có metadata khai báo nhưng chưa có traffic | Chủ đích kiến trúc được ghi nhận | Bằng chứng dependency đã hoạt động trong cửa sổ |
+| Server lacks APM SDK yet host has CNM | Connections and network info per coverage | Granular spans inside handlers |
+| Server lacks Agent, client has CNM | Client-side traffic to endpoint | Server internals and its downstream hops |
+| Endpoint is a managed service | Client context, cloud integrations, or supported resolution | Ability to install an Agent on provider infrastructure |
+| Both sides traced yet missing propagation | Separate traces on each side | Cross-hop parent-child relationship |
+| IP has traffic yet lacks tags | Raw connection data | Reliable service name and owner |
+| Metadata declared yet no traffic | Documented architectural intent | Proof the dependency operated in the window |
 
-Không gộp mọi trường hợp vào “không có monitoring”. Một server chưa có SDK vẫn có thể được quan sát bằng những tín hiệu khác; một service có tên đẹp trên bản đồ vẫn có thể thiếu dữ liệu xử lý ứng dụng.
+Do not lump every case under "no monitoring." A server without an SDK may still be observable through other signals; a service with a clean name on the map may still lack application processing visibility.
 
-CNM tổng hợp dữ liệu kết nối ở mức IP, port, process thành quan hệ giữa các thực thể như service hoặc container. Đó là nguồn dữ liệu khác với tracing do SDK tạo trong ứng dụng. [Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
+CNM aggregates connection data at the IP, port, and process levels into relationships between entities like services or containers. It is a different data source from SDK-generated application tracing. [Cloud Network Monitoring](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/).
 
-Đặt câu hỏi theo khả năng chứng minh: “client orders-api đã trao đổi với endpoint nào trong khoảng sự cố?” là câu hỏi mạng phù hợp. “Handler legacy đang chậm ở dòng code nào?” cần một lớp quan sát sâu hơn.
+Frame questions around what can be proven: "Which endpoints did client `orders-api` talk to during the incident?" is a suitable network question. "Which line of code slowed down the legacy handler?" needs a deeper observation layer.
 
-## 2. Đọc bản đồ như một view có điều kiện
+## 2. Reading the map as a conditional view
 
-Một Network Map cần được hiểu cùng bốn lựa chọn:
+A Network Map must be understood alongside four choices:
 
 ```text
-Nguồn dữ liệu và coverage
-+ cửa sổ thời gian
-+ bộ lọc
-+ cách group node và chọn metric cho edge
+Data sources and coverage
++ time window
++ filters
++ node grouping and edge metric selection
 ```
 
-Node có thể đại diện một service, host, pod hoặc một nhóm giá trị theo tags. Edge tổng hợp quan hệ và metric trong scope được chọn. Đổi grouping không làm hệ thống thay topology vật lý; nó thay mức chi tiết của câu hỏi.
+Nodes can represent services, hosts, pods, or tag-value groups. Edges aggregate relationships and metrics within the chosen scope. Changing grouping does not change the system's physical topology; it changes the granularity of your question.
 
-Datadog Network Map cho phép chọn tags làm nodes, metric làm edges và lọc traffic, kể cả unresolved traffic. Bản đồ lớn còn có thể được nhóm thành clusters để đọc dễ hơn. [Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
+Datadog Network Map lets you choose tags as nodes, metrics as edges, and filter traffic including unresolved traffic. Large maps can also be clustered for readability. [Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
 
-Ví dụ: map theo service có một node `orders-api` gọi `legacy`. Khi chuyển sang host, có thể thấy ba host client gọi hai endpoint server. Cả hai view có thể đúng, nhưng view service chưa cho biết backend nào đang gặp lỗi.
+For example, a service-grouped map shows one node `orders-api` calling `legacy`. Switching to host may reveal three client hosts calling two server endpoints. Both views can be accurate, yet the service view alone does not show which backend is failing.
 
-Không diễn giải độ dày hoặc màu của edge trước khi xem metric đang chọn. Throughput lớn, RTT cao và nhiều retransmits là những đại lượng khác nhau. Một edge nổi bật theo byte không tự là dependency gây phần lớn request latency.
+Do not interpret edge thickness or color before checking the selected metric. High throughput, high RTT, and heavy retransmits are distinct quantities. An edge prominent by bytes is not automatically the dependency causing most request latency.
 
-Map thể hiện quan hệ client–server theo dữ liệu kết nối. Response của cùng một connection không đòi hỏi một dependency ngược chiều riêng. Hãy xác định ai mở kết nối và tránh nhầm hướng gửi byte với vai trò trên connection.
+The map depicts client–server relationships from connection data. Responses on the same connection do not require a separate reverse dependency edge. Identify who opens connections and avoid confusing byte transfer direction with connection role.
 
-### Bản đồ vắng một đường không chứng minh đường đó không tồn tại
+### A missing edge on the map does not prove no path exists
 
-Các nguyên nhân cần loại trừ gồm:
+Causes to rule out include:
 
-- Chưa có traffic trong cửa sổ, chẳng hạn batch chỉ chạy ban đêm.
-- Workload hoặc platform nằm ngoài coverage collector.
-- Filter, traffic display hoặc nhóm đang ẩn endpoint.
-- Metadata không có ở mức group hiện tại.
-- Một proxy hoặc NAT thay đổi endpoint mà điểm quan sát nhìn thấy.
-- Dữ liệu thu/gửi đang có lỗi hoặc chưa tới backend.
+- No traffic occurred in the window, e.g., a nightly batch job.
+- Workload or platform sits outside collector coverage.
+- Filters, traffic display settings, or groups hide the endpoint.
+- Metadata is absent at the current grouping level.
+- A proxy or NAT alters endpoints seen at the observation point.
+- Collection/shipping is failing or has not reached the backend yet.
 
-Ghi phạm vi quan sát trước khi dùng map để quyết định gỡ một dependency hoặc thay đổi network policy.
+Document observation scope before using a map to decommission a dependency or alter network policies.
 
-## 3. Lập ma trận coverage cho đường đi dự kiến
+## 3. Building a coverage matrix for the expected path
 
-Giả sử luồng logic là:
+Suppose the logical flow is:
 
 ```mermaid
 flowchart LR
-    A[orders-api] --> P[Proxy nội bộ]
+    A[orders-api] --> P[Internal proxy]
     P --> B[Legacy billing]
-    B --> D[(Database managed)]
+    B --> D[(Managed database)]
 ```
 
-Nếu chỉ có Agent/CNM tại host A, bằng chứng trực tiếp có thể dừng ở A → P. URL nghiệp vụ nói đến billing không có nghĩa client đang mở TCP trực tiếp tới B. Bản đồ không tự nhìn xuyên proxy để khám phá B → database.
+If Agent/CNM only runs on host A, direct evidence may stop at `A → P`. A business URL referencing billing does not mean the client opens TCP directly to B. The map cannot see through proxies to discover `B → database`.
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Thành phần | CNM/Agent | APM hoặc tín hiệu ứng dụng | Điều cần đối chiếu |
+| Component | CNM/Agent | APM or application signals | What to cross-check |
 |---|---|---|---|
-| orders-api | Có | Có SDK và client spans | Endpoint thực tế và request bị ảnh hưởng |
-| Proxy | Tùy triển khai | Access logs hoặc metrics | Upstream target của đúng request/cửa sổ |
-| Legacy billing | Chưa có SDK; coverage cần kiểm tra | Logs cục bộ nếu có | Owner, listener, outbound dependencies |
-| Database managed | Không cài Agent vào server | DBM/cloud integration nếu đã có | Instance, engine và workload liên quan |
+| orders-api | Yes | Has SDK and client spans | Actual endpoint and affected requests |
+| Proxy | Deployment-dependent | Access logs or metrics | Upstream target for exact request/window |
+| Legacy billing | No SDK; check coverage | Local logs if present | Owner, listener, outbound dependencies |
+| Managed database | No Agent on server | DBM/cloud integration if enabled | Instance, engine, and related workloads |
 
-Mỗi mũi tên cần một nguồn bằng chứng. Có cấu hình proxy trỏ B là bằng chứng về cấu hình; có traffic P → B là bằng chứng về hoạt động; có request/trace liên hệ là bằng chứng mạnh hơn cho một lần thực thi.
+Each arrow requires its own evidence source. A proxy config pointing to B is config evidence; traffic `P → B` is activity evidence; linked requests/traces are stronger evidence for a single execution.
 
-Giữ các loại bằng chứng này riêng. Sự gần nhau về thời gian của hai edge A → B và B → C chưa đủ chứng minh cùng một request đi xuyên cả hai.
+Keep these evidence types separate. Temporal proximity of edges `A → B` and `B → C` is insufficient to prove the same request traversed both.
 
-## 4. Bắt đầu từ service đã biết, rồi mở dần scope
+## 4. Start from a known service, then widen scope gradually
 
-Trong Network Map, chọn environment và cửa sổ cần điều tra. Bắt đầu theo service, tập trung node client đã biết và các kết nối liên quan; dùng Inspect hoặc thao tác tương ứng của giao diện để thu hẹp vùng cần đọc.
+In Network Map, select the environment and window under investigation. Start by service, focusing on the known client node and its related connections; use Inspect or equivalent UI actions to narrow the readable region.
 
-Một truy vấn minh họa trong CNM khi tags đã tồn tại:
+Illustrative CNM query when tags exist:
 
 ```text
 client_env:prod client_service:orders-api
 ```
 
-Chưa biết tên server thì đừng thêm `server_service:<tên đoán>` ngay từ đầu. Bạn có thể vô tình loại bỏ endpoint cần tìm. Khi đã có bằng chứng, mới lọc đích cụ thể.
+When server names are still unknown, do not add `server_service:<guessed name>` upfront. You could accidentally exclude the target endpoint. Filter specific targets only after gathering evidence.
 
-Tiến trình điều tra có thể đi qua các view:
+Investigation progression across views:
 
-| Mức xem | Mục tiêu |
+| View level | Goal |
 |---|---|
-| Service → service | Liệt kê các quan hệ tổng thể của ứng dụng |
-| Host/pod → host/IP | Xác định những nguồn và đích cụ thể |
-| Service → domain | Đối chiếu endpoint ngoài hoặc managed khi có dữ liệu |
-| Chi tiết flow trong Analytics | Protocol, port, thời gian và metric của quan hệ |
-| Logs/processes/traces liên quan | Xác nhận ứng dụng nào tạo traffic và tác động ra sao |
+| Service → service | List overall application relationships |
+| Host/pod → host/IP | Identify specific sources and destinations |
+| Service → domain | Match external or managed endpoints when data exists |
+| Flow details in Analytics | Protocol, port, timing, and metrics of the relationship |
+| Related logs/processes/traces | Confirm which app generates traffic and what impact occurs |
 
-Các tags client/server cho phép lọc theo hai đầu và các mức hạ tầng như host, pod, environment hoặc region. Dùng facet và giá trị thật để tránh viết query theo tag không có dữ liệu. [CNM tags reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
+Client/server tags let you filter both ends and infrastructure levels like host, pod, environment, or region. Use real facets and values to avoid querying untagged fields. [CNM tags reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
 
-Nếu map gom nhiều nodes, mở cluster phù hợp hoặc hạ scope để đọc. Một thay đổi grouping chỉ là thao tác phân tích, không cần sửa service tags hàng loạt để bản đồ trông đơn giản hơn.
+If the map clusters many nodes, expand relevant clusters or narrow scope to read. Changing grouping is an analytical operation; there is no need to rewrite service tags en masse just to simplify a map.
 
-## 5. Lần từ endpoint chưa có tên tới danh tính có thể kiểm chứng
+## 5. Tracing from an unnamed endpoint to a verifiable identity
 
-`N/A` hoặc unresolved thường nói về thiếu metadata ở cách group đang dùng. Nó không tự mô tả một server lỗi hoặc một traffic đáng ngờ. [Network Analytics: unresolved traffic](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#unresolved-traffic).
+`N/A` or unresolved usually indicates missing metadata at the active grouping level. It does not by itself describe a dead server or suspicious traffic. [Network Analytics: unresolved traffic](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#unresolved-traffic).
 
-Ghi tối thiểu:
+Record at minimum:
 
 ```text
 Client service / host / process:
-Server IP và port quan sát được:
+Observed server IP and port:
 Protocol:
-Khoảng thời gian có traffic:
-Domain hoặc tài nguyên cloud liên quan nếu có:
-Điểm quan sát và bộ lọc đang dùng:
+Time range with traffic:
+Related domain or cloud resource if known:
+Observation point and active filters:
 ```
 
-Sau đó kiểm tra những nguồn được phép truy cập trong môi trường vận hành: cấu hình endpoint của ứng dụng, service discovery, inventory cloud/cluster, proxy target và owner của workload. Không dùng một port như bằng chứng duy nhất: 5432 gợi ý PostgreSQL phổ biến, nhưng cần xác nhận process hoặc tài nguyên thực tế.
+Next, check authorized operational sources: application endpoint configs, service discovery, cloud/cluster inventories, proxy targets, and workload owners. Do not rely on a port alone as sole evidence: `5432` commonly suggests PostgreSQL, yet the actual process or resource must be verified.
 
-IP có thể được tái sử dụng sau rollout. Đối chiếu inventory tại thời điểm có traffic, không chỉ đối chiếu trạng thái hiện tại. Hostname có thể trỏ nhiều địa chỉ; một IP có thể phục vụ nhiều tên hoặc khách hàng.
+IPs can be reassigned after rollouts. Reconcile inventories from the time traffic occurred, not only current state. Hostnames can point to multiple addresses; one IP can serve multiple names or tenants.
 
-Phân loại tiến độ nhận diện:
+Classify identification progress:
 
-| Mức nhận diện | Ví dụ kết luận đúng phạm vi |
+| Identification level | Example properly scoped conclusion |
 |---|---|
-| Chưa xác định | Client gọi IP X, TCP port Y trong cửa sổ T |
-| Có giả thuyết | Cấu hình hiện tại gợi ý X là proxy billing |
-| Đã đối chiếu tài nguyên | Inventory và target logs cùng xác nhận instance B |
-| Đã có owner | Đội phụ trách B xác nhận vai trò và điểm quan sát |
-| Có quan sát ứng dụng | Có health metrics/logs/traces phù hợp câu hỏi |
+| Unidentified | Client called IP X, TCP port Y in window T |
+| Hypothesized | Current config suggests X is the billing proxy |
+| Resource-matched | Inventory and target logs both confirm instance B |
+| Owner-confirmed | Team owning B confirms its role and observation points |
+| App-observable | Health metrics/logs/traces fit the operational question |
 
-Đổi nhãn một endpoint theo phỏng đoán không làm tăng mức bằng chứng. Chỉ cập nhật danh tính/ownership khi có cơ sở và giữ thông tin còn chưa chắc chắn trong bản ghi điều tra.
+Relabeling an endpoint by guesswork does not raise evidence quality. Update identity/ownership only with backing evidence and preserve uncertainties in the investigation record.
 
-## 6. Domain, managed services và proxy cần đối chiếu riêng
+## 6. Domains, managed services, and proxies require separate cross-checks
 
-CNM hỗ trợ nhận diện nhiều managed cloud endpoints và có khả năng bổ sung metadata từ cloud resources trong cấu hình phù hợp. Với endpoint không cài được Agent, domain hoặc danh tính managed service có thể giúp thu hẹp. Những khả năng này có phạm vi hỗ trợ và không biến mọi IP thành service được định danh chính xác. [CNM cloud service autodetection](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#cloud-service-autodetection).
+CNM supports identifying many managed cloud endpoints and enriching metadata from cloud resources when configured appropriately. For endpoints where no Agent can be installed, domain or managed service identity can help narrow down. These features have support boundaries and do not turn every IP into a precisely identified service. [CNM cloud service autodetection](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/#cloud-service-autodetection).
 
-Ví dụ, client mở TLS tới một IP của API đối tác. Bạn có thể biết domain được cấu hình, IP thực tế và chất lượng kết nối phía client. Bạn chưa có bằng chứng về database hoặc các service nội bộ mà đối tác dùng.
+For example, a client opens TLS to a partner API IP. You may learn the configured domain, actual IP, and client-side connection quality. You still lack evidence of databases or internal services behind the partner's API.
 
-DNS cung cấp một phần ngữ cảnh tên–địa chỉ. Khi điều tra, ghi resolver, câu hỏi DNS và thời điểm tương ứng nếu có. Cached DNS hoặc nhiều địa chỉ cho cùng tên có thể làm việc đối chiếu phức tạp hơn. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
+DNS provides partial name–address context. During investigation, record resolver, DNS query, and timestamps if available. Cached DNS or multiple addresses per name can complicate reconciliation. [DNS Monitoring](https://docs.datadoghq.com/network_monitoring/dns/).
 
-Không dùng reverse lookup hoặc certificate name làm kết luận owner duy nhất. Shared hosting, CDN và load balancer có thể phục vụ nhiều workload. Dùng cấu hình ứng dụng cùng inventory và tài nguyên đích để xác nhận.
+Do not treat reverse lookup or certificate names as sole ownership proof. Shared hosting, CDNs, and load balancers can serve many workloads. Confirm via application config, inventory, and target resources.
 
-### Proxy và NAT làm thay đổi endpoint nhìn thấy
+### Proxies and NAT alter observed endpoints
 
-Một reverse proxy kết thúc connection của client rồi gọi backend tạo ít nhất hai chặng transport riêng. Client CNM có thể chỉ thấy proxy. Muốn lần tiếp tới backend, dùng coverage/proxy logs/configuration phù hợp thay vì vẽ thêm một edge chưa có bằng chứng.
+A reverse proxy terminating client connections and calling backends creates at least two distinct transport hops. Client CNM may only see the proxy. To trace onward to the backend, use appropriate coverage/proxy logs/configurations rather than drawing an unverified edge.
 
-NAT có thể đổi địa chỉ/port giữa hai điểm quan sát. Khi client và server logs không cùng thấy một IP nguồn, kiểm tra topology trước khi kết luận là hai request khác nhau. Header `X-Forwarded-For` là ngữ cảnh lớp ứng dụng; nó không thay địa chỉ socket mà kernel nhìn thấy.
+NAT can translate addresses/ports between observation points. When client and server logs disagree on source IP, check topology before concluding they are different requests. The `X-Forwarded-For` header is application-layer context; it does not change the socket address observed by the kernel.
 
-Giữ hai sơ đồ nếu cần: luồng logic của nghiệp vụ và những chặng kết nối đã quan sát được. Đánh dấu chỗ nào còn dựa trên cấu hình hoặc giả thuyết để người nhận không nhầm thành end-to-end tracing đã được xác minh.
+Maintain two diagrams if needed: the logical business flow and the observed connection segments. Mark where edges still rely on configs or hypotheses so recipients do not mistake them for verified end-to-end tracing.
 
-## 7. Chuẩn bị lab tìm dependency không có SDK ở server
+## 7. Preparing a lab to find a server dependency without an SDK
 
-Lab dùng hai máy/workload riêng:
+The lab uses two separate machines/workloads:
 
 ```mermaid
 flowchart LR
-    C[Client lab có CNM] -->|HTTP TCP 18090| L[Server legacy lab không cài SDK]
-    C --> D[Datadog nhận dữ liệu CNM]
+    C[Lab client with CNM] -->|HTTP TCP 18090| L[Legacy lab server without SDK]
+    C --> D[Datadog receives CNM data]
 ```
 
-Ở giai đoạn đầu, chỉ cần client có CNM hoạt động. Server là tài nguyên lab do bạn quản lý, để có thể kiểm tra log cục bộ và danh tính thật sau khi phát hiện. Không giả định server không có SDK sẽ luôn thành node `N/A`: cloud metadata hoặc cơ chế khác vẫn có thể nhận diện nó.
+Initially, only the client needs active CNM. The server is a lab resource you control so you can inspect local logs and real identity after discovery. Do not assume an SDK-less server always appears as an `N/A` node: cloud metadata or other mechanisms may still identify it.
 
-Chuẩn bị:
+Preparation:
 
-1. Client chạy được curl và có Agent/CNM đúng platform.
-2. Server có Node.js để chạy HTTP endpoint tổng hợp.
-3. Chọn private interface và cho phép riêng nguồn lab tới TCP 18090.
-4. Ghi environment, host/IP, Region hoặc namespace nếu có.
-5. Xác nhận không có cơ chế tự động instrument server làm thay đổi mục tiêu thử, hoặc ghi rõ cơ chế đó nếu đã có.
+1. Client can run `curl` and has platform-appropriate Agent/CNM.
+2. Server has Node.js to run a synthetic HTTP endpoint.
+3. Choose a private interface and allow only the lab source to TCP 18090.
+4. Record environment, host/IP, region, or namespace if applicable.
+5. Verify no auto-instrumentation alters the test target, or document it if present.
 
-CNM cần thành phần và quyền thu thập phù hợp với OS/container; Agent thu metrics cơ bản được không tự chứng minh CNM đã bật. Dùng hướng dẫn setup đúng môi trường và kiểm chứng dữ liệu mới. [CNM setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+CNM requires OS/container-appropriate components and collection privileges; an Agent collecting basic metrics does not prove CNM is enabled. Follow the environment's setup guide and verify fresh data. [CNM setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-Đặt tags ổn định cho client, ví dụ `env:lab`, `service:map-client`. Trên server, trước hết giữ lại thông tin nhận diện ngoài băng để đối soát. Không gán bừa mọi IP chưa rõ thành cùng một `legacy-service` chỉ để map hết unresolved.
+Assign stable tags to the client, such as `env:lab`, `service:map-client`. On the server, retain out-of-band identification initially for cross-checking. Never lump every unknown IP into a single `legacy-service` merely to clear unresolved nodes from the map.
 
-## 8. Tạo server và traffic tổng hợp
+## 8. Creating the server and synthetic traffic
 
-Server sau dùng module `http` dựng sẵn, không gọi Datadog SDK trong code:
+The server below uses the built-in `http` module without importing any Datadog SDK in code:
 
 ```javascript
 // legacy-map-lab.js
@@ -222,9 +222,9 @@ server.listen(18090, bindAddress, () => {
 });
 ```
 
-Đặt `LAB_BIND_IP` là private IP/interface server để client khác máy tới được. Mặc định loopback chỉ phù hợp nguồn local tương ứng. Giữ endpoint trong mạng lab và chỉ dùng header marker tổng hợp. Node.js cung cấp socket endpoint và request/response APIs cho việc kiểm chứng này. [Node.js HTTP API](https://nodejs.org/api/http.html).
+Set `LAB_BIND_IP` to the server's private IP/interface so a remote client can reach it. Loopback defaults suit only corresponding local sources. Keep the endpoint inside the lab network and use only synthetic marker headers. Node.js provides the socket endpoints and request/response APIs for this verification. [Node.js HTTP API](https://nodejs.org/api/http.html).
 
-Ví dụ client PowerShell dùng một run ID tổng hợp và 20 requests có giới hạn:
+PowerShell client example using a synthetic run ID and 20 bounded requests:
 
 ```powershell
 $labUrl = 'http://<LEGACY_PRIVATE_IP>:18090/probe'
@@ -242,182 +242,182 @@ foreach ($probeIndex in 1..20) {
 }
 ```
 
-Thay placeholder bằng một đích lab được chọn trước; không mở rộng thành scan IP/port. Nếu proxy môi trường được sử dụng, `remote_ip` có thể là proxy. Ghi nó vào kết quả và chọn đường kết nối phù hợp mục tiêu lab thay vì giả định URL luôn là socket đích.
+Replace the placeholder with a pre-selected lab target; never widen into IP/port scanning. If an environment proxy is active, `remote_ip` may be the proxy. Record that in results and pick a connection path matching lab goals rather than assuming the URL equals the target socket.
 
-Các trường write-out giúp ghi endpoint thực tế và thời gian lượt gọi. Chúng là dữ liệu phía client, cần đối chiếu với server log hoặc nguồn khác để xác nhận phần bên kia. [curl write-out](https://curl.se/docs/manpage.html#-w).
+Write-out fields record actual endpoints and call timings. These are client-side facts that must be cross-checked against server logs or other sources to verify the far side. [curl write-out](https://curl.se/docs/manpage.html#-w).
 
-Code server không cài SDK nên bản thân đoạn code không tạo server spans. Một run marker xuất hiện ở client/server logs cũng không tự trở thành trace context. Đây là dấu kiểm chứng request tổng hợp giữa các nguồn log.
+The server code has no SDK, so it creates no server spans itself. A run marker appearing in client/server logs also does not automatically become distributed trace context. It is a synthetic request-correlation marker across log sources.
 
-## 9. Từ map tới endpoint lab rồi xác nhận danh tính
+## 9. From map to lab endpoint, then confirming identity
 
-Sau khi chạy thử, chọn cửa sổ có traffic trong Network Map. Lọc client lab và bắt đầu group theo service. Hiện unresolved traffic nếu cấu hình đang ẩn nó; sau đó chuyển host/IP khi cần để tìm đúng đích.
+After testing, select the active traffic window in Network Map. Filter the lab client and start by grouping by service. Enable unresolved traffic if hidden by settings; then switch to host/IP as needed to locate the exact target.
 
-Đừng thêm server service filter từ đầu. Mục tiêu của lượt thử là đi từ client đã biết tới endpoint, kể cả khi service metadata của server còn thiếu.
+Do not add a server service filter at the start. The goal of the test is navigating from a known client to the endpoint even when server metadata is absent.
 
-Ghi lần lượt:
+Document step by step:
 
-| Bước | Bằng chứng tối thiểu |
+| Step | Minimum evidence |
 |---|---|
-| Tìm client | Host/process hoặc tags đúng nguồn lab |
-| Tìm cạnh đi ra | Endpoint IP/port/protocol và thời gian phù hợp |
-| Đối chiếu curl | Remote endpoint khớp hoặc có proxy/NAT giải thích được |
-| Đối chiếu server | Listener và log có run marker, path tổng hợp |
-| Xác nhận owner | Đây là server lab đã chuẩn bị, không chỉ một IP trùng tên |
-| Ghi giới hạn | Chưa có server SDK span hoặc dữ liệu nội bộ cần thêm |
+| Locate client | Host/process or tags matching lab source |
+| Locate outbound edge | Endpoint IP/port/protocol and matching timestamp |
+| Cross-check curl | Remote endpoint matches or proxy/NAT explains difference |
+| Cross-check server | Listener and logs show synthetic run marker and path |
+| Confirm owner | This is the prepared lab server, not just a similarly named IP |
+| Record limits | No server SDK spans or internal details yet |
 
-Nếu node đã có tên do metadata, hãy kiểm chứng tên đó với inventory. Nếu chưa có tên, endpoint và log vẫn giúp xác định tài nguyên. Cả hai kết quả đều phục vụ bài học; không cần cố tình phá tags để tạo node vô danh.
+If the node already carries a name from metadata, verify that name against inventory. If unnamed, endpoints and logs still identify the resource. Both outcomes serve the lesson; there is no need to intentionally strip tags to force an anonymous node.
 
-Sau đó mở quan hệ tương ứng trong Network Analytics để xem chi tiết flow. Chọn protocol/port và cặp host/IP đúng thay vì chỉ nhìn edge service tổng hợp. Một edge có thể chứa traffic khác ngoài 20 requests vừa tạo.
+Next, open the relationship in Network Analytics to view flow details. Select the exact protocol/port and host/IP pair rather than looking only at an aggregated service edge. A single edge may contain traffic beyond the 20 test requests.
 
-Nếu lượt thử ngắn chưa có flow, kiểm tra collector, time window và bộ lọc trước. Không có dữ liệu chưa đủ để khẳng định server không nhận request, vì bạn đã có thể có positive control từ curl và server log.
+If a short test shows no flows yet, check collector, time window, and filters first. Missing telemetry does not prove the server missed requests, since you already have positive controls from `curl` and server logs.
 
-## 10. Dùng metric để đặt giả thuyết, giữ đúng giới hạn
+## 10. Using metrics to form hypotheses within proper limits
 
-Khi tìm được dependency, xem cùng traffic và tín hiệu TCP trong scope đó. Ví dụ:
+Once the dependency is located, inspect traffic alongside TCP signals in that scope. For example:
 
-| Quan sát | Hướng kiểm chứng | Điều chưa được chứng minh |
+| Observation | Verification direction | What remains unproven |
 |---|---|---|
-| Throughput cao | Payload/batch/tần suất hoặc retry | Nhiều request nghiệp vụ thành công |
-| TCP RTT cao hơn baseline | Cặp host/zone/path và điều kiện endpoint | Handler nội bộ chậm ở bước nào |
-| Retransmits tăng | Lưu lượng và điều kiện transport | Thiết bị nào chắc chắn làm mất packet |
-| Nhiều connections mới | Pool/keep-alive/vòng đời client | Mỗi connection bằng một request |
-| Có traffic nhưng client timeout | Server log, proxy và ngân sách deadline | Server chưa thực hiện công việc |
+| High throughput | Payloads/batching/frequency or retries | Many successful business requests |
+| TCP RTT above baseline | Host/zone/path pair and endpoint conditions | Which internal handler step is slow |
+| Rising retransmits | Traffic scale and transport conditions | Which device definitely drops packets |
+| Many new connections | Pooling/keep-alive/client lifecycle | One connection equals one request |
+| Traffic exists yet client times out | Server logs, proxy, and deadline budgets | Server never executed the work |
 
-Một TCP connection hoạt động không chứng minh HTTP luôn trả 200. Server lab log và curl có thể xác nhận kết quả thử, nhưng CNM connection metadata riêng lẻ không thay outcome ứng dụng.
+An active TCP connection does not prove HTTP always returns 200. Lab server logs and `curl` can confirm test outcomes, yet CNM connection metadata alone does not replace application outcomes.
 
-Nếu tìm thấy outbound dependency chưa biết có tải lớn, ghi nó thành hướng điều tra ưu tiên và liên hệ với workload thực tế. Tránh quy lỗi chỉ vì edge lớn nhất trên map. Request chậm có thể phụ thuộc một lời gọi nhỏ nhưng đồng bộ; một edge lớn khác có thể là backup không nằm trên critical path.
+If an unknown high-load outbound dependency surfaces, prioritize investigating it and tying it to real workloads. Avoid blaming an edge solely because it is the largest on the map. Slow requests may hinge on a small synchronous call, while a thick edge may be an off-critical-path backup.
 
-## 11. Khi bằng chứng dừng ở một ranh giới
+## 11. When evidence stops at a boundary
 
-Giả sử đã xác nhận A gọi legacy B, nhưng nghi B còn gọi C. Nếu chưa có coverage tại B và chưa có log/configuration phù hợp, không thể dùng flow A → B để tự suy ra B → C.
+Suppose `A` calling `legacy B` is confirmed, yet `B` is suspected of calling `C`. Without coverage on `B` or appropriate logs/configs, flow `A → B` cannot be used to infer `B → C`.
 
-Chọn nguồn bổ sung theo câu hỏi:
+Pick supplementary sources by question:
 
-| Câu hỏi tiếp theo | Tín hiệu nên tìm |
+| Next question | Signal to look for |
 |---|---|
-| B mở connection tới endpoint nào? | CNM ở môi trường B được hỗ trợ hoặc telemetry mạng phù hợp |
-| Proxy chuyển tiếp tới backend nào? | Target configuration, access logs và connection data của proxy |
-| B xử lý request trong bao lâu? | Service health metrics, logs có timing hoặc tracing |
-| Chặng nào trong handler B gây chậm? | SDK tracing, profiling hoặc instrumentation phù hợp |
-| Database C đang chịu workload gì? | DBM/database metrics, cloud integration và query evidence |
-| Ai chịu trách nhiệm B/C? | Inventory, metadata ownership và xác nhận của đội phụ trách |
+| Which endpoints does B connect to? | CNM on supported B environment or appropriate network telemetry |
+| Which backends does a proxy forward to? | Proxy target configs, access logs, and connection data |
+| How long does B take to process requests? | Service health metrics, timed logs, or tracing |
+| Which step in B's handler is slow? | SDK tracing, profiling, or appropriate instrumentation |
+| What workload is database C handling? | DBM/database metrics, cloud integrations, and query evidence |
+| Who owns B/C? | Inventory, ownership metadata, and owning team confirmation |
 
-Khi bổ sung Agent trên B theo phạm vi được phép, kiểm chứng một outbound flow mới của B bằng workload đã biết. Có thêm coverage không làm mọi edge trước đó tự liên hệ thành một request end-to-end.
+When adding an Agent on `B` within authorized scope, verify a new outbound flow from `B` with a known workload. Adding coverage does not automatically stitch earlier edges into one end-to-end request.
 
-### Universal Service Monitoring bổ sung dữ liệu lớp ứng dụng
+### Universal Service Monitoring adds application-layer health data
 
-Datadog USM có thể cung cấp service health metrics cho workload không cài SDK trong code thông qua Agent được cấu hình phù hợp. Nó có yêu cầu về platform, deployment, protocol và cách mã hóa; kiểm tra hỗ trợ hiện hành trước khi chọn. [Universal Service Monitoring](https://docs.datadoghq.com/universal_service_monitoring/).
+Datadog USM can provide service health metrics for workloads without an in-code SDK via a properly configured Agent. It has requirements for platform, deployment, protocols, and encryption; verify current support before choosing. [Universal Service Monitoring](https://docs.datadoghq.com/universal_service_monitoring/).
 
-USM và CNM là các khả năng cần kiểm tra riêng. Bật CNM không chứng minh USM đã thu được HTTP outcome. Dữ liệu service health qua USM cũng không đồng nghĩa đã có các spans tùy chỉnh thể hiện từng bước nghiệp vụ như khi ứng dụng được instrument sâu.
+USM and CNM are capabilities to verify separately. Enabling CNM does not prove USM captures HTTP outcomes. Service health data via USM also does not equate to custom spans showing business logic steps like deep instrumentation provides.
 
-Khi đặt danh tính cho USM, các biến như `DD_SERVICE`, `DD_ENV` cần được cấp theo cách phát hiện được, thường trước khi process khởi động. Không mặc định giá trị chỉ được đặt bên trong code runtime sẽ được Agent bên ngoài process đọc giống SDK. [USM setup and service naming](https://docs.datadoghq.com/universal_service_monitoring/setup/#how-usm-detects-service-names).
+When naming services for USM, variables such as `DD_SERVICE` and `DD_ENV` must be supplied in a discoverable way, typically before process launch. Do not assume values set only inside runtime code are read externally by the Agent like an SDK. [USM setup and service naming](https://docs.datadoghq.com/universal_service_monitoring/setup/#how-usm-detects-service-names).
 
-### APM có thể suy ra dependency từ bên gọi đã instrument
+### APM can infer dependencies from an instrumented caller
 
-Nếu client có APM SDK, outbound spans có thể giúp Datadog suy ra database, queue hoặc API bên ngoài dù đích chưa trực tiếp instrument. Danh tính và metric này đến từ thông tin outbound đã thu, không phải bằng chứng có server spans ở đích. [Inferred services](https://docs.datadoghq.com/tracing/services/inferred_services/).
+If the client has an APM SDK, outbound spans help Datadog infer databases, queues, or external APIs even when targets lack instrumentation. Those identities and metrics derive from collected outbound calls, not server spans at the destination. [Inferred services](https://docs.datadoghq.com/tracing/services/inferred_services/).
 
-Đây là nguồn tốt để đối chiếu với Network Map: client span nói endpoint/operation gì, CNM nhìn connection nào, inventory xác nhận tài nguyên nào? Nếu không khớp, xem proxy, alias, peer attributes và thời gian trước khi đổi service name để ép hai hình ảnh giống nhau.
+This is a strong cross-check against Network Map: what endpoint/operation does the client span report, which connections does CNM see, and what resource does inventory confirm? If they mismatch, check proxies, aliases, peer attributes, and timing before renaming services to force both pictures to match.
 
-## 12. Ưu tiên bổ sung quan sát theo tác động
+## 12. Prioritizing new observability by impact
 
-Không cần instrument mọi node vừa phát hiện cùng lúc. Ưu tiên dependency quan trọng với trải nghiệm hoặc đang tạo nhiều bất định khi điều tra.
+You do not need to instrument every newly discovered node at once. Prioritize dependencies critical to user experience or driving the highest investigation uncertainty.
 
-Có thể xếp ưu tiên bằng các câu hỏi:
+Prioritize using these questions:
 
-- Có nằm trên đường xử lý đồng bộ của request quan trọng không?
-- Nếu dependency hỏng, tác động có lan rộng không?
-- Hiện có biết owner và endpoint chính xác không?
-- Logs/metrics hiện có đã đủ phân biệt lỗi mạng với lỗi xử lý chưa?
-- Có lựa chọn Agent/USM/SDK hoặc integration được hỗ trợ không?
-- Chi phí triển khai, lượng telemetry và tác động tài nguyên là gì?
+- Is it on the synchronous critical path of key requests?
+- If the dependency fails, does impact fan out widely?
+- Are owner and exact endpoint currently known?
+- Do existing logs/metrics already distinguish network faults from processing faults?
+- Is there a supported Agent/USM/SDK or integration option?
+- What are deployment cost, telemetry volume, and resource overhead?
 
-Ví dụ lựa chọn:
+Example selections:
 
-| Khoảng trống | Bước đầu phù hợp | Điều cần kiểm chứng sau thay đổi |
+| Gap | Appropriate first step | What to verify post-change |
 |---|---|---|
-| Legacy host chưa có tài nguyên/network data | Agent và CNM trong môi trường hỗ trợ | Đúng process/endpoint, dữ liệu mới và overhead |
-| HTTP service chưa có health metrics | USM nếu tổ hợp được hỗ trợ | Đúng service identity và HTTP outcomes |
-| Cần timing từng bước nghiệp vụ | APM SDK/instrumentation có mục tiêu | Spans đủ ý nghĩa và propagation qua chặng |
-| Managed database | DBM/cloud integration phù hợp | Đúng instance và workload, không nhầm replica |
-| API đối tác không có quyền instrument | Client spans, logs, metrics và đối soát nhà cung cấp | Phạm vi phía client và ID đối soát cần thiết |
+| Legacy host lacking resource/network data | Agent and CNM in supported environment | Right process/endpoint, fresh data, and overhead |
+| HTTP service lacking health metrics | USM if combination is supported | Right service identity and HTTP outcomes |
+| Need per-step business timing | Targeted APM SDK/instrumentation | Meaningful spans and cross-hop propagation |
+| Managed database | Appropriate DBM/cloud integration | Exact instance and workload, not mistaking replicas |
+| Partner API without instrumentation access | Client spans, logs, metrics, and provider reconciliation | Client scope and required correlation IDs |
 
-Một node có owner rõ nhưng ít dữ liệu xử lý khác với node không có owner. Bổ sung ownership có thể là hành động đầu tiên để mở đường xử lý, nhưng metadata alone không tạo metric hoặc trace.
+A node with a clear owner yet sparse processing data differs from an unowned node. Adding ownership may be the first action to unlock remediation, though metadata alone produces no metrics or traces.
 
-Giữ tags có tập giá trị ổn định như service, environment, team, region. Không dùng request ID, full URL có query nhạy cảm hoặc ephemeral local port làm danh tính service. Group chi tiết chỉ khi điều tra để tránh bản đồ quá phân mảnh.
+Keep tags within a stable value set like service, environment, team, region. Never use request IDs, full URLs with sensitive query strings, or ephemeral local ports as service identities. Group finely only during investigation to prevent overly fragmented maps.
 
-Về chi phí, lấy volume và vị trí network như dữ kiện sàng lọc cho traffic cross-zone/egress. Để ước lượng tiền cần thêm định nghĩa nguồn đo, ranh giới tính phí và dữ liệu billing; edge lớn trên CNM không tự là hóa đơn chính xác.
+For cost, use network volume and location as screening signals for cross-zone/egress traffic. Estimating currency costs requires measurement definitions, billing boundaries, and billing data; a thick CNM edge is not an exact invoice.
 
-## 13. Một tình huống điều tra có nhiều loại bằng chứng
+## 13. An investigation scenario combining multiple evidence types
 
-Giả sử `checkout-api` chậm sau rollout. APM thấy client call tới `billing.internal`, nhưng không có server trace. Network Map có edge tới một node chưa có service tag.
+Suppose `checkout-api` slows down after a rollout. APM shows client calls to `billing.internal`, yet no server traces exist. Network Map shows an edge to a node lacking a service tag.
 
-Điều tra theo chuỗi:
+Investigate in sequence:
 
-1. Giữ thời gian, version, client host và endpoint thực tế của request.
-2. Mở node chưa rõ ở mức IP/port; xác nhận traffic trùng scope client.
-3. Đối chiếu `billing.internal` với inventory tại thời điểm rollout.
-4. Phát hiện IP đó thuộc proxy nội bộ, không phải process billing.
-5. Dùng proxy target/logs để xác nhận backend legacy B.
-6. Kiểm tra coverage tại B; nếu chưa có, ghi đây là khoảng trống.
-7. Đối chiếu request outcomes và timing trước khi quy nguyên nhân cho mạng hoặc B.
+1. Preserve timestamps, version, client host, and actual request endpoints.
+2. Inspect the unknown node by IP/port; confirm traffic aligns with client scope.
+3. Reconcile `billing.internal` against inventory at rollout time.
+4. Discover that the IP belongs to an internal proxy, not the billing process.
+5. Use proxy targets/logs to confirm legacy backend B.
+6. Check coverage on B; if absent, document this as a gap.
+7. Cross-check request outcomes and timings before blaming network or B.
 
-Bảng kết quả có thể là:
+Result table could read:
 
-| Quan hệ | Trạng thái bằng chứng | Giới hạn |
+| Relationship | Evidence status | Limitation |
 |---|---|---|
-| Checkout → proxy | Có flow và client call phù hợp | Chưa có server trace |
-| Proxy → legacy B | Có target config và log upstream | Chỉ những request/log đã đối chiếu |
-| Legacy B → database C | Được nêu trong thiết kế | Chưa có bằng chứng hoạt động trong cửa sổ |
+| Checkout → proxy | Matching flows and client calls | No server trace |
+| Proxy → legacy B | Upstream target config and logs | Limited to reconciled requests/logs |
+| Legacy B → database C | Stated in architecture design | No activity proof within window |
 
-Không nâng dòng cuối thành “đã xác nhận” chỉ vì database nằm cạnh B trên sơ đồ kiến trúc. Nếu B thật sự gọi C qua một job bất đồng bộ, cần quan sát job và thời gian tương ứng, không dùng trace đồng bộ của checkout để giả định mối liên hệ.
+Do not promote the last row to "confirmed" merely because the database sits beside B on an architecture diagram. If B actually calls C via an asynchronous job, inspect that job and its timing rather than assuming a link from checkout's synchronous traces.
 
-Giả sử CNM RTT checkout–proxy ổn, trong khi proxy log cho thấy upstream response time tăng. Điều đó định hướng điều tra chặng tiếp theo. Nó chưa xác định B chậm do database hay queue; cần thêm bằng chứng tại B hoặc dependency của B.
+Suppose CNM RTT for `checkout–proxy` is steady while proxy logs show rising upstream response time. That directs investigation to the next hop. It does not yet determine whether B is slow due to a database or queue; add evidence on B or B's dependencies.
 
-## 14. Những cách đọc bản đồ dễ gây sai kết luận
+## 14. Map interpretations that easily mislead
 
-| Cách đọc | Vì sao chưa đủ | Cách kiểm chứng tốt hơn |
+| Interpretation | Why insufficient | Better verification |
 |---|---|---|
-| Không có edge nên không có dependency | Filter, cửa sổ hoặc coverage có thể thiếu | Positive control và inventory theo thời gian |
-| N/A là server chết | Có thể chỉ thiếu tag | Xem IP/port và traffic gốc |
-| Port 443 là API cụ thể X | Nhiều dịch vụ dùng chung port | Hostname, process, target và tài nguyên |
-| Edge dày nhất là nguyên nhân request chậm | Metric có thể đang là throughput | Scope request, trace và metric đúng mục tiêu |
-| Gắn tag là đã instrument | Metadata không tạo execution telemetry | Kiểm tra nguồn metrics/spans thực tế |
-| Hai edges cùng giờ là một giao dịch | Traffic tổng hợp không xác định nhân quả từng request | Context, marker hoặc dữ liệu tương quan phù hợp |
-| Server chưa có SDK nên hoàn toàn không thấy gì | Có thể có CNM, USM, logs hoặc inference | Lập ma trận coverage theo lớp |
-| Có tên managed service nên thấy nội bộ nhà cung cấp | Danh tính endpoint khác observability bên trong | Xác định ranh giới dữ liệu được cấp |
+| No edge means no dependency | Filters, window, or coverage may miss it | Positive control and time-matched inventory |
+| N/A means dead server | Might simply lack tags | Inspect IP/port and raw traffic |
+| Port 443 means specific API X | Many services share the port | Hostname, process, target, and resources |
+| Thickest edge caused slow requests | Edge metric may be throughput | Scope requests, traces, and target-appropriate metrics |
+| Adding tags means instrumented | Metadata creates no execution telemetry | Check actual metric/span sources |
+| Two edges in same hour are one transaction | Aggregated traffic lacks per-request causality | Context, markers, or appropriate correlation data |
+| Server lacks SDK so nothing is visible | CNM, USM, logs, or inference may exist | Build a layered coverage matrix |
+| Managed service name shows provider internals | Endpoint identity differs from internal observability | Define provided data boundaries |
 
-Network Map là một công cụ khám phá và điều tra. Những điều bạn thêm từ cấu hình, catalog hoặc thiết kế vẫn hữu ích, nhưng phải được phân biệt với quan hệ đã quan sát trong traffic thực tế.
+Network Map is an exploration and investigation tool. Context added from configs, catalogs, or designs remains valuable, provided it is distinguished from relationships observed in live traffic.
 
-## 15. Bài thực hành và bản ghi dependency
+## 15. Practice exercise and dependency record
 
-Hoàn thành lab bằng một bản ghi gồm cả kết quả đạt và khoảng chưa nhìn được:
+Complete the lab with a record covering both confirmed results and unobserved segments:
 
 ```text
-Môi trường và cửa sổ thời gian:
+Environment and time window:
 Client service / host / process:
-CNM Agent version và platform:
+CNM Agent version and platform:
 Map query / grouping / edge metric:
-Endpoint đích: IP, port, protocol:
-Tên hiện trên map và nguồn metadata nếu biết:
-Domain/managed resource/proxy liên quan:
-Bằng chứng traffic phía client:
-Bằng chứng server log/target/inventory:
-Owner đã xác nhận:
-Trạng thái SDK / CNM / USM / logs / integration:
-Chặng nhìn được và chặng chưa có bằng chứng:
-Tác động tới request hoặc vận hành:
-Tín hiệu bổ sung ưu tiên:
-Probe xác nhận sau thay đổi:
+Target endpoint: IP, port, protocol:
+Name shown on map and metadata source if known:
+Related domain/managed resource/proxy:
+Client-side traffic evidence:
+Server log/target/inventory evidence:
+Confirmed owner:
+Status of SDK / CNM / USM / logs / integrations:
+Visible hops and segments lacking evidence:
+Request or operational impact:
+Prioritized supplementary signal:
+Post-change verification probe:
 ```
 
-Thực hiện các so sánh:
+Perform these comparisons:
 
-1. Xem theo service rồi theo host/IP; giải thích vì sao số nodes/edges khác nhau.
-2. Hiện unresolved traffic và xác định endpoint lab bằng dữ liệu gốc.
-3. Đối chiếu run marker với server log, đồng thời nói rõ đây chưa phải trace propagation.
-4. Ghi kế hoạch tìm outbound dependencies của server nếu sau này cần, chỉ ra coverage hoặc nguồn dữ liệu phải bổ sung.
-5. Chọn một nhu cầu sâu hơn và giải thích dùng logs, USM, APM SDK hoặc integration nào để đáp ứng.
+1. View by service then by host/IP; explain why node/edge counts differ.
+2. Show unresolved traffic and identify the lab endpoint using raw data.
+3. Reconcile the run marker with server logs while clarifying why this is not trace propagation.
+4. Plan how to discover the server's outbound dependencies if needed later, noting required coverage or data sources.
+5. Pick one deeper need and explain whether logs, USM, APM SDK, or integrations address it.
 
-Sau lab, dừng đúng server thử nghiệm, khôi phục cấu hình tạm thời và gỡ nguồn/network rule lab không còn dùng theo phạm vi sở hữu. Giữ bằng chứng tổng hợp và template bản ghi để áp dụng cho dependency thật.
+After the lab, cleanly stop the test server, revert temporary settings, and remove unused lab sources/network rules per ownership scope. Keep summary evidence and the record template for real dependencies.
 
-Bạn đạt mục tiêu khi đi từ một node chưa rõ tới endpoint và owner có bằng chứng, đồng thời nói được phần nào đã quan sát và phần nào còn là giả thuyết. Từ đó, việc bổ sung instrumentation có một mục đích cụ thể: lấp đúng khoảng trống đang cản trở điều tra lỗi, độ trễ hoặc quản lý tài nguyên.
+You have met the goal when you can trace from an unknown node to a verified endpoint and owner while articulating what was observed versus what remains a hypothesis. From there, adding instrumentation has a clear purpose: closing the exact gap blocking error, latency, or resource investigations.

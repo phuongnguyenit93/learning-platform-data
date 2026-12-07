@@ -1,19 +1,19 @@
-# Khác biệt tên, đơn vị, thời gian và tag giữa các hệ thống
+# Differences in Names, Units, Time, and Tags Across Systems
 
-Một meter Micrometer có thể được xuất đến Prometheus, OpenTelemetry Collector qua OTLP hoặc một backend giám sát khác. Dù cùng bắt nguồn từ một phép đo trong mã Java, dữ liệu nhìn thấy ở mỗi hệ thống có thể khác nhau về tên metric, đơn vị, cách biểu diễn thời gian và cách gắn nhãn.
+A Micrometer meter can be exported to Prometheus, an OpenTelemetry Collector via OTLP, or another monitoring backend. Even though it originates from a single measurement in Java code, the data seen in each system may differ in metric name, unit, time representation, and labeling.
 
-Những khác biệt này đến từ quy ước của registry/exporter và mô hình dữ liệu của backend. Vì vậy, không nên giả định tên meter trong Java sẽ xuất hiện nguyên vẹn ở dashboard, hoặc một giá trị thời lượng luôn có cùng đơn vị và cùng semantics giữa các hệ thống. Muốn chuyển backend hoặc so sánh dữ liệu giữa nhiều nguồn, cần hiểu từng lớp chuyển đổi và kiểm tra dữ liệu thực tế sau export.
+These differences stem from registry/exporter conventions and each backend's data model. Therefore, you should not assume a meter name in Java will appear unchanged on a dashboard, or that a duration value always has the same unit and semantics across systems. To migrate backends or compare data across sources, you need to understand each transformation layer and inspect actual exported data.
 
-## 1. Tách biệt meter trong ứng dụng và chuỗi thời gian ở backend
+## 1. Separating the Application Meter from Backend Time Series
 
-Trong ứng dụng, Micrometer cung cấp API thống nhất:
+In the application, Micrometer provides a unified API:
 
-- `Counter` ghi nhận tổng sự kiện tăng dần.
-- `Gauge` cung cấp giá trị trạng thái tại thời điểm đọc.
-- `Timer` ghi nhận số lần và thời lượng thao tác.
-- `DistributionSummary` ghi nhận phân phối của một đại lượng số như byte hoặc số item.
+- `Counter` records monotonically increasing event totals.
+- `Gauge` provides a state value at the time of reading.
+- `Timer` records the count and duration of operations.
+- `DistributionSummary` records the distribution of a numeric quantity such as bytes or item counts.
 
-Mã nghiệp vụ đăng ký meter qua `MeterRegistry`. Registry cụ thể chuyển meter thành định dạng và quy ước mà backend hiểu.
+Business code registers meters via `MeterRegistry`. The concrete registry converts meters into formats and conventions understood by the backend.
 
 ```mermaid
 flowchart LR
@@ -25,18 +25,18 @@ flowchart LR
     F --> G[Queries and dashboards]
 ```
 
-Nên phân biệt bốn lớp:
+You should distinguish four layers:
 
-1. **Ý nghĩa nghiệp vụ**: đại lượng mà ứng dụng muốn đo, ví dụ thời gian xử lý đơn hàng.
-2. **Danh tính Micrometer**: tên meter cùng tập tag; đây là cách registry nhận diện meter trong ứng dụng.
-3. **Biểu diễn khi export**: tên, đơn vị, label/attribute, loại dữ liệu và temporality do registry chuyển đổi.
-4. **Cách backend lưu và truy vấn**: quy tắc đặt tên, nhãn đích, timestamp, rate, histogram và cách hiển thị trên dashboard.
+1. **Business meaning**: the quantity the application intends to measure, such as order processing time.
+2. **Micrometer identity**: the meter name plus tag set; this is how the registry identifies the meter inside the application.
+3. **Export representation**: name, unit, labels/attributes, data type, and temporality converted by the registry.
+4. **Backend storage and querying**: naming rules, target labels, timestamps, rates, histograms, and how dashboards display them.
 
-Khi một dashboard hiển thị tên khác với tên builder trong Java, chưa chắc ứng dụng đã đăng ký sai meter. Có thể registry đã chuẩn hóa tên hoặc thêm hậu tố đơn vị theo backend.
+When a dashboard shows a different name than the Java builder name, the application did not necessarily register the wrong meter. The registry may have normalized the name or appended a unit suffix according to the backend.
 
-## 2. Khác biệt về tên metric
+## 2. Differences in Metric Names
 
-Tên meter trong Micrometer nên mô tả đại lượng một cách ổn định, không phụ thuộc backend. Ví dụ:
+Meter names in Micrometer should describe the quantity in a stable, backend-independent manner. For example:
 
 ```java
 Counter.builder("shop.orders.created")
@@ -44,56 +44,56 @@ Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-Tên `shop.orders.created` là tên ở lớp Micrometer. Khi export, registry có thể chuyển dấu chấm, đổi chữ hoa-thường, thay ký tự không hợp lệ hoặc thêm hậu tố theo loại metric và đơn vị.
+`shop.orders.created` is the name at the Micrometer layer. Upon export, the registry may convert dots, change letter casing, replace invalid characters, or append suffixes based on metric type and unit.
 
-### 2.1. Ví dụ tên theo backend
+### 2.1. Name Examples by Backend
 
-| Hệ thống/định dạng | Cách biểu diễn thường gặp | Điều cần chú ý |
+| System/format | Common representation | Points to watch |
 | --- | --- | --- |
-| Micrometer | `shop.orders.created` | Tên trong mã ứng dụng, trước khi áp dụng naming convention của registry. |
-| Prometheus | `shop_orders_created_total` | Thường dùng dấu gạch dưới; counter có thể có hậu tố `_total`; timer có thể có hậu tố đơn vị. |
-| OTLP | Tên metric trong OTLP cùng trường unit riêng | Tên có thể giữ dạng do exporter tạo; unit và resource/attributes được truyền riêng. |
-| StatsD/Datadog | Thường là tên phân cấp như `shop.orders.created` cùng cú pháp tag của transport | Quy ước chính xác phụ thuộc registry, StatsD flavor và agent nhận dữ liệu. |
-| Graphite | Thường là đường dẫn phân cấp như `shop.orders.created` | Tag có thể được chuyển thành thành phần path hoặc dùng tag support của backend. |
+| Micrometer | `shop.orders.created` | Name in application code, before the registry's naming convention is applied. |
+| Prometheus | `shop_orders_created_total` | Typically uses underscores; counters may get a `_total` suffix; timers may get a unit suffix. |
+| OTLP | Metric name in OTLP with a separate unit field | Name may retain the exporter's format; unit and resource/attributes are transmitted separately. |
+| StatsD/Datadog | Usually hierarchical names like `shop.orders.created` with transport tag syntax | Exact convention depends on registry, StatsD flavor, and receiving agent. |
+| Graphite | Usually a hierarchical path like `shop.orders.created` | Tags may be converted into path segments or use backend tag support. |
 
-Các ví dụ là quy ước phổ biến, không phải cam kết rằng mọi phiên bản registry đều xuất chính xác chuỗi đó. Naming convention, loại registry và phiên bản thư viện quyết định kết quả cuối cùng.
+These examples are common conventions, not a guarantee that every registry version outputs that exact string. Naming conventions, registry type, and library version determine the final result.
 
-### 2.2. Prometheus thường chuẩn hóa tên
+### 2.2. Prometheus Typically Normalizes Names
 
-Prometheus yêu cầu tên metric và label tuân theo quy tắc ký tự của nó. Micrometer Prometheus registry áp dụng naming convention để chuyển tên từ dạng Micrometer sang dạng phù hợp. Ví dụ, `shop.orders.created` thường trở thành dạng có dấu gạch dưới; counter có thể xuất với hậu tố `_total`.
+Prometheus requires metric and label names to conform to its character rules. The Micrometer Prometheus registry applies a naming convention to convert names from Micrometer format into a compliant format. For example, `shop.orders.created` usually becomes underscore-separated; counters may be exported with a `_total` suffix.
 
-Timer thường được biểu diễn bằng một nhóm chuỗi liên quan, chẳng hạn count, sum, max và có thể cả histogram bucket. Vì vậy, một meter Timer trong mã Java không nhất thiết tương ứng với chỉ một tên sample trong Prometheus.
+A Timer is typically represented by a group of related series, such as count, sum, max, and potentially histogram buckets. Thus, one Timer meter in Java code does not necessarily correspond to a single sample name in Prometheus.
 
-Hãy đọc endpoint `/actuator/prometheus` để xác nhận tên thực tế trước khi viết PromQL. Không nên tự đoán tên bằng cách thay dấu chấm thành dấu gạch dưới rồi mặc định kết quả đã đúng.
+Read the `/actuator/prometheus` endpoint to confirm actual names before writing PromQL. Do not guess names by replacing dots with underscores and assuming the result is accurate.
 
-### 2.3. OTLP tách tên và unit
+### 2.3. OTLP Separates Name and Unit
 
-OTLP Metrics có trường tên metric và trường unit riêng. Một metric thời lượng có thể được truyền cùng unit `s`, thay vì bắt buộc nhúng đơn vị vào tên theo cùng cách của Prometheus. Backend nhận OTLP có thể hiển thị hoặc chuyển đổi tên theo quy ước riêng.
+OTLP Metrics has a metric name field and a separate unit field. A duration metric can be transmitted with unit `s`, instead of embedding the unit in the name the same way Prometheus does. An OTLP-receiving backend may display or transform the name according to its own conventions.
 
-Khi chuyển từ Prometheus sang OTLP, hãy kiểm tra cả tên và unit. Không nên chỉ thay dấu gạch dưới bằng dấu chấm trong dashboard vì exporter có thể đã chuẩn hóa theo cách khác.
+When migrating from Prometheus to OTLP, check both the name and the unit. Do not simply replace underscores with dots in dashboards because the exporter may have normalized them differently.
 
-### 2.4. Không mã hóa backend vào tên nghiệp vụ
+### 2.4. Do Not Encode the Backend into Business Names
 
-Tránh đặt tên trong mã như `prometheus_shop_orders_created_total` hoặc `datadog_shop_orders_created`. Điều đó làm mã nghiệp vụ phụ thuộc vào một backend và khiến chuyển registry khó khăn.
+Avoid naming metrics in code like `prometheus_shop_orders_created_total` or `datadog_shop_orders_created`. That couples business code to a single backend and makes switching registries difficult.
 
-Hãy dùng tên trung lập, có ý nghĩa nghiệp vụ, sau đó để registry xử lý quy ước export. Nếu một backend có giới hạn tên đặc biệt, cấu hình naming convention hoặc mapping ở lớp export khi registry hỗ trợ; không phân tán logic đổi tên vào từng service.
+Use neutral, business-meaningful names, then let the registry handle export conventions. If a backend has special naming restrictions, configure a naming convention or mapping at the export layer when supported by the registry; do not scatter renaming logic across individual services.
 
-## 3. Khác biệt về đơn vị đo
+## 3. Differences in Measurement Units
 
-Đơn vị là một phần của ý nghĩa metric. Hai giá trị số chỉ có thể so sánh hoặc cộng gộp khi chúng biểu diễn cùng đại lượng và cùng đơn vị.
+Units are part of a metric's meaning. Two numeric values can only be compared or summed when they represent the same quantity and the same unit.
 
-Ví dụ:
+Examples:
 
-- Thời lượng: giây, mili giây hoặc micro giây.
-- Kích thước: byte, kilobyte hoặc mebibyte.
-- Tốc độ: byte/giây hoặc request/giây.
-- Số lượng: item, request, connection hoặc order.
+- Duration: seconds, milliseconds, or microseconds.
+- Size: bytes, kilobytes, or mebibytes.
+- Rate: bytes/second or requests/second.
+- Count: items, requests, connections, or orders.
 
-Micrometer cho phép truyền đơn vị khi ghi Timer và có thể khai báo `baseUnit` cho meter phù hợp. Registry quyết định cách chuẩn hóa hoặc xuất đơn vị theo backend.
+Micrometer lets you pass a unit when recording a Timer and lets you declare a `baseUnit` for applicable meters. The registry decides how to normalize or export units according to the backend.
 
-### 3.1. Timer chuẩn hóa thời lượng
+### 3.1. Timers Normalize Durations
 
-Khi ghi Timer, hãy truyền đơn vị rõ ràng:
+When recording to a Timer, pass the unit explicitly:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -101,20 +101,20 @@ import java.util.concurrent.TimeUnit;
 timer.record(250, TimeUnit.MILLISECONDS);
 ```
 
-Không cần tự chia 250 cho 1.000 trước khi ghi. Micrometer nhận đơn vị đầu vào và quy đổi theo base time unit mà registry sử dụng khi đọc hoặc export. Với Prometheus, timer thường được xuất theo giây; do đó 250 ms tương ứng 0,25 giây.
+There is no need to manually divide 250 by 1,000 before recording. Micrometer accepts the input unit and converts it to the base time unit used by the registry when reading or exporting. With Prometheus, timers are typically exported in seconds; thus 250 ms corresponds to 0.25 seconds.
 
-Khi đọc từ API, cũng cần yêu cầu đơn vị rõ ràng:
+When reading from the API, also request the unit explicitly:
 
 ```java
 double seconds = timer.totalTime(TimeUnit.SECONDS);
 double millis = timer.max(TimeUnit.MILLISECONDS);
 ```
 
-Hai biến trên mô tả cùng hệ thống nhưng có đơn vị khác nhau. Nếu dashboard hiển thị seconds trong khi alert threshold được nhập theo milliseconds, sai lệch hệ số 1.000 có thể dẫn đến cảnh báo sai.
+These two variables describe the same system but in different units. If a dashboard displays seconds while an alert threshold is entered in milliseconds, a factor-of-1,000 discrepancy can lead to false or missed alerts.
 
-### 3.2. Base unit của DistributionSummary
+### 3.2. Base Unit of DistributionSummary
 
-Với đại lượng không phải thời gian, hãy khai báo đơn vị cơ sở nhất quán:
+For non-time quantities, declare a consistent base unit:
 
 ```java
 DistributionSummary payloadSize = DistributionSummary.builder("app.payload.size")
@@ -125,70 +125,70 @@ DistributionSummary payloadSize = DistributionSummary.builder("app.payload.size"
 payloadSize.record(4096);
 ```
 
-Nếu một instance ghi byte còn instance khác ghi kilobyte vào cùng metric name và tag set, dữ liệu tổng hợp không còn ý nghĩa. Hãy chuẩn hóa đơn vị trước khi ghi, ví dụ mọi instance đều ghi byte.
+If one instance records bytes while another records kilobytes under the same metric name and tag set, the aggregated data loses meaning. Standardize units before recording, such as having all instances record bytes.
 
-### 3.3. Đơn vị trong tên và đơn vị metadata
+### 3.3. Units in Names vs. Unit Metadata
 
-Một số backend yêu cầu hoặc khuyến khích nhúng unit vào tên metric; một số hệ thống truyền unit riêng. Prometheus convention thường đưa đơn vị vào hậu tố tên như `_seconds` hoặc `_bytes`, trong khi OTLP có trường unit riêng.
+Some backends require or encourage embedding units in the metric name; some systems transmit units separately. Prometheus conventions typically place units in name suffixes like `_seconds` or `_bytes`, whereas OTLP has a separate unit field.
 
-Không nên tự thêm hậu tố đơn vị vào tên meter rồi lại để registry tự thêm lần nữa nếu điều đó tạo tên lặp như `duration_seconds_seconds`. Hãy chọn một quy ước nhất quán, khai báo unit đúng chỗ và kiểm tra output của registry.
+Do not manually append a unit suffix to the meter name and also let the registry append it again if that produces duplicated names like `duration_seconds_seconds`. Pick a consistent convention, declare the unit in the right place, and verify registry output.
 
-## 4. Khác biệt về thời gian: duration, timestamp, step và temporality
+## 4. Differences in Time: Duration, Timestamp, Step, and Temporality
 
-Từ “thời gian” có thể nói đến nhiều khái niệm khác nhau. Cần tách chúng trước khi so sánh số liệu giữa backend.
+The word "time" can refer to several distinct concepts. Separate them before comparing metrics across backends.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Duration | Thời lượng một thao tác kéo dài | Request mất 250 ms |
-| Sample timestamp | Thời điểm mẫu được ghi hoặc thu thập | Prometheus scrape lúc 10:01:15 |
-| Export step/interval | Chu kỳ registry gửi hoặc công bố số liệu | OTLP registry export mỗi 30 giây |
-| Temporality | Cách điểm dữ liệu biểu diễn tích lũy theo thời gian | Cumulative hoặc delta |
-| Statistical window | Khoảng mẫu dùng cho thống kê như max | Timer max với expiry × bufferLength |
+| Duration | How long an operation takes | Request took 250 ms |
+| Sample timestamp | Point in time when a sample is recorded or collected | Prometheus scraped at 10:01:15 |
+| Export step/interval | Cadence at which the registry sends or publishes measurements | OTLP registry exports every 30 seconds |
+| Temporality | How data points represent accumulation over time | Cumulative or delta |
+| Statistical window | Sample window used for statistics like max | Timer max with expiry × bufferLength |
 
-Không thể suy ra một khái niệm từ khái niệm khác. Ví dụ, Timer ghi duration bằng giây không có nghĩa registry export mỗi giây; step 30 giây không có nghĩa request được đo trong cửa sổ 30 giây.
+You cannot infer one concept from another. For example, a Timer recording duration in seconds does not mean the registry exports every second; a 30-second step does not mean requests were measured over a 30-second window.
 
-### 4.1. Pull và push ảnh hưởng thời điểm nhận dữ liệu
+### 4.1. Pull and Push Affect When Data Is Received
 
-Với Prometheus, server scrape endpoint theo chu kỳ. Timestamp của sample thường gắn với thời điểm Prometheus thu thập. Nếu scrape interval là 15 giây, backend nhận snapshot theo nhịp scrape đó.
+With Prometheus, the server scrapes the endpoint periodically. A sample's timestamp is usually tied to when Prometheus collected it. If the scrape interval is 15 seconds, the backend receives snapshots at that scrape cadence.
 
-Với OTLP push, registry export theo step. Ứng dụng chủ động gửi batch metrics đến Collector; thời điểm export và cách dữ liệu được tích lũy phụ thuộc registry/exporter.
+With OTLP push, the registry exports per step. The application actively sends metrics batches to the Collector; export timing and how data is accumulated depend on the registry/exporter.
 
-Do đó, cùng một counter có thể xuất hiện trong dashboard với độ phân giải và nhịp cập nhật khác nhau. Khi so sánh hai backend, cần đối chiếu scrape interval, export step, batch timeout và khoảng truy vấn.
+Consequently, the same counter may appear on dashboards with different resolution and update cadences. When comparing two backends, align scrape interval, export step, batch timeout, and query range.
 
-### 4.2. Cumulative và delta temporality
+### 4.2. Cumulative and Delta Temporality
 
-Một số giao thức/backend phân biệt hai cách biểu diễn số liệu tích lũy:
+Some protocols/backends distinguish two ways of representing cumulative measurements:
 
-- **Cumulative**: điểm dữ liệu chứa tổng từ mốc bắt đầu hoặc lần reset đến thời điểm hiện tại.
-- **Delta**: điểm dữ liệu chứa phần tăng thêm trong một khoảng thời gian.
+- **Cumulative**: data points contain the total from the start or last reset up to the current time.
+- **Delta**: data points contain the increment added over a single time interval.
 
-Ví dụ counter có tổng tích lũy lần lượt là 100, 135 và 160:
+Example of a counter with cumulative totals of 100, 135, and 160:
 
-| Khoảng export | Cumulative | Delta |
+| Export interval | Cumulative | Delta |
 | --- | ---: | ---: |
-| Kỳ 1 | 100 | 100 |
-| Kỳ 2 | 135 | 35 |
-| Kỳ 3 | 160 | 25 |
+| Period 1 | 100 | 100 |
+| Period 2 | 135 | 35 |
+| Period 3 | 160 | 25 |
 
-Nếu backend hiểu sai temporality, nó có thể cộng lặp các giá trị cumulative hoặc bỏ sót dữ liệu delta. Khi chuyển backend hoặc thay cấu hình OTLP, cần xác minh exporter, Collector và backend thống nhất cách diễn giải.
+If a backend misinterprets temporality, it may repeatedly sum cumulative values or drop delta data. When switching backends or changing OTLP configuration, verify that the exporter, Collector, and backend agree on interpretation.
 
-### 4.3. Rate và increase không phải đơn vị gốc
+### 4.3. Rate and Increase Are Not Original Units
 
-Counter là tổng tích lũy; `rate()` hoặc `increase()` là phép tính ở lớp truy vấn. Ví dụ, `rate(counter[5m])` tạo tốc độ tăng trung bình trong 5 phút, thường có đơn vị sự kiện/giây.
+A Counter is a cumulative total; `rate()` or `increase()` are calculations at the query layer. For example, `rate(counter[5m])` produces the average per-second rate of increase over 5 minutes, typically in units of events/second.
 
-Không lưu một giá trị counter raw vào dashboard rồi gắn nhãn “requests per second”. Hãy dùng phép tính rate tương ứng và kiểm tra cửa sổ truy vấn. Khi so sánh giữa backend, cần đảm bảo cùng khoảng thời gian, cùng cách xử lý reset và cùng đơn vị thời gian.
+Do not place a raw counter value on a dashboard and label it "requests per second". Use the corresponding rate calculation and check the query window. When comparing across backends, ensure the same time range, same reset handling, and same time units.
 
-### 4.4. Time-window max không phải max trọn đời
+### 4.4. Time-Window Max Is Not Lifetime Max
 
-Timer max trong Micrometer có thể được tính trên cửa sổ thời gian có giới hạn. Khi các mẫu cũ hết hạn và không có mẫu mới, max có thể giảm hoặc trở về 0. Backend khác có thể lưu max theo cách khác hoặc tính lại từ histogram trong cửa sổ truy vấn.
+Timer max in Micrometer can be computed over a bounded time window. As old samples expire and no new samples arrive, max can decrease or return to 0. Another backend may store max differently or recompute it from histograms within a query window.
 
-Vì vậy, không so sánh trực tiếp `Timer.max()` của Micrometer với một giá trị max được backend giữ lâu dài nếu chưa xác minh cửa sổ và semantics thống kê.
+Therefore, do not directly compare Micrometer's `Timer.max()` against a long-lived max retained by a backend without verifying the window and statistical semantics.
 
-## 5. Khác biệt về tag, label và attributes
+## 5. Differences in Tags, Labels, and Attributes
 
-Micrometer dùng tag dạng cặp key-value để phân loại meter. Khi export, tag có thể trở thành label của Prometheus, attribute của OTLP hoặc tag theo quy ước của backend khác.
+Micrometer uses key-value tags to categorize meters. Upon export, tags can become Prometheus labels, OTLP attributes, or tags following another backend's conventions.
 
-Ví dụ:
+Example:
 
 ```java
 Counter.builder("shop.orders.created")
@@ -197,19 +197,19 @@ Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-Metric có hai chiều phân loại: `channel=web` và `result=success`. Cùng metric name nhưng thay đổi một value tạo một meter identity khác trong registry.
+The metric has two classification dimensions: `channel=web` and `result=success`. The same metric name with a different value creates a different meter identity in the registry.
 
-### 5.1. Tag key có thể được chuẩn hóa
+### 5.1. Tag Keys Can Be Normalized
 
-Backend có thể giới hạn ký tự hợp lệ hoặc chuẩn hóa tên label. Một tag key như `http.method` có thể được chuyển sang dạng khác khi export. Tránh đặt tag key chứa khoảng trắng, ký tự đặc biệt hoặc cách viết không nhất quán.
+Backends may restrict valid characters or normalize label names. A tag key like `http.method` may be converted to another form on export. Avoid tag keys containing spaces, special characters, or inconsistent casing.
 
-Hãy dùng tên ngắn, ổn định và có ý nghĩa như `method`, `route`, `status`, `result`, `region`. Khi backend có từ khóa dành riêng hoặc giới hạn label riêng, kiểm tra naming convention và quy tắc mapping của registry.
+Use short, stable, meaningful names such as `method`, `route`, `status`, `result`, `region`. When a backend has reserved keywords or specific label constraints, check the registry's naming conventions and mapping rules.
 
-### 5.2. Tag và resource attributes không giống nhau
+### 5.2. Tags and Resource Attributes Are Not the Same
 
-Trong OTLP, resource attributes mô tả service/process phát ra metrics, còn metric attributes mô tả từng nhóm dữ liệu. Ví dụ:
+In OTLP, resource attributes describe the service/process emitting metrics, while metric attributes describe individual data groups. For example:
 
-| Thông tin | Vị trí phù hợp |
+| Information | Appropriate location |
 | --- | --- |
 | `service.name=order-service` | Resource attribute |
 | `deployment.environment=production` | Resource attribute |
@@ -218,13 +218,13 @@ Trong OTLP, resource attributes mô tả service/process phát ra metrics, còn 
 | `result=success` | Metric attribute |
 | `route=/orders/{id}` | Metric attribute |
 
-Prometheus thường gắn `job` và `instance` từ cấu hình target/scrape. Không cần thêm `instance` thủ công vào từng meter nếu Prometheus đã cung cấp label đó. Với OTLP, resource attributes có thể được gắn ở cấp resource; không lặp chúng vào từng metric attribute nếu không có nhu cầu rõ ràng.
+Prometheus typically attaches `job` and `instance` from target/scrape configuration. There is no need to manually add `instance` to each meter if Prometheus already provides that label. With OTLP, resource attributes can be attached at the resource level; do not duplicate them into every metric attribute unless there is a clear need.
 
-### 5.3. Missing tag, value rỗng và value dự phòng
+### 5.3. Missing Tags, Empty Values, and Fallback Values
 
-Tag không có mặt, tag có value rỗng và tag có value `unknown` có thể được backend xem là các chuỗi dữ liệu khác nhau. Hãy thống nhất quy tắc xử lý `null`, chuỗi rỗng và giá trị ngoài danh sách.
+An absent tag, a tag with an empty value, and a tag with value `unknown` may be treated as distinct time series by a backend. Standardize rules for handling `null`, empty strings, and out-of-list values.
 
-Ví dụ chuẩn hóa kênh bán hàng về tập cố định:
+Example normalizing sales channel into a fixed set:
 
 ```java
 import java.util.Locale;
@@ -246,44 +246,44 @@ private String normalizeChannel(String raw) {
 }
 ```
 
-Kết quả là tag chỉ có tối đa bốn giá trị: `web`, `mobile`, `partner` và `other`. Dùng cùng quy tắc ở mọi call site để các backend nhận cùng chiều phân loại.
+As a result, the tag has at most four values: `web`, `mobile`, `partner`, and `other`. Apply the same rule at every call site so backends receive the exact same classification dimensions.
 
-### 5.4. Cardinality có thể bị nhân lên khi export
+### 5.4. Cardinality Can Multiply on Export
 
-Mỗi tổ hợp tag có thể tạo một chuỗi thời gian riêng. Nếu metric có 4 giá trị `method`, 8 giá trị `route` và 4 giá trị `status`, giới hạn tối đa là 4 × 8 × 4 = 128 tổ hợp. Nếu thêm `user_id` có hàng trăm nghìn giá trị, số chuỗi có thể tăng rất lớn.
+Each tag combination can create a separate time series. If a metric has 4 `method` values, 8 `route` values, and 4 `status` values, the upper bound is 4 × 8 × 4 = 128 combinations. Adding `user_id` with hundreds of thousands of values can cause the series count to explode.
 
-Không đưa các giá trị thay đổi theo từng request hoặc từng người dùng vào tag:
+Do not put values that vary per request or per user into tags:
 
 - user ID, order ID, session ID;
 - request ID, trace ID;
-- URL đầy đủ có path variable hoặc query string;
-- email, exception message hoặc dữ liệu tự do.
+- full URLs with path variables or query strings;
+- email, exception messages, or free-form data.
 
-Metrics dùng để tổng hợp xu hướng; log và trace phù hợp hơn khi cần điều tra một request hoặc thực thể cụ thể.
+Metrics are for aggregating trends; logs and traces are better suited for investigating a specific request or entity.
 
-## 6. Bảng so sánh các khác biệt thường gặp
+## 6. Comparison Table of Common Differences
 
-| Khía cạnh | Prometheus | OTLP/OpenTelemetry | StatsD/Datadog | Graphite |
+| Aspect | Prometheus | OTLP/OpenTelemetry | StatsD/Datadog | Graphite |
 | --- | --- | --- | --- | --- |
-| Tên | Naming convention thường dùng snake_case; counter có thể có `_total` | Metric name và unit được truyền thành trường riêng | Thường là tên phân cấp; quy tắc phụ thuộc StatsD flavor và registry | Thường là đường dẫn phân cấp, các thành phần phân tách bằng dấu chấm |
-| Đơn vị thời gian | Timer thường xuất theo giây và có thể thêm `_seconds` | Unit có thể được truyền riêng, ví dụ `s` | Registry/backend quyết định scale, hậu tố và cách diễn giải | Thường phải thống nhất quy ước unit trong path hoặc metadata bên ngoài |
-| Thời điểm nhận | Pull qua scrape interval | Push theo export step hoặc pipeline | Thường push theo flush interval | Thường push theo chu kỳ của registry |
-| Tích lũy | Counter thường được lưu như chuỗi tích lũy; query dùng `rate`/`increase` | Có cumulative hoặc delta temporality | Semantics phụ thuộc metric type, StatsD flavor và agent | Semantics phụ thuộc loại metric và cách roll-up/storage |
-| Tag | Label | Metric attributes; resource attributes ở cấp resource | DogStatsD hỗ trợ key-value tags; StatsD flavor khác có thể có giới hạn khác | Có thể mã hóa vào path hoặc dùng tagged-series support tùy backend |
-| Phân phối | Classic/native histogram tùy cấu hình và hỗ trợ | Histogram data point theo OTLP | Distribution/histogram phụ thuộc registry, protocol và backend | Thường cần quy ước series hoặc backend extension để biểu diễn phân phối |
-| Rủi ro khi chuyển đổi | Tên, hậu tố, label và bucket | Unit, resource, temporality, attributes | Tag encoding, metric type và flush semantics | Path mapping, roll-up và giới hạn tagged-series |
+| Name | Naming convention usually uses snake_case; counters may have `_total` | Metric name and unit transmitted as separate fields | Usually hierarchical names; rules depend on StatsD flavor and registry | Usually a hierarchical path with segments separated by dots |
+| Time unit | Timers typically exported in seconds and may append `_seconds` | Unit can be transmitted separately, e.g., `s` | Registry/backend decides scaling, suffixes, and interpretation | Usually requires agreeing on unit conventions in the path or external metadata |
+| Receipt timing | Pull via scrape interval | Push per export step or pipeline | Usually push per flush interval | Usually push per registry schedule |
+| Accumulation | Counters usually stored as cumulative series; queries use `rate`/`increase` | Supports cumulative or delta temporality | Semantics depend on metric type, StatsD flavor, and agent | Semantics depend on metric type and roll-up/storage setup |
+| Tags | Labels | Metric attributes; resource attributes at the resource level | DogStatsD supports key-value tags; other StatsD flavors may have different limits | Can be encoded in path or use tagged-series support depending on backend |
+| Distribution | Classic/native histograms depending on configuration and support | OTLP Histogram data points | Distribution/histogram depends on registry, protocol, and backend | Often needs series conventions or backend extensions to represent distributions |
+| Migration risks | Names, suffixes, labels, and buckets | Units, resource, temporality, attributes | Tag encoding, metric type, and flush semantics | Path mapping, roll-up, and tagged-series limits |
 
-Bảng này mô tả khác biệt phổ biến ở mức kiến trúc. Một registry cụ thể có thể hỗ trợ một tập tính năng khác nhau; hãy xem cấu hình và tài liệu đúng phiên bản trước khi cam kết hành vi.
+This table describes common architectural differences. Specific registries may support different feature sets; consult the configuration and documentation for your exact version before committing to behavior.
 
-## 7. Ví dụ giữ cùng ý nghĩa khi xuất nhiều backend
+## 7. Example Preserving Meaning When Exporting to Multiple Backends
 
-Hãy bắt đầu từ một định nghĩa nghiệp vụ rõ ràng:
+Start from a clear business definition:
 
 - Metric: `shop.checkout.duration`.
-- Ý nghĩa: thời gian xử lý checkout.
-- Đơn vị logic: giây khi đọc/export.
-- Tag: `channel` và `result`, mỗi tag có tập value hữu hạn.
-- Điểm ghi: bao trùm toàn bộ thao tác checkout cần đo.
+- Meaning: checkout processing time.
+- Logical unit: seconds when reading/exporting.
+- Tags: `channel` and `result`, each with a bounded set of values.
+- Recording point: wraps the entire checkout operation being measured.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -309,30 +309,30 @@ public class CheckoutMetrics {
 }
 ```
 
-Khi dùng Prometheus registry, tên và đơn vị xuất có thể được chuẩn hóa theo convention Prometheus; khi dùng OTLP registry, unit và attributes được biểu diễn theo mô hình OTLP. Mã nghiệp vụ vẫn ghi cùng đại lượng và cùng đơn vị đầu vào.
+When using the Prometheus registry, exported names and units may be normalized to Prometheus conventions; when using the OTLP registry, units and attributes are represented in the OTLP model. Business code still records the same quantity and same input unit.
 
-Điều kiện để so sánh kết quả giữa hai backend:
+Conditions for comparing results between two backends:
 
-1. Cùng một ranh giới nghiệp vụ được đo.
-2. Cùng tag key và tập giá trị sau chuẩn hóa.
-3. Cùng đơn vị logic và quy tắc chuyển đổi.
-4. Cùng khoảng thời gian truy vấn hoặc khoảng export tương đương.
-5. Cùng semantics histogram/percentile nếu so sánh phân phối.
+1. The exact same business boundary is measured.
+2. The same tag keys and value sets after normalization.
+3. The same logical unit and conversion rules.
+4. The same query time range or equivalent export windows.
+5. The same histogram/percentile semantics if comparing distributions.
 
-Nếu một backend nhận p95 tính cục bộ còn backend khác tính p95 từ histogram tổng hợp toàn cụm, hai giá trị có thể khác nhau dù cùng tên metric. Phải so sánh cùng phạm vi dữ liệu và cùng phương pháp tính.
+If one backend receives locally computed p95 while another computes p95 from a cluster-wide aggregated histogram, the two values can differ despite sharing the same metric name. You must compare the same data scope and calculation method.
 
-## 8. Quy trình kiểm chứng khi thêm hoặc đổi registry
+## 8. Verification Process When Adding or Changing a Registry
 
-Không nên chỉ dựa vào tên trong code hoặc dashboard. Hãy kiểm chứng qua từng lớp:
+Do not rely solely on names in code or dashboards. Verify layer by layer:
 
-1. **Kiểm tra meter trong Micrometer**: xác nhận tên, type, description, base unit và tag bằng `Meter.Id`.
-2. **Kiểm tra registry**: dùng endpoint exposition, `scrape()` hoặc test exporter phù hợp để xem tên và đơn vị thực tế.
-3. **Kiểm tra transport**: xác nhận scrape target hoặc OTLP endpoint, chu kỳ, content type và authentication.
-4. **Kiểm tra Collector/agent**: xem resource attributes, metric attributes, unit và temporality sau khi nhận.
-5. **Kiểm tra backend**: truy vấn một metric mẫu và so sánh giá trị với dữ liệu đầu vào đã biết.
-6. **Kiểm tra dashboard/alert**: xác nhận query dùng đúng tên, đơn vị, label và cửa sổ thời gian.
+1. **Inspect meters in Micrometer**: verify name, type, description, base unit, and tags via `Meter.Id`.
+2. **Inspect the registry**: use the exposition endpoint, `scrape()`, or an appropriate test exporter to check actual names and units.
+3. **Inspect transport**: verify scrape target or OTLP endpoint, interval, content type, and authentication.
+4. **Inspect Collector/agent**: check resource attributes, metric attributes, units, and temporality upon receipt.
+5. **Inspect backend**: query a sample metric and compare values against known input data.
+6. **Inspect dashboards/alerts**: verify queries use the correct names, units, labels, and time windows.
 
-### 8.1. Kiểm tra Meter.Id trong Java
+### 8.1. Inspecting Meter.Id in Java
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -345,61 +345,61 @@ String unit = id.getBaseUnit();
 Meter.Type type = id.getType();
 ```
 
-Đây là thông tin ở lớp Micrometer. Nó chưa cho biết toàn bộ tên cuối cùng mà Prometheus hoặc backend khác lưu. Cần kiểm tra thêm output của registry.
+This is information at the Micrometer layer. It does not reveal the full final name stored by Prometheus or another backend. You still need to inspect the registry's output.
 
-### 8.2. Kiểm tra Prometheus exposition
+### 8.2. Inspecting Prometheus Exposition
 
-Với Spring Boot, đọc `/actuator/prometheus` và xác nhận:
+With Spring Boot, read `/actuator/prometheus` and verify:
 
-- Tên metric và hậu tố.
-- Đơn vị trong tên hoặc mô tả.
-- Label key/value.
-- Loại metric và bucket nếu bật histogram.
-- Giá trị count, sum, max phù hợp với thao tác đã thực hiện.
+- Metric name and suffixes.
+- Unit in the name or description.
+- Label keys/values.
+- Metric type and buckets if histograms are enabled.
+- Count, sum, and max values consistent with performed operations.
 
-### 8.3. Kiểm tra OTLP
+### 8.3. Inspecting OTLP
 
-Với OTLP, kiểm tra payload tại Collector hoặc dùng receiver thử nghiệm để xác nhận:
+With OTLP, inspect payloads at the Collector or use a test receiver to verify:
 
-- Resource attributes như `service.name` và `deployment.environment`.
-- Metric name, unit và metric attributes.
-- Loại dữ liệu như Sum, Gauge hoặc Histogram.
-- Temporality cumulative/delta.
-- Timestamp và khoảng thời gian của data point.
+- Resource attributes such as `service.name` and `deployment.environment`.
+- Metric name, unit, and metric attributes.
+- Data point type such as Sum, Gauge, or Histogram.
+- Cumulative/delta temporality.
+- Timestamp and time interval of data points.
 
-### 8.4. Kiểm thử chuyển đổi đơn vị
+### 8.4. Testing Unit Conversion
 
-Chọn một mẫu có giá trị dễ tính, ví dụ ghi 250 ms. Xác nhận output ở backend tương đương 0,25 giây nếu backend biểu diễn seconds. Với payload 4.096 byte, xác nhận mọi instance đều ghi byte trước khi backend quy đổi sang KiB/MiB để hiển thị.
+Pick a sample with an easy-to-verify value, such as recording 250 ms. Confirm backend output corresponds to 0.25 seconds if the backend represents seconds. For a 4,096-byte payload, confirm every instance records bytes before the backend converts to KiB/MiB for display.
 
-Không nên chỉ đổi nhãn dashboard từ `ms` sang `s` mà không thực hiện phép chia tương ứng. Nhãn đơn vị không thay đổi giá trị dữ liệu.
+Do not merely change a dashboard label from `ms` to `s` without performing the corresponding division. A unit label does not change the underlying data values.
 
-## 9. Những lỗi thường gặp khi so sánh nhiều hệ thống
+## 9. Common Pitfalls When Comparing Multiple Systems
 
-- **Tên metric khác nhau:** registry chuẩn hóa dấu chấm, chữ hoa-thường hoặc thêm hậu tố; truy vấn dùng tên ở lớp Micrometer nên không tìm thấy chuỗi backend.
-- **Đơn vị không thống nhất:** một instance ghi ms, instance khác ghi s hoặc byte/kilobyte bị trộn trong cùng metric.
-- **Nhầm duration với export interval:** request duration là thời lượng thao tác; step là chu kỳ gửi metrics.
-- **Nhầm timestamp với thời điểm xảy ra sự kiện:** pull scrape thường gắn timestamp thu thập, không nhất thiết là timestamp nghiệp vụ.
-- **Nhầm cumulative với delta:** backend cộng lặp cumulative hoặc xử lý delta như tổng lâu dài.
-- **Tag key/value bị đổi:** naming convention hoặc chuẩn hóa tạo label khác với truy vấn/dashboard.
-- **Resource attributes bị lặp thành metric tags:** làm tăng cardinality và tạo các chiều không cần thiết.
-- **Missing tag không nhất quán:** tag thiếu, value rỗng và `unknown` tạo các nhóm khác nhau.
-- **So sánh percentile khác phạm vi:** p95 từng instance không tương đương p95 toàn service.
-- **Không tính histogram bucket:** một meter timer có thể tạo nhiều chuỗi thời gian ở backend.
-- **Chỉ kiểm tra SimpleMeterRegistry:** test đó không xác minh naming convention, transport hoặc payload của registry production.
+- **Different metric names:** the registry normalizes dots, letter casing, or adds suffixes; queries using the Micrometer-layer name fail to find backend series.
+- **Inconsistent units:** one instance records ms, another records s, or bytes/kilobytes are mixed in the same metric.
+- **Confusing duration with export interval:** request duration is operation length; step is the metrics send interval.
+- **Confusing timestamp with event occurrence time:** pull scrapes typically attach collection time, not necessarily business event time.
+- **Confusing cumulative with delta:** backend repeatedly sums cumulative values or treats deltas as long-term totals.
+- **Changed tag keys/values:** naming conventions or normalization produce labels differing from queries/dashboards.
+- **Resource attributes duplicated as metric tags:** increases cardinality and creates unnecessary dimensions.
+- **Inconsistent missing tags:** missing tag, empty value, and `unknown` create separate groups.
+- **Comparing percentiles of different scopes:** per-instance p95 is not equivalent to service-wide p95.
+- **Overlooking histogram buckets:** a single timer meter can generate multiple time series in the backend.
+- **Testing only SimpleMeterRegistry:** that test does not verify naming conventions, transport, or payloads of production registries.
 
-## 10. Checklist giữ semantics ổn định giữa backend
+## 10. Checklist for Keeping Semantics Consistent Across Backends
 
-- [ ] Đặt tên meter trung lập, mô tả đại lượng nghiệp vụ.
-- [ ] Ghi rõ đơn vị logic của mỗi metric.
-- [ ] Dùng API Timer với `TimeUnit` rõ ràng và thống nhất base unit.
-- [ ] Dùng `baseUnit` phù hợp cho DistributionSummary.
-- [ ] Phân biệt duration, timestamp, scrape interval, export step và temporality.
-- [ ] Xác minh tên metric sau khi registry áp dụng naming convention.
-- [ ] Phân biệt resource attributes với metric tags/labels.
-- [ ] Chuẩn hóa tag key/value và giới hạn cardinality.
-- [ ] Không đưa ID hoặc dữ liệu tự do vào tag.
-- [ ] So sánh cùng phạm vi dữ liệu, cửa sổ thời gian và phương pháp tính percentile.
-- [ ] Kiểm tra payload thực tế ở endpoint, Collector hoặc agent.
-- [ ] Cập nhật query, dashboard và alert khi tên/unit/label thay đổi.
+- [ ] Name meters neutrally to describe the business quantity.
+- [ ] Explicitly document the logical unit of each metric.
+- [ ] Use Timer APIs with explicit `TimeUnit` and standardize base units.
+- [ ] Use an appropriate `baseUnit` for DistributionSummary.
+- [ ] Distinguish duration, timestamp, scrape interval, export step, and temporality.
+- [ ] Verify metric names after the registry applies naming conventions.
+- [ ] Distinguish resource attributes from metric tags/labels.
+- [ ] Normalize tag keys/values and bound cardinality.
+- [ ] Do not put IDs or free-form data into tags.
+- [ ] Compare identical data scopes, time windows, and percentile methods.
+- [ ] Inspect actual payloads at the endpoint, Collector, or agent.
+- [ ] Update queries, dashboards, and alerts when names/units/labels change.
 
-Khi chuyển giữa các hệ thống, mục tiêu là giữ nguyên ý nghĩa của phép đo dù cách biểu diễn có thể khác. Hãy coi tên, đơn vị, thời gian và tag là một hợp đồng dữ liệu: định nghĩa rõ ở lớp instrumentation, hiểu cách registry ánh xạ sang backend, rồi xác minh payload thực tế trước khi sửa dashboard hoặc alert. Cách làm này giúp số liệu có thể so sánh và tránh những sai lệch âm thầm khi thay đổi hệ thống giám sát.
+When transitioning between systems, the goal is to preserve the meaning of measurements even when representations differ. Treat names, units, time, and tags as a data contract: define them clearly at the instrumentation layer, understand how the registry maps them to the backend, and verify actual payloads before updating dashboards or alerts. This approach keeps numbers comparable and prevents silent discrepancies when changing monitoring systems.

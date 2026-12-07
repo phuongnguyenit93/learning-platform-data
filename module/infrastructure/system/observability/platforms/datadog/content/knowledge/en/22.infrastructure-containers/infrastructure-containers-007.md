@@ -1,61 +1,61 @@
-# Giới hạn thu thập theo container và image
+# Limiting Collection by Container and Image
 
-Một cluster có thể chứa ứng dụng chính, proxy, helper, job thử nghiệm và chính Datadog Agent. Thu mọi tín hiệu từ mọi container thường tạo nhiều dữ liệu hơn nhu cầu điều tra thực tế. Giới hạn thu thập giúp nhóm chọn đúng nguồn cần theo dõi, giảm dữ liệu ít giá trị và kiểm soát cấu hình khi workload thay đổi.
+A cluster can hold main applications, proxies, helpers, test jobs, and the Datadog Agent itself. Collecting every signal from every container often produces more data than real investigations need. Limiting collection helps teams choose the right sources to monitor, reduce low-value data, and keep configurations controlled as workloads change.
 
-Bài học tập trung vào bộ lọc container của Datadog Agent: chọn container theo tên, image hoặc namespace; tách chính sách logs và metrics; hiểu include/exclude; rồi kiểm chứng rằng phần dữ liệu cần cho vận hành vẫn còn đầy đủ.
+This lesson focuses on Datadog Agent container filters: selecting containers by name, image, or namespace; separating logs and metrics policies; understanding include/exclude behavior; and verifying that operationally needed data remains intact.
 
-## 1. Bắt đầu từ mục tiêu và đường thu thập
+## 1. Start from the goal and collection paths
 
-Trước khi viết filter, mô tả kết quả mong muốn bằng ngôn ngữ vận hành.
+Before writing a filter, describe the intended outcome in operational terms.
 
-Ví dụ:
+For example:
 
-> Giữ metrics của ứng dụng và sidecar để điều tra tài nguyên. Thu logs từ checkout và payment. Bỏ logs debug-helper trong môi trường thử, vì nguồn này tạo nhiều dòng lặp và đã có cách kiểm tra riêng.
+> Keep metrics for applications and sidecars to investigate resources. Collect logs from checkout and payment. Exclude debug-helper logs in the test environment because that source produces repetitive lines and already has a separate inspection method.
 
-Mô tả này rõ hơn “exclude helper”, vì nó phân biệt tín hiệu cần giữ với tín hiệu cần bỏ.
+This description is clearer than "exclude helper", because it separates signals to keep from signals to drop.
 
-| Nhu cầu | Điểm kiểm soát phù hợp |
+| Need | Appropriate control point |
 |---|---|
-| Không thu logs từ một container | Filter logs hoặc annotation tương ứng |
-| Không thu metrics/Autodiscovery checks từ nhóm container | Filter metrics theo phạm vi đã xác định |
-| Loại một container khỏi phạm vi Autodiscovery | Filter global hoặc annotation phù hợp |
-| Giảm số dòng log của ứng dụng | Cấu hình logging hoặc processing đúng đường dữ liệu |
-| Giảm traces xuất từ SDK | Sampling hoặc cấu hình tracing riêng |
-| Chỉ ẩn một nhóm dữ liệu khi xem | Query/filter ở giao diện, không thay collection |
+| Stop collecting logs from a container | Logs filter or corresponding annotation |
+| Stop collecting metrics/Autodiscovery checks from a container group | Metrics filter within defined scope |
+| Exclude a container from Autodiscovery scope | Global filter or appropriate annotation |
+| Reduce application log lines | Logging config or processing on the right data path |
+| Reduce traces emitted by SDK | Sampling or separate tracing config |
+| Only hide a group of data when viewing | UI query/filter, does not change collection |
 
-Datadog Docker Agent chỉ rõ các allowlist/blocklist container của Autodiscovery không tác động đến traces và DogStatsD. Vì vậy, loại container ở đây không có nghĩa chặn mọi telemetry mà ứng dụng có thể gửi. [Docker Agent: ignore containers](https://docs.datadoghq.com/containers/docker/#ignore-containers).
+Datadog Docker Agent documentation explicitly notes that Autodiscovery container allowlists/blocklists do not affect traces and DogStatsD. Therefore, excluding a container here does not block all telemetry an application might send. [Docker Agent: ignore containers](https://docs.datadoghq.com/containers/docker/#ignore-containers).
 
-### Vẽ đường đi trước khi chọn filter
+### Map the paths before choosing a filter
 
 ```mermaid
 flowchart LR
-    C[Container và workload] --> A[Agent discovery]
-    A --> M[Metrics và integration checks]
+    C[Containers and workloads] --> A[Agent discovery]
+    A --> M[Metrics and integration checks]
     A --> L[Log collection]
-    C --> T[SDK tracing hoặc OTLP]
-    C --> S[DogStatsD hoặc đường gửi khác]
+    C --> T[SDK tracing or OTLP]
+    C --> S[DogStatsD or other submission paths]
     M --> D[Datadog]
     L --> D
     T --> D
     S --> D
 ```
 
-Filter đặt ở nhánh Agent discovery không tự áp dụng cho hai nhánh xuất trực tiếp từ SDK hoặc client. Nếu logs vẫn xuất hiện sau khi exclude, cần tìm xem còn log router hoặc exporter khác hay không.
+Filters placed on the Agent discovery branch do not automatically apply to the two branches emitted directly from SDKs or clients. If logs still appear after excluding, check whether another log router or exporter exists.
 
-## 2. Phân biệt container name, pod name và image reference
+## 2. Distinguish container name, pod name, and image reference
 
-Ba định danh thường dùng có ý nghĩa khác nhau:
+Three common identifiers mean different things:
 
-| Định danh | Ví dụ | Phạm vi phù hợp |
+| Identifier | Example | Appropriate scope |
 |---|---|---|
-| Container name | `debug-helper` | Vai trò container trong pod hoặc runtime |
-| Pod name | `checkout-7c9d8b6f5d-x4p7q` | Một instance pod |
-| Image reference | `registry.example.com/tools/debug-helper:v3` | Phần mềm được đóng gói |
-| Namespace | `sandbox` | Nhóm workload Kubernetes |
+| Container name | `debug-helper` | Container role inside a pod or runtime |
+| Pod name | `checkout-7c9d8b6f5d-x4p7q` | A single pod instance |
+| Image reference | `registry.example.com/tools/debug-helper:v3` | Packaged software artifact |
+| Namespace | `sandbox` | Kubernetes workload group |
 
-Filter regex `name:` áp dụng cho tên container, không phải tên pod. Filter `image:` đối chiếu image reference, có thể gồm registry, tag hoặc digest. [Container discovery patterns](https://docs.datadoghq.com/containers/guide/container-discovery-management/).
+Regex filter `name:` applies to container names, not pod names. Filter `image:` matches the image reference, which may include registry, tag, or digest. [Container discovery patterns](https://docs.datadoghq.com/containers/guide/container-discovery-management/).
 
-Ví dụ pod checkout có ba container:
+Example checkout pod with three containers:
 
 ```text
 Pod: checkout-7c9d8b6f5d-x4p7q
@@ -66,184 +66,184 @@ Containers:
   debug-helper -> registry.example.com/tools/debug-helper:v3
 ```
 
-Nếu dùng `name:^checkout$`, filter không tự khớp container `app` chỉ vì pod hoặc service có tên checkout.
+Using `name:^checkout$` will not automatically match container `app` just because the pod or service is named checkout.
 
-Nếu dùng image ngắn `debug-helper` không có ranh giới rõ, có thể khớp các image khác chứa cùng chuỗi. Cần viết pattern theo dữ liệu Agent quan sát được.
+Using a short image string `debug-helper` without clear boundaries can match other images containing the same substring. Write patterns against the actual data observed by the Agent.
 
-### Không dựa vào cách người viết manifest rút gọn image
+### Do not rely on manifest shorthand for images
 
-Một manifest có thể dùng tên image rút gọn, nhưng metadata runtime hoặc Agent có thể chứa registry/path đầy đủ. Khi kiểm chứng, lấy giá trị thực tế thay vì chỉ xem chuỗi trong source manifest.
+A manifest might use a shortened image name, while runtime metadata or the Agent sees the full registry/path. When verifying, read the actual value rather than only inspecting strings in source manifests.
 
-Nếu chuyển registry hoặc đổi từ tag sang digest, cần đưa biến thể đó vào tập thử của filter. Một chính sách đúng với image hôm nay có thể không còn khớp sau khi pipeline phát hành đổi định dạng.
+If changing registries or switching from tags to digests, include those variants in your filter test set. A policy matching today's image may stop matching after the release pipeline changes formatting.
 
-## 3. Chọn đúng nhóm filter
+## 3. Choose the right filter group
 
-Datadog có ba nhóm include/exclude regex:
+Datadog has three regex include/exclude groups:
 
-| Nhóm | Include | Exclude |
+| Group | Include | Exclude |
 |---|---|---|
 | Global | `DD_CONTAINER_INCLUDE` | `DD_CONTAINER_EXCLUDE` |
 | Metrics | `DD_CONTAINER_INCLUDE_METRICS` | `DD_CONTAINER_EXCLUDE_METRICS` |
 | Logs | `DD_CONTAINER_INCLUDE_LOGS` | `DD_CONTAINER_EXCLUDE_LOGS` |
 
-Các biến này dùng danh sách pattern được phân tách bằng dấu cách. Mỗi pattern có prefix được hỗ trợ như `name:`, `image:` hoặc `kube_namespace:`. [Container filters của Docker Agent](https://docs.datadoghq.com/containers/docker/#ignore-containers).
+These variables accept a space-separated list of patterns. Each pattern has a supported prefix such as `name:`, `image:`, or `kube_namespace:`. [Docker Agent container filters](https://docs.datadoghq.com/containers/docker/#ignore-containers).
 
-Đây không phải ngôn ngữ query của Log Explorer hay Metrics Explorer. Không chép nguyên truy vấn `service:checkout env:production` vào biến container filter rồi mong Agent diễn giải như tags tìm kiếm.
+This is not the query language of Log Explorer or Metrics Explorer. Do not paste a search query like `service:checkout env:production` into a container filter variable expecting the Agent to interpret it as search tags.
 
-### Chọn phạm vi hẹp nhất đáp ứng mục tiêu
+### Pick the narrowest scope that meets the goal
 
-Nếu chỉ muốn bỏ logs của sidecar, bắt đầu bằng nhóm logs. Dùng global exclusion có thể làm mất cả dữ liệu metrics và integration checks đang cần cho điều tra.
+If you only want to drop sidecar logs, start with the logs group. Using global exclusion can also drop metrics and integration checks needed for investigation.
 
-Ngược lại, nếu mục tiêu là loại khỏi Autodiscovery, chỉ exclude logs sẽ không đạt mục tiêu đó.
+Conversely, if the goal is excluding from Autodiscovery, excluding logs alone will not achieve that goal.
 
-Một bảng quyết định minh họa:
+Illustrative decision table:
 
-| Workload | Metrics | Logs | Lý do |
+| Workload | Metrics | Logs | Rationale |
 |---|---|---|---|
-| checkout app | Giữ | Giữ | Điều tra lỗi và độ trễ |
-| payment app | Giữ | Giữ | Theo dõi luồng thanh toán |
-| proxy | Giữ | Chọn lọc | Cần tài nguyên và lỗi proxy |
-| debug-helper thử nghiệm | Giữ hoặc bỏ theo yêu cầu | Bỏ trong phạm vi thử | Tránh dòng lặp |
-| database | Giữ integration phù hợp | Theo chính sách riêng | Không bỏ nhầm dữ liệu quan trọng |
+| checkout app | Keep | Keep | Investigate errors and latency |
+| payment app | Keep | Keep | Monitor payment flows |
+| proxy | Keep | Selective | Need resources and proxy errors |
+| test debug-helper | Keep or drop per requirement | Drop in test scope | Avoid repetitive lines |
+| database | Keep matching integration | Per separate policy | Do not accidentally drop critical data |
 
-Không lấy bảng này làm chính sách mặc định cho mọi cluster. Mỗi nhóm cần quyết định theo câu hỏi vận hành và nguồn thay thế.
+Do not treat this table as a default policy for every cluster. Each team must decide based on operational questions and alternative sources.
 
-## 4. Viết regex với ranh giới có chủ đích
+## 4. Write regexes with intentional boundaries
 
-Ví dụ pattern loại logs theo đúng tên container:
+Example pattern excluding logs by exact container name:
 
 ```text
 DD_CONTAINER_EXCLUDE_LOGS=name:^debug-helper$
 ```
 
-Ví dụ theo repository image, chấp nhận tag hoặc digest:
+Example by image repository, accepting either tag or digest:
 
 ```text
 DD_CONTAINER_EXCLUDE_LOGS=image:^registry[.]example[.]com/tools/debug-helper(:|@|$)
 ```
 
-Pattern thứ hai minh họa ba ý:
+The second pattern illustrates three points:
 
-- `^` neo đầu chuỗi.
-- `[.]` biểu diễn dấu chấm literal trong registry.
-- `(:|@|$)` tạo ranh giới sau tên repository.
+- `^` anchors the start of the string.
+- `[.]` matches a literal dot in the registry.
+- `(:|@|$)` creates a boundary right after the repository name.
 
-Nó nhằm tránh khớp `debug-helper-extra` chỉ vì tên bắt đầu giống nhau. Các giá trị registry trong bài là ví dụ, cần thay bằng dữ liệu thật.
+This avoids matching `debug-helper-extra` solely because the prefix looks similar. Registry values in this lesson are examples and must be replaced with real data.
 
-### Tập kiểm tra pattern
+### Pattern test suite
 
-| Image quan sát được | Kỳ vọng với pattern trên |
+| Observed image | Expectation for the pattern above |
 |---|---|
-| `registry.example.com/tools/debug-helper:v3` | Khớp |
-| `registry.example.com/tools/debug-helper@sha256:abc123` | Khớp tiền tố repository và digest |
-| `registry.example.com/tools/debug-helper` | Khớp tên repository |
-| `registry.example.com/tools/debug-helper-extra:v3` | Không khớp |
-| `other.example.com/tools/debug-helper:v3` | Không khớp |
-| `registry.example.com/apps/checkout:v3` | Không khớp |
+| `registry.example.com/tools/debug-helper:v3` | Matches |
+| `registry.example.com/tools/debug-helper@sha256:abc123` | Matches repository prefix and digest |
+| `registry.example.com/tools/debug-helper` | Matches repository name |
+| `registry.example.com/tools/debug-helper-extra:v3` | Does not match |
+| `other.example.com/tools/debug-helper:v3` | Does not match |
+| `registry.example.com/apps/checkout:v3` | Does not match |
 
-Digest rút gọn trong bảng chỉ minh họa chuỗi kiểm thử; không phải digest image hợp lệ để triển khai.
+The shortened digest in the table is only an illustrative test string, not a valid image digest for deployment.
 
-Regex dùng trong Agent có xử lý tương thích riêng cho image filters ở một số dạng. Khi cần kiểm chứng kết quả chính xác, dùng phiên bản Agent thực tế, không chỉ một trang regex tester có thể dùng engine khác. [Mã nguồn regex filter của Datadog Agent](https://github.com/DataDog/datadog-agent/blob/main/comp/core/workloadfilter/legacy/filter.go).
+Regexes used inside the Agent include specific compatibility handling for certain image filter forms. When exact verification is needed, test against the actual Agent version rather than relying solely on a web regex tester that may use a different engine. [Datadog Agent regex filter source](https://github.com/DataDog/datadog-agent/blob/main/comp/core/workloadfilter/legacy/filter.go).
 
-### Tránh nhầm regex với glob
+### Avoid confusing regex with glob
 
-`debug-helper*` trong regex không có nghĩa “mọi chuỗi bắt đầu bằng debug-helper” theo cách shell glob thường được hiểu. Nếu muốn một prefix, viết pattern regex tương ứng và kiểm tra các tên gần giống.
+`debug-helper*` in regex does not mean "any string starting with debug-helper" as shell globs are commonly understood. If you want a prefix, write the proper regex pattern and test near-match names.
 
-Cũng không đặt `.*` trần làm một filter hoàn chỉnh. Pattern cần prefix như `image:.*` hoặc `name:.*`.
+Also do not place a bare `.*` as a standalone filter. Patterns need prefixes like `image:.*` or `name:.*`.
 
-## 5. Nhiều pattern là nhiều khả năng khớp
+## 5. Multiple patterns mean multiple match possibilities
 
-Một lỗi phổ biến là viết:
+A common mistake is writing:
 
 ```text
 DD_CONTAINER_EXCLUDE_LOGS=name:^debug-helper$ kube_namespace:^sandbox$
 ```
 
-rồi hiểu là “chỉ bỏ debug-helper trong sandbox”.
+and thinking it means "only drop debug-helper inside sandbox".
 
-Trong bộ lọc regex, các pattern được xét như các khả năng khớp độc lập. Cấu hình trên có thể loại logs của mọi debug-helper và logs của mọi container thuộc sandbox. Nó không biểu diễn phép giao giữa hai điều kiện. Có thể xác nhận hành vi này trong phần đánh giá include/exclude của Agent. [Datadog Agent legacy filter](https://github.com/DataDog/datadog-agent/blob/main/comp/core/workloadfilter/legacy/filter.go).
+In the regex filter, patterns are evaluated as independent match possibilities. The config above can exclude logs from every `debug-helper` AND logs from every container in `sandbox`. It does not represent an intersection of two conditions. You can confirm this behavior in the Agent's include/exclude evaluation. [Datadog Agent legacy filter](https://github.com/DataDog/datadog-agent/blob/main/comp/core/workloadfilter/legacy/filter.go).
 
-| Container | Namespace | Kỳ vọng nếu mục tiêu là giao | Kết quả của hai pattern độc lập |
+| Container | Namespace | Expected if goal were intersection | Result of two independent patterns |
 |---|---|---|---|
-| debug-helper | sandbox | Bỏ logs | Bỏ logs |
-| app | sandbox | Giữ logs | Bỏ logs |
-| debug-helper | production | Giữ logs | Bỏ logs |
-| app | production | Giữ logs | Giữ logs |
+| debug-helper | sandbox | Drop logs | Drop logs |
+| app | sandbox | Keep logs | Drop logs |
+| debug-helper | production | Keep logs | Drop logs |
+| app | production | Keep logs | Keep logs |
 
-Nếu cần điều kiện AND giữa tên, image và namespace, dùng cơ chế biểu thức phù hợp với Agent đang chạy hoặc annotation áp dụng đúng workload.
+If you need an AND condition across name, image, and namespace, use an expression mechanism supported by your running Agent or annotations applied to the exact workload.
 
-Đừng viết chữ `AND` vào danh sách pattern rồi giả định Agent sẽ hiểu giống query trong giao diện.
+Do not write the word `AND` into a pattern list assuming the Agent parses it like a UI search query.
 
-## 6. Hiểu include/exclude theo từng nhóm
+## 6. Understanding include/exclude per group
 
-Trong cùng nhóm regex, include có thể tạo ngoại lệ cho exclude. Nhưng global và các nhóm chọn lọc logs/metrics không được dùng như một lớp phủ cho phép mở lại tùy ý. Pod exclusion annotations có ưu tiên cao hơn. [Inclusion and exclusion behavior](https://docs.datadoghq.com/containers/guide/container-discovery-management/#inclusion-and-exclusion-behavior).
+Within the same regex group, include can carve out exceptions to exclude. However, global and signal-specific logs/metrics groups must not be treated as an overlay that arbitrarily reopens exclusions. Pod exclusion annotations take higher precedence. [Inclusion and exclusion behavior](https://docs.datadoghq.com/containers/guide/container-discovery-management/#inclusion-and-exclusion-behavior).
 
-Để tránh suy luận theo tên “allowlist”, cần kiểm tra cả trường hợp không khớp rule. Chỉ khai báo include không có nghĩa mọi container khác sẽ tự bị loại.
+To avoid misreading the name "allowlist", also test cases that match no rule. Declaring only include does not mean every other container is automatically excluded.
 
-### Ma trận minh họa cho nhóm logs
+### Illustrative matrix for the logs group
 
-Giả sử log collection đã được bật, có nguồn log hợp lệ và không có rule khác:
+Assume log collection is enabled, a valid log source exists, and no other rules apply:
 
-| Include logs | Exclude logs | Container thử | Kết quả filter |
+| Include logs | Exclude logs | Test container | Filter result |
 |---|---|---|---|
-| Không có | Không có | app bất kỳ | Không bị loại bởi nhóm này |
-| checkout | Không có | payment | Không tự bị loại |
-| checkout | Tất cả | checkout | Được giữ bởi ngoại lệ include |
-| checkout | Tất cả | payment | Bị loại |
-| checkout | checkout | checkout | Include cùng nhóm có ưu tiên |
-| Không có | helper | helper | Bị loại |
+| None | None | any app | Not excluded by this group |
+| checkout | None | payment | Not automatically excluded |
+| checkout | All | checkout | Kept by include exception |
+| checkout | All | payment | Excluded |
+| checkout | checkout | checkout | Same-group include takes precedence |
+| None | helper | helper | Excluded |
 
-Bảng chỉ mô tả quyết định filter. “Không bị loại” chưa chứng minh có log, vì còn phụ thuộc Agent logs enabled, discovery và quyền đọc nguồn.
+The table only describes filter decisions. "Not excluded" does not prove logs arrive, as it still depends on Agent logs enabled, discovery, and source read permissions.
 
-### Không mở lại global exclusion bằng include logs
+### Do not reopen global exclusions with include logs
 
-Ví dụ không đạt mục tiêu “bỏ metrics nhưng giữ logs”:
+Example that fails the goal "drop metrics while keeping logs":
 
 ```text
 DD_CONTAINER_EXCLUDE=image:^registry[.]example[.]com/tools/debug-helper(:|@|$)
 DD_CONTAINER_INCLUDE_LOGS=image:^registry[.]example[.]com/tools/debug-helper(:|@|$)
 ```
 
-Container đã bị loại global thì include logs riêng không phải cách khôi phục.
+Once a container is globally excluded, `include logs` alone is not a way to restore it.
 
-Nếu chỉ cần bỏ metrics, dùng exclude metrics tương ứng và để đường logs được cấu hình theo nhu cầu. Nếu cần chỉ giữ một tập logs, tạo cặp include/exclude trong chính nhóm logs.
+If you only need to drop metrics, use the corresponding metrics exclude and configure the logs path as needed. If you need to keep only a subset of logs, create an include/exclude pair within the logs group itself.
 
-### Annotation không phải một ngoại lệ include
+### Annotations are not an include exception
 
-Khi một pod hoặc container có annotation exclusion phù hợp đặt `"true"`, rule include rộng ở Agent không bảo đảm sẽ giữ lại nó. Vì vậy, lúc dữ liệu mất, phải kiểm tra annotation cùng cấu hình Agent.
+When a pod or container has a matching exclusion annotation set to `"true"`, broad include rules on the Agent are not guaranteed to retain it. Therefore, when data goes missing, inspect annotations alongside Agent configuration.
 
-Không tạo thêm include rộng chỉ để “thắng” một exclusion chưa rõ nguồn. Cách đó có thể mở thu thập nhiều workload ngoài dự kiến mà vẫn không sửa đúng nguyên nhân.
+Do not add broad includes just to "override" an exclusion whose source is unclear. That can open collection for unintended workloads without fixing the actual cause.
 
-## 7. Ví dụ Helm: bỏ logs của một image, giữ metrics
+## 7. Helm example: exclude logs of one image, keep metrics
 
-Mục tiêu: tiếp tục quan sát tài nguyên của debug-helper nhưng bỏ logs do Agent thu từ image đó.
+Goal: continue observing resources of `debug-helper` while excluding logs collected by the Agent from that image.
 
-Trong values của chart Datadog, phần minh họa:
+In Datadog Helm chart values, illustrative snippet:
 
 ```yaml
 datadog:
   containerExcludeLogs: 'image:^registry[.]example[.]com/tools/debug-helper(:|@|$)'
 ```
 
-Đây là phần cần hợp nhất vào cấu hình hiện có. Nó không bật logs cho workload khác, không định nghĩa API key và không thay toàn bộ values.
+This is a snippet to merge into existing configuration. It does not enable logs for other workloads, define an API key, or replace all values.
 
-Các keys `containerExcludeLogs`, `containerIncludeLogs` và các biến thể metrics/global thuộc cấu hình chart. Đối chiếu values của phiên bản chart đang dùng. [Datadog Helm chart values](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
+Keys `containerExcludeLogs`, `containerIncludeLogs`, and metrics/global variants belong to chart configuration. Check the values schema of your chart version. [Datadog Helm chart values](https://github.com/DataDog/helm-charts/blob/main/charts/datadog/values.yaml).
 
-Kết quả cần kiểm chứng:
+Outcomes to verify:
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expectation |
 |---|---|
-| Log marker mới từ helper | Không được Agent xuất theo đường đã loại |
-| Metrics của helper | Còn theo cấu hình metrics hiện tại |
-| Logs của app cạnh helper | Tiếp tục cập nhật |
-| Agent | Hoạt động bình thường |
-| Đường gửi khác của helper | Đánh giá riêng nếu có |
+| New log marker from helper | Not emitted by Agent via the excluded path |
+| Helper metrics | Still present per current metrics configuration |
+| Logs from sibling app next to helper | Continue updating |
+| Agent | Operating normally |
+| Other emission paths from helper | Evaluated separately if present |
 
-Đừng chỉ tìm thấy log cũ rồi kết luận filter không hoạt động. Chọn marker phát sinh sau thời điểm cấu hình có hiệu lực.
+Do not merely find an old log and conclude the filter failed. Use a marker generated after the configuration took effect.
 
-## 8. Ví dụ chỉ thu logs của nhóm image đã chọn
+## 8. Example: collect logs only from selected images
 
-Mục tiêu: Agent thu logs container từ checkout và payment; các container khác không nằm trong tập logs mặc định.
+Goal: Agent collects container logs from `checkout` and `payment`; other containers are omitted from the default logs set.
 
 ```yaml
 datadog:
@@ -256,26 +256,26 @@ datadog:
     image:^registry[.]example[.]com/apps/payment(:|@|$)
 ```
 
-YAML folded string `>-` tạo một chuỗi với các pattern cách nhau bằng dấu cách. Hai pattern là hai image được cho phép, không phải hai điều kiện phải cùng đúng.
+The YAML folded string `>-` builds a single string with patterns separated by spaces. The two patterns represent two permitted images, not two conditions that must both be true simultaneously.
 
-Chính sách này chỉ mô tả logs. Metrics không bị loại bởi cặp filter logs, nhưng vẫn chịu mọi cấu hình metrics/global khác đang tồn tại.
+This policy describes logs only. Metrics are not excluded by the logs filter pair, though they remain subject to any existing metrics/global configuration.
 
-Kubernetes log collection cần được bật. Khi collect-all tắt, workload cần cấu hình logs tường minh bằng cơ chế được hỗ trợ; include không tự tạo toàn bộ cấu hình nguồn log. [Kubernetes log discovery](https://docs.datadoghq.com/containers/kubernetes/log/#log-discovery).
+Kubernetes log collection must be enabled. When `collectAll` is off, workloads need explicit log configuration via supported mechanisms; `include` does not generate complete log source config on its own. [Kubernetes log discovery](https://docs.datadoghq.com/containers/kubernetes/log/#log-discovery).
 
-### Điều kiện có thể làm ứng dụng vẫn thiếu logs
+### Conditions that can still leave an app without logs
 
-- Global exclusion cũ còn tồn tại.
-- Pod có annotation logs exclusion.
-- Image thực tế khác pattern, chẳng hạn đổi registry.
-- Agent chưa nhận cấu hình mới trên node của workload.
-- Container không ghi ra nguồn Agent đang đọc.
-- Quyền hoặc đường dẫn log chưa đúng.
+- An old global exclusion still remains.
+- The Pod has a logs exclusion annotation.
+- The actual image differs from the pattern, such as a registry change.
+- The Agent has not picked up the new config on the workload's node.
+- The container does not write to the source the Agent reads.
+- Log permissions or paths are incorrect.
 
-Đây là các phần của đường thu thập cần kiểm tra, không phải lý do tăng thêm include tùy ý.
+These are parts of the collection pipeline to check, not reasons to arbitrarily broaden includes.
 
-## 9. Ví dụ Operator: đặt filter trên node Agent
+## 9. Operator example: setting a filter on the node Agent
 
-Khi dùng Datadog Operator, một cách cấu hình biến môi trường là đặt ở override của node Agent:
+When using the Datadog Operator, one way to configure environment variables is in the node Agent override:
 
 ```yaml
 spec:
@@ -286,19 +286,19 @@ spec:
           value: 'name:^debug-helper$'
 ```
 
-Đoạn này phải được hợp nhất vào tài nguyên `DatadogAgent` hiện có. Nếu danh sách `env` đã có các giá trị khác, giữ và hợp nhất đúng cơ chế quản lý cấu hình, tránh thay mất credentials hoặc các setting không liên quan.
+This snippet must be merged into the existing `DatadogAgent` resource. If the `env` list already has other values, preserve and merge them via your config management mechanism to avoid dropping credentials or unrelated settings.
 
-Nguồn cấu hình chuẩn là manifest/values do nhóm quản lý. Sửa tạm biến trong một container đang chạy không tạo chính sách bền vững cho lần rollout kế tiếp.
+The authoritative source is the team-managed manifest/values. Temporarily editing a variable inside a running container does not establish a durable policy across the next rollout.
 
-Sau khi áp dụng qua quy trình triển khai của môi trường, kiểm tra Agent hiệu lực trên các node liên quan. Không kết luận toàn cluster đã đổi chỉ từ một Pod Agent canary.
+After applying through the environment's deployment workflow, verify the effective Agent across relevant nodes. Do not conclude the whole cluster updated based solely on a single canary Agent Pod.
 
-Nếu dùng Docker hoặc ECS, đặt các biến trên đúng container Agent theo cách nền tảng hỗ trợ. Đặt `DD_CONTAINER_EXCLUDE_LOGS` vào application container không có nghĩa Agent trên host sẽ đọc được nó.
+If using Docker or ECS, set the variables on the right Agent container using platform-supported mechanisms. Setting `DD_CONTAINER_EXCLUDE_LOGS` on an application container does not mean the host Agent will read it.
 
-## 10. Loại logs của một container trong pod bằng annotation
+## 10. Exclude logs of one container in a pod via annotation
 
-Khi chỉ một workload cần ngoại lệ, annotation có thể thể hiện phạm vi gần ứng dụng hơn.
+When only a single workload needs an exception, annotations can express scope closer to the application.
 
-Ví dụ một Deployment có container `app` và `debug-helper`:
+Example Deployment with `app` and `debug-helper` containers:
 
 ```yaml
 apiVersion: apps/v1
@@ -318,30 +318,30 @@ spec:
           image: registry.example.com/tools/debug-helper:v3
 ```
 
-Manifest chỉ minh họa các phần liên quan, chưa đầy đủ để triển khai một Deployment.
+The manifest illustrates only relevant fields and is not complete for deploying a Deployment.
 
-Điểm quan trọng:
+Key points:
 
-- Annotation nằm trong pod template của Deployment.
-- `debug-helper` trong key phải đúng tên container.
-- `logs_exclude` giới hạn vào logs.
-- Giá trị annotation là chuỗi `"true"`.
+- The annotation sits inside the Deployment's pod template.
+- `debug-helper` in the key must match the exact container name.
+- `logs_exclude` restricts scope to logs.
+- The annotation value is the string `"true"`.
 
-Pod exclusion annotations được tài liệu Datadog mô tả cho Agent 7.45 trở lên. Nếu dùng `ad.datadoghq.com/logs_exclude` không kèm container name, phạm vi là logs của cả pod. [Pod exclude configuration](https://docs.datadoghq.com/containers/guide/container-discovery-management/#pod-exclude-configuration).
+Pod exclusion annotations are documented by Datadog for Agent 7.45 and later. Using `ad.datadoghq.com/logs_exclude` without a container name scopes to logs of the entire pod. [Pod exclude configuration](https://docs.datadoghq.com/containers/guide/container-discovery-management/#pod-exclude-configuration).
 
-Không đặt annotation chỉ ở metadata ngoài cùng của Deployment rồi mặc định Pod có annotation đó. Kiểm tra Pod được tạo thực tế.
+Do not place the annotation only on the Deployment's top-level metadata and assume Pods inherit it. Inspect the actual created Pod.
 
-### Annotation logs không phải cấu hình bật logs
+### Log annotation is not a log-enabling config
 
-Một annotation exclusion quyết định bỏ dữ liệu. Cấu hình `ad.datadoghq.com/app.logs` hoặc cơ chế khai báo logs khác quyết định nguồn và cách thu. Hai việc khác nhau.
+An exclusion annotation decides to drop data. Configs like `ad.datadoghq.com/app.logs` or other log declarations determine source and collection method. They are two different things.
 
-Tài liệu log collection nêu exclusions có thể ưu tiên hơn cấu hình logs tường minh, kể cả Autodiscovery hoặc DatadogInstrumentation. Vì vậy thêm log config mới không tự vượt một exclusion đang có. [Kubernetes log filtering](https://docs.datadoghq.com/containers/kubernetes/log/#filtering).
+Log collection docs note that exclusions can take precedence over explicit log configs, including Autodiscovery or DatadogInstrumentation. Therefore, adding a new log config will not automatically override an existing exclusion. [Kubernetes log filtering](https://docs.datadoghq.com/containers/kubernetes/log/#filtering).
 
-## 11. Khi cần điều kiện AND: CEL trên Agent phù hợp
+## 11. When AND conditions are needed: CEL on matching Agents
 
-Từ Agent 7.73, Datadog hỗ trợ `cel_workload_exclude` để biểu diễn điều kiện loại trừ. Các rule có thể dùng container name, image reference và pod metadata được hỗ trợ. Pod labels cần Agent 7.85 trở lên. [Advanced CEL exclusion](https://docs.datadoghq.com/containers/guide/container-discovery-management/#advanced-cel-exclusion).
+Starting with Agent 7.73, Datadog supports `cel_workload_exclude` to express exclusion conditions. Rules can use container name, image reference, and supported pod metadata. Pod labels require Agent 7.85 or later. [Advanced CEL exclusion](https://docs.datadoghq.com/containers/guide/container-discovery-management/#advanced-cel-exclusion).
 
-Ví dụ chỉ bỏ logs của debug-helper trong namespace sandbox:
+Example dropping logs only for `debug-helper` in namespace `sandbox`:
 
 ```yaml
 cel_workload_exclude:
@@ -351,26 +351,26 @@ cel_workload_exclude:
         - container.name == "debug-helper" && container.pod.namespace == "sandbox"
 ```
 
-Đây là cấu hình dạng `datadog.yaml`. Không chép nguyên key này vào values chart hoặc Operator schema nếu chúng yêu cầu một vị trí khác.
+This is `datadog.yaml`-style configuration. Do not copy this key verbatim into chart values or Operator schemas if they require a different placement.
 
-| Container | Namespace | Kết quả riêng của rule CEL |
+| Container | Namespace | Outcome of this CEL rule alone |
 |---|---|---|
-| debug-helper | sandbox | Loại logs |
-| app | sandbox | Không khớp rule này |
-| debug-helper | production | Không khớp rule này |
-| app | production | Không khớp rule này |
+| debug-helper | sandbox | Drop logs |
+| app | sandbox | Does not match this rule |
+| debug-helper | production | Does not match this rule |
+| app | production | Does not match this rule |
 
-Với nhiều điều kiện cần giao, đặt `&&` trong cùng một biểu thức. Nhiều rule độc lập có thể mở rộng tập bị loại theo OR, nên việc tách dòng không chỉ là định dạng.
+When multiple conditions must intersect, place `&&` inside a single expression. Multiple independent rules can widen the excluded set via OR, so line splitting is not merely cosmetic formatting.
 
-### Kiểm tra cấu trúc trước rollout
+### Validate structure before rollout
 
-Tài liệu hiện hành cung cấp lệnh:
+Current documentation provides the command:
 
 ```text
 agent workloadfilter verify-cel < cel-rules.yaml
 ```
 
-Đầu vào là danh sách rule bundles đúng định dạng lệnh yêu cầu. Ví dụ nội dung `cel-rules.yaml` để xác minh là:
+The input is a list of rule bundles in the format required by the command. Example `cel-rules.yaml` content for verification:
 
 ```yaml
 - products: [logs]
@@ -379,216 +379,216 @@ agent workloadfilter verify-cel < cel-rules.yaml
       - container.name == "debug-helper" && container.pod.namespace == "sandbox"
 ```
 
-Kiểm tra lệnh có trong Agent đang dùng. Cấu hình CEL sai cấu trúc hoặc cú pháp có thể làm Agent thoát với lỗi; vì vậy cần kiểm tra trước triển khai rộng và xác nhận Agent tiếp tục hoạt động sau đổi cấu hình.
+Verify the command exists in your running Agent. Structurally or syntactically invalid CEL configs can cause the Agent to exit with an error; validate before broad rollout and confirm the Agent stays healthy after config changes.
 
-Các ví dụ include/exclude regex ở phần trước không mô tả đầy đủ mọi tương tác khi đồng thời có CEL. Chọn cơ chế phù hợp, ghi lại các rule còn hiệu lực và kiểm thử kết quả của tổ hợp thật; tránh xếp nhiều cơ chế chỉ để bù một điều kiện chưa hiểu.
+The earlier regex include/exclude examples do not cover every interaction when combined with CEL. Pick an appropriate mechanism, document active rules, and test the real combined result; avoid stacking multiple mechanisms merely to patch an imperfectly understood condition.
 
-## 12. Exclude metrics có thể ảnh hưởng integration checks
+## 12. Excluding metrics can affect integration checks
 
-Một container có thể được Agent dùng làm đối tượng cho Autodiscovery integration. Khi hạn chế metrics discovery, cần kiểm tra cả check phục vụ phần mềm đó.
+A container can be used by the Agent as the target for Autodiscovery integrations. When restricting metrics discovery, also check the checks serving that software.
 
-Ví dụ image Redis tạo nhiều dữ liệu, nhóm định exclude metrics của image. Trước khi áp dụng, cần biết dashboard cache và monitor đang dựa vào:
+For example, a Redis image generates high data volume and the team plans to exclude metrics for that image. Before applying, know whether cache dashboards and monitors rely on:
 
 - Container resource metrics.
-- Redis integration checks qua Autodiscovery.
-- Metrics do ứng dụng gửi.
-- Cloud integration hoặc collector khác.
+- Redis integration checks via Autodiscovery.
+- Metrics emitted by the application.
+- Cloud integrations or other collectors.
 
-Nếu dữ liệu quan trọng đến từ check bị bỏ lịch chạy, giảm thu thập đã tạo khoảng trống vận hành. Đặt chính sách theo nguồn thực tế, không chỉ theo tên image.
+If critical data comes from a check that stopped being scheduled, reducing collection created an operational blind spot. Base policies on actual sources, not just image names.
 
-### Khi chỉ muốn giảm một loại metric
+### When you only want to reduce one type of metric
 
-Bỏ cả container là một biện pháp khá rộng. Nếu mục tiêu chỉ là giảm một tập phép đo quá nhiều dimensions hoặc một check quá chi tiết, xem cấu hình tại integration hoặc nguồn metric tương ứng.
+Excluding an entire container is a broad measure. If the goal is simply reducing a high-cardinality measurement set or an overly noisy check, inspect configuration on the integration or metric source itself.
 
-Tương tự, nếu chỉ cần bỏ dòng health-check lặp, việc loại toàn bộ logs container có thể bỏ cả lỗi ứng dụng. Chọn điểm kiểm soát đáp ứng đúng yêu cầu.
+Similarly, if you only need to drop repetitive health-check lines, dropping all container logs may discard application errors too. Pick a control point that fits the exact requirement.
 
-## 13. Vì sao container count có thể không giảm
+## 13. Why container counts may not decrease
 
-Một số metric đếm containers/pods tổng thể không bị ảnh hưởng bởi các filter này, chẳng hạn nhóm `kubernetes.containers.running` và `docker.containers.running`. Không dùng riêng số đếm tổng để kết luận filter đã thành công hay thất bại. [Container counts và filtering](https://docs.datadoghq.com/containers/docker/#ignore-containers).
+Some overall container/pod count metrics are unaffected by these filters, such as `kubernetes.containers.running` and `docker.containers.running`. Do not rely solely on total counts to judge whether a filter succeeded or failed. [Container counts and filtering](https://docs.datadoghq.com/containers/docker/#ignore-containers).
 
-Ví dụ:
+For example:
 
 ```text
-Trước:
-10 containers đang chạy
-Agent thu logs từ 10 containers theo cấu hình hiện tại
+Before:
+10 containers running
+Agent collects logs from 10 containers per current config
 
-Sau:
-10 containers vẫn đang chạy
-Agent chỉ thu logs từ 3 containers được chọn
+After:
+10 containers still running
+Agent collects logs only from 3 selected containers
 ```
 
-Hai con số đo hai điều khác nhau: tồn tại của tài nguyên và phạm vi thu thập một tín hiệu.
+The two numbers measure two different things: resource existence versus collection scope for one signal.
 
-Cũng không suy hóa đơn giảm theo đúng tỷ lệ container bị filter. Cách tính từng sản phẩm, metrics, logs và nguồn khác cần được đánh giá bằng usage thực tế của tài khoản.
+Nor should you assume billing drops proportionally to filtered containers. Billing for each product, metrics, logs, and other sources must be evaluated via actual account usage.
 
-Các Kubernetes/OpenShift pause containers có xử lý mặc định riêng của Agent. Giữ hành vi mặc định nếu không có nhu cầu quan sát đã xác định; không mở rộng chỉ để làm số container trong các màn hình giống nhau.
+Kubernetes/OpenShift pause containers have dedicated default handling by the Agent. Keep default behavior unless you have an explicit observability need; do not broaden it just to make container counts match across screens.
 
-## 14. Kiểm chứng trước và sau bằng dữ liệu mới
+## 14. Before-and-after verification with fresh data
 
-### Lập bảng kỳ vọng
+### Build an expectation table
 
-Tạo tập container mẫu bao gồm trường hợp được giữ, bị loại và tên gần giống:
+Create a set of sample containers covering kept, dropped, and similarly named cases:
 
-| Mẫu | Kỳ vọng metrics | Kỳ vọng logs |
+| Sample | Metrics expectation | Logs expectation |
 |---|---|---|
-| checkout app | Giữ | Giữ |
-| payment app | Giữ | Giữ |
-| debug-helper đúng phạm vi | Theo quyết định | Bỏ |
-| debug-helper ngoài phạm vi | Giữ nếu đã định | Giữ |
-| debug-helper-extra | Giữ | Giữ |
-| app có exclusion annotation | Theo annotation và cấu hình | Theo annotation và cấu hình |
+| checkout app | Keep | Keep |
+| payment app | Keep | Keep |
+| In-scope debug-helper | Per decision | Drop |
+| Out-of-scope debug-helper | Keep if specified | Keep |
+| debug-helper-extra | Keep | Keep |
+| app with exclusion annotation | Per annotation and config | Per annotation and config |
 
-Nếu dùng chính sách toàn cluster theo image, dòng “ngoài phạm vi” cần được định nghĩa lại đúng ý nghĩa. Không đánh giá rule bằng một mục tiêu khác với mục tiêu đã viết.
+If using a cluster-wide image policy, redefine "out-of-scope" meaningfully. Do not evaluate a rule against a goal different from what was written.
 
-### Ghi nhận mốc ban đầu
+### Record the baseline
 
-Ghi cấu hình, Agent/chart/operator versions, node, container identity và thời điểm. Xác nhận logs/metrics đang đến trước khi thử loại.
+Record configuration, Agent/chart/operator versions, nodes, container identities, and timestamps. Confirm logs/metrics are arriving before attempting exclusion.
 
-Một container vốn không có logs không phải mẫu tốt để chứng minh log exclusion hoạt động.
+A container that produces no logs in the first place is not a good sample to prove log exclusion works.
 
-### Tạo marker không nhạy cảm
+### Emit a non-sensitive marker
 
-Cho container thử ghi một thông điệp nhận diện có mã đợt thử hữu hạn, ví dụ:
+Have the test container log an identifiable message with a bounded trial tag, for example:
 
 ```text
 collection_filter_trial stage=after workload=debug-helper
 ```
 
-Chỉ dùng dữ liệu giả, không chứa secret. Chọn cửa sổ thời gian sau thời điểm filter có hiệu lực và xét độ trễ pipeline.
+Use synthetic data only, containing no secrets. Pick a time window after the filter takes effect and account for pipeline latency.
 
-### Kiểm tra cả dữ liệu giữ và dữ liệu bỏ
+### Check both kept and dropped data
 
-- Mẫu bị loại không còn tạo dữ liệu mới theo nhánh đã chọn.
-- Mẫu được giữ vẫn cập nhật.
-- Metrics/logs khác không biến mất ngoài dự kiến.
-- Agent và các check quan trọng vẫn hoạt động.
-- Traces hoặc DogStatsD được đánh giá độc lập nếu còn dùng.
-- Dữ liệu lịch sử được phân biệt với dữ liệu phát sinh sau đổi cấu hình.
+- Excluded samples stop producing new data along the targeted branch.
+- Kept samples continue updating.
+- Other metrics/logs do not vanish unexpectedly.
+- Agent and critical checks remain healthy.
+- Traces or DogStatsD are evaluated independently if still in use.
+- Historical data is distinguished from data generated after the config change.
 
-Filter ở thu thập không xóa dữ liệu đã được gửi và lưu trước đó. Query quá rộng về thời gian có thể làm bạn tưởng logs mới vẫn đến.
+Collection filters do not delete data previously sent and stored. Overly wide query time ranges can trick you into thinking new logs are still arriving.
 
-## 15. Chẩn đoán khi filter không cho kết quả mong muốn
+## 15. Troubleshooting when filters do not behave as expected
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không loại được image | Full image reference, regex và registry thực tế |
-| Loại cả namespace ngoài ý muốn | Các pattern độc lập bị hiểu nhầm là AND |
-| Include không khôi phục logs | Global exclusion, annotation, CEL còn hiệu lực |
-| Không thấy logs dù include khớp | Logs enabled, nguồn log và cấu hình discovery |
-| Chỉ một số node có hành vi mới | Rollout Agent và cấu hình hiệu lực trên từng node |
-| Container count không đổi | Metric count có chịu filter không |
-| Traces vẫn đến | Đường tracing không thuộc filter Autodiscovery |
-| Agent lỗi startup sau CEL | Cấu trúc, cú pháp và phiên bản hỗ trợ |
-| Logs trùng dù đã lọc | Có nhiều đường thu cùng nguồn |
-| Metrics quan trọng mất | Exclusion metrics/global ảnh hưởng integration |
+| Failed to exclude image | Full image reference, regex, and actual registry |
+| Excluded entire namespace unintentionally | Independent patterns mistaken for AND |
+| Include did not restore logs | Global exclusion, annotation, or active CEL |
+| No logs despite matching include | Logs enabled, log source, and discovery config |
+| Only some nodes show new behavior | Agent rollout and effective config per node |
+| Container count unchanged | Whether count metric is subject to the filter |
+| Traces still arrive | Tracing path is outside Autodiscovery filters |
+| Agent startup error after CEL | Structure, syntax, and supported version |
+| Duplicate logs despite filtering | Multiple collection paths reading the same source |
+| Important metrics missing | Metrics/global exclusion affecting integrations |
 
-Các bước kiểm tra trạng thái Agent và log collection được mô tả trong tài liệu troubleshooting. [Container troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/).
+Steps to check Agent status and log collection are documented in troubleshooting docs. [Container troubleshooting](https://docs.datadoghq.com/containers/troubleshooting/).
 
-Có thể dùng các lệnh thông tin phù hợp với môi trường để xem Agent status và cấu hình check. Ví dụ trong Agent container, các lệnh `agent status` và `agent configcheck` giúp kiểm tra trạng thái và cấu hình integrations; dùng đúng binary theo bản cài. [Agent commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
+You can use environment-appropriate info commands to inspect Agent status and check configs. For instance, inside an Agent container, `agent status` and `agent configcheck` help inspect integration status and config; use the binary matching your installation. [Agent commands](https://docs.datadoghq.com/agent/configuration/agent-commands/).
 
-Không dùng “không thấy log” làm bằng chứng duy nhất nếu Agent cũng đang mất kết nối. Cần chứng minh mẫu được giữ vẫn gửi thành công trong cùng khoảng.
+Do not use "no logs seen" as sole proof if the Agent has also lost connectivity. Prove that a kept sample still submits successfully during the same window.
 
-Khi kiểm tra environment hoặc configuration output, tránh đưa API keys, headers và credentials vào biên bản chia sẻ.
+When inspecting environment or configuration output, avoid putting API keys, headers, and credentials into shared reports.
 
-## 16. Rollout và rollback chính sách thu thập
+## 16. Rollout and rollback of collection policies
 
-Một chính sách collection có thể làm mất tín hiệu phục vụ cảnh báo. Vì vậy triển khai như một thay đổi vận hành có phạm vi và bằng chứng.
+A collection policy can remove signals used for alerting. Therefore, roll it out as an operational change with clear scope and evidence.
 
-### Trước rollout
+### Before rollout
 
-- Xác định owner của Agent và của workload.
-- Thống nhất mục tiêu theo từng tín hiệu.
-- Lưu cấu hình hiện tại trong hệ thống quản lý cấu hình.
-- Kiểm tra monitor/dashboard phụ thuộc dữ liệu sắp bỏ.
-- Chuẩn bị tập mẫu và kỳ vọng.
-- Kiểm tra cú pháp theo Agent/chart/operator versions.
+- Identify owners of both the Agent and workloads.
+- Agree on goals per signal.
+- Save current configuration in config management.
+- Check monitors/dashboards depending on data about to be dropped.
+- Prepare sample cases and expectations.
+- Validate syntax against Agent/chart/operator versions.
 
 ### Canary
 
-Áp dụng ở phạm vi nhỏ có thể quan sát. Xác nhận pattern khớp đúng và dữ liệu được giữ vẫn hoạt động.
+Apply on a small observable scope. Confirm patterns match accurately and kept data keeps working.
 
-Đối với rule theo image, thử cả tag mới và digest nếu pipeline phát hành có thể dùng chúng. Đối với annotation, kiểm tra Pod thật có đúng container name và annotation.
+For image-based rules, test both tags and digests if release pipelines can use either. For annotations, inspect actual Pods to verify exact container names and annotations.
 
-### Mở rộng
+### Expansion
 
-Theo dõi ingestion, lỗi Agent, dữ liệu giữ lại và cảnh báo trong khoảng đủ để thấy chu kỳ workload. Một cron job chạy mỗi ngày có thể chưa được kiểm chứng trong thử nghiệm vài phút.
+Monitor ingestion, Agent errors, kept data, and alerts long enough to cover workload cycles. A daily cron job may not be verified during a few-minute test.
 
 ### Rollback
 
-Khôi phục cấu hình trước tại đúng nguồn quản lý và xác nhận dữ liệu mới quay lại. Đừng chỉ sửa một Pod Agent tạm thời rồi bỏ qua chart hoặc Operator sẽ áp lại cấu hình cũ.
+Restore the previous configuration at the authoritative management source and confirm new data resumes. Do not patch one Agent Pod temporarily while leaving the chart or Operator to reapply the old config.
 
-Rollback không tạo lại dữ liệu chưa từng được thu trong khoảng bị loại. Ghi lại mốc thời gian để người điều tra sau hiểu khoảng trống.
+Rollback does not recreate data never collected during the excluded window. Record timestamps so later investigators understand the gap.
 
-## 17. Đo hiệu quả mà vẫn giữ khả năng điều tra
+## 17. Measuring impact while preserving investigability
 
-Ví dụ nhóm bỏ logs lặp của helper trong sandbox và giữ logs lỗi ứng dụng.
+For example, a team drops repetitive helper logs in sandbox while keeping application error logs.
 
-Số liệu nên so:
+Metrics to compare:
 
-| Chỉ số | Ý nghĩa |
+| Indicator | Meaning |
 |---|---|
-| Log volume theo nguồn | Dữ liệu mục tiêu có giảm không |
-| Log error coverage | Vẫn tìm được lỗi cần điều tra không |
-| Metrics và check health | Có mất giám sát ngoài dự kiến không |
-| Agent CPU/memory | Footprint thay đổi thế nào |
-| Số workload được giữ | Chính sách có bao phủ đúng tập cần theo dõi không |
-| Usage theo sản phẩm | Đầu vào đánh giá chi phí thực tế |
+| Log volume by source | Did targeted data decrease? |
+| Log error coverage | Can needed errors still be found for investigation? |
+| Metrics and check health | Was any monitoring lost unexpectedly? |
+| Agent CPU/memory | How did footprint change? |
+| Kept workload count | Does policy cover the exact set needing monitoring? |
+| Product usage | Input for evaluating real cost impact |
 
-Giữ khoảng thời gian và tải tương đối tương đương. Tổng log volume giảm có thể do lưu lượng ứng dụng giảm, không phải do filter.
+Keep time windows and load relatively comparable. Lower total log volume could result from lower application traffic rather than the filter.
 
-Mỗi chính sách nên có owner, lý do, phạm vi, ngày xem lại và cách kiểm chứng. Image dùng cho debug hôm nay có thể trở thành thành phần production cần logs vào tháng sau.
+Every policy should have an owner, rationale, scope, review date, and verification method. An image used for debugging today might become a production component needing logs next month.
 
-Không tạo allowlist phụ thuộc một tag release cố định nếu mục tiêu là theo dõi mọi bản phát hành của ứng dụng. Ngược lại, nếu chỉ cho một bản cụ thể phục vụ thử nghiệm, phải ghi rõ thời hạn và điều kiện thay đổi.
+Do not build an allowlist tied to a fixed release tag if the goal is tracking every application release. Conversely, if intended only for a specific test build, document expiration and change conditions explicitly.
 
-## 18. Case study: helper biến mất cùng metrics sau khi giảm logs
+## 18. Case study: helper loses metrics after reducing logs
 
-Một nhóm muốn giảm logs lặp của debug-helper. Họ dùng `DD_CONTAINER_EXCLUDE` theo image. Log volume giảm, nhưng dashboard tài nguyên helper và một check liên quan cũng không còn dữ liệu mới.
+A team wanted to cut repetitive `debug-helper` logs. They applied `DD_CONTAINER_EXCLUDE` by image. Log volume dropped, yet the helper resource dashboard and a related check stopped receiving new data.
 
-### Nguyên nhân cần nhận diện
+### Root cause to recognize
 
-Mục tiêu chỉ là logs, nhưng cấu hình dùng global exclusion. Đây là sai lệch phạm vi trước khi cần nghĩ đến lỗi network hoặc quyền Agent.
+The goal was logs only, yet configuration used global exclusion. That is a scope mismatch before needing to suspect network or Agent permission issues.
 
-### Phương án điều chỉnh
+### Remediation plan
 
-1. Ghi lại dữ liệu nào đã mất và monitor nào bị ảnh hưởng.
-2. Thay global exclusion bằng filter logs phù hợp.
-3. Kiểm tra annotation hoặc rule khác không tiếp tục loại metrics.
-4. Thử bằng logs marker mới và metrics cập nhật.
-5. Mở rộng theo kế hoạch rollout của nhóm.
+1. Document which data disappeared and which monitors were affected.
+2. Replace global exclusion with the matching logs filter.
+3. Check that no other annotation or rule still excludes metrics.
+4. Test with a fresh log marker and updating metrics.
+5. Expand per the team's rollout plan.
 
-### Bằng chứng hoàn thành
+### Completion evidence
 
-- Logs helper không còn được thu theo đường đã chọn.
-- Metrics cần thiết của helper tiếp tục cập nhật.
-- App chính vẫn có logs và metrics.
-- Các check quan trọng hoạt động.
-- Cấu hình có owner và được quản lý tại nguồn chuẩn.
+- Helper logs are no longer collected via the targeted path.
+- Required helper metrics continue updating.
+- Main app retains both logs and metrics.
+- Critical checks operate normally.
+- Configuration has an owner and lives in the authoritative source.
 
-Nếu traces helper vẫn xuất hiện, đó chưa phải lỗi của filter logs. Cần quyết định riêng liệu tracing có thuộc phạm vi thay đổi hay không.
+If helper traces still appear, that is not a logs filter failure. Decide separately whether tracing belongs in the change scope.
 
-## 19. Bài tập thiết kế chính sách
+## 19. Policy design exercise
 
-Bạn quản lý một namespace `payments` và một namespace `sandbox`. Mỗi pod ứng dụng có container `app`, `proxy` và đôi khi `debug-helper`.
+You manage a `payments` namespace and a `sandbox` namespace. Each application pod contains `app`, `proxy`, and sometimes `debug-helper`.
 
-Yêu cầu:
+Requirements:
 
-- Giữ metrics của app và proxy.
-- Giữ logs app trong cả hai namespace.
-- Bỏ logs debug-helper chỉ trong sandbox.
-- Không làm mất logs debug-helper trong payments.
-- Không thay đổi tracing.
-- Thử cả image có tag và image được định danh bằng digest.
+- Keep metrics for `app` and `proxy`.
+- Keep `app` logs in both namespaces.
+- Drop `debug-helper` logs only in `sandbox`.
+- Do not lose `debug-helper` logs in `payments`.
+- Leave tracing unchanged.
+- Test both tagged images and digest-referenced images.
 
-Hãy tạo:
+Produce:
 
-1. Bảng mục tiêu theo container, namespace và tín hiệu.
-2. Cấu hình bằng annotation hoặc biểu thức AND được phiên bản Agent hỗ trợ.
-3. Tập mẫu khớp, không khớp và tên gần giống.
-4. Bảng kết quả có xét global rules và annotation đang tồn tại.
-5. Kịch bản kiểm chứng logs mới cùng metrics được giữ.
-6. Kế hoạch rollback và owner của chính sách.
+1. A target matrix by container, namespace, and signal.
+2. Configuration using annotations or an AND expression supported by your Agent version.
+3. A test set of matching, non-matching, and similarly named cases.
+4. An outcome table accounting for existing global rules and annotations.
+5. A verification scenario confirming fresh logs and retained metrics.
+6. A rollback plan and policy owner.
 
-Giải thích vì sao chuỗi `name:^debug-helper$ kube_namespace:^sandbox$` không đáp ứng yêu cầu giao hai điều kiện.
+Explain why the string `name:^debug-helper$ kube_namespace:^sandbox$` fails the requirement to intersect two conditions.
 
-Kết quả tốt là một chính sách có phạm vi rõ, cấu hình đúng lớp, tập kiểm chứng đủ phân biệt giữ/bỏ và bằng chứng rằng dữ liệu phục vụ điều tra vẫn còn. Giảm lượng thu thập chỉ có giá trị khi nhóm vẫn trả lời được những câu hỏi vận hành cần thiết.
+A strong deliverable is a clearly scoped policy, configuration at the right layer, a test suite distinguishing kept versus dropped cases, and evidence that investigative data remains intact. Reducing collection only has value when the team can still answer essential operational questions.

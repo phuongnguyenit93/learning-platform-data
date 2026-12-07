@@ -1,224 +1,224 @@
-# Kiến trúc node Agent, Cluster Agent và Cluster Check Runner
+# Node Agent, Cluster Agent, and Cluster Check Runner Architecture
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong một Kubernetes cluster, không nên để mọi node Agent cùng truy vấn tất cả metadata và cùng chạy một check giống nhau tới một dịch vụ chung. Cũng không thể bỏ node Agents rồi kỳ vọng một thành phần trung tâm nhìn thấy đầy đủ CPU, memory và logs cục bộ của mọi node.
+In a Kubernetes cluster, you should not let every node Agent query all metadata and run the same check against a shared service. Nor can you remove node Agents and expect a single central component to see the full CPU, memory, and local logs of every node.
 
-Kiến trúc Datadog trên Kubernetes chia trách nhiệm: node Agent quan sát phạm vi node/workload, Cluster Agent tập trung một số dữ liệu và điều phối cấp cluster, còn Cluster Check Runner là nhóm Agent chuyên chạy các cluster checks khi cần tách tải.
+The Datadog architecture on Kubernetes separates responsibilities: the node Agent observes the node/workload scope, the Cluster Agent centralizes certain data and cluster-level coordination, and the Cluster Check Runner is a group of Agents dedicated to running cluster checks when load separation is needed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ba thành phần và hình thức triển khai thường dùng.
-- Tách đường metadata/cấu hình khỏi đường dữ liệu quan sát.
-- Chọn node check, cluster check hoặc endpoint check theo đối tượng cần đo.
-- Giải thích khi nào dùng Cluster Check Runners và chúng không thay thế chức năng nào.
-- Xác định yêu cầu RBAC, token, network, secrets và năng lực thực thi.
-- Kiểm chứng từ cấu hình được phát hiện, check được phân công tới dữ liệu nhận trong Datadog.
+- Distinguish the three components and their common deployment forms.
+- Separate the metadata/configuration path from the observability data path.
+- Choose a node check, cluster check, or endpoint check based on the target to measure.
+- Explain when to use Cluster Check Runners and which functions they do not replace.
+- Identify RBAC, token, network, secrets, and execution capacity requirements.
+- Verify the full chain from discovered configuration and assigned check to data received in Datadog.
 
-Hành vi mặc định và schema cấu hình phụ thuộc Agent, Cluster Agent, Helm chart hoặc Datadog Operator. Ví dụ là nền tảng để đọc kiến trúc, không phải manifest production hoàn chỉnh cho mọi môi trường.
+Default behavior and configuration schemas depend on the Agent, Cluster Agent, Helm chart, or Datadog Operator. Examples serve as a foundation for reading the architecture, not complete production manifests for every environment.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
 ```mermaid
 flowchart TD
     API[Kubernetes API server] --> DCA[Cluster Agent]
-    DCA -->|Metadata và cấu hình được phân công| NA[Node Agents]
-    DCA -->|Cluster check configs nếu dùng runners| CCR[Cluster Check Runners]
-    LOCAL[Kubelet runtime cgroup và nguồn node] --> NA
-    APP[Pod ứng dụng trên node] -->|Logs traces metrics theo cấu hình| NA
-    NA -->|Check khi được giao| TARGET[Dịch vụ hoặc endpoint cần quan sát]
-    CCR -->|Cluster check khi được giao| TARGET
+    DCA -->|Assigned metadata and configs| NA[Node Agents]
+    DCA -->|Cluster check configs if runners are used| CCR[Cluster Check Runners]
+    LOCAL[Kubelet runtime cgroup and node sources] --> NA
+    APP[Application Pod on node] -->|Logs traces metrics per config| NA
+    NA -->|Assigned checks| TARGET[Service or endpoint to observe]
+    CCR -->|Assigned cluster checks| TARGET
     NA --> DD[Datadog]
     CCR --> DD
-    DCA -->|Dữ liệu cấp cluster hoặc của chính thành phần theo cấu hình| DD
+    DCA -->|Cluster-level or self data per config| DD
 ```
 
-Mũi tên mô tả vai trò logic, không phải toàn bộ kết nối, port hay một topology duy nhất. Một ứng dụng có thể dùng đường traces khác theo kiến trúc đã chọn.
+Arrows represent logical roles, not every connection, port, or a single topology. An application may use a different trace path depending on the chosen architecture.
 
-Điểm chính là Cluster Agent không mặc định trở thành proxy vận chuyển mọi log/span từ node Agents. Nó giúp tập trung tương tác metadata và các chức năng cấp cluster; thành phần thực thi vẫn có đường xuất dữ liệu tương ứng.
+The key point is that the Cluster Agent does not by default become a proxy transporting every log/span from node Agents. It helps centralize metadata interactions and cluster-level functions; each executing component still has its corresponding data export path.
 
-Datadog mô tả Cluster Agent là lớp trung tâm giữa API server và node Agents để giảm tải truy vấn và cung cấp metadata cấp cluster. [Cluster Agent for Kubernetes](https://docs.datadoghq.com/containers/cluster_agent/).
+Datadog describes the Cluster Agent as a central layer between the API server and node Agents to reduce query load and provide cluster-level metadata. [Cluster Agent for Kubernetes](https://docs.datadoghq.com/containers/cluster_agent/).
 
-## 3. So sánh ba thành phần
+## 3. Comparing the Three Components
 
-| Thành phần | Phạm vi chính | Cách triển khai thường gặp | Không nên kỳ vọng |
+| Component | Primary Scope | Common Deployment | Should Not Expect |
 |---|---|---|---|
-| Node Agent | Node, containers, nguồn cục bộ và checks được giao | DaemonSet trên các node đủ điều kiện | Tự nhìn đầy đủ mọi host từ một Pod đơn lẻ |
-| Cluster Agent | Metadata/điều phối và chức năng cấp cluster theo cấu hình | Deployment với replicas và Service phù hợp | Chạy mọi integration hoặc chuyển tiếp mọi telemetry |
-| Cluster Check Runner | Thực thi nhóm cluster checks chuyên biệt | Deployment Agent được cấu hình vai trò runner | Thay thế node Agent thu tài nguyên từng node |
+| Node Agent | Node, containers, local sources, and assigned checks | DaemonSet on eligible nodes | Seeing every host completely from a single Pod |
+| Cluster Agent | Metadata/coordination and configured cluster-level functions | Deployment with replicas and suitable Service | Running every integration or forwarding all telemetry |
+| Cluster Check Runner | Executing a dedicated pool of cluster checks | Agent Deployment configured in the runner role | Replacing node Agents for per-node resource collection |
 
-Tên Cluster Agent và Cluster Check Runner dễ gây nhầm. Cluster Agent quyết định và phân phối cấu hình theo cơ chế dispatch; runner là nơi check thật sự chạy khi được phân công.
+The names Cluster Agent and Cluster Check Runner are easy to confuse. The Cluster Agent decides and distributes configurations via the dispatch mechanism; the runner is where the check actually executes when assigned.
 
-Một runner vẫn là một loại triển khai Agent với vai trò riêng, không phải Kubernetes controller của ứng dụng. Nó không lập lịch application Pods hay tự thay đổi Deployment đang được đo.
+A runner is still a type of Agent deployment with a dedicated role, not an application Kubernetes controller. It does not schedule application Pods or modify the Deployment being measured.
 
-## 4. Node Agent và tính cục bộ
+## 4. Node Agent and Locality
 
-Node Agent cần nguồn dữ liệu gần node: kubelet, runtime, cgroup/proc hoặc paths logs theo nền tảng và tính năng. Nó cũng có thể chạy integrations của containers được Autodiscovery phát hiện.
+The Node Agent needs data sources close to the node: kubelet, runtime, cgroup/proc, or log paths depending on the platform and features. It can also run integrations for containers discovered by Autodiscovery.
 
-DaemonSet giúp duy trì Pod trên các node thuộc phạm vi được chọn. Không mặc định có Agent trên mọi node vật lý chỉ vì DaemonSet tồn tại: selectors, affinity, taints/tolerations, OS hoặc môi trường managed có thể làm phạm vi khác. [Kubernetes DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+A DaemonSet helps maintain a Pod on nodes within the selected scope. An Agent is not guaranteed on every physical node simply because a DaemonSet exists: selectors, affinity, taints/tolerations, OS, or managed environments can alter that scope. [Kubernetes DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
 
-Khi một node thiếu dữ liệu, kiểm tra Agent có thực sự chạy trên node đó, có đủ nguồn đọc và có gửi được không. Cluster Agent healthy không bù được mount hoặc quyền cục bộ còn thiếu.
+When a node is missing data, check whether the Agent is actually running on that node, has sufficient read sources, and can send data. A healthy Cluster Agent does not compensate for missing local mounts or permissions.
 
-Các chức năng logs, APM receiver, process hoặc kernel/network có thể cần cấu hình riêng. Node Agent đã có CPU metrics không chứng minh tất cả chức năng đó đã bật.
+Features such as logs, APM receiver, process, or kernel/network may require separate configuration. Having Node Agent CPU metrics does not prove all of those features are enabled.
 
-## 5. Cluster Agent và metadata cấp cluster
+## 5. Cluster Agent and Cluster-Level Metadata
 
-Kubernetes API chứa quan hệ giữa Pods, namespaces, Services, workloads và các cấu hình điều khiển. Metadata đó giúp biến một số đo container thành thông tin có thể lọc theo workload hoặc owner.
+The Kubernetes API holds relationships among Pods, namespaces, Services, workloads, and control configurations. That metadata helps turn a container measurement into information that can be filtered by workload or owner.
 
-Nếu mỗi node Agent độc lập lấy cùng tập metadata cấp cluster, chi phí truy vấn và quản lý quyền có thể tăng theo số node. Cluster Agent giúp tập trung các trách nhiệm được hỗ trợ và chuyển thông tin cần thiết tới node Agents.
+If every node Agent independently fetches the same set of cluster-level metadata, query cost and permission management can scale with the number of nodes. The Cluster Agent helps centralize supported responsibilities and pass the needed information to node Agents.
 
-Tuy nhiên, cần phân biệt:
-
-```text
-Trạng thái resource trong Kubernetes API.
-Usage thực tế do node/runtime đo.
-Tình trạng endpoint do integration check quan sát.
-Kết quả nghiệp vụ do ứng dụng tạo.
-```
-
-Ví dụ Deployment mong muốn 5 replicas là state/configuration. CPU của container là usage. HTTP endpoint trả lỗi là một phép quan sát kết nối/ứng dụng. Không một lớp nào tự thay thế toàn bộ các lớp còn lại.
-
-Một số chức năng như external metrics cho autoscaling hoặc admission/instrumentation có thể liên quan Cluster Agent khi được bật. Không nên suy ra mọi cluster đều dùng các chức năng đó chỉ vì thành phần đã được cài.
-
-## 6. Từ Autodiscovery tới nơi thực thi check
-
-Một check có thể được cấu hình bằng nguồn tĩnh hoặc cơ chế Autodiscovery phù hợp. Cần biết bốn bước riêng:
+However, you must distinguish:
 
 ```text
-Cấu hình được tìm thấy.
-Mục tiêu và biến template được giải quyết.
-Check được gán cho một nơi thực thi phù hợp.
-Check chạy và dữ liệu được gửi.
+Resource state in the Kubernetes API.
+Actual usage measured by the node/runtime.
+Endpoint health observed by an integration check.
+Business results produced by the application.
 ```
 
-Một ConfigMap có nội dung đúng chưa chứng minh Cluster Agent đã đọc nó. Một check đã dispatch chưa chứng minh runner truy cập được mục tiêu. Một check chạy thành công cũng chưa chứng minh query Datadog đang lọc đúng tags.
+For example, a Deployment desiring 5 replicas is state/configuration. Container CPU is usage. An HTTP endpoint returning errors is a connectivity/application observation. No single layer replaces all the others.
 
-Vì vậy, kiểm chứng theo từng bước. Đừng dùng trạng thái Pod Running của các thành phần làm bằng chứng duy nhất cho toàn chuỗi.
+Some features such as external metrics for autoscaling or admission/instrumentation may involve the Cluster Agent when enabled. Do not assume every cluster uses those features just because the component is installed.
 
-## 7. Node check, cluster check và endpoint check
+## 6. From Autodiscovery to Where the Check Runs
 
-| Kiểu | Mục tiêu điển hình | Lý do chọn |
+A check can be configured from a static source or a suitable Autodiscovery mechanism. You should know four separate steps:
+
+```text
+Configuration is discovered.
+Target and template variables are resolved.
+Check is assigned to a suitable execution location.
+Check runs and data is sent.
+```
+
+A ConfigMap with valid contents does not prove the Cluster Agent has read it. A dispatched check does not prove the runner can reach the target. A check running successfully also does not prove the Datadog query is filtering the right tags.
+
+Therefore, verify step by step. Do not use the Running Pod status of the components as the sole proof for the entire chain.
+
+## 7. Node Check, Cluster Check, and Endpoint Check
+
+| Type | Typical Target | Reason to Choose |
 |---|---|---|
-| Check cục bộ/node | Nguồn gắn với node hoặc container cụ thể | Cần locality và nguồn cục bộ |
-| Cluster check | Dịch vụ chung trong cluster hoặc endpoint bên ngoài | Tránh mọi node cùng chạy bản check tương đương |
-| Endpoint check | Từng endpoint phía sau Kubernetes Service | Cần thấy từng backend, không chỉ địa chỉ load-balanced |
+| Local/node check | Source tied to a specific node or container | Requires locality and local sources |
+| Cluster check | Shared service in the cluster or external endpoint | Avoid every node running equivalent check copies |
+| Endpoint check | Each endpoint behind a Kubernetes Service | Need visibility into each backend, not just a load-balanced address |
 
-Cluster check thích hợp với một managed database hoặc một Service endpoint chung. Cluster Agent giữ cấu hình và dispatch tới Agent thực thi, thay vì để mỗi node tự chạy cùng check. [Cluster Checks](https://docs.datadoghq.com/containers/cluster_agent/clusterchecks/).
+A cluster check is suitable for a managed database or a shared Service endpoint. The Cluster Agent holds the configuration and dispatches it to an executing Agent, rather than letting every node run the same check. [Cluster Checks](https://docs.datadoghq.com/containers/cluster_agent/clusterchecks/).
 
-Một HTTP check tới địa chỉ Service có thể chỉ quan sát backend được chọn ở lần gọi đó. Nó không tự scrape mọi Pod phía sau. Nếu câu hỏi là từng backend có trả metrics đúng không, cần kiểu thu phù hợp ở cấp endpoint hoặc container.
+An HTTP check against a Service address may only observe whichever backend is selected on that call. It does not automatically scrape every Pod behind it. If the question is whether each backend returns valid metrics, you need an appropriate collection type at the endpoint or container level.
 
-Quyết định theo đơn vị cần đo, không chỉ theo việc địa chỉ có chữ `.svc` hay không.
+Decide based on the unit you need to measure, not solely on whether the address contains `.svc`.
 
-## 8. Endpoint checks và locality
+## 8. Endpoint Checks and Locality
 
-Với endpoint được Pod backing, cơ chế thông thường dispatch endpoint check tới node Agent cùng node với Pod tương ứng. Điều này hỗ trợ liên kết metadata Pod/container tại nơi thích hợp. Endpoint không được Pod backing hoặc các trường hợp đặc biệt có thể theo cơ chế khác được hướng dẫn. [Endpoint Checks with Autodiscovery](https://docs.datadoghq.com/containers/cluster_agent/endpointschecks/).
+For Pod-backed endpoints, the standard mechanism dispatches an endpoint check to the node Agent on the same node as the corresponding Pod. This supports associating Pod/container metadata where appropriate. Non-Pod-backed endpoints or special cases may follow different documented mechanisms. [Endpoint Checks with Autodiscovery](https://docs.datadoghq.com/containers/cluster_agent/endpointschecks/).
 
-Ví dụ Service có ba Pods:
+For example, a Service with three Pods:
 
 ```text
-Service URL: một địa chỉ logic để truy cập.
-Pod A endpoint: có thể cần quan sát riêng.
-Pod B endpoint: có thể cần quan sát riêng.
-Pod C endpoint: có thể cần quan sát riêng.
+Service URL: a logical address for access.
+Pod A endpoint: may need separate observation.
+Pod B endpoint: may need separate observation.
+Pod C endpoint: may need separate observation.
 ```
 
-Ba endpoint checks không phải bản sao lỗi của một cluster check nếu mục tiêu thật là ba backends. Ngược lại, một cluster check bị lặp trên mọi node là vấn đề khác.
+Three endpoint checks are not duplicate errors of a single cluster check if the true target is three backends. Conversely, a cluster check duplicated across every node is a different problem.
 
-Không tự chuyển mọi endpoint check sang runner chỉ vì đã bật runners. Hiểu loại check, Pod association và khả năng được runtime/version hỗ trợ.
+Do not automatically move every endpoint check to runners just because runners are enabled. Understand the check type, Pod association, and what the runtime/version supports.
 
-## 9. Cluster Check Runner bổ sung gì?
+## 9. What Does a Cluster Check Runner Add?
 
-Nếu node Agents vừa thu dữ liệu cục bộ vừa chạy nhiều cluster checks, tải integration có thể cạnh tranh với nhiệm vụ node. Một nhóm Cluster Check Runners giúp tách phần thực thi cluster checks sang pool chuyên biệt.
+If node Agents both collect local data and run many cluster checks, integration load can compete with node duties. A pool of Cluster Check Runners helps offload cluster check execution to a dedicated pool.
 
-Runners là tùy chọn. Chúng hữu ích khi cần quản lý năng lực và phạm vi cluster checks rõ hơn; endpoint checks thông thường vẫn gắn với node Agents theo cơ chế tương ứng. [Cluster Check Runners](https://docs.datadoghq.com/containers/guide/clustercheckrunners/).
+Runners are optional. They are useful when you need clearer management of capacity and scope for cluster checks; standard endpoint checks still stay tied to node Agents per their respective mechanism. [Cluster Check Runners](https://docs.datadoghq.com/containers/guide/clustercheckrunners/).
 
-Điều được tách là nơi chạy check, không phải tự di chuyển mục tiêu hay database. Runner cần tự truy cập được target và có code integration, cấu hình, certificates cùng credentials cần thiết.
+What is separated is where the check runs, not moving the target or database itself. The runner must be able to reach the target and have the required integration code, configuration, certificates, and credentials.
 
-Tăng số runners không tự sửa một check lỗi SQL, thiếu secret hoặc timeout do network policy. Trước khi scale, xác định bottleneck nằm ở thời gian check, số công việc, tài nguyên runner hay chính endpoint.
+Increasing the number of runners will not automatically fix a check failing on SQL, missing secrets, or timeouts caused by a network policy. Before scaling, determine whether the bottleneck is check duration, job count, runner resources, or the endpoint itself.
 
-## 10. Một ví dụ ba node
+## 10. A Three-Node Example
 
-Giả sử cluster có:
+Suppose a cluster has:
 
 ```text
 node-a: checkout Pods
 node-b: payment Pods
 node-c: consumer Pods
 
-Một managed database bên ngoài.
-Một Service metrics chung.
-Một nhóm endpoints cần quan sát từng Pod.
+An external managed database.
+A shared metrics Service.
+A group of endpoints needing per-Pod observation.
 ```
 
-Thiết kế có thể là:
+A design could be:
 
-- Node Agents thu usage/logs theo node và các integrations cục bộ cần dùng.
-- Cluster Agent cung cấp metadata, phát hiện và dispatch check configurations.
-- Cluster checks cho managed database và Service chung chạy trên node Agent được phân công hoặc runner pool nếu có.
-- Endpoint checks cần locality chạy ở node phù hợp với Pods theo cơ chế đã xác nhận.
+- Node Agents collect per-node usage/logs and local integrations as needed.
+- Cluster Agent provides metadata, discovery, and dispatches check configurations.
+- Cluster checks for the managed database and shared Service run on an assigned node Agent or the runner pool if present.
+- Endpoint checks requiring locality run on the node matching the Pods per the verified mechanism.
 
-Không suy “có 3 node” nghĩa phải có 3 Cluster Agents hoặc 3 runner Pods. Số node Agents phụ thuộc phạm vi node; replicas Cluster Agent và runner dựa trên yêu cầu sẵn sàng, khả năng điều phối và khối lượng công việc.
+Do not assume "there are 3 nodes" means there must be 3 Cluster Agents or 3 runner Pods. Node Agent count depends on node scope; Cluster Agent and runner replicas are based on availability requirements, coordination capacity, and workload volume.
 
-Cũng không coi node chứa runner là host của managed database. Nơi thực thi check và tài nguyên được quan sát là hai thực thể khác nhau.
+Nor should you treat the node hosting a runner as the host of the managed database. Where the check executes and the resource being observed are two distinct entities.
 
-## 11. Hai đường cần kiểm tra độc lập
+## 11. Two Paths to Check Independently
 
-### Đường điều phối và metadata
+### Coordination and Metadata Path
 
 ```text
 Kubernetes API → Cluster Agent
-Cluster Agent ↔ node Agents/runners theo giao thức được hỗ trợ
+Cluster Agent ↔ node Agents/runners via supported protocol
 ```
 
-### Đường thực thi và dữ liệu
+### Execution and Data Path
 
 ```text
-Executor Agent/runner → target integration
-Executor → Datadog theo đường gửi được cấu hình
-Node Agent → nguồn cục bộ và Datadog
+Executor Agent/runner → integration target
+Executor → Datadog via configured submission path
+Node Agent → local sources and Datadog
 ```
 
-Một runner nhận được cấu hình nhưng không route tới database vẫn không thu được kết quả. Một node gửi metrics được nhưng không giao tiếp với Cluster Agent có thể thiếu metadata hoặc cấu hình cấp cluster liên quan.
+A runner that receives configuration but cannot route to the database still produces no results. A node that can send metrics but cannot communicate with the Cluster Agent may lack cluster-level metadata or related configurations.
 
-Cluster Agent cũng có đường xuất dữ liệu của chức năng đang chạy trên nó. Không thiết kế firewall dựa trên giả định mọi dữ liệu chỉ đi qua một Pod trung tâm nếu kiến trúc thực tế không như vậy.
+The Cluster Agent also has an export path for features running on it. Do not design firewall rules assuming all data flows solely through one central Pod if the actual architecture does not work that way.
 
-## 12. RBAC, token và credentials
+## 12. RBAC, Tokens, and Credentials
 
-Ba lớp thường cần phân biệt:
+Three layers usually need to be distinguished:
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 |---|---|
-| Kubernetes ServiceAccount/RBAC | Cho phép đọc hoặc thực hiện các thao tác Kubernetes cần thiết theo tính năng |
-| Token giữa Agents và Cluster Agent | Bảo vệ giao tiếp nội bộ thành phần theo cấu hình |
-| API key và integration credentials | Gửi dữ liệu tới Datadog hoặc kết nối mục tiêu check |
+| Kubernetes ServiceAccount/RBAC | Allows reading or performing required Kubernetes operations per feature |
+| Token between Agents and Cluster Agent | Secures internal component communication per configuration |
+| API key and integration credentials | Sends data to Datadog or connects to the check target |
 
-Cluster Agent setup sử dụng token dùng chung qua Secret để các thành phần liên quan giao tiếp, cùng RBAC thích hợp. [Set Up the Datadog Cluster Agent](https://docs.datadoghq.com/containers/cluster_agent/setup/).
+Cluster Agent setup uses a shared token via a Secret so related components can communicate, along with appropriate RBAC. [Set Up the Datadog Cluster Agent](https://docs.datadoghq.com/containers/cluster_agent/setup/).
 
-Token nội bộ không thay API key Datadog. API key cũng không thay password database hoặc certificate mà check cần. Nếu check được chuyển sang runner, secret chỉ có trên Cluster Agent chưa chắc tới đúng nơi thực thi.
+The internal token does not replace the Datadog API key. Nor does the API key replace the database password or certificate required by a check. If a check is moved to a runner, a secret present only on the Cluster Agent might not reach the actual execution site.
 
-Không dump toàn bộ cấu hình đã resolve hoặc Secret để điều tra. Chỉ xác nhận nguồn tham chiếu và phần không nhạy cảm cần thiết. Base64 của Secret không phải cơ chế khiến giá trị có thể chia sẻ công khai.
+Do not dump the entire resolved configuration or Secret for investigation. Only verify the reference source and the non-sensitive parts needed. Base64 in a Secret is not a mechanism that makes values safe to share publicly.
 
-## 13. Network theo từng cạnh
+## 13. Network Edge by Edge
 
-Lập bảng kết nối theo môi trường:
+Map connections according to the environment:
 
-| Bên gọi | Đích cần truy cập | Mục đích |
+| Caller | Reachable Target | Purpose |
 |---|---|---|
-| Cluster Agent | Kubernetes API | Metadata và chức năng cấp cluster |
-| Node Agent | Kubelet/runtime hoặc nguồn node | Metrics và dữ liệu cục bộ |
-| Node Agent/runner | Cluster Agent Service | Nhận metadata/cấu hình theo vai trò |
-| Executor check | Database/HTTP endpoint/thiết bị | Thực thi integration |
-| Thành phần gửi dữ liệu | Datadog site/intake hoặc proxy | Export telemetry |
+| Cluster Agent | Kubernetes API | Metadata and cluster-level functions |
+| Node Agent | Kubelet/runtime or node sources | Local metrics and data |
+| Node Agent/runner | Cluster Agent Service | Receive metadata/configs per role |
+| Check executor | Database/HTTP endpoint/device | Execute integration |
+| Data-sending component | Datadog site/intake or proxy | Export telemetry |
 
-Port, TLS, DNS và NetworkPolicy cần theo version/tính năng thực tế. Không mở mọi cổng giữa mọi Pods chỉ để một check có thể chạy.
+Ports, TLS, DNS, and NetworkPolicy must follow the actual version/features. Do not open all ports between all Pods just so one check can run.
 
-Cần phân biệt DNS resolve thành công, TCP connect thành công, TLS/authentication thành công và query/check thành công. Chúng là các mức bằng chứng khác nhau.
+Distinguish successful DNS resolution, successful TCP connection, successful TLS/authentication, and successful query/check. They are different levels of evidence.
 
-Trong managed Kubernetes, control-plane endpoint hoặc dịch vụ ngoài cluster có thể có giới hạn riêng. Check được đặt đúng loại không tự tạo đường mạng hoặc quyền truy cập dữ liệu mục tiêu.
+In managed Kubernetes, the control-plane endpoint or external services may have specific restrictions. Placing a check under the right type does not automatically create network paths or access permissions to the target data.
 
-## 14. Ví dụ cấu hình Helm theo vai trò
+## 14. Role-Based Helm Configuration Example
 
-Fragment sau minh họa bật Cluster Agent, cluster checks và runners trong chart có schema tương ứng:
+The following fragment illustrates enabling the Cluster Agent, cluster checks, and runners in a chart with the corresponding schema:
 
 ```yaml
 datadog:
@@ -234,17 +234,17 @@ clusterChecksRunner:
   replicas: 2
 ```
 
-Đây chưa phải values hoàn chỉnh. Còn credentials qua Secret, site, tài nguyên, scheduling và các tính năng thu theo yêu cầu. Kiểm tra version chart cùng manifest render trước khi triển khai.
+This is not a complete values file yet. Credentials via Secret, site, resources, scheduling, and desired collection features are still required. Verify the chart version and rendered manifests before deploying.
 
-Nếu dùng Operator, sử dụng schema CRD của version Operator; không dán key Helm vào `DatadogAgent` spec rồi mặc định có hiệu lực. Chọn một nguồn quản lý cho cùng bộ Agent resources để tránh hai bản cài cùng thu.
+If using the Operator, use the CRD schema of that Operator version; do not paste Helm keys into the `DatadogAgent` spec and assume they take effect. Choose a single management source for the same set of Agent resources to avoid two installations collecting simultaneously.
 
-Replicas runners cần có node đủ điều kiện theo scheduling/anti-affinity của bản cài. Giữ các ràng buộc được hướng dẫn; không xóa chúng chỉ để mọi Pod Running mà chưa hiểu identity và phân phối check.
+Runner replicas need eligible nodes according to the installation's scheduling/anti-affinity rules. Keep the documented constraints; do not delete them just to get every Pod Running without understanding check identity and distribution.
 
-## 15. Cấu hình check cần đi đúng nơi
+## 15. Check Configuration Must Go to the Right Place
 
-Một check cấu hình cho Cluster Agent được dispatch khác với một file integration được phát trực tiếp tới mọi node Agent.
+A check configured for the Cluster Agent to dispatch differs from an integration file deployed directly to every node Agent.
 
-Ví dụ nội dung check HTTP lab:
+Example lab HTTP check content:
 
 ```yaml
 cluster_check: true
@@ -258,70 +258,70 @@ instances:
       - service:health-lab
 ```
 
-Tên DNS là ví dụ cho cluster dùng domain tương ứng và Service lab đã tồn tại. Đây là một check configuration, không phải Kubernetes manifest để apply trực tiếp.
+The DNS name is an example for a cluster using the corresponding domain where the lab Service already exists. This is a check configuration, not a Kubernetes manifest to apply directly.
 
-Đặt nội dung theo cơ chế cluster-check config của bản cài, chẳng hạn phần cấu hình Cluster Agent trong chart hoặc nguồn Autodiscovery được hỗ trợ. Không chỉ đặt cùng nội dung ở node Agent config rồi kỳ vọng Cluster Agent tự quản lý ownership.
+Place the content according to the installation's cluster-check config mechanism, such as the Cluster Agent configuration section in the chart or a supported Autodiscovery source. Do not simply put the same content in node Agent config and expect the Cluster Agent to manage ownership automatically.
 
-Nếu custom check cần mã hoặc package riêng, nó phải có trên các executor có thể được giao. File cấu hình không tự mang mọi dependency thực thi tới runner.
+If a custom check requires specific code or packages, they must be present on all executors that could be assigned. A configuration file does not automatically carry every execution dependency to the runner.
 
-## 16. Metadata và tags của check
+## 16. Check Metadata and Tags
 
-Một cluster check đo tài nguyên dùng chung thường không gắn metrics với hostname của executor. Việc check chạy ở node-b không có nghĩa database bên ngoài thuộc node-b.
+A cluster check measuring a shared resource typically does not tie metrics to the executor's hostname. A check running on node-b does not mean the external database belongs to node-b.
 
-Do đó, đừng mặc định metrics cluster check sẽ thừa kế mọi host tags của nơi chạy. Dùng cluster identity và tags được cấu hình theo cơ chế hỗ trợ; kiểm tra resolved tags trước khi viết query hoặc alert.
+Therefore, do not assume cluster check metrics will inherit all host tags of the execution site. Use cluster identity and configured tags per the supported mechanism; inspect resolved tags before writing queries or alerts.
 
-Endpoint check có locality và metadata của endpoint theo ngữ nghĩa riêng. Cùng một integration có thể tạo phạm vi tags khác nhau khi chạy như cluster check, endpoint check hoặc local check.
+Endpoint checks have endpoint locality and metadata according to their own semantics. The same integration can produce different tag scopes when run as a cluster check, endpoint check, or local check.
 
-Các giá trị quan trọng gồm:
+Important values include:
 
 ```text
-Cluster name ổn định.
-Namespace/workload hoặc target identity phù hợp.
-Service/env/version nếu có nghĩa với dữ liệu.
+Stable cluster name.
+Namespace/workload or appropriate target identity.
+Service/env/version if meaningful for the data.
 Integration instance name.
 ```
 
-Không gắn version của runner làm version database chỉ để trường không rỗng. Metadata phải mô tả đúng đối tượng được đo.
+Do not attach the runner's version as the database version just so the field is non-empty. Metadata must accurately describe the observed object.
 
-## 17. Năng lực thực thi và sizing
+## 17. Execution Capacity and Sizing
 
-Số check không phải thước đo duy nhất. Một check chậm, chờ network hoặc tạo nhiều metric samples có thể nặng hơn nhiều check nhỏ.
+Check count is not the only measure. A slow check, one waiting on network, or one generating many metric samples can be heavier than many small checks.
 
-Một ước lượng minh họa:
+An illustrative estimate:
 
 ```text
 120 check instances
-mỗi lần chạy mất trung bình 0,5 giây elapsed
-mỗi instance cần chạy khoảng mỗi 15 giây
+each run takes 0.5 seconds elapsed on average
+each instance needs to run roughly every 15 seconds
 
-Tổng thời gian thực thi quy đổi: 120 × 0,5 / 15 = 4 slot tương đương
+Total converted execution time: 120 × 0.5 / 15 = 4 equivalent slots
 ```
 
-Đây là mô hình tải theo thời gian chiếm chỗ lý tưởng, không phải kết luận cần 4 CPU core. Elapsed time có thể gồm I/O; concurrency, scheduler, burst, serialization và giới hạn thực tế còn ảnh hưởng.
+This is an idealized occupancy-time load model, not a conclusion that 4 CPU cores are required. Elapsed time may include I/O; concurrency, scheduler, bursts, serialization, and practical limits also apply.
 
-Theo dõi thời gian check, check chạy trễ, errors/timeouts, sample volume và CPU/memory của executor. Tách `check runner` nội bộ của một Agent với số Pod Cluster Check Runner; chúng là hai lớp concurrency khác nhau.
+Monitor check duration, delayed checks, errors/timeouts, sample volume, and executor CPU/memory. Distinguish an Agent's internal `check runner` from the number of Cluster Check Runner Pods; they are two different layers of concurrency.
 
-Scale khi có bằng chứng về nhu cầu và phân phối. Tăng replicas không làm một check đơn lẻ tự chia nhỏ nếu integration/cơ chế đó không hỗ trợ.
+Scale when there is evidence of demand and distribution. Increasing replicas does not make a single check automatically split if that integration/mechanism does not support it.
 
-## 18. Sẵn sàng cao và chuyển giao
+## 18. High Availability and Handover
 
-Có nhiều lớp sẵn sàng:
+There are multiple layers of availability:
 
-- Cluster Agent replicas, Service, leadership cho chức năng cần leader.
-- Runner pool và scheduling trên node phù hợp.
+- Cluster Agent replicas, Service, leadership for features requiring a leader.
+- Runner pool and scheduling on suitable nodes.
 - Node Agent coverage.
-- Target integration và đường mạng.
-- Đường gửi telemetry.
+- Integration target and network path.
+- Telemetry submission path.
 
-Thêm hai replicas không tự chứng minh HA. Cần resources, readiness, anti-affinity hoặc topology phù hợp, RBAC, token và hành vi chuyển giao được kiểm chứng.
+Adding two replicas does not by itself prove HA. You need resources, readiness, suitable anti-affinity or topology, RBAC, tokens, and verified handover behavior.
 
-Cơ chế dispatch hướng tới ownership của check thay vì chạy cùng cấu hình trên mọi node. Tuy vậy, không nên coi nó là giao dịch exactly-once của toàn hệ thống trong mọi restart, network partition hoặc thời điểm chuyển giao. Cần đánh giá gap/overlap theo telemetry và loại check.
+The dispatch mechanism aims for check ownership rather than running the same configuration on every node. Even so, it should not be treated as a system-wide exactly-once transaction across every restart, network partition, or handover moment. Evaluate gaps/overlaps based on telemetry and check type.
 
-Khi Cluster Agent gián đoạn, các luồng node-local có thể tiếp tục trong phạm vi không phụ thuộc chức năng đang mất; metadata hoặc check dispatch có thể bị ảnh hưởng khác nhau. Không kết luận mọi metrics đã dừng hoặc mọi thứ hoàn toàn bình thường chỉ từ một thành phần.
+When the Cluster Agent is disrupted, node-local streams may continue to the extent they do not depend on the lost functions; metadata or check dispatch may be affected differently. Do not conclude all metrics have stopped or everything is completely normal from just one component.
 
-## 19. Kiểm chứng ba tầng trạng thái
+## 19. Verifying Three Layers of State
 
-Có thể bắt đầu bằng các lệnh đọc có placeholder theo namespace/Pod/container thật:
+You can start with read commands using placeholders for real namespace/Pod/container names:
 
 ```sh
 kubectl -n <NS> get daemonsets,deployments,pods -o wide
@@ -335,101 +335,101 @@ kubectl -n <NS> exec <CLUSTER_AGENT_POD> -- agent clusterchecks
 kubectl -n <NS> exec <EXECUTOR_POD> -c <AGENT_CONTAINER> -- agent status
 ```
 
-`configcheck` giúp xem cấu hình được nhận; `clusterchecks` giúp xem trạng thái dispatch; status tại executor giúp xem check có chạy và có kết quả không. Cách chẩn đoán được mô tả tại [Troubleshooting Cluster and Endpoint Checks](https://docs.datadoghq.com/containers/troubleshooting/cluster-and-endpoint-checks/).
+`configcheck` helps inspect received configurations; `clusterchecks` helps inspect dispatch status; status on the executor helps verify whether the check runs and produces results. Diagnostics are described in [Troubleshooting Cluster and Endpoint Checks](https://docs.datadoghq.com/containers/troubleshooting/cluster_and_endpoint_checks/).
 
-Đừng chia sẻ nguyên output nếu có cấu hình mục tiêu hoặc credentials nhạy cảm. Ghi instance identity, nguồn config, executor và trạng thái cần thiết.
+Do not share raw output if it contains sensitive target configurations or credentials. Record only the instance identity, config source, executor, and required status.
 
-Sau đó kiểm tra dữ liệu trong Datadog theo time range cùng tags đúng. Running check nhưng query sai scope vẫn có thể trông như mất dữ liệu.
+Next, check data in Datadog with the right time range and tags. A running check queried with the wrong scope can still look like missing data.
 
-## 20. Tình huống: check đã dispatch nhưng không có metrics
+## 20. Scenario: Check Dispatched but No Metrics
 
-Cluster Agent nhận cấu hình database và giao cho một runner. Pod runner Running, nhưng không có dữ liệu mong muốn.
+The Cluster Agent receives a database configuration and assigns it to a runner. The runner Pod is Running, yet the expected data is missing.
 
-Kiểm tra có thứ tự:
+Check in order:
 
-1. Đúng check instance có trong trạng thái runner không?
-2. Integration code/version cần thiết có sẵn không?
-3. Runner có secret/certificate và cấu hình resolve đúng không?
-4. Runner có DNS/network/TLS tới target không?
-5. Check báo lỗi xác thực, timeout hay query permissions không?
-6. Metrics/service checks có được tạo và gửi không?
-7. Query backend có đúng cluster/target/tags và khoảng thời gian không?
+1. Is the right check instance present in the runner's status?
+2. Is the required integration code/version available?
+3. Does the runner have the secret/certificate and properly resolved configuration?
+4. Does the runner have DNS/network/TLS access to the target?
+5. Does the check report authentication errors, timeouts, or query permission issues?
+6. Are metrics/service checks generated and submitted?
+7. Does the backend query match the cluster/target/tags and time window?
 
-Không scale runners ngay khi nguyên nhân là credential chưa có trên executor. Không sửa node Agent mounts nếu check đang thực thi trên runner và không cần nguồn node đó.
+Do not scale runners immediately when the root cause is a missing credential on the executor. Do not adjust node Agent mounts if the check executes on a runner and does not need that node source.
 
-Vẽ đúng cạnh lỗi thường giúp giảm đáng kể các thay đổi không liên quan.
+Mapping the exact failing edge usually cuts down significantly on unrelated changes.
 
-## 21. Tình huống: cùng dịch vụ bị check nhiều lần
+## 21. Scenario: Same Service Checked Multiple Times
 
-Một external database có cấu hình tĩnh được phát cho mọi node Agent, đồng thời còn có cluster-check config ở Cluster Agent. Khi tăng số node, lượng kết nối monitoring tăng bất thường.
+An external database has a static configuration deployed to every node Agent, while a cluster-check config also exists on the Cluster Agent. As node count grows, monitoring connections rise abnormally.
 
-Nguyên nhân có thể là ownership không rõ. Mỗi node đang chạy một instance cục bộ, trong khi một instance khác còn được dispatch theo cơ chế cluster check.
+The cause may be unclear ownership. Each node runs a local instance, while another instance is also dispatched via the cluster check mechanism.
 
-Hướng sửa:
+Remediation steps:
 
-- Xác định tất cả nguồn cấu hình cùng mục tiêu.
-- Chọn đơn vị đo và nơi sở hữu check.
-- Loại cấu hình trùng theo nguồn quản lý, giữ đường hợp lệ.
-- Kiểm tra số executor/instances thực tế sau thay đổi.
-- Đối chiếu kết nối, metric series và kết quả.
+- Identify all configuration sources targeting the same endpoint.
+- Choose the unit of measurement and check ownership location.
+- Remove duplicate configurations via the management source, keeping the valid path.
+- Verify the actual count of executors/instances after the change.
+- Reconcile connections, metric series, and results.
 
-Đừng mặc định mọi metric sẽ tăng đúng bằng số node. Tags, kiểu metric và cách backend tổng hợp có thể làm biểu hiện khác: series trùng, count sai hoặc ghi chồng. Vấn đề cần giải quyết là việc thực thi dư và phạm vi dữ liệu không rõ.
+Do not assume every metric will scale strictly by the node count. Tags, metric types, and backend aggregation can manifest differently: duplicate series, inaccurate counts, or overwrites. The problem to solve is redundant execution and unclear data scope.
 
-## 22. Bài thực hành và mẫu kiến trúc
+## 22. Lab Exercise and Architecture Template
 
-Trong cluster lab, dùng một HTTP endpoint giả và workload nhỏ:
+In a lab cluster, using a mock HTTP endpoint and a small workload:
 
-1. Xác nhận node Agent coverage cùng dữ liệu node/container.
-2. Xác nhận Cluster Agent giao tiếp API và node Agents theo cấu hình.
-3. Thêm một cluster check tới endpoint lab, tìm cấu hình, dispatch và executor.
-4. Xác nhận dữ liệu đúng target/cluster tags.
-5. Nếu cần học runners, bật pool theo cấu hình tương thích và kiểm tra nơi thực thi thực tế.
-6. Thử thêm một node hoặc chuyển workload có kế hoạch, quan sát check ownership mà không gây gián đoạn production.
-7. Nếu thử restart/failover, ghi khoảng dữ liệu và trạng thái trước/sau, không giả định chuyển giao không có gap.
-8. Dọn check và thành phần lab không còn dùng theo nguồn quản lý.
+1. Verify node Agent coverage along with node/container data.
+2. Verify Cluster Agent communication with the API and node Agents per configuration.
+3. Add a cluster check to the lab endpoint, trace configuration discovery, dispatch, and executor.
+4. Verify data has the right target/cluster tags.
+5. If learning runners, enable the pool with a compatible config and verify the actual execution site.
+6. Try adding a node or shifting a workload in a planned way, observing check ownership without disrupting production.
+7. If testing restart/failover, record data intervals and before/after state without assuming zero-gap handover.
+8. Clean up unused lab checks and components via the management source.
 
-Mẫu ghi nhận:
+Recording template:
 
 ```text
-Cluster và phiên bản Kubernetes:
-Agent / Cluster Agent / chart hoặc Operator versions:
-Node Agent coverage và nguồn local:
+Cluster and Kubernetes version:
+Agent / Cluster Agent / chart or Operator versions:
+Node Agent coverage and local sources:
 Cluster Agent replicas/Service/leadership:
-Runner pool và scheduling:
+Runner pool and scheduling:
 
-Mỗi check:
-Loại local / cluster / endpoint:
-Nguồn config:
+Each check:
+Type local / cluster / endpoint:
+Config source:
 Target identity:
-Executor hợp lệ:
-Code/dependencies/secrets ở đâu:
-Đường mạng:
-Tags nhận được:
+Eligible executor:
+Where code/dependencies/secrets reside:
+Network path:
+Received tags:
 
-Bằng chứng:
+Evidence:
 Config discovered/resolved:
 Dispatch ownership:
-Check execution và errors:
-Dữ liệu backend:
-Resources và độ trễ check:
-Failover/rollout và giới hạn:
+Check execution and errors:
+Backend data:
+Resources and check latency:
+Failover/rollout and limits:
 ```
 
-Mẫu giữ rõ ai điều phối, ai chạy và ai là đối tượng được quan sát.
+The template keeps clear who coordinates, who executes, and what is being observed.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Node Agent, Cluster Agent và runner có ba trách nhiệm chính nào?
-2. Vì sao Cluster Agent không thay thế node-local usage collection?
-3. DaemonSet tồn tại có bảo đảm Agent chạy trên mọi node không?
-4. Metadata/state Kubernetes khác usage runtime ở đâu?
-5. Khi nào nên dùng cluster check thay cấu hình lặp trên mọi node?
-6. Kiểm tra Service URL có tự quan sát từng backend không?
-7. Endpoint checks thông thường liên quan locality thế nào?
-8. Runner nhận config có đủ để truy cập target không?
-9. Token nội bộ, API key Datadog và database password có cùng vai trò không?
-10. Vì sao metrics database bên ngoài không nên mang hostname của runner như thể đó là database host?
-11. Tăng replicas runners có làm một check đơn lẻ tự chia nhỏ không?
-12. Cần ba lớp bằng chứng nào để xác nhận một cluster check hoạt động từ nguồn tới Datadog?
+1. What are the three primary responsibilities of the Node Agent, Cluster Agent, and runner?
+2. Why does the Cluster Agent not replace node-local usage collection?
+3. Does the existence of a DaemonSet guarantee the Agent runs on every node?
+4. How does Kubernetes metadata/state differ from runtime usage?
+5. When should a cluster check be used instead of repeating a configuration on every node?
+6. Does checking a Service URL automatically observe each backend?
+7. How do standard endpoint checks relate to locality?
+8. Is a runner receiving configuration sufficient to reach the target?
+9. Do the internal token, Datadog API key, and database password serve the same role?
+10. Why should external database metrics not carry the runner's hostname as if it were the database host?
+11. Does increasing runner replicas automatically split a single check?
+12. What three layers of evidence are needed to confirm a cluster check works from source to Datadog?
 
-Hãy mô tả kiến trúc bằng ba câu: dữ liệu nào được thu tại node, thông tin nào được điều phối ở cấp cluster và check nào chạy trên executor nào. Khi các ranh giới đó rõ, bạn có thể scale, phân quyền và điều tra Datadog trên Kubernetes mà không nhầm metadata, cấu hình với dữ liệu thực thi.
+Describe the architecture in three sentences: what data is collected at the node, what information is coordinated at the cluster level, and which check runs on which executor. When those boundaries are clear, you can scale, assign permissions, and troubleshoot Datadog on Kubernetes without confusing metadata, configuration, and execution data.

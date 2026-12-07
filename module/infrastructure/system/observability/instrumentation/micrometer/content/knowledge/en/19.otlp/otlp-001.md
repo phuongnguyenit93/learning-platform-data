@@ -1,12 +1,12 @@
-# OtlpMeterRegistry và vai trò của giao thức OTLP đối với dữ liệu metric
+# OtlpMeterRegistry and the Role of the OTLP Protocol for Metric Data
 
-`OtlpMeterRegistry` là registry của Micrometer dùng để xuất metrics theo OpenTelemetry Protocol (OTLP). Ứng dụng vẫn instrument bằng API Micrometer quen thuộc như `Counter`, `Gauge`, `Timer` và `DistributionSummary`; registry chuyển các meter thành dữ liệu metric theo mô hình OTLP rồi gửi đến một endpoint nhận OTLP, thường là OpenTelemetry Collector.
+`OtlpMeterRegistry` is Micrometer's registry for exporting metrics using the OpenTelemetry Protocol (OTLP). Applications still instrument using familiar Micrometer APIs such as `Counter`, `Gauge`, `Timer`, and `DistributionSummary`; the registry converts meters into metric data according to the OTLP data model and sends them to an OTLP-receiving endpoint, typically the OpenTelemetry Collector.
 
-OTLP là giao thức chuẩn hóa cách truyền telemetry giữa ứng dụng, collector và backend quan sát. Nó định nghĩa cấu trúc dữ liệu, cách biểu diễn resource, metric, thuộc tính và cách vận chuyển qua HTTP hoặc gRPC. OTLP không phải cơ sở dữ liệu, dashboard hay hệ thống cảnh báo. Collector hoặc backend phía sau chịu trách nhiệm nhận, xử lý, lưu trữ và cung cấp công cụ truy vấn.
+OTLP is a protocol that standardizes how telemetry is transmitted between applications, collectors, and observability backends. It defines data structures, how resources, metrics, and attributes are represented, and how they are transported over HTTP or gRPC. OTLP is not a database, dashboard, or alerting system. The downstream Collector or backend is responsible for receiving, processing, storing, and providing query tools.
 
-## 1. Luồng dữ liệu từ Micrometer qua OTLP
+## 1. Data Flow from Micrometer over OTLP
 
-Khi dùng Prometheus registry, ứng dụng thường cung cấp endpoint để Prometheus chủ động scrape. Với `OtlpMeterRegistry`, ứng dụng thường chủ động export metrics theo chu kỳ đến endpoint OTLP. Đây là mô hình push.
+When using a Prometheus registry, the application typically exposes an endpoint for Prometheus to actively scrape. With `OtlpMeterRegistry`, the application typically pushes metrics periodically to an OTLP endpoint. This is a push model.
 
 ```mermaid
 flowchart LR
@@ -18,37 +18,37 @@ flowchart LR
     F --> G[Queries and dashboards]
 ```
 
-Luồng điển hình:
+Typical flow:
 
-1. Mã ứng dụng cập nhật meter qua API Micrometer.
-2. `OtlpMeterRegistry` chuyển số liệu thành cấu trúc OTLP Metrics.
-3. Registry export dữ liệu theo chu kỳ đến OTLP receiver.
-4. OpenTelemetry Collector nhận dữ liệu, có thể batch, lọc, thêm thuộc tính hoặc biến đổi dữ liệu.
-5. Collector chuyển tiếp metrics đến một hoặc nhiều backend phù hợp.
-6. Backend lưu trữ và cung cấp truy vấn, dashboard hoặc alert.
+1. Application code updates meters through the Micrometer API.
+2. `OtlpMeterRegistry` converts measurements into OTLP Metrics structures.
+3. The registry exports data periodically to the OTLP receiver.
+4. The OpenTelemetry Collector receives the data and can batch, filter, add attributes, or transform the data.
+5. The Collector forwards metrics to one or more appropriate backends.
+6. The backend stores the data and provides queries, dashboards, or alerts.
 
-Collector tạo một ranh giới hữu ích giữa ứng dụng và backend. Ứng dụng chỉ cần biết endpoint OTLP; nhóm vận hành có thể thay đổi backend hoặc thêm pipeline xử lý ở Collector mà không phải thay mã instrumentation trong ứng dụng.
+The Collector creates a useful boundary between the application and the backend. The application only needs to know the OTLP endpoint; operations teams can change backends or add processing pipelines in the Collector without changing instrumentation code in the application.
 
-## 2. OTLP chuẩn hóa dữ liệu metric như thế nào?
+## 2. How OTLP Standardizes Metric Data
 
-OTLP Metrics mô tả số liệu bằng các thành phần có quan hệ với nhau:
+OTLP Metrics describes measurements using interrelated components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Resource | Mô tả thực thể phát ra telemetry | `service.name=order-service`, `deployment.environment=production` |
-| Instrumentation scope | Mô tả thư viện hoặc phạm vi instrumentation | Tên và phiên bản thư viện instrumentation nếu có |
-| Metric | Mô tả đại lượng được đo | `shop.orders.created`, `shop.request.duration` |
-| Data point | Một điểm dữ liệu tại thời điểm hoặc khoảng thời gian xác định | Giá trị counter, gauge hoặc bucket histogram |
-| Attributes | Các chiều phân loại gắn với metric/data point | `channel=web`, `result=success` |
-| Temporality | Cách diễn giải dữ liệu tích lũy hoặc theo khoảng | Cumulative hoặc delta đối với các loại metric hỗ trợ |
+| Resource | Describes the entity emitting telemetry | `service.name=order-service`, `deployment.environment=production` |
+| Instrumentation scope | Describes the instrumentation library or scope | Instrumentation library name and version, if present |
+| Metric | Describes the quantity being measured | `shop.orders.created`, `shop.request.duration` |
+| Data point | A data point at a specific timestamp or time interval | Counter, gauge, or histogram bucket value |
+| Attributes | Classification dimensions attached to a metric/data point | `channel=web`, `result=success` |
+| Temporality | How cumulative or interval data is interpreted | Cumulative or delta for supported metric types |
 
-Resource attributes trả lời câu hỏi **telemetry đến từ service hoặc process nào**. Metric attributes trả lời câu hỏi **điểm dữ liệu thuộc nhóm nghiệp vụ nào**. Ví dụ, `service.name=order-service` nên là resource attribute; `channel=web` có thể là attribute của metric đơn hàng.
+Resource attributes answer the question **which service or process the telemetry comes from**. Metric attributes answer the question **which business group the data point belongs to**. For example, `service.name=order-service` should be a resource attribute; `channel=web` can be an attribute of an order metric.
 
-Tách hai nhóm thuộc tính giúp backend lọc theo service, môi trường hoặc phiên bản triển khai mà không phải lặp các thông tin định danh hạ tầng trong từng phép đo. Các metric attributes vẫn cần cardinality thấp và được kiểm soát.
+Separating these two attribute groups allows the backend to filter by service, environment, or deployment version without repeating infrastructure identity details on every measurement. Metric attributes still need low, controlled cardinality.
 
-## 3. Thêm OTLP registry vào ứng dụng
+## 3. Adding the OTLP Registry to an Application
 
-Với Maven, dependency registry của Micrometer thường là:
+With Maven, the Micrometer registry dependency is typically:
 
 ```xml
 <dependency>
@@ -57,9 +57,9 @@ Với Maven, dependency registry của Micrometer thường là:
 </dependency>
 ```
 
-Trong Spring Boot, có thể dùng thêm Actuator để tích hợp registry với application context và các metric tự động. Hãy để Spring Boot dependency management quản lý phiên bản Micrometer tương thích; không tự nâng riêng registry lên một phiên bản không khớp với hệ sinh thái Spring Boot đang sử dụng.
+In Spring Boot, you can also use Actuator to integrate the registry with the application context and auto-configured metrics. Let Spring Boot dependency management manage compatible Micrometer versions; do not upgrade the registry independently to a version that does not match the Spring Boot ecosystem in use.
 
-Mã nghiệp vụ vẫn inject `MeterRegistry`, không cần phụ thuộc trực tiếp vào `OtlpMeterRegistry`:
+Business code still injects `MeterRegistry` and does not need to depend directly on `OtlpMeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -83,11 +83,11 @@ public class OrderMetrics {
 }
 ```
 
-Spring Boot có thể tự cấu hình OTLP registry khi dependency và cấu hình export tương ứng được cung cấp. Component chỉ cập nhật meter; registry chịu trách nhiệm export theo cấu hình.
+Spring Boot can auto-configure the OTLP registry when the dependency and corresponding export configuration are provided. The component only updates meters; the registry is responsible for exporting according to configuration.
 
-## 4. Cấu hình OTLP export trong Spring Boot
+## 4. Configuring OTLP Export in Spring Boot
 
-Ví dụ cấu hình `application.yml` cho một Collector nhận OTLP/HTTP:
+Example `application.yml` configuration for a Collector receiving OTLP/HTTP:
 
 ```yaml
 management:
@@ -102,49 +102,49 @@ management:
           deployment.environment: production
 ```
 
-Các thuộc tính quan trọng trong ví dụ:
+Key properties in the example:
 
-- `url` là endpoint nhận OTLP Metrics. Với OTLP/HTTP, đường dẫn metrics thường kết thúc bằng `/v1/metrics`.
-- `step` là chu kỳ export của registry dạng push. Chọn khoảng phù hợp với độ trễ quan sát và khả năng nhận dữ liệu của Collector/backend.
-- `resource-attributes` cung cấp thông tin định danh ổn định cho service hoặc môi trường phát ra metrics.
+- `url` is the OTLP Metrics receiving endpoint. With OTLP/HTTP, the metrics path typically ends with `/v1/metrics`.
+- `step` is the export interval of the push-based registry. Choose an interval suited to observability latency and Collector/backend ingestion capacity.
+- `resource-attributes` provides stable identifying information for the service or environment emitting metrics.
 
-Tên property và tập tùy chọn export có thể thay đổi theo phiên bản Spring Boot/Micrometer. Hãy đối chiếu cấu hình của phiên bản dự án đang dùng, đặc biệt khi cần cấu hình headers, timeout, batch size hoặc temporality. Không sao chép một property từ phiên bản mới hơn vào ứng dụng cũ mà chưa xác minh nó được hỗ trợ.
+Property names and available export options can vary across Spring Boot/Micrometer versions. Verify the configuration reference for the exact project version in use, especially when configuring headers, timeouts, batch size, or temporality. Do not copy a property from a newer version into an older application without verifying that it is supported.
 
-### 4.1. Resource attributes và common tags
+### 4.1. Resource Attributes and Common Tags
 
-Resource attributes và metric tags có mục đích khác nhau:
+Resource attributes and metric tags serve different purposes:
 
-| Thuộc tính | Ví dụ | Nên dùng cho |
+| Attribute | Example | Should be used for |
 | --- | --- | --- |
-| `service.name` | `order-service` | Tên service phát ra telemetry |
-| `service.namespace` | `commerce` | Nhóm hoặc namespace logic của service |
-| `deployment.environment` | `production` | Môi trường triển khai |
-| `service.version` | `2.4.1` | Phiên bản ứng dụng đang chạy |
-| `channel` | `web`, `mobile` | Phân loại sự kiện hoặc request nghiệp vụ |
-| `result` | `success`, `error` | Kết quả của thao tác được đo |
+| `service.name` | `order-service` | Name of the service emitting telemetry |
+| `service.namespace` | `commerce` | Logical group or namespace of the service |
+| `deployment.environment` | `production` | Deployment environment |
+| `service.version` | `2.4.1` | Running application version |
+| `channel` | `web`, `mobile` | Classifying business events or requests |
+| `result` | `success`, `error` | Outcome of the measured operation |
 
-Thông tin nhận diện service/process nên được đặt ở resource. Các chiều cần phân tích metric nên là attributes của metric. Tránh lặp các resource attributes trong mọi meter nếu registry hoặc exporter đã gắn chúng ở cấp resource.
+Service/process identity should be placed in the resource. Dimensions needed for metric analysis should be metric attributes. Avoid repeating resource attributes on every meter if the registry or exporter already attaches them at the resource level.
 
-Resource attributes thường tồn tại ổn định trong vòng đời process. Không đặt request ID, user ID hoặc giá trị thay đổi theo từng sự kiện vào resource attributes. Những giá trị đó vừa không mô tả resource, vừa làm tăng cardinality.
+Resource attributes typically remain stable over the lifetime of a process. Do not put request IDs, user IDs, or per-event changing values into resource attributes. Those values neither describe the resource nor keep cardinality bounded.
 
-## 5. OTLP/HTTP và OTLP/gRPC
+## 5. OTLP/HTTP and OTLP/gRPC
 
-OTLP định nghĩa hai cách vận chuyển phổ biến:
+OTLP defines two common transports:
 
-| Giao thức | Cổng mặc định thường gặp | Đặc điểm |
+| Protocol | Common default port | Characteristics |
 | --- | ---: | --- |
-| OTLP/gRPC | 4317 | Dùng gRPC và các service OTLP được định nghĩa trong protocol |
-| OTLP/HTTP | 4318 | Dùng HTTP; metrics được gửi đến đường dẫn `/v1/metrics` |
+| OTLP/gRPC | 4317 | Uses gRPC and the OTLP services defined in the protocol |
+| OTLP/HTTP | 4318 | Uses HTTP; metrics are sent to the `/v1/metrics` path |
 
-Với cấu hình `OtlpMeterRegistry` dùng HTTP export, endpoint thường có dạng `http://collector-host:4318/v1/metrics`. Không cấu hình URL của OTLP/HTTP vào cổng gRPC 4317 hoặc ngược lại. Cần xác minh protocol mà registry và receiver đang bật hỗ trợ.
+When configuring `OtlpMeterRegistry` for HTTP export, the endpoint typically looks like `http://collector-host:4318/v1/metrics`. Do not point an OTLP/HTTP URL at gRPC port 4317 or vice versa. Verify which protocol the registry and receiver are enabled to support.
 
-OTLP/HTTP có thể dùng protobuf hoặc JSON encoding tùy exporter và cấu hình. Các registry/exporter Micrometer thường chọn encoding theo implementation của phiên bản đang dùng. Collector phải bật OTLP HTTP receiver tương thích với request mà client gửi.
+OTLP/HTTP can use protobuf or JSON encoding depending on the exporter and configuration. Micrometer registries/exporters typically select the encoding based on the implementation of the version in use. The Collector must enable an OTLP HTTP receiver compatible with the requests sent by the client.
 
-Nếu tổ chức yêu cầu gRPC, hãy kiểm tra khả năng của exporter cụ thể. Không giả định mọi registry có chữ OTLP đều hỗ trợ cả hai transport giống nhau.
+If an organization requires gRPC, check the capabilities of the specific exporter. Do not assume every registry with OTLP in its name supports both transports identically.
 
-## 6. Cấu hình OpenTelemetry Collector nhận OTLP
+## 6. Configuring the OpenTelemetry Collector to Receive OTLP
 
-Collector có thể nhận OTLP/HTTP trên cổng 4318, batch dữ liệu rồi chuyển tiếp sang backend. Ví dụ cấu hình tối giản dùng debug exporter để kiểm tra dữ liệu đã đến Collector:
+The Collector can receive OTLP/HTTP on port 4318, batch data, and forward it to a backend. Example minimal configuration using the debug exporter to verify data reaches the Collector:
 
 ```yaml
 receivers:
@@ -168,159 +168,159 @@ service:
       exporters: [debug]
 ```
 
-`debug` exporter phù hợp cho môi trường phát triển hoặc kiểm tra pipeline. Trong production, thay hoặc bổ sung exporter đến backend metrics thực tế, đồng thời cấu hình retry, queue, TLS và xác thực theo yêu cầu triển khai.
+The `debug` exporter is suitable for development environments or verifying pipelines. In production, replace or supplement it with an exporter to a real metrics backend, and configure retry, queue, TLS, and authentication according to deployment requirements.
 
-Collector cũng có thể nhận metrics từ nhiều ứng dụng, áp dụng processor để thêm hoặc chuẩn hóa resource attributes, loại bỏ thuộc tính không cần thiết, lọc dữ liệu và gửi đến nhiều đích. Hãy thiết kế pipeline theo nhu cầu thực tế và theo dõi lỗi export ở Collector.
+The Collector can also receive metrics from multiple applications, apply processors to add or normalize resource attributes, drop unnecessary attributes, filter data, and send to multiple destinations. Design pipelines according to actual requirements and monitor export errors on the Collector.
 
-### 6.1. Prometheus có thể nằm phía sau Collector
+### 6.1. Prometheus Can Sit Behind the Collector
 
-OTLP và Prometheus có thể cùng xuất hiện trong một kiến trúc. Ứng dụng gửi metrics bằng OTLP đến Collector; Collector sau đó có thể chuyển dữ liệu sang backend hỗ trợ OTLP hoặc cung cấp một endpoint Prometheus để Prometheus scrape.
+OTLP and Prometheus can coexist in the same architecture. Applications send metrics over OTLP to the Collector; the Collector can then forward data to an OTLP-capable backend or expose a Prometheus endpoint for Prometheus to scrape.
 
-Điều này khác với việc ứng dụng trực tiếp dùng `PrometheusMeterRegistry`. Trong trường hợp trực tiếp, ứng dụng cung cấp endpoint exposition cho Prometheus scrape. Trong trường hợp OTLP, ứng dụng push đến Collector; Prometheus có thể scrape endpoint do Collector hoặc một thành phần khác cung cấp nếu pipeline được cấu hình như vậy.
+This differs from an application using `PrometheusMeterRegistry` directly. In the direct case, the application exposes an exposition endpoint for Prometheus to scrape. In the OTLP case, the application pushes to the Collector; Prometheus can scrape an endpoint exposed by the Collector or another component if the pipeline is configured that way.
 
-Không nên trộn hai mô hình chỉ vì cả hai cùng đưa metrics vào Prometheus. Hãy xác định rõ ai là bên push, ai là bên scrape và endpoint nào đang phục vụ từng giao thức.
+Do not mix the two models just because both ultimately deliver metrics to Prometheus. Clearly determine who pushes, who scrapes, and which endpoint serves each protocol.
 
-## 7. Mapping meter Micrometer sang OTLP Metrics
+## 7. Mapping Micrometer Meters to OTLP Metrics
 
-Micrometer chuyển loại meter thành dạng dữ liệu OTLP phù hợp. Mapping cụ thể phụ thuộc loại meter, cấu hình phân phối và registry version, nhưng có thể hiểu ở mức khái niệm như sau:
+Micrometer converts meter types into corresponding OTLP data structures. The exact mapping depends on the meter type, distribution configuration, and registry version, but conceptually it works as follows:
 
-| Meter Micrometer | Biểu diễn OTLP thường dùng | Ý nghĩa |
+| Micrometer Meter | Common OTLP Representation | Meaning |
 | --- | --- | --- |
-| `Counter` | Sum với tính chất monotonic | Tổng sự kiện tích lũy, chỉ tăng trong một vòng đời |
-| `FunctionCounter` | Sum monotonic đọc từ nguồn bên ngoài | Tổng tích lũy do đối tượng nguồn quản lý |
-| `Gauge` | Gauge data point | Trạng thái tại thời điểm đọc, có thể tăng hoặc giảm |
-| `Timer` | Histogram thời lượng | Phân phối thời gian thao tác, count và tổng thời lượng |
-| `DistributionSummary` | Histogram giá trị | Phân phối đại lượng số như byte hoặc số item |
+| `Counter` | Monotonic Sum | Cumulative event total, only increases within a lifecycle |
+| `FunctionCounter` | Monotonic Sum read from external source | Cumulative total managed by the source object |
+| `Gauge` | Gauge data point | State at the time of reading, can go up or down |
+| `Timer` | Duration Histogram | Distribution of operation durations, count, and total duration |
+| `DistributionSummary` | Value Histogram | Distribution of numeric quantities such as bytes or item counts |
 
-Tên metric, đơn vị và attributes được chuyển sang các trường tương ứng của OTLP. Backend có thể chuẩn hóa hoặc hiển thị tên theo quy ước riêng; vì vậy, hãy kiểm tra dữ liệu ở Collector hoặc backend khi truy vấn không khớp tên bạn khai báo trong Micrometer.
+Metric names, units, and attributes are mapped to the corresponding OTLP fields. Backends may normalize or display names according to their own conventions; therefore, check data at the Collector or backend when queries do not match the name declared in Micrometer.
 
-### 7.1. Counter và monotonic Sum
+### 7.1. Counter and Monotonic Sum
 
-Counter biểu diễn tổng số sự kiện. Trong OTLP, nó thường được thể hiện bằng Sum có thuộc tính monotonic. Monotonic có nghĩa tổng không giảm trong chuỗi dữ liệu, ngoại trừ trường hợp reset do process hoặc nguồn khởi động lại được nhận diện theo semantics của hệ thống.
+A Counter represents a total number of events. In OTLP, it is typically represented as a Sum with the monotonic property. Monotonic means the total does not decrease across the series, except on resets caused by process or source restarts recognized according to system semantics.
 
-Không dùng Counter để biểu diễn số request đang xử lý hoặc độ dài queue. Những giá trị có thể tăng và giảm thuộc về Gauge.
+Do not use a Counter to represent in-flight requests or queue length. Values that can increase and decrease belong to a Gauge.
 
-### 7.2. Timer và Histogram
+### 7.2. Timer and Histogram
 
-Timer ghi nhận thời lượng của thao tác. Khi export histogram, dữ liệu có thể gồm số lượng mẫu, tổng thời lượng và các bucket. Backend có thể sử dụng histogram để tính percentile sau khi tổng hợp dữ liệu từ nhiều instance.
+A Timer records the duration of an operation. When exporting a histogram, the data can include sample count, total duration, and buckets. The backend can use the histogram to compute percentiles after aggregating data across multiple instances.
 
-Histogram tạo thêm dữ liệu theo bucket và có thể làm tăng cardinality. Chỉ bật histogram hoặc bucket bổ sung khi cần phân tích phân phối, SLO hoặc tail latency.
+Histograms generate additional per-bucket data and can increase cardinality. Enable histograms or additional buckets only when distribution analysis, SLOs, or tail latency monitoring are needed.
 
-## 8. Cumulative và delta temporality
+## 8. Cumulative and Delta Temporality
 
-OTLP Metrics có khái niệm aggregation temporality để diễn tả một số loại dữ liệu được tích lũy theo cách nào:
+OTLP Metrics includes the concept of aggregation temporality to express how certain data types are accumulated:
 
-- **Cumulative**: điểm dữ liệu thể hiện tổng tích lũy từ một thời điểm bắt đầu hoặc reset đến thời điểm hiện tại.
-- **Delta**: điểm dữ liệu thể hiện phần tăng thêm trong một khoảng thời gian giữa hai lần export.
+- **Cumulative**: each data point represents the cumulative total from a start or reset timestamp up to the current time.
+- **Delta**: each data point represents the increment within a time interval between two exports.
 
-Ví dụ counter có thể được biểu diễn như sau:
+For example, a counter can be represented as follows:
 
-| Khoảng export | Giá trị tích lũy | Giá trị delta |
+| Export interval | Cumulative value | Delta value |
 | --- | ---: | ---: |
 | 10:00–10:01 | 100 | 100 |
 | 10:01–10:02 | 135 | 35 |
 | 10:02–10:03 | 160 | 25 |
 
-Với cumulative, các điểm lần lượt là 100, 135 và 160. Với delta, các điểm là 100, 35 và 25. Hai cách có cùng thông tin tổng hợp nếu backend diễn giải đúng temporality, nhưng không thể dùng cùng một phép xử lý cho cả hai mà bỏ qua metadata.
+With cumulative, the points are 100, 135, and 160 respectively. With delta, the points are 100, 35, and 25. Both approaches carry the same aggregate information if the backend interprets temporality correctly, but the same processing logic cannot be applied to both while ignoring metadata.
 
-Gauge không dùng temporality theo cùng cách với Sum hoặc Histogram. Khi nhận metrics từ nhiều nguồn, Collector/backend cần hiểu temporality để xử lý reset, tính rate và tránh cộng lặp hoặc mất dữ liệu.
+Gauge does not use temporality in the same way as Sum or Histogram. When receiving metrics from multiple sources, the Collector/backend must understand temporality to handle resets, compute rates, and avoid double counting or data loss.
 
-Không giả định registry và backend luôn dùng cùng một temporality mặc định. Hãy kiểm tra cấu hình, khả năng của phiên bản Micrometer và yêu cầu của backend. Nếu đổi temporality, cần kiểm thử toàn bộ đường export và xử lý ở Collector/backend.
+Do not assume the registry and backend always share the same default temporality. Check configuration, Micrometer version capabilities, and backend requirements. If you change temporality, test the entire export and processing path through the Collector and backend.
 
-## 9. Chu kỳ export và độ trễ quan sát
+## 9. Export Interval and Observation Latency
 
-Registry dạng push thường gom số liệu trong một khoảng rồi export theo `step`. Nếu step là 30 giây, dữ liệu có thể đến Collector trễ tối đa xấp xỉ một chu kỳ, cộng thêm thời gian mạng và xử lý pipeline.
+A push-based registry typically aggregates measurements over an interval and exports them per `step`. If the step is 30 seconds, data may arrive at the Collector delayed by roughly up to one interval, plus network and pipeline processing time.
 
-Step ngắn hơn giúp backend nhận dữ liệu thường xuyên hơn nhưng làm tăng số request export và overhead. Step dài hơn giảm tần suất gửi nhưng tăng độ trễ và có thể làm mất nhiều dữ liệu hơn nếu ứng dụng dừng đột ngột trước khi kỳ export tiếp theo hoàn tất, tùy cách registry lưu trạng thái và cơ chế shutdown.
+A shorter step delivers data to the backend more frequently but increases export request volume and overhead. A longer step reduces send frequency but increases latency and can lose more data if the application stops abruptly before the next export completes, depending on how the registry stores state and handles shutdown.
 
-Hãy chọn step theo:
+Choose the step based on:
 
-- Mục tiêu độ trễ dashboard và alert.
-- Số lượng metric, cardinality và histogram bucket.
-- Số instance cùng export đến Collector.
-- Năng lực nhận, batch và lưu trữ của Collector/backend.
-- Thời gian shutdown và khả năng flush dữ liệu khi ứng dụng dừng.
+- Dashboard and alert latency targets.
+- Number of metrics, cardinality, and histogram buckets.
+- Number of instances exporting to the Collector simultaneously.
+- Ingestion, batching, and storage capacity of the Collector/backend.
+- Shutdown duration and ability to flush data when the application stops.
 
-Không đặt step rất ngắn chỉ để dashboard trông có vẻ realtime nếu backend không cần độ phân giải đó.
+Do not set a very short step just to make dashboards look real-time if the backend does not need that resolution.
 
-## 10. Bảo mật và độ tin cậy của OTLP export
+## 10. Security and Reliability of OTLP Export
 
-Metrics thường chứa thông tin về service, route, dependency và hành vi vận hành. Đường truyền OTLP cần được bảo vệ như một kênh telemetry nội bộ:
+Metrics often contain information about services, routes, dependencies, and operational behavior. The OTLP transport path should be secured like an internal telemetry channel:
 
-- Dùng TLS khi dữ liệu đi qua network không đáng tin cậy hoặc ranh giới môi trường.
-- Dùng header/token hoặc cơ chế xác thực được Collector/backend hỗ trợ.
-- Lưu secret trong secret manager hoặc cơ chế cấu hình an toàn; không commit token vào source control.
-- Chỉ cho phép ứng dụng kết nối đến endpoint Collector cần thiết.
-- Không đưa password, email, user ID, request ID hoặc dữ liệu nhạy cảm vào metric attributes.
-- Giới hạn cardinality để tránh tạo tải quá lớn cho Collector và backend.
-- Theo dõi lỗi export, retry, queue và tình trạng Collector.
+- Use TLS when data traverses untrusted networks or environment boundaries.
+- Use headers/tokens or authentication mechanisms supported by the Collector/backend.
+- Store secrets in a secret manager or secure configuration mechanism; do not commit tokens to source control.
+- Allow applications to connect only to the required Collector endpoints.
+- Do not put passwords, emails, user IDs, request IDs, or sensitive data into metric attributes.
+- Limit cardinality to avoid overloading the Collector and backend.
+- Monitor export errors, retries, queues, and Collector health.
 
-Nếu Collector không truy cập được, registry có thể ghi log lỗi hoặc retry theo implementation/configuration. Hãy kiểm tra hành vi cụ thể của phiên bản đang dùng, tránh giả định dữ liệu sẽ được lưu bền vững vô thời hạn khi endpoint ngừng hoạt động.
+If the Collector is unreachable, the registry may log errors or retry depending on its implementation and configuration. Check the exact behavior of the version in use and avoid assuming data will be durably buffered indefinitely while the endpoint is down.
 
-## 11. Kiểm thử OTLP export
+## 11. Testing OTLP Export
 
-Nên chia kiểm thử thành hai lớp:
+Testing should be split into two layers:
 
-1. **Kiểm thử instrumentation**: dùng `SimpleMeterRegistry` để xác minh code nghiệp vụ cập nhật đúng meter, tên và tag.
-2. **Kiểm thử export**: dùng một OTLP receiver thử nghiệm hoặc HTTP test server để xác minh registry gửi request đến đúng endpoint, theo đúng định dạng và resource attributes mong đợi.
+1. **Instrumentation testing**: use `SimpleMeterRegistry` to verify that business code updates the right meters, names, and tags.
+2. **Export testing**: use a test OTLP receiver or HTTP test server to verify that the registry sends requests to the right endpoint with the expected format and resource attributes.
 
-Không nên chỉ kiểm tra counter trong `SimpleMeterRegistry` rồi kết luận OTLP pipeline hoạt động. Test đó không xác minh URL, protocol, payload, xác thực hay Collector receiver.
+Do not check a counter in `SimpleMeterRegistry` alone and conclude the OTLP pipeline works. That test does not verify the URL, protocol, payload, authentication, or Collector receiver.
 
-Checklist cho integration test:
+Integration test checklist:
 
-- Endpoint nhận đúng đường dẫn `/v1/metrics` nếu dùng OTLP/HTTP.
-- Request dùng content type/encoding mà receiver hỗ trợ.
-- Resource attributes có `service.name` và môi trường mong muốn.
-- Metric name, unit, attributes và loại dữ liệu đúng với instrumentation.
-- Counter hoặc histogram được export theo temporality đã cấu hình.
-- Lỗi HTTP hoặc receiver unavailable được ghi nhận theo cách có thể quan sát.
-- Registry được đóng đúng lifecycle trong test để hoàn tất export đang chờ nếu API hỗ trợ flush/shutdown.
+- The receiving endpoint uses the `/v1/metrics` path when using OTLP/HTTP.
+- Requests use a content type/encoding supported by the receiver.
+- Resource attributes include the expected `service.name` and environment.
+- Metric names, units, attributes, and data types match the instrumentation.
+- Counters or histograms are exported according to the configured temporality.
+- HTTP errors or receiver unavailability are surfaced in an observable way.
+- The registry is closed properly in the test lifecycle to complete pending exports if the API supports flush/shutdown.
 
-Với test dùng thời gian thực, cấu hình step ngắn và có timeout hữu hạn. Tránh `Thread.sleep()` dài tùy tiện; nếu registry hoặc exporter hỗ trợ clock giả hay scheduler có thể điều khiển, ưu tiên dùng cơ chế đó.
+For tests using real time, configure a short step and bounded timeouts. Avoid arbitrary long `Thread.sleep()` calls; if the registry or exporter supports a mock clock or controllable scheduler, prefer using that mechanism.
 
-## 12. Xử lý lỗi OTLP thường gặp
+## 12. Troubleshooting Common OTLP Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Connection refused | Collector chưa listen hoặc sai host/port | Kiểm tra service, container network và receiver endpoint. |
-| HTTP 404 | Sai path, thường thiếu `/v1/metrics` | Kiểm tra URL OTLP/HTTP và route của proxy. |
-| HTTP 415 | Encoding/content type không được receiver hỗ trợ | Đối chiếu protocol và encoding của exporter với receiver. |
-| HTTP 401/403 | Thiếu hoặc sai thông tin xác thực | Kiểm tra headers, token, TLS và policy. |
-| Export timeout | Collector/backend chậm hoặc network lỗi | Kiểm tra timeout, batch, queue và tải Collector. |
-| Không thấy metric ở backend | Collector nhận nhưng pipeline/exporter không chuyển tiếp | Kiểm tra receiver, processor, exporter và pipeline metrics. |
-| Thiếu resource attributes | Cấu hình resource chưa được áp dụng hoặc tên thuộc tính sai | Kiểm tra cấu hình registry và dữ liệu tại Collector. |
-| Giá trị counter/rate bất thường | Temporality hoặc reset được diễn giải sai | Kiểm tra cumulative/delta và cách backend xử lý dữ liệu. |
-| Dữ liệu đến trễ | Step dài hoặc pipeline batch | Đối chiếu export interval, batch timeout và scrape/query window. |
+| Connection refused | Collector is not listening or wrong host/port | Check the service, container network, and receiver endpoint. |
+| HTTP 404 | Wrong path, often missing `/v1/metrics` | Check the OTLP/HTTP URL and proxy routes. |
+| HTTP 415 | Encoding/content type unsupported by receiver | Match the exporter's protocol and encoding with the receiver. |
+| HTTP 401/403 | Missing or invalid authentication credentials | Check headers, tokens, TLS, and policies. |
+| Export timeout | Slow Collector/backend or network issue | Check timeouts, batching, queues, and Collector load. |
+| Metrics missing in backend | Collector receives data but pipeline/exporter does not forward it | Check receiver, processor, exporter, and metrics pipeline. |
+| Missing resource attributes | Resource configuration not applied or wrong property name | Check registry configuration and data arriving at the Collector. |
+| Abnormal counter/rate values | Temporality or resets misinterpreted | Check cumulative/delta settings and how the backend processes data. |
+| Delayed data | Long step or pipeline batching | Compare export interval, batch timeout, and scrape/query window. |
 
-Hãy kiểm tra từng chặng: ứng dụng có tạo registry không, registry có export không, Collector có nhận không, pipeline có xử lý không và exporter cuối có gửi thành công không. Việc chỉ thấy log khởi động ứng dụng không chứng minh dữ liệu đã đến backend.
+Check each stage in sequence: does the application create the registry, does the registry export, does the Collector receive, does the pipeline process, and does the final exporter send successfully. Seeing application startup logs alone does not prove data has reached the backend.
 
-## 13. So sánh Prometheus registry và OTLP registry
+## 13. Comparing Prometheus Registry and OTLP Registry
 
-| Tiêu chí | `PrometheusMeterRegistry` | `OtlpMeterRegistry` |
+| Criterion | `PrometheusMeterRegistry` | `OtlpMeterRegistry` |
 | --- | --- | --- |
-| Mô hình phổ biến | Pull | Push |
-| Bên khởi tạo trao đổi | Prometheus scrape endpoint ứng dụng | Ứng dụng export đến OTLP endpoint |
-| Định dạng | Prometheus exposition | OTLP Metrics |
-| Thành phần nhận | Prometheus server | OTLP receiver, thường là Collector |
-| Cấu hình trọng tâm | Endpoint scrape, target, scrape interval | Export URL, step, resource attributes, transport và auth |
-| Trung gian xử lý | Có thể dùng Prometheus relabeling/remote write | Collector có thể batch, filter, transform và route |
-| Dùng khi | Hạ tầng vận hành theo mô hình Prometheus scrape | Muốn chuẩn hóa telemetry qua OTLP và Collector/backend hỗ trợ |
+| Common model | Pull | Push |
+| Who initiates exchange | Prometheus scrapes application endpoint | Application exports to OTLP endpoint |
+| Format | Prometheus exposition | OTLP Metrics |
+| Receiving component | Prometheus server | OTLP receiver, typically a Collector |
+| Configuration focus | Scrape endpoint, targets, scrape interval | Export URL, step, resource attributes, transport, and auth |
+| Intermediate processing | Can use Prometheus relabeling/remote write | Collector can batch, filter, transform, and route |
+| When to use | Infrastructure operates on a Prometheus scrape model | Standardizing telemetry via OTLP and supporting Collectors/backends |
 
-Hai registry đều triển khai API Micrometer nhưng có cách vận chuyển và cấu hình vận hành khác nhau. Hãy chọn theo kiến trúc quan sát của tổ chức, không chọn chỉ dựa trên tên backend cuối cùng.
+Both registries implement the Micrometer API but differ in transport and operational configuration. Choose based on your organization's observability architecture, not solely on the name of the final backend.
 
-## 14. Checklist triển khai OtlpMeterRegistry
+## 14. OtlpMeterRegistry Implementation Checklist
 
-- [ ] Thêm `micrometer-registry-otlp` với phiên bản tương thích Spring Boot/Micrometer.
-- [ ] Xác nhận ứng dụng tạo đúng `OtlpMeterRegistry`.
-- [ ] Cấu hình endpoint OTLP đúng protocol và đường dẫn.
-- [ ] Bật OTLP receiver tương ứng trên Collector.
-- [ ] Đặt `service.name`, namespace, environment và version ở resource attributes.
-- [ ] Dùng metric attributes có cardinality thấp.
-- [ ] Chọn step phù hợp với độ trễ quan sát và tải export.
-- [ ] Xác minh mapping Counter, Gauge, Timer và DistributionSummary.
-- [ ] Kiểm tra cumulative/delta temporality ở cả exporter và backend.
-- [ ] Bảo vệ đường truyền bằng TLS và xác thực khi cần.
-- [ ] Kiểm thử export end-to-end qua Collector, không chỉ kiểm thử meter cục bộ.
-- [ ] Theo dõi lỗi export, batch, queue và khả năng nhận dữ liệu của Collector.
+- [ ] Add `micrometer-registry-otlp` with a version compatible with Spring Boot/Micrometer.
+- [ ] Confirm the application creates the expected `OtlpMeterRegistry`.
+- [ ] Configure the OTLP endpoint with the right protocol and path.
+- [ ] Enable the corresponding OTLP receiver on the Collector.
+- [ ] Set `service.name`, namespace, environment, and version in resource attributes.
+- [ ] Use metric attributes with low cardinality.
+- [ ] Choose a step suited to observability latency and export load.
+- [ ] Verify mapping for Counter, Gauge, Timer, and DistributionSummary.
+- [ ] Check cumulative/delta temporality on both exporter and backend.
+- [ ] Protect the transport path with TLS and authentication when needed.
+- [ ] Test export end-to-end through the Collector, not just local meter unit tests.
+- [ ] Monitor export errors, batching, queues, and Collector ingestion capacity.
 
-`OtlpMeterRegistry` cho phép ứng dụng Micrometer xuất metrics theo một giao thức telemetry chuẩn hóa. OTLP mô tả cấu trúc và cách vận chuyển dữ liệu; Collector nhận, xử lý và chuyển tiếp metrics đến backend. Khi phân biệt rõ resource attributes với metric attributes, hiểu temporality và chọn đúng OTLP transport, bạn có thể xây dựng pipeline metrics linh hoạt mà không gắn mã nghiệp vụ với một backend cụ thể.
+`OtlpMeterRegistry` allows Micrometer applications to export metrics using a standardized telemetry protocol. OTLP defines the data structure and transport; the Collector receives, processes, and forwards metrics to the backend. By clearly distinguishing resource attributes from metric attributes, understanding temporality, and choosing the right OTLP transport, you can build a flexible metrics pipeline without coupling business code to a specific backend.

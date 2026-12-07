@@ -1,54 +1,54 @@
-# StepMeterRegistry và việc chuyển cửa sổ thống kê
+# StepMeterRegistry and Statistical Window Rollover
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, `MeterRegistry` quản lý các meter và kết nối chúng với hệ thống giám sát. Mỗi loại registry có cách thu thập và xuất số liệu riêng. `StepMeterRegistry` là nền tảng cho các registry theo chu kỳ (*step-based registry*): những thống kê tích lũy như counter, số lần ghi nhận và tổng thời gian được gom theo từng cửa sổ thời gian, sau đó xuất theo nhịp đã cấu hình.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, `MeterRegistry` manages meters and connects them to monitoring systems. Each registry type has its own way of collecting and exporting measurements. `StepMeterRegistry` is the foundation for periodic registries (*step-based registries*): cumulative statistics such as counters, recording counts, and total time are grouped into time windows and then exported at the configured cadence.
 
-Điều này khác với registry kiểu cumulative như Prometheus, nơi counter thường tiếp tục tăng từ lúc tiến trình khởi động và backend dùng `rate()` hoặc `increase()` để tính tốc độ trong một khoảng truy vấn. Với step registry, giá trị được xuất thường biểu diễn phần phát sinh trong step vừa hoàn tất. Hiểu đúng thời điểm chuyển cửa sổ giúp tránh đọc nhầm số liệu, chọn sai truy vấn và chẩn đoán sai khi một lần publish bị trễ.
+This differs from cumulative registries like Prometheus, where counters typically continue increasing from process startup and the backend uses `rate()` or `increase()` to calculate rates over a query range. With a step registry, exported values typically represent the activity occurring in the step that just completed. Understanding the exact window rollover timing helps prevent misreading metrics, writing wrong queries, and misdiagnosing delayed publishes.
 
-## 1. StepMeterRegistry là gì?
+## 1. What is StepMeterRegistry?
 
-`StepMeterRegistry` là lớp nền của Micrometer dành cho các registry xuất số liệu theo chu kỳ. Một registry cụ thể kế thừa cơ chế này và triển khai cách gửi dữ liệu đến backend tương ứng. Khoảng thời gian giữa các lần chuyển step được gọi là *step duration*.
+`StepMeterRegistry` is Micrometer's base class for registries that export measurements periodically. A concrete registry inherits this mechanism and implements how data is sent to its corresponding backend. The interval between step transitions is called the *step duration*.
 
-Ví dụ, nếu step là 30 giây, registry chia thời gian thành các cửa sổ liên tiếp:
+For example, if the step is 30 seconds, the registry divides time into consecutive windows:
 
 - 10:00:00–10:00:30
 - 10:00:30–10:01:00
 - 10:01:00–10:01:30
 
-Các meter step-based tích lũy sự kiện trong cửa sổ hiện tại. Khi cửa sổ chuyển, số liệu của cửa sổ đã hoàn tất được dùng cho lần xuất tiếp theo, còn bộ tích lũy bắt đầu nhận sự kiện cho cửa sổ mới.
+Step-based meters accumulate events in the current window. When the window rolls over, the measurements of the completed window are used for the next export, while the accumulator starts receiving events for the new window.
 
-`StepMeterRegistry` là lớp nền, không phải tên một backend mà ứng dụng thường khởi tạo trực tiếp. Trong thực tế, ứng dụng sử dụng registry cụ thể như Datadog hoặc một backend khác có implementation dựa trên step registry. Registry cụ thể quyết định định dạng, giao thức, retry và cách ánh xạ từng meter.
+`StepMeterRegistry` is a base class, not the name of a backend that applications usually instantiate directly. In practice, applications use a concrete registry such as Datadog or another backend whose implementation is built on the step registry. The specific registry determines the format, protocol, retries, and how each meter is mapped.
 
-## 2. Hình dung việc chuyển cửa sổ
+## 2. Visualizing window rollover
 
-Giả sử ứng dụng ghi nhận counter `orders.accepted` với step 30 giây:
+Suppose an application records the `orders.accepted` counter with a 30-second step:
 
 ```mermaid
 flowchart LR
-    A[10:00:00 bắt đầu step] --> B[Nhận 12 đơn]
-    B --> C[10:00:30 chuyển step]
-    C --> D[Xuất giá trị step trước: 12]
-    C --> E[Bộ đếm step mới bắt đầu]
-    E --> F[Nhận 7 đơn]
-    F --> G[10:01:00 chuyển step]
-    G --> H[Xuất giá trị step trước: 7]
+    A[10:00:00 step starts] --> B[Accept 12 orders]
+    B --> C[10:00:30 step rollover]
+    C --> D[Export previous step value: 12]
+    C --> E[New step counter starts]
+    E --> F[Accept 7 orders]
+    F --> G[10:01:00 step rollover]
+    G --> H[Export previous step value: 7]
 ```
 
-Trong ví dụ này, backend nhận các giá trị theo cửa sổ là 12 và 7. Giá trị 7 không phải tổng số đơn kể từ lúc ứng dụng khởi động; nó là số đơn được ghi nhận trong step tương ứng. Tổng cộng hai cửa sổ có 19 đơn, nhưng step registry không nhất thiết xuất một counter cumulative bằng 19.
+In this example, the backend receives windowed values of 12 and 7. The value 7 is not the total number of orders since the application started; it is the number of orders recorded in that corresponding step. Across both windows there are 19 orders in total, yet the step registry does not necessarily export a cumulative counter of 19.
 
-Thời điểm chính xác mà dữ liệu được quan sát phụ thuộc đồng hồ, lịch publish và implementation của registry. Khi kiểm tra số liệu sát ranh giới step, cần tính đến độ trễ lập lịch và thời gian truyền dữ liệu tới backend.
+The exact time data is observed depends on the clock, publishing schedule, and registry implementation. When inspecting metrics right at a step boundary, account for scheduling latency and network transmission time to the backend.
 
-## 3. Bộ tích lũy được luân phiên như thế nào?
+## 3. How are accumulators rotated?
 
-Về mặt khái niệm, một meter step-based cần giữ phần dữ liệu đang được cập nhật và phần dữ liệu của cửa sổ vừa hoàn tất. Khi chuyển step, hai vai trò này được luân phiên:
+Conceptually, a step-based meter needs to maintain the data currently being updated and the data of the just-completed window. On rollover, these two roles rotate:
 
-1. Request và worker tiếp tục ghi nhận vào bộ tích lũy của step hiện tại.
-2. Đến ranh giới step, registry chốt phần dữ liệu đã tích lũy.
-3. Phần dữ liệu đã chốt được đọc để publish.
-4. Bộ tích lũy mới tiếp tục nhận các sự kiện của step kế tiếp.
+1. Requests and workers continue recording into the current step's accumulator.
+2. At the step boundary, the registry freezes the accumulated data.
+3. The frozen data is read for publishing.
+4. A fresh accumulator continues receiving events for the next step.
 
-Việc luân phiên cho phép luồng ứng dụng tiếp tục cập nhật meter trong khi registry chuẩn bị xuất số liệu. Chi tiết đồng bộ và thời điểm đọc thuộc implementation của Micrometer và registry cụ thể; ứng dụng chỉ nên ghi nhận thông qua API meter như `increment()` hoặc `record(...)`.
+This rotation lets application threads continue updating meters while the registry prepares to export measurements. Exact synchronization details and read timing belong to Micrometer and the specific registry implementation; applications should only record via meter APIs such as `increment()` or `record(...)`.
 
-Ví dụ instrumentation không cần tự quản lý step:
+Example instrumentation without manually managing steps:
 
 ```java
 @Component
@@ -71,13 +71,13 @@ public class OrderMetrics {
 }
 ```
 
-Code nghiệp vụ vẫn ghi nhận qua API Micrometer. Registry quyết định việc lưu số liệu theo cửa sổ và thời điểm xuất. Không tự reset counter trong code để mô phỏng step; làm vậy sẽ tạo race condition và phá vỡ ý nghĩa meter.
+Business code continues recording via the Micrometer API. The registry handles storing measurements by window and deciding when to export. Do not manually reset counters in code to simulate steps; doing so introduces race conditions and breaks meter semantics.
 
-## 4. Cấu hình step duration
+## 4. Configuring step duration
 
-Step duration xác định độ dài cửa sổ thống kê và thường cũng là nhịp xuất dữ liệu của registry. Một step ngắn giúp số liệu phản ánh thay đổi nhanh hơn, nhưng làm tăng tần suất publish và chi phí giao tiếp. Một step dài giảm tần suất gửi nhưng làm dữ liệu bị gom trong khoảng thời gian dài hơn.
+Step duration determines the length of the statistical window and usually also the registry's data export cadence. A short step allows metrics to reflect changes sooner, but increases publishing frequency and communication overhead. A long step reduces send frequency but groups data over longer periods.
 
-Ví dụ cấu hình step cho Datadog registry trong Spring Boot 3.x:
+Example step configuration for the Datadog registry in Spring Boot 3.x:
 
 ```yaml
 management:
@@ -87,53 +87,53 @@ management:
         step: 30s
 ```
 
-Ở các phiên bản Spring Boot cũ, prefix cấu hình có thể khác. Hãy đối chiếu metadata cấu hình của đúng phiên bản Spring Boot và registry trong dự án; không phải mọi registry đều dựa trên `StepMeterRegistry` hoặc dùng cùng thuộc tính cấu hình.
+In older Spring Boot versions, configuration prefixes may differ. Verify configuration metadata for the exact Spring Boot and registry versions in your project; not all registries are based on `StepMeterRegistry` or use the same configuration properties.
 
-Khi chọn step, cân nhắc:
+When choosing a step, consider:
 
-- **Độ trễ quan sát:** step ngắn đưa số liệu mới đến backend sớm hơn.
-- **Lưu lượng xuất:** step ngắn tạo nhiều lần publish hơn.
-- **Chi phí backend:** nhiều lần gửi và nhiều series có thể tăng tải ingest.
-- **Độ phân giải dashboard:** step cần phù hợp với chu kỳ truy vấn và cách backend lưu dữ liệu.
-- **Tính chất tải:** workload burst ngắn có thể bị làm mờ khi step quá dài.
+- **Observation latency:** shorter steps deliver new measurements to the backend sooner.
+- **Export traffic:** shorter steps generate more publishes.
+- **Backend cost:** more sends and more series can increase ingestion load.
+- **Dashboard resolution:** the step should align with query intervals and how the backend stores data.
+- **Workload characteristics:** short traffic bursts can be smoothed out when the step is too long.
 
-Không nên chọn step chỉ dựa trên mong muốn dashboard cập nhật nhanh. Cần cân bằng tần suất thu thập, tần suất publish và khả năng tiếp nhận của backend.
+Do not choose a step solely based on wanting dashboards to update faster. Balance collection frequency, publishing frequency, and backend ingestion capacity.
 
-## 5. Step-based và cumulative registry khác nhau ra sao?
+## 5. How do step-based and cumulative registries differ?
 
-Hai kiểu registry có thể dùng cùng API `Counter` hoặc `Timer`, nhưng ý nghĩa của giá trị được xuất khác nhau.
+Both registry types can use the same `Counter` or `Timer` APIs, yet the meaning of exported values differs.
 
-| Khía cạnh | Step-based registry | Cumulative registry |
+| Aspect | Step-based registry | Cumulative registry |
 | --- | --- | --- |
-| Counter được xuất | Số tăng trong step đã hoàn tất | Tổng tăng từ khi meter/tiến trình bắt đầu |
-| Timer count và total time | Thống kê của step theo implementation | Thống kê tích lũy từ khi meter bắt đầu |
-| Chuyển cửa sổ | Registry luân phiên bộ tích lũy theo step | Backend chọn cửa sổ bằng truy vấn trên chuỗi tích lũy |
-| Nhịp xuất | Thường theo chu kỳ publish của registry | Thường scrape theo chu kỳ của backend như Prometheus |
-| Tính tốc độ | Có thể backend nhận delta hoặc rate theo step | Thường dùng `rate()` hoặc `increase()` trên counter cumulative |
+| Exported counter | Increment in the completed step | Total increment since meter/process started |
+| Timer count and total time | Statistics for the step per implementation | Cumulative statistics since meter started |
+| Window rollover | Registry rotates accumulators per step | Backend selects windows by querying cumulative series |
+| Export cadence | Usually follows registry publishing schedule | Usually scraped on backend schedule like Prometheus |
+| Rate calculation | Backend may receive step delta or rate | Usually uses `rate()` or `increase()` on cumulative counters |
 
-Không thể nhìn một con số counter mà bỏ qua loại registry rồi kết luận nó là tổng từ lúc khởi động. Hãy xác định registry đang dùng và semantics của metric do registry đó xuất.
+You cannot look at a counter number while ignoring the registry type and conclude it is a lifetime total. Identify the active registry and the semantics of metrics exported by that registry.
 
-Với cumulative counter, Prometheus thường dùng:
+With cumulative counters, Prometheus commonly uses:
 
 ```promql
 rate(orders_accepted_total[5m])
 ```
 
-Với step registry, dữ liệu có thể đã là số tăng theo từng cửa sổ hoặc được backend diễn giải thành rate. Không áp dụng máy móc `rate()` lên một metric vốn đã là delta mỗi step; cần dùng loại truy vấn đúng với kiểu dữ liệu backend nhận được.
+With a step registry, data may already be per-window increments or interpreted as a rate by the backend. Do not mechanically apply `rate()` to a metric that is already a per-step delta; use a query type matching the data format the backend receives.
 
-## 6. Timer và DistributionSummary qua ranh giới step
+## 6. Timer and DistributionSummary across step boundaries
 
-Các meter phân phối cũng chịu ảnh hưởng của cửa sổ step. Với một `Timer`, các lần hoàn tất trong step đóng góp vào count và tổng thời gian của step. Với `DistributionSummary`, các giá trị được ghi nhận trong step đóng góp vào count và tổng amount của step.
+Distribution meters are also affected by step windows. For a `Timer`, completions within the step contribute to the step's count and total time. For a `DistributionSummary`, recorded values within the step contribute to the step's count and total amount.
 
-Ví dụ, một timer nhận 4 lần thực thi trong step hiện tại với tổng thời gian 2 giây. Sau khi step hoàn tất, registry step-based có thể xuất count 4 và total time 2 giây cho cửa sổ đó. Ở step tiếp theo, bộ tích lũy mới bắt đầu ghi nhận các lần thực thi tiếp theo.
+For example, a timer receives 4 executions during the current step with a total duration of 2 seconds. After the step completes, a step-based registry may export count 4 and total time 2 seconds for that window. In the next step, the fresh accumulator begins recording subsequent executions.
 
-Các phép đo như max, percentile và histogram còn phụ thuộc cấu hình thống kê phân phối cùng implementation của registry. Không giả định tất cả phép đo đều reset chính xác cùng thời điểm hoặc có cùng cửa sổ nội bộ chỉ vì registry có một step duration. Đặc biệt, các thống kê kiểu time-window max có thể có expiry và buffer riêng.
+Measurements such as max, percentiles, and histograms also depend on distribution statistic configurations and the registry implementation. Do not assume all measurements reset at the exact same moment or share the same internal window simply because the registry has one step duration. In particular, time-window max statistics can have their own expiry and buffer.
 
-Nếu dashboard cần trung bình thời lượng trong một step, có thể tính từ tổng thời gian chia cho count của cùng cửa sổ, nếu backend xuất hai giá trị theo semantics step. Không chia tổng thời gian của step này cho count cumulative của toàn tiến trình hoặc ngược lại.
+If a dashboard needs mean duration within a step, it can divide total time by count for the same window, provided the backend exports both values with step semantics. Do not divide this step's total time by the process's cumulative count or vice versa.
 
-## 7. Gauge không phải counter theo step
+## 7. Gauge is not a step-based counter
 
-`Gauge` phản ánh trạng thái hiện tại tại thời điểm registry lấy mẫu, ví dụ độ dài queue hoặc số kết nối đang mở. Nó không phải một bộ tích lũy sự kiện để luân phiên như counter step-based.
+A `Gauge` reflects the current state at the moment the registry samples it, such as queue depth or open connection count. It is not an event accumulator that rotates like a step-based counter.
 
 ```java
 AtomicInteger queueDepth = new AtomicInteger();
@@ -142,89 +142,89 @@ Gauge.builder("orders.queue.depth", queueDepth, AtomicInteger::get)
     .register(registry);
 ```
 
-Khi registry publish, gauge đọc giá trị hiện tại từ `queueDepth`. Nếu queue tăng từ 3 lên 8 rồi giảm còn 5 trong cùng step, gauge thường phản ánh snapshot tại lúc đọc, không phải tổng các thay đổi 3, 8 và 5.
+When the registry publishes, the gauge reads the current value from `queueDepth`. If the queue rises from 3 to 8 and drops to 5 within the same step, the gauge normally reflects the snapshot at read time, not the sum of changes 3, 8, and 5.
 
-Điều này tạo ra khác biệt quan trọng:
+This creates an important distinction:
 
-- Counter step-based cho biết số sự kiện trong cửa sổ.
-- Gauge cho biết trạng thái ở thời điểm thu thập.
-- Timer/DistributionSummary step-based ghi nhận phân phối của các quan sát thuộc cửa sổ theo implementation.
+- A step-based counter shows the number of events in the window.
+- A gauge shows the state at collection time.
+- A step-based Timer/DistributionSummary records the distribution of observations belonging to the window per implementation.
 
-Không dùng gauge để tính số sự kiện phát sinh trong step. Nếu cần số lần enqueue và dequeue, tạo counter riêng cho từng sự kiện; nếu cần độ sâu queue hiện tại, dùng gauge.
+Do not use a gauge to count events occurring within a step. If you need counts of enqueues and dequeues, create separate counters for each event; if you need current queue depth, use a gauge.
 
-## 8. Đồng hồ và ranh giới step
+## 8. Clocks and step boundaries
 
-Step registry cần một nguồn thời gian để xác định cửa sổ hiện tại và lúc chuyển step. Micrometer trừu tượng hóa nguồn này qua `Clock`; các implementation step-based dùng đồng hồ đó để tính toán thời điểm chuyển cửa sổ.
+A step registry needs a time source to determine the current window and when to roll over. Micrometer abstracts this source via `Clock`; step-based implementations use that clock to compute window transition times.
 
-Trong vận hành, hãy phân biệt:
+In operations, distinguish between:
 
-- **Step duration:** độ dài cửa sổ thống kê.
-- **Publish schedule:** lịch chạy tác vụ gửi dữ liệu.
-- **Backend ingestion time:** thời điểm backend nhận và lưu dữ liệu.
-- **Dashboard query window:** khoảng thời gian mà dashboard truy vấn.
+- **Step duration:** length of the statistical window.
+- **Publish schedule:** schedule on which the data-sending task runs.
+- **Backend ingestion time:** time the backend receives and stores data.
+- **Dashboard query window:** time range queried by the dashboard.
 
-Các mốc này liên quan nhưng không nhất thiết trùng nhau. Một điểm dữ liệu có thể đại diện cho step vừa kết thúc nhưng chỉ xuất hiện trên dashboard sau một khoảng trễ do scheduler, mạng hoặc ingest.
+These timestamps are related but do not necessarily coincide. A data point may represent the step that just ended yet appear on a dashboard after a delay caused by the scheduler, network, or ingestion.
 
-Nếu nhiều instance khởi động ở thời điểm khác nhau, cách căn chỉnh step phụ thuộc clock và implementation registry. Không tự giả định mọi instance cùng có ranh giới cửa sổ giống nhau. Khi tổng hợp, cần hiểu backend xử lý timestamp và step value như thế nào.
+If multiple instances start at different times, how steps align depends on the clock and registry implementation. Never assume all instances share identical window boundaries. When aggregating, understand how the backend handles timestamps and step values.
 
-## 9. Publish bị trễ hoặc thất bại
+## 9. Delayed or failed publishes
 
-Step registry thường gửi dữ liệu theo chu kỳ, nên lỗi publish có thể ảnh hưởng tới tính liên tục của số liệu. Hành vi khi gửi thất bại phụ thuộc registry cụ thể: có implementation retry, có implementation ghi log lỗi, và chính sách giữ hoặc bỏ dữ liệu đã chốt cũng có thể khác nhau.
+Step registries typically send data periodically, so publish failures can affect metric continuity. Behavior on send failure depends on the specific registry: some implementations retry, some log errors, and policies for retaining or discarding frozen data also vary.
 
-Không giả định mọi step thất bại sẽ tự động được phát lại hoặc backend sẽ nhận đúng một lần. Khi chọn registry, hãy kiểm tra:
+Do not assume every failed step is automatically replayed or that the backend receives data exactly once. When choosing a registry, check:
 
-- Cách implementation xử lý lỗi kết nối và mã phản hồi từ backend.
-- Có retry hay không, retry có thể gửi trùng không.
-- Dữ liệu step đang chờ được giữ trong bộ nhớ hay bị loại bỏ sau lần publish.
-- Có metric/log riêng để quan sát lỗi publish và thời gian publish không.
-- Shutdown có flush dữ liệu cuối cùng hay chỉ dừng scheduler.
+- How the implementation handles connection errors and backend response codes.
+- Whether retries exist, and whether retries can send duplicates.
+- Whether pending step data is held in memory or discarded after a publish attempt.
+- Whether dedicated metrics/logs exist to observe publish failures and publish duration.
+- Whether shutdown flushes final data or merely stops the scheduler.
 
-Khi backend mất kết nối, ứng dụng vẫn có thể tiếp tục xử lý request và ghi nhận meter trong bộ nhớ. Tuy nhiên, khả năng dữ liệu của các step bị ảnh hưởng phụ thuộc registry. Metrics là dữ liệu quan sát, không nên dùng làm nguồn giao dịch bền vững.
+When the backend loses connectivity, the application can continue handling requests and recording meters in memory. However, what happens to the data of affected steps depends on the registry. Metrics are observability data and should not be used as a durable transactional source.
 
-## 10. Kiểm thử chuyển cửa sổ bằng clock có thể điều khiển
+## 10. Testing window rollover with a controllable clock
 
-Kiểm thử step boundary bằng `Thread.sleep()` thường không ổn định vì phụ thuộc lịch CPU và thời gian thực. Cách tốt hơn là dùng clock giả hoặc clock có thể tiến thời gian trong test registry để điều khiển chính xác thời điểm chuyển step.
+Testing step boundaries with `Thread.sleep()` is often flaky because it depends on CPU scheduling and real time. A better approach is to use a mock clock or a clock that can advance time in a test registry to control the exact rollover moment.
 
-Một kịch bản kiểm thử nên xác minh:
+A test scenario should verify:
 
-1. Tạo registry với step ngắn trong test và clock giả.
-2. Ghi một số sự kiện trong step đầu.
-3. Đọc giá trị trước ranh giới để xác nhận cách registry cung cấp dữ liệu đang hoạt động.
-4. Tiến clock qua ranh giới step và kích hoạt cơ chế publish/đọc theo API của implementation test.
-5. Xác minh giá trị của step vừa hoàn tất được xuất đúng.
-6. Ghi sự kiện vào step kế tiếp và xác nhận chúng được tính vào cửa sổ mới.
+1. Create a registry with a short step in the test and a mock clock.
+2. Record some events in the first step.
+3. Read values before the boundary to confirm how the registry exposes live data.
+4. Advance the clock past the step boundary and trigger the publish/read mechanism using the test implementation's API.
+5. Verify that the completed step's values are exported accurately.
+6. Record events in the next step and confirm they are counted into the new window.
 
-Vì `StepMeterRegistry` là lớp nền và `publish()` thuộc registry cụ thể, test tích hợp nên dùng registry thực tế mà ứng dụng triển khai hoặc một test subclass tối thiểu. `SimpleMeterRegistry` không mô phỏng semantics chuyển step, nên không thể dùng nó để chứng minh việc luân phiên cửa sổ.
+Because `StepMeterRegistry` is a base class and `publish()` belongs to the concrete registry, integration tests should use the actual registry the application deploys or a minimal test subclass. `SimpleMeterRegistry` does not simulate step rollover semantics, so it cannot be used to prove window rotation.
 
-Ví dụ mô tả phần chuẩn bị clock giả (API constructor và phương thức điều khiển thời gian phụ thuộc phiên bản Micrometer):
+Example illustrating mock clock setup (constructor APIs and time-control methods depend on the Micrometer version):
 
 ```java
 MockClock clock = new MockClock();
 Duration step = Duration.ofSeconds(30);
 
-// Tạo registry step-based dùng clock giả và step đã chọn.
-// Ghi nhận meter, tiến clock qua ranh giới, sau đó kiểm tra publish.
+// Create a step-based registry using the mock clock and chosen step.
+// Record meters, advance the clock past the boundary, then verify publish.
 ```
 
-Giữ test tập trung vào semantics: sự kiện trước ranh giới thuộc step cũ, sự kiện sau ranh giới thuộc step mới, và việc publish không làm ứng dụng phải tự reset meter.
+Keep tests focused on semantics: events before the boundary belong to the old step, events after the boundary belong to the new step, and publishing does not require the application to manually reset meters.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| Counter trở về số nhỏ sau mỗi lần publish | Có thể đó là delta của step mới, không phải counter cumulative bị mất dữ liệu |
-| Dashboard dùng `rate()` nhưng kết quả sai | Metric đã là delta/rate theo step; cần truy vấn theo semantics backend |
-| Step hiện tại chưa có dữ liệu | Chưa qua ranh giới step hoặc registry chưa publish cửa sổ đó |
-| Dữ liệu xuất hiện trễ | Scheduler, network hoặc backend ingestion chậm |
-| Một step không xuất hiện | Publish thất bại, registry không retry hoặc dữ liệu step bị bỏ theo implementation |
-| Timer count không khớp số request hiện tại | Timer ghi nhận lần hoàn tất trong step; request còn chạy chưa được tính cho tới khi record kết thúc |
-| Gauge thay đổi giữa các lần publish | Gauge phản ánh snapshot trạng thái, không tích lũy theo step |
-| Test step thất bại ngẫu nhiên | Dựa vào `Thread.sleep()` và clock thật thay vì clock điều khiển được |
+| Counter drops to a small number after each publish | It may be the delta of a new step, not a cumulative counter losing data |
+| Dashboard uses `rate()` but yields wrong results | The metric is already a per-step delta/rate; query according to backend semantics |
+| Current step has no data yet | Step boundary has not been crossed or the registry has not published that window yet |
+| Data appears delayed | Scheduler, network, or backend ingestion is slow |
+| A step is missing | Publish failed, registry does not retry, or step data was dropped per implementation |
+| Timer count does not match current requests | Timer records completions within the step; in-flight requests are not counted until recording finishes |
+| Gauge changes between publishes | Gauge reflects a state snapshot, not a per-step accumulation |
+| Step test fails intermittently | Relies on `Thread.sleep()` and wall clock instead of a controllable clock |
 
-Khi điều tra, trước tiên xác định backend và loại registry, sau đó kiểm tra step duration, lịch publish, timestamp và cách backend diễn giải delta. Chỉ sau khi hiểu semantics dữ liệu mới điều chỉnh PromQL hoặc dashboard.
+When investigating, first identify the backend and registry type, then check step duration, publish schedule, timestamps, and how the backend interprets deltas. Only after understanding data semantics should you adjust PromQL or dashboards.
 
-## 12. Nguyên tắc áp dụng
+## 12. Practical guidelines
 
-`StepMeterRegistry` chia việc ghi nhận và xuất các thống kê tích lũy thành những cửa sổ thời gian liên tiếp. Counter, count và total time được xuất theo step thay vì nhất thiết là tổng từ lúc tiến trình bắt đầu. Gauge vẫn biểu diễn trạng thái tại thời điểm lấy mẫu. Registry cụ thể quyết định cách publish, retry và ánh xạ số liệu sang backend.
+`StepMeterRegistry` splits recording and exporting cumulative statistics into consecutive time windows. Counter, count, and total time are exported per step rather than necessarily as totals since process startup. Gauges still represent state at sampling time. Concrete registries determine how data is published, retried, and mapped to backends.
 
-Chọn step duration dựa trên độ trễ quan sát, chi phí publish và khả năng ingest. Phân biệt step duration với lịch publish và cửa sổ truy vấn dashboard. Không áp dụng truy vấn dành cho cumulative counter lên metric step delta nếu backend không định nghĩa nó theo cách đó. Khi kiểm thử, dùng clock có thể điều khiển và registry step-based thực tế để xác minh dữ liệu chuyển đúng từ cửa sổ này sang cửa sổ kế tiếp.
+Choose step duration based on observation latency, publish cost, and ingestion capacity. Distinguish step duration from the publishing schedule and dashboard query windows. Do not apply queries meant for cumulative counters to step-delta metrics unless the backend defines them that way. When testing, use a controllable clock and a real step-based registry to verify that data transitions cleanly from one window to the next.

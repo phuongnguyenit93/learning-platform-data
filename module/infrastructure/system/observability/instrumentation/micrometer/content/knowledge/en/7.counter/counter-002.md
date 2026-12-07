@@ -1,37 +1,37 @@
-# Tăng một đơn vị hoặc một lượng dương có ý nghĩa
+# Incrementing by One Unit or a Meaningful Positive Amount
 
-Counter là meter dùng để đếm các sự kiện tích lũy theo thời gian. Mỗi khi sự kiện được ghi nhận, ứng dụng tăng Counter thêm một đơn vị hoặc một lượng dương tương ứng với số sự kiện. Ví dụ, một đơn hàng được tạo thành công làm Counter tăng một; một lô nhập gồm 25 bản ghi hợp lệ có thể làm Counter tăng 25 nếu metric đó đếm số bản ghi.
+A Counter is a meter used to count cumulative events over time. Each time an event is recorded, the application increments the Counter by one unit or by a positive amount corresponding to the number of events. For example, one successfully created order increments the Counter by one; an import batch of 25 valid records can increment the Counter by 25 if the metric counts the number of records.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, Counter là một trong những loại meter nền tảng bên cạnh Gauge, Timer và Distribution Summary. Khi dùng Counter, cần xác định chính xác sự kiện nào được đếm, thời điểm ghi nhận, ý nghĩa của một lần tăng và đơn vị của lượng tăng. Những quyết định này giúp số đo phản ánh đúng hoạt động nghiệp vụ và có thể diễn giải đáng tin cậy trong hệ thống giám sát.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, Counter is one of the foundational meter types alongside Gauge, Timer, and Distribution Summary. When using a Counter, it is necessary to define exactly which event is counted, when it is recorded, what a single increment means, and the unit of the increment amount. These decisions help measurements accurately reflect business activity and remain reliably interpretable in monitoring systems.
 
-## 1. Ngữ nghĩa của Counter
+## 1. Counter Semantics
 
-Counter biểu diễn một giá trị tích lũy chỉ tăng trong suốt vòng đời của meter. Ứng dụng có thể tăng một đơn vị bằng increment() hoặc tăng một lượng dương bằng increment(amount).
+A Counter represents a monotonically increasing cumulative value throughout the meter's lifecycle. An application can increment by one unit using increment() or by a positive amount using increment(amount).
 
-Ví dụ:
+Example:
 
 ~~~java
 Counter requests = registry.counter("checkout.requests");
 
-requests.increment();       // Tăng một request
-requests.increment(5.0);    // Tăng thêm năm request
+requests.increment();       // Increment by one request
+requests.increment(5.0);    // Increment by five more requests
 ~~~
 
-Sau hai lệnh trên, giá trị tích lũy của Counter tăng thêm sáu. Giá trị Counter không được giảm để biểu diễn trạng thái hiện tại. Trong Micrometer, đối số của increment(amount) phải là số dương. Nếu không có sự kiện cần ghi nhận, không gọi increment; không truyền 0 hoặc số âm để biểu diễn không thay đổi hay giảm số đếm.
+After the two statements above, the Counter's cumulative value increases by six. A Counter's value must not be decremented to represent current state. In Micrometer, the argument to increment(amount) must be positive. If no event needs to be recorded, do not call increment; do not pass 0 or a negative number to represent no change or a count decrease.
 
-Counter phù hợp với các sự kiện có thể cộng dồn:
+Counters are suitable for events that can be accumulated:
 
-- Số đơn hàng được tạo.
-- Số lần thanh toán thành công hoặc thất bại.
-- Số message được xử lý.
-- Số byte hoặc bản ghi đã xử lý, nếu mỗi lần tăng có đơn vị nhất quán.
-- Số lần một thao tác nghiệp vụ được thực hiện.
+- Number of orders created.
+- Number of successful or failed payments.
+- Number of messages processed.
+- Number of bytes or records processed, if each increment has a consistent unit.
+- Number of times a business operation is executed.
 
-Counter không phù hợp để biểu diễn số kết nối hiện đang mở, số request đang chạy hoặc số phần tử hiện có trong queue, vì các giá trị đó có thể tăng và giảm. Dùng Gauge cho trạng thái hiện tại và Counter cho số sự kiện đã xảy ra.
+A Counter is not suitable for representing the number of currently open connections, in-flight requests, or items currently in a queue, because those values can increase and decrease. Use a Gauge for current state and a Counter for events that have occurred.
 
-## 2. Tăng một đơn vị khi một sự kiện xảy ra
+## 2. Incrementing by One Unit When an Event Occurs
 
-Với sự kiện đơn lẻ, cách dùng phổ biến nhất là gọi increment() đúng một lần tại thời điểm sự kiện được xác nhận.
+For single events, the most common usage is to call increment() exactly once at the moment the event is confirmed.
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -56,17 +56,17 @@ public class OrderService {
 }
 ~~~
 
-Đoạn code minh họa ý tưởng: sau khi lưu đơn hàng thành công, Counter tăng một. Trong ứng dụng thực tế, orderRepository cần được inject và transaction phải được thiết kế sao cho thời điểm ghi nhận phù hợp với kết quả nghiệp vụ. Nếu việc lưu đơn hàng còn có thể rollback sau khi phương thức trả về, cần đặt instrumentation tại ranh giới xác nhận thành công phù hợp, chẳng hạn sau khi transaction commit hoặc thông qua sự kiện nghiệp vụ đã được xác nhận.
+The code snippet illustrates the idea: after saving the order successfully, the Counter increments by one. In a real application, orderRepository needs to be injected and transactions must be designed so that the recording time matches the business outcome. If saving the order can still roll back after the method returns, instrumentation must be placed at the appropriate success-confirmation boundary, such as after the transaction commits or via a confirmed business event.
 
-Tên metric nên mô tả sự kiện đã xảy ra, chẳng hạn orders.created hoặc payments.completed. Description giải thích ý nghĩa cụ thể của số đếm. Nếu Counter đo số đơn hàng, base unit có thể là orders; nếu đo số message, dùng messages. Đừng trộn nhiều loại đại lượng vào cùng một Counter.
+Metric names should describe the event that occurred, such as orders.created or payments.completed. The description explains the specific meaning of the count. If a Counter measures orders, the base unit can be orders; if it measures messages, use messages. Do not mix multiple types of quantities into the same Counter.
 
-Có thể lấy Counter bằng API tiện lợi:
+You can obtain a Counter via the convenience API:
 
 ~~~java
 Counter ordersCreated = registry.counter("orders.created");
 ~~~
 
-Hoặc dùng builder khi cần description, base unit và tag:
+Or use the builder when a description, base unit, and tags are needed:
 
 ~~~java
 Counter ordersCreated = Counter.builder("orders.created")
@@ -76,11 +76,11 @@ Counter ordersCreated = Counter.builder("orders.created")
         .register(registry);
 ~~~
 
-Nên đăng ký meter một lần khi khởi tạo component rồi tái sử dụng. Không cần tạo và đăng ký lại Counter cho từng request. Registry quản lý meter theo tên và tập tag; việc dùng lại cùng một meter giúp tránh thao tác đăng ký lặp không cần thiết.
+Meters should be registered once during component initialization and reused. There is no need to recreate and re-register a Counter on every request. The registry manages meters by name and tag set; reusing the same meter avoids unnecessary repeated registrations.
 
-## 3. Tăng một lượng dương cho lô dữ liệu
+## 3. Incrementing by a Positive Amount for Data Batches
 
-increment(amount) hữu ích khi một thao tác đại diện cho nhiều sự kiện cùng loại. Ví dụ, một batch import có 25 bản ghi hợp lệ và metric cần đếm tổng số bản ghi đã nhập:
+increment(amount) is useful when a single operation represents multiple events of the same type. For example, a batch import has 25 valid records and the metric needs to count the total number of imported records:
 
 ~~~java
 int importedCount = batchResult.successfulRecords();
@@ -90,29 +90,29 @@ if (importedCount > 0) {
 }
 ~~~
 
-Điều kiện kiểm tra bảo đảm chỉ truyền lượng dương. Nếu batch rỗng, không có bản ghi nào được ghi nhận nên Counter không thay đổi.
+The guard condition ensures only positive amounts are passed. If the batch is empty, no records are recorded so the Counter remains unchanged.
 
-Cần xác định metric đếm **số lần xử lý batch** hay **số bản ghi trong batch**. Đây là hai đại lượng khác nhau:
+You must decide whether the metric counts **batch processing runs** or **records in a batch**. These are two different quantities:
 
 ~~~java
-// Đếm mỗi lần một batch được xử lý thành công.
+// Count each time a batch is processed successfully.
 processedBatches.increment();
 
-// Đếm tổng số bản ghi hợp lệ trong batch.
+// Count the total number of valid records in the batch.
 if (successfulRecords > 0) {
     processedRecords.increment(successfulRecords);
 }
 ~~~
 
-Nếu một batch gồm 25 bản ghi, Counter batch tăng một còn Counter record tăng 25. Đặt tên metric và description thể hiện rõ đơn vị này để dashboard không diễn giải nhầm.
+If a batch consists of 25 records, the batch Counter increases by one while the record Counter increases by 25. Write metric names and descriptions to clearly reflect this unit so dashboards do not misinterpret them.
 
-Lượng tăng phải có ý nghĩa nhất quán. Không dùng cùng một Counter lúc thì tăng theo số batch, lúc lại tăng theo số bản ghi. Nếu cần theo dõi cả hai, đăng ký hai meter riêng.
+The increment amount must have a consistent meaning. Do not use the same Counter to increment by batch count at one time and by record count at another. If you need to track both, register two separate meters.
 
-## 4. Chỉ tăng tại đúng thời điểm nghiệp vụ
+## 4. Incrementing Only at the Right Business Moment
 
-Counter phản ánh sự kiện mà mã instrumentation ghi nhận. Vì vậy, vị trí gọi increment quyết định số liệu có ý nghĩa hay không.
+A Counter reflects the event recorded by the instrumentation code. Therefore, where increment is called determines whether the data is meaningful.
 
-Ví dụ ghi nhận kết quả thanh toán:
+Example of recording payment outcomes:
 
 ~~~java
 public PaymentResult pay(PaymentRequest request) {
@@ -127,22 +127,22 @@ public PaymentResult pay(PaymentRequest request) {
 }
 ~~~
 
-Ở đây hai Counter biểu diễn hai kết quả riêng biệt. Chỉ khi cổng thanh toán trả về thành công thì Counter thành công tăng; khi phát sinh PaymentException thì Counter thất bại tăng. Trong hệ thống thực tế, cần xác định rõ những lỗi nào được tính là thất bại nghiệp vụ và cách xử lý timeout khi kết quả từ hệ thống ngoài chưa xác định.
+Here, two Counters represent two distinct outcomes. Only when the payment gateway returns successfully does the success Counter increment; when a PaymentException occurs, the failure Counter increments. In a real system, it is necessary to clearly define which errors count as business failures and how to handle timeouts when the outcome from an external system is undetermined.
 
-Một số sai lệch thường gặp:
+Some common discrepancies:
 
-- Tăng Counter trước khi thao tác hoàn tất, khiến số đếm thành công bao gồm cả thao tác thất bại.
-- Gọi increment ở cả service và event listener cho cùng một sự kiện, làm đếm trùng.
-- Retry một thao tác nhưng không phân biệt số lần thử với số nghiệp vụ hoàn tất.
-- Tăng Counter khi nhận yêu cầu, sau đó lại dùng tên metric như thể yêu cầu đã thành công.
+- Incrementing a Counter before the operation completes, causing the success count to include failed operations.
+- Calling increment in both the service and an event listener for the same event, causing double counting.
+- Retrying an operation without distinguishing attempt count from completed business count.
+- Incrementing a Counter when receiving a request, then naming the metric as if the request succeeded.
 
-Hãy đặt tên theo sự kiện thực sự được đo. Ví dụ, requests.received đếm yêu cầu đã nhận; payment.attempts đếm lần thử thanh toán; payments.completed đếm thanh toán đã hoàn tất. Nếu muốn đo cả lần thử và kết quả cuối cùng, dùng các Counter riêng và tag outcome có tập giá trị hữu hạn.
+Name the metric after the event actually being measured. For example, requests.received counts received requests; payment.attempts counts payment attempts; payments.completed counts completed payments. If you want to measure both attempts and final outcomes, use separate Counters and an outcome tag with a bounded set of values.
 
-Counter không tự loại bỏ sự kiện trùng lặp. Nếu cùng một message được giao lại nhiều lần và consumer xử lý lại, mỗi lần gọi increment sẽ được đếm. Muốn metric phản ánh số nghiệp vụ duy nhất, ứng dụng cần cơ chế idempotency hoặc phát sự kiện sau khi xác nhận rằng nghiệp vụ chỉ được ghi nhận một lần. Không đưa orderId hoặc messageId vào tag để cố gắng khử trùng lặp; các ID này làm cardinality tăng cao.
+A Counter does not automatically deduplicate events. If the same message is redelivered multiple times and the consumer reprocesses it, each increment call will be counted. For a metric to reflect unique business operations, the application needs idempotency mechanisms or must emit the event after confirming the business operation is recorded once. Do not put orderId or messageId into tags to try to deduplicate; these IDs cause high cardinality.
 
-## 5. Phân loại Counter bằng tag có kiểm soát
+## 5. Categorizing Counters with Controlled Tags
 
-Một Counter có thể được chia thành các chuỗi thời gian theo tag. Ví dụ đếm kết quả thanh toán:
+A Counter can be split into time series by tags. Example of counting payment outcomes:
 
 ~~~java
 Counter success = Counter.builder("payments.completed")
@@ -156,32 +156,32 @@ Counter failure = Counter.builder("payments.completed")
         .register(registry);
 ~~~
 
-Hai meter có cùng tên nhưng khác giá trị outcome, nên backend có thể phân biệt số thanh toán thành công và thất bại. Trong thiết kế thực tế, có thể tạo meter bằng một factory hoặc helper để tránh lặp code.
+Both meters share the same name but have different outcome values, allowing the backend to distinguish successful and failed payments. In real-world designs, meters can be created via a factory or helper to avoid code duplication.
 
-Tag phù hợp cho Counter thường có tập giá trị nhỏ, như:
+Suitable tags for Counters usually have a small set of values, such as:
 
 - outcome: success, failure.
 - channel: web, mobile, partner.
 - payment_method: card, bank_transfer, wallet.
 - message_type: order_created, order_cancelled.
 
-Tránh dùng userId, orderId, email, requestId, sessionId hoặc messageId làm tag. Mỗi giá trị mới có thể tạo một time series mới. Counter có số lượng tag không kiểm soát có thể làm tăng nhanh bộ nhớ, dung lượng lưu trữ và chi phí truy vấn.
+Avoid using userId, orderId, email, requestId, sessionId, or messageId as tags. Every new value can create a new time series. A Counter with an uncontrolled number of tags can rapidly increase memory, storage, and query costs.
 
-Nếu muốn phân biệt theo dịch vụ, môi trường và vùng triển khai, hãy dùng common tags do cấu hình ứng dụng cung cấp. Giữ tên khóa và tập giá trị thống nhất giữa các instance để số liệu có thể tổng hợp đúng.
+If you want to distinguish by service, environment, and deployment region, use common tags provided by application configuration. Keep tag keys and value sets consistent across instances so data can be aggregated properly.
 
-## 6. Counter và cách diễn giải theo thời gian
+## 6. Counters and Interpretation Over Time
 
-Giá trị Counter là tổng tích lũy trong vòng đời của meter. Khi ứng dụng khởi động lại, Counter trong tiến trình mới thường bắt đầu lại từ 0. Vì vậy, không nên nhìn giá trị thô của một instance rồi kết luận đó là tổng số sự kiện vĩnh viễn của toàn hệ thống.
+A Counter's value is the cumulative total over the meter's lifecycle. When an application restarts, the Counter in the new process usually starts over from 0. Therefore, you should not look at the raw value of a single instance and conclude that it is the permanent total number of events for the entire system.
 
-Trong Prometheus, Counter thường được xuất dưới dạng tên metric có hậu tố _total theo quy ước đặt tên của registry. Ví dụ, meter orders.created có thể xuất hiện là orders_created_total. Hãy xác minh tên thực tế trên endpoint thay vì tự thêm hậu tố vào tên meter.
+In Prometheus, a Counter is usually exported with a metric name having the _total suffix according to the registry's naming convention. For example, the meter orders.created may appear as orders_created_total. Verify the actual name on the endpoint instead of manually adding the suffix to the meter name.
 
-Để tính tốc độ sự kiện, dùng rate() trên một cửa sổ thời gian:
+To calculate the event rate, use rate() over a time window:
 
 ~~~promql
 sum(rate(orders_created_total[5m]))
 ~~~
 
-Truy vấn trên cộng tốc độ tạo đơn hàng mỗi giây của các chuỗi thời gian trong năm phút gần nhất. Có thể nhóm theo tag để so sánh dịch vụ hoặc môi trường:
+The query above sums the per-second order creation rate across time series over the last five minutes. You can group by tags to compare services or environments:
 
 ~~~promql
 sum by (service, environment) (
@@ -189,31 +189,31 @@ sum by (service, environment) (
 )
 ~~~
 
-Để ước lượng tổng số sự kiện tăng trong một khoảng thời gian, dùng increase():
+To estimate the total increase in events over a time interval, use increase():
 
 ~~~promql
 sum(increase(orders_created_total[1h]))
 ~~~
 
-rate() và increase() xử lý hiện tượng Counter reset khi tiến trình khởi động lại tốt hơn việc tự lấy hiệu hai giá trị thô. Cửa sổ truy vấn cần đủ mẫu scrape để tạo kết quả ổn định. Với dashboard vận hành, chọn cửa sổ phù hợp chu kỳ scrape và mức biến động của traffic.
+rate() and increase() handle Counter resets on process restarts better than manually taking the difference of two raw values. The query window needs enough scrape samples to produce stable results. For operational dashboards, choose a window appropriate for the scrape interval and traffic volatility.
 
-Counter là số đếm tích lũy, còn rate là tốc độ sự kiện trong một khoảng thời gian. Dashboard cần ghi rõ đơn vị: số đơn mỗi giây, số message mỗi phút hoặc tổng số thanh toán trong một giờ. Tránh gắn nhãn "số request hiện tại" cho một truy vấn rate vì đó là hai khái niệm khác nhau.
+A Counter is a cumulative count, whereas rate is an event rate over a time interval. Dashboards should clearly state the unit: orders per second, messages per minute, or total payments in one hour. Avoid labeling a rate query as "current request count" because those are two different concepts.
 
-## 7. Phân biệt Counter với Gauge
+## 7. Distinguishing Counter from Gauge
 
-| Tiêu chí | Counter | Gauge |
+| Criterion | Counter | Gauge |
 |---|---|---|
-| Đại lượng | Sự kiện tích lũy | Trạng thái hoặc giá trị tại thời điểm đọc |
-| Chiều biến đổi | Chỉ tăng | Có thể tăng hoặc giảm |
-| Ví dụ | Tổng đơn hàng đã tạo | Số đơn hàng đang chờ xử lý |
-| Truy vấn thường dùng | rate(), increase() | Giá trị hiện tại, max_over_time(), avg_over_time() tùy nhu cầu |
-| Khi nào dùng | Khi một sự kiện xảy ra | Khi muốn quan sát mức hiện tại |
+| Quantity | Cumulative events | State or value at read time |
+| Direction of change | Only increases | Can increase or decrease |
+| Example | Total orders created | Number of orders waiting to be processed |
+| Common queries | rate(), increase() | Current value, max_over_time(), avg_over_time() as needed |
+| When to use | When an event occurs | When observing the current level |
 
-Ví dụ, mỗi khi một message được xử lý, tăng Counter processedMessages. Để theo dõi số message đang chờ trong queue, dùng Gauge đọc độ sâu queue. Nếu queue giảm từ 100 xuống 20, Gauge cần phản ánh mức giảm; Counter không thể biểu diễn trạng thái này bằng cách decrement.
+For example, each time a message is processed, increment the processedMessages Counter. To track the number of messages waiting in a queue, use a Gauge that reads the queue depth. If the queue drops from 100 to 20, the Gauge must reflect the decrease; a Counter cannot represent this state by decrementing.
 
-## 8. Kiểm thử Counter
+## 8. Testing a Counter
 
-Có thể dùng SimpleMeterRegistry trong unit test để kiểm tra số lần tăng mà không cần kết nối Prometheus hoặc backend bên ngoài:
+You can use SimpleMeterRegistry in unit tests to verify increment counts without connecting to Prometheus or an external backend:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -245,21 +245,21 @@ class OrderCounterTest {
 }
 ~~~
 
-Kiểm thử này xác nhận hai cách tăng tạo ra giá trị tích lũy như mong đợi. Có thể bổ sung test cho batch rỗng để bảo đảm code không gọi increment(0), và test nghiệp vụ để xác nhận chỉ kết quả thành công mới tăng Counter thành công.
+This test verifies that both ways of incrementing produce the expected cumulative value. You can add tests for empty batches to ensure the code does not call increment(0), and business tests to verify that only successful outcomes increment the success Counter.
 
-Với code chạy đồng thời, nên tái sử dụng Counter do registry quản lý thay vì tự duy trì biến số đếm không đồng bộ. Các triển khai registry của Micrometer được thiết kế để ghi nhận meter trong môi trường đa luồng; tuy nhiên, logic nghiệp vụ vẫn phải tránh ghi nhận cùng một sự kiện hai lần.
+In concurrent code, reuse the Counter managed by the registry rather than maintaining an unsynchronized count variable yourself. Micrometer registry implementations are designed to record meters in multithreaded environments; however, business logic must still avoid recording the same event twice.
 
-Unit test với SimpleMeterRegistry chỉ kiểm tra logic instrumentation trong bộ nhớ. Để xác minh pipeline, cần kiểm tra endpoint export, trạng thái scrape hoặc log export, rồi truy vấn dữ liệu ở backend.
+Unit tests with SimpleMeterRegistry only test in-memory instrumentation logic. To verify the pipeline, inspect the export endpoint, scrape status, or export logs, and then query the data in the backend.
 
-## 9. Những câu hỏi cần trả lời khi thiết kế Counter
+## 9. Questions to Answer When Designing a Counter
 
-Trước khi thêm một Counter, hãy xác định:
+Before adding a Counter, determine:
 
-1. **Sự kiện nào được đếm?** Một yêu cầu được nhận, một lần thử, hay một nghiệp vụ hoàn tất?
-2. **Thời điểm nào được xem là đã xảy ra?** Khi nhận message, khi xử lý xong, hay sau khi transaction commit?
-3. **Một lần tăng đại diện cho bao nhiêu?** Một sự kiện, một batch, hay số bản ghi trong batch?
-4. **Lượng tăng có luôn dương và cùng đơn vị không?** Nếu không có sự kiện, bỏ qua lần tăng; nếu cần giá trị giảm, hãy dùng Gauge.
-5. **Tag nào cần để phân loại?** Chỉ chọn các chiều có tập giá trị giới hạn và có mục đích truy vấn.
-6. **Dashboard cần hiển thị gì?** Tổng tích lũy, tốc độ theo giây hay số sự kiện trong một khoảng thời gian?
+1. **Which event is being counted?** A received request, an attempt, or a completed business operation?
+2. **When is it considered to have occurred?** Upon receiving the message, upon finishing processing, or after the transaction commits?
+3. **How much does a single increment represent?** One event, one batch, or the number of records in a batch?
+4. **Is the increment amount always positive and in the same unit?** If there are no events, skip the increment; if the value needs to decrease, use a Gauge.
+5. **Which tags are needed for categorization?** Only choose dimensions with a bounded value set and a clear query purpose.
+6. **What should the dashboard display?** Cumulative total, per-second rate, or event count over a time interval?
 
-Khi sự kiện, thời điểm và đơn vị tăng được xác định rõ, Counter sẽ cung cấp số liệu tích lũy có ý nghĩa. Micrometer giúp ứng dụng ghi nhận sự kiện bằng increment() hoặc increment(amount); hệ thống giám sát có thể dùng rate và increase để diễn giải tốc độ hoặc lượng sự kiện theo thời gian, trong khi tag có kiểm soát giữ cho dữ liệu dễ truy vấn và vận hành.
+When the event, timing, and increment unit are clearly defined, a Counter provides meaningful cumulative metrics. Micrometer helps the application record events via increment() or increment(amount); the monitoring system can use rate and increase to interpret rates or event counts over time, while controlled tags keep the data easy to query and operate.

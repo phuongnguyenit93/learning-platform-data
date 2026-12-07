@@ -1,55 +1,55 @@
-# @Timed với longTask và cách đọc dữ liệu tác vụ đang chạy
+# `@Timed` with `longTask` and Reading Active Task Data
 
-Micrometer cung cấp annotation **@Timed** để gắn phép đo thời gian vào method hoặc type. Khi đặt thuộc tính **longTask = true**, method được đo bằng **LongTaskTimer** thay vì Timer thông thường. LongTaskTimer bắt đầu khi method được gọi và tiếp tục công bố trạng thái trong suốt thời gian công việc còn chạy. Nhờ vậy, hệ thống giám sát có thể phát hiện một tác vụ đang kéo dài bất thường mà không cần đợi tác vụ hoàn tất.
+Micrometer provides the **@Timed** annotation to attach timing measurements to a method or type. When setting the attribute **longTask = true**, the method is measured with a **LongTaskTimer** instead of a regular `Timer`. A `LongTaskTimer` starts when the method is called and continues publishing state throughout the entire time the work is still running. As a result, the monitoring system can detect an unusually long-running task without waiting for it to finish.
 
-Để đọc đúng dữ liệu, cần phân biệt ba phép đo của LongTaskTimer: số tác vụ đang hoạt động, tổng thời lượng của tất cả tác vụ đang hoạt động và thời lượng của tác vụ đang chạy lâu nhất. Khi tác vụ dừng, nó biến mất khỏi tập active; LongTaskTimer không giữ lịch sử thời lượng đã hoàn tất. Nếu cần cả trạng thái đang chạy và thời lượng sau khi hoàn tất, hãy ghi thêm một Timer thông thường.
+To read the data accurately, you must distinguish the three measurements of a `LongTaskTimer`: the number of currently active tasks, the total elapsed duration of all active tasks, and the duration of the longest-running active task. Once a task stops, it disappears from the active set; `LongTaskTimer` does not retain history of completed durations. If you need both active status and completed duration, record an additional regular `Timer`.
 
-## 1. Khi nào cần @Timed longTask?
+## 1. When Do You Need `@Timed` `longTask`?
 
-Timer thông thường phù hợp với thao tác ngắn hoặc request có điểm bắt đầu và kết thúc rõ ràng. Nó ghi nhận count và total time sau khi một lần thực thi hoàn tất. Nếu một tác vụ chạy hàng chục phút, dashboard dựa trên Timer không thể biết lần chạy đó đang ở phút thứ mười hay phút thứ hai mươi; dữ liệu chỉ xuất hiện sau khi method kết thúc.
+A regular `Timer` is suited for short operations or requests with clear start and end points. It records count and total time after an execution completes. If a task runs for tens of minutes, a dashboard based on a regular `Timer` cannot tell whether the run is at minute ten or minute twenty; data only appears after the method returns.
 
-LongTaskTimer giải quyết trường hợp này bằng cách công bố trạng thái ngay khi tác vụ còn chạy. Những tình huống phù hợp gồm:
+`LongTaskTimer` solves this by publishing state while the task is still in progress. Suitable scenarios include:
 
-- Job đồng bộ dữ liệu từ hệ thống bên ngoài.
-- Tác vụ tạo báo cáo hoặc xuất dữ liệu lớn.
-- Batch xử lý nhiều bản ghi.
-- Tác vụ bảo trì, kiểm tra hoặc làm mới cache theo lịch.
-- Quy trình migration hoặc reconciliation kéo dài.
-- Công việc nền có thời gian hoàn tất không xác định trước.
+- Data synchronization jobs from external systems.
+- Large report generation or data export tasks.
+- Batches processing many records.
+- Scheduled maintenance, verification, or cache refresh tasks.
+- Long-running migration or reconciliation workflows.
+- Background work whose completion time is unknown in advance.
 
-Ví dụ, một job làm mới metadata thường hoàn tất trong vài phút. Nếu dịch vụ bên ngoài chậm và job kéo dài một giờ, LongTaskTimer cho phép cảnh báo ngay trong khi job vẫn chạy. Với Timer thông thường, cảnh báo dựa trên thời lượng của lần chạy đó chỉ có thể được đánh giá sau khi job kết thúc.
+For example, a metadata refresh job usually completes in a few minutes. If an external service slows down and the job drags on for an hour, `LongTaskTimer` enables alerting while the job is still running. With a regular `Timer`, an alert on that run's duration could only be evaluated after the job finishes.
 
-## 2. Phân biệt Timer và LongTaskTimer
+## 2. Distinguishing `Timer` and `LongTaskTimer`
 
-Hai meter đều đo thời gian nhưng công bố dữ liệu với mục tiêu khác nhau:
+Both meters measure time, but they publish data for different purposes:
 
-| Đặc điểm | Timer | LongTaskTimer |
+| Characteristic | Timer | LongTaskTimer |
 |---|---|---|
-| Khi bắt đầu ghi nhận | Khi method bắt đầu hoặc khi gọi record | Khi sample được start |
-| Khi công bố thời lượng | Sau khi thao tác hoàn tất | Trong khi thao tác còn chạy |
-| Số lần thực thi | Count của các lần đã hoàn tất | activeTasks của các lần đang chạy |
-| Tổng thời lượng | Tổng thời lượng các lần đã ghi | Tổng thời lượng đã trôi qua của các lần đang active |
-| Max | Giá trị max theo cấu hình và cửa sổ thống kê | Thời lượng của tác vụ active lâu nhất |
-| Lịch sử sau khi hoàn tất | Có count và total time | Không giữ số liệu của tác vụ đã hoàn tất |
-| Câu hỏi chính | Các lần thực thi đã mất bao lâu? | Hiện có bao nhiêu tác vụ chạy và chúng đã chạy bao lâu? |
+| When recording starts | When the method starts or `record` is called | When the sample is started |
+| When duration is published | After the operation completes | While the operation is still running |
+| Execution count | Count of completed executions | `activeTasks` of currently running executions |
+| Total duration | Total duration of recorded executions | Total elapsed duration of currently active executions |
+| Max | Max value per configuration and statistical window | Duration of the longest-running active task |
+| History after completion | Keeps count and total time | Does not retain metrics of completed tasks |
+| Primary question | How long did completed executions take? | How many tasks are running right now and how long have they been running? |
 
-Giả sử có hai lần chạy đồng thời, một lần đã chạy 30 giây và lần còn lại đã chạy 10 giây:
+Suppose there are two concurrent runs, one running for 30 seconds and the other for 10 seconds:
 
-- activeTasks bằng 2.
-- duration(TimeUnit.SECONDS) xấp xỉ 40 giây.
-- max(TimeUnit.SECONDS) xấp xỉ 30 giây.
+- `activeTasks` equals 2.
+- `duration(TimeUnit.SECONDS)` is approximately 40 seconds.
+- `max(TimeUnit.SECONDS)` is approximately 30 seconds.
 
-Khi tác vụ 30 giây kết thúc, activeTasks giảm còn 1, duration còn xấp xỉ 10 giây và max cũng xấp xỉ 10 giây. Các giá trị này mô tả tập tác vụ đang chạy tại thời điểm đọc, không phải tổng lịch sử.
+When the 30-second task finishes, `activeTasks` drops to 1, `duration` drops to approximately 10 seconds, and `max` also becomes approximately 10 seconds. These values describe the set of currently running tasks at read time, not historical totals.
 
-## 3. @Timed có thuộc tính longTask
+## 3. `@Timed` with the `longTask` Attribute
 
-Annotation nằm trong package **io.micrometer.core.annotation**. Thuộc tính **longTask** chọn loại meter:
+The annotation resides in the **io.micrometer.core.annotation** package. The **longTask** attribute selects the meter type:
 
 ~~~java
 @Timed(
     value = "metadata.refresh.active",
     longTask = true,
-    description = "Thời lượng của các lần làm mới metadata đang chạy",
+    description = "Duration of currently running metadata refreshes",
     extraTags = {"job", "metadata-refresh"}
 )
 public void refreshMetadata() {
@@ -57,32 +57,32 @@ public void refreshMetadata() {
 }
 ~~~
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| value | Tên metric được đăng ký |
-| longTask | true để dùng LongTaskTimer |
-| description | Mô tả meter |
-| extraTags | Các cặp key-value tag cố định |
-| histogram | Bật percentile histogram cho Timer thông thường |
-| percentiles | Chọn percentile phía ứng dụng cho Timer thông thường |
-| serviceLevelObjectives | Các ngưỡng SLO cho Timer thông thường |
+| `value` | Registered metric name |
+| `longTask` | `true` to use `LongTaskTimer` |
+| `description` | Meter description |
+| `extraTags` | Fixed key-value tag pairs |
+| `histogram` | Enables percentile histograms for a regular `Timer` |
+| `percentiles` | Selects client-side percentiles for a regular `Timer` |
+| `serviceLevelObjectives` | SLO thresholds for a regular `Timer` |
 
-Với longTask, hãy tập trung vào tên meter, description và các tag biết được ngay khi tác vụ bắt đầu. Các thống kê phân phối dành cho Timer thông thường không nên được hiểu là cách cấu hình lịch sử hoàn tất cho LongTaskTimer. LongTaskTimer có tập phép đo active riêng.
+With `longTask`, focus on the meter name, description, and tags known as soon as the task starts. Distribution statistics intended for a regular `Timer` should not be treated as a way to configure completion history for `LongTaskTimer`. `LongTaskTimer` has its own set of active measurements.
 
-Tag phải có cardinality thấp. Ví dụ, tag job có thể là metadata-refresh hoặc invoice-export. Không dùng job ID, request ID, tên file tùy ý hoặc user ID làm tag; mỗi giá trị mới có thể tạo một meter ID mới.
+Tags must have low cardinality. For example, a `job` tag could be `metadata-refresh` or `invoice-export`. Do not use job ID, request ID, arbitrary file name, or user ID as tags; each new value can create a new meter ID.
 
-## 4. @Timed chỉ có tác dụng khi có thành phần xử lý annotation
+## 4. `@Timed` Only Takes Effect When an Annotation Processor Is Present
 
-Bản thân @Timed chỉ là metadata gắn vào method hoặc type. Một framework hoặc aspect phải đọc annotation và thực hiện việc ghi nhận. Spring Boot không tự động áp dụng @Timed cho mọi method trong mọi bean.
+`@Timed` itself is merely metadata attached to a method or type. A framework or aspect must read the annotation and perform the recording. Spring Boot does not automatically apply `@Timed` to every method in every bean.
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-- **Spring Data Repository**: Spring Boot hỗ trợ @Timed trên Repository interface và method. Có thể dùng longTask = true để tạo LongTaskTimer cho lời gọi repository.
-- **Service hoặc bean thông thường**: cần cấu hình Micrometer TimedAspect hoặc cơ chế AspectJ tương đương để các method được proxy có thể được intercept.
+- **Spring Data Repository**: Spring Boot supports `@Timed` on Repository interfaces and methods. You can use `longTask = true` to create a `LongTaskTimer` for repository invocations.
+- **Regular service or bean**: requires configuring Micrometer `TimedAspect` or an equivalent AspectJ mechanism so proxied methods can be intercepted.
 
-Micrometer cung cấp TimedAspect trong module micrometer-core. Với Spring Boot, có thể đăng ký aspect thành bean:
+Micrometer provides `TimedAspect` in the `micrometer-core` module. With Spring Boot, you can register the aspect as a bean:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -101,15 +101,15 @@ public class MetricsAopConfiguration {
 }
 ~~~
 
-TimedAspect là một aspect đang ở trạng thái incubating trong Micrometer. Hãy kiểm tra API và hành vi của phiên bản Micrometer mà ứng dụng khóa khi nâng cấp.
+`TimedAspect` is an incubating aspect in Micrometer. Verify the API and behavior of the Micrometer version your application locks when upgrading.
 
-Ứng dụng cần có Spring AOP proxy infrastructure. Với Spring Boot, dependency spring-boot-starter-aop thường được dùng để cung cấp cấu hình AOP và thư viện cần thiết:
+The application needs Spring AOP proxy infrastructure. With Spring Boot, the `spring-boot-starter-aop` dependency is commonly used to supply the AOP configuration and required libraries:
 
 ~~~gradle
 implementation("org.springframework.boot:spring-boot-starter-aop")
 ~~~
 
-Sau khi cấu hình, một bean Spring có thể dùng @Timed:
+Once configured, a Spring bean can use `@Timed`:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -129,13 +129,13 @@ public class MetadataRefreshService {
 }
 ~~~
 
-Method phải được gọi qua Spring proxy thì aspect mới intercept được. Nếu gọi nội bộ bằng this.refresh() trong cùng object, lời gọi không đi qua proxy và phép đo có thể không được kích hoạt. Method cũng phải phù hợp với cách proxy đang dùng; tránh đặt instrumentation lên private hoặc final method khi proxy không thể intercept chúng.
+The method must be invoked through a Spring proxy for the aspect to intercept it. Calling `this.refresh()` internally within the same object bypasses the proxy and the measurement may not be triggered. The method must also be compatible with the proxy strategy in use; avoid placing instrumentation on `private` or `final` methods when the proxy cannot intercept them.
 
-Không tạo TimedAspect nhiều lần cho cùng registry nếu không có chủ đích. Một aspect bean dùng chung thường là đủ cho các bean được proxy trong ApplicationContext.
+Do not create `TimedAspect` multiple times for the same registry unintentionally. One shared aspect bean is usually sufficient for proxied beans in the `ApplicationContext`.
 
-## 5. Ví dụ với tác vụ chạy theo lịch
+## 5. Example with Scheduled Tasks
 
-Job làm mới dữ liệu là một ví dụ điển hình cho LongTaskTimer:
+A data refresh job is a classic example for `LongTaskTimer`:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -158,7 +158,7 @@ public class MetadataRefreshJob {
 }
 ~~~
 
-Ứng dụng cũng cần bật scheduling bằng @EnableScheduling hoặc cấu hình tương đương để Spring đăng ký method @Scheduled.
+The application also needs scheduling enabled via `@EnableScheduling` or equivalent configuration so Spring registers `@Scheduled` methods.
 
 ~~~java
 @Service
@@ -170,19 +170,19 @@ public class MetadataRefreshService {
         extraTags = {"job", "metadata-refresh"}
     )
     public void refresh() {
-        // Gọi nguồn dữ liệu, đồng bộ và cập nhật trạng thái.
+        // Call data source, synchronize, and update state.
         metadataClient.refreshAll();
     }
 }
 ~~~
 
-Trong ví dụ này, scheduler gọi một bean service riêng. Lời gọi service đi qua proxy của Spring nên TimedAspect có thể bắt đầu và dừng LongTaskTimer. Nếu đặt @Timed trực tiếp lên method được scheduler gọi, hãy xác nhận bean vẫn được proxy và scheduler gọi method qua proxy đó.
+In this example, the scheduler calls a separate service bean. The service call passes through the Spring proxy so `TimedAspect` can start and stop the `LongTaskTimer`. If you place `@Timed` directly on the `@Scheduled` method, confirm that the bean is still proxied and that the scheduler invokes the method through that proxy.
 
-Không nhầm @Timed với @Scheduled. @Scheduled quyết định thời điểm gọi method; @Timed đo thời gian thực thi method. Một annotation không tự thay thế chức năng của annotation còn lại.
+Do not confuse `@Timed` with `@Scheduled`. `@Scheduled` decides when the method is called; `@Timed` measures the method's execution duration. Neither annotation replaces the functionality of the other.
 
-## 6. LongTaskTimer bắt đầu và dừng lúc nào?
+## 6. When Does `LongTaskTimer` Start and Stop?
 
-Với method đồng bộ, TimedAspect bắt đầu LongTaskTimer trước khi gọi method và dừng sample khi method trả về hoặc ném exception. Do đó, thời gian xử lý lỗi cũng đi qua nhánh cleanup và không để sample tiếp tục active sau khi method đã thoát.
+For synchronous methods, `TimedAspect` starts the `LongTaskTimer` before invoking the method and stops the sample when the method returns or throws an exception. Consequently, error paths still go through cleanup and do not leave the sample active after the method exits.
 
 ~~~java
 @Timed(value = "reports.export.active", longTask = true)
@@ -191,7 +191,7 @@ public void exportReport() {
 }
 ~~~
 
-Vòng đời có thể hình dung như sau:
+The lifecycle can be visualized as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -200,18 +200,18 @@ sequenceDiagram
     participant Service
     participant Registry as LongTaskTimer
 
-    Caller->>Proxy: Gọi exportReport()
+    Caller->>Proxy: Call exportReport()
     Proxy->>Registry: start sample
     Proxy->>Service: proceed()
-    Service-->>Service: Đang xuất dữ liệu
-    Note over Registry: activeTasks tăng và duration tiếp tục tăng
-    Service-->>Proxy: return hoặc throw
+    Service-->>Service: Exporting data
+    Note over Registry: activeTasks increases and duration keeps rising
+    Service-->>Proxy: return or throw
     Proxy->>Registry: stop sample
-    Note over Registry: activeTasks giảm
-    Proxy-->>Caller: Trả kết quả hoặc ném lại exception
+    Note over Registry: activeTasks decreases
+    Proxy-->>Caller: Return result or rethrow exception
 ~~~
 
-Nếu method trả về **CompletionStage** hoặc một kiểu con như CompletableFuture, TimedAspect giữ sample active cho đến khi stage hoàn tất bình thường hoặc exceptional. Như vậy, LongTaskTimer đo thời gian của công việc bất đồng bộ cho đến khi kết quả cuối cùng được hoàn thành, thay vì chỉ đo thời gian tạo future.
+If the method returns a **CompletionStage** or a subtype such as `CompletableFuture`, `TimedAspect` keeps the sample active until the stage completes normally or exceptionally. Thus, `LongTaskTimer` measures the asynchronous work until the final result is complete, rather than only measuring future creation time.
 
 ~~~java
 @Timed(value = "reports.export.active", longTask = true)
@@ -220,11 +220,11 @@ public CompletableFuture<ExportResult> exportAsync() {
 }
 ~~~
 
-Lưu ý, TimedAspect nhận diện CompletionStage. Không mặc định rằng mọi kiểu bất đồng bộ đều được theo dõi đến lúc hoàn tất. Với Future không triển khai CompletionStage hoặc reactive type như Mono/Flux, method có thể trả về trước khi công việc thực tế kết thúc; aspect không tự động chờ tín hiệu hoàn tất của những kiểu này. Với reactive pipeline, hãy dùng instrumentation phù hợp với Reactor/Observation hoặc tự đặt ranh giới đo theo subscribe và terminal signal.
+Note that `TimedAspect` recognizes `CompletionStage`. Do not assume all asynchronous types are tracked until completion. With a `Future` that does not implement `CompletionStage` or reactive types like `Mono`/`Flux`, the method may return before the actual work ends; the aspect does not automatically wait for completion signals of those types. For reactive pipelines, use Reactor/Observation-compatible instrumentation or manually place measurement boundaries on subscribe and terminal signals.
 
-## 7. Đọc dữ liệu tác vụ đang chạy qua LongTaskTimer
+## 7. Reading Active Task Data via `LongTaskTimer`
 
-Sau khi method được intercept và sample bắt đầu, registry có meter LongTaskTimer theo tên và tag đã khai báo. Có thể truy vấn trực tiếp:
+Once the method is intercepted and the sample starts, the registry holds the `LongTaskTimer` meter under the declared name and tags. You can query it directly:
 
 ~~~java
 LongTaskTimer timer = registry.get("metadata.refresh.active")
@@ -240,57 +240,57 @@ double longestActiveSeconds =
     timer.max(TimeUnit.SECONDS);
 ~~~
 
-Ba phép đo có ý nghĩa:
+Meaning of the three measurements:
 
-- **activeTasks()**: số lần thực thi hiện chưa kết thúc.
-- **duration(TimeUnit)**: tổng thời gian đã trôi qua của tất cả lần thực thi còn active.
-- **max(TimeUnit)**: thời lượng của lần thực thi active lâu nhất.
+- **activeTasks()**: number of executions that have not yet finished.
+- **duration(TimeUnit)**: total elapsed time of all currently active executions.
+- **max(TimeUnit)**: duration of the longest-running active execution.
 
-Nếu có ba job đang chạy được 5, 8 và 12 giây, activeTasks là 3, duration xấp xỉ 25 giây và max xấp xỉ 12 giây. Nếu job 12 giây kết thúc, các phép đo được tính lại trên hai job còn lại.
+If three jobs have been running for 5, 8, and 12 seconds, `activeTasks` is 3, `duration` is approximately 25 seconds, and `max` is approximately 12 seconds. When the 12-second job finishes, the metrics are recalculated over the remaining two jobs.
 
-Khi không có tác vụ đang chạy, activeTasks, duration và max của tập active trở về 0. Không diễn giải duration là tổng thời gian đã xử lý trong ngày hoặc tổng thời gian của mọi job đã hoàn tất.
+When no tasks are running, `activeTasks`, `duration`, and `max` of the active set return to 0. Do not interpret `duration` as total processing time for the day or total time of all completed jobs.
 
-## 8. Đọc dữ liệu qua Spring Boot Actuator
+## 8. Reading Data via Spring Boot Actuator
 
-Nếu Actuator được cấu hình và endpoint metrics được expose, có thể kiểm tra meter bằng HTTP:
+If Actuator is configured and the metrics endpoint is exposed, you can inspect the meter over HTTP:
 
 ~~~text
 GET /actuator/metrics/metadata.refresh.active
 ~~~
 
-Endpoint trả về tên meter, measurements và các tag có sẵn. Với LongTaskTimer, các phép đo tương ứng thường gồm active task count, duration và max. Tên statistic và định dạng phản hồi cụ thể phụ thuộc phiên bản Spring Boot và registry.
+The endpoint returns the meter name, measurements, and available tags. For `LongTaskTimer`, corresponding measurements typically include active task count, duration, and max. Exact statistic names and response formatting depend on the Spring Boot version and registry.
 
-Có thể lọc theo tag:
+You can filter by tag:
 
 ~~~text
 GET /actuator/metrics/metadata.refresh.active?tag=job:metadata-refresh
 ~~~
 
-Endpoint metrics của Actuator hữu ích để kiểm tra meter đã được đăng ký và các giá trị hiện tại. Nó không nhất thiết hiển thị cùng tên chuỗi với exporter. Ví dụ, Prometheus có thể chuẩn hóa tên metric và đơn vị; cấu trúc series cụ thể phụ thuộc PrometheusMeterRegistry.
+The Actuator metrics endpoint is useful for verifying that a meter is registered and checking current values. It does not necessarily display the same series names as an exporter. For example, Prometheus may normalize metric names and units; exact series structure depends on `PrometheusMeterRegistry`.
 
-Khi kiểm tra trên dashboard, hãy xác định series nào biểu diễn số task active, tổng duration active và max active duration. Không giả định mọi registry đều đặt hậu tố hoặc tên chuỗi giống nhau.
+When checking dashboards, identify which series represent active task count, total active duration, and max active duration. Do not assume every registry uses identical suffixes or series names.
 
-## 9. Cách diễn giải các số liệu trên dashboard
+## 9. How to Interpret the Metrics on a Dashboard
 
-Các phép đo LongTaskTimer hỗ trợ một số câu hỏi vận hành:
+`LongTaskTimer` measurements answer several operational questions:
 
-| Tín hiệu | Cách đọc | Câu hỏi cần điều tra |
+| Signal | Interpretation | Question to Investigate |
 |---|---|---|
-| activeTasks tăng liên tục | Nhiều lần chạy đang chồng lấn hoặc chưa kết thúc | Scheduler có khởi chạy job mới trước khi job cũ xong không? |
-| duration tăng nhanh | Tổng thời lượng của các task active đang tăng | Có quá nhiều tác vụ đồng thời hoặc từng task đang chậm không? |
-| max tăng vượt ngưỡng | Có ít nhất một task đang chạy quá lâu | Phụ thuộc bên ngoài, lock hoặc batch có bị nghẽn không? |
-| activeTasks không giảm | Sample chưa dừng hoặc công việc thực sự bị treo | Có đường thoát nào không đi qua cleanup không? |
-| activeTasks bằng 0 | Không có task active tại thời điểm scrape | Job đã hoàn tất, chưa chạy hay bị bỏ lịch? |
+| `activeTasks` climbs continuously | Multiple runs are overlapping or not finishing | Is the scheduler launching new jobs before previous ones finish? |
+| `duration` rises rapidly | Total elapsed time of active tasks is growing | Are there too many concurrent tasks or is each task running slowly? |
+| `max` exceeds threshold | At least one task has been running too long | Is an external dependency, lock, or batch stuck? |
+| `activeTasks` does not drop | Sample never stopped or work is truly hung | Is there an exit path bypassing cleanup? |
+| `activeTasks` equals 0 | No active tasks at scrape time | Did the job finish, not run yet, or skip its schedule? |
 
-Một cảnh báo có thể được tạo khi max active duration vượt thời gian vận hành cho phép. Với push registry, cảnh báo xuất hiện ở lần publish tiếp theo; với pull registry, nó xuất hiện ở lần scrape tiếp theo. Do đó, độ trễ phát hiện còn phụ thuộc chu kỳ xuất hoặc scrape.
+An alert can be triggered when `max` active duration exceeds the allowed operational window. With a push registry, the alert surfaces on the next publish; with a pull registry, it surfaces on the next scrape. Therefore, detection latency also depends on the export or scrape interval.
 
-Không nên cảnh báo chỉ dựa trên duration tổng nếu hệ thống cho phép nhiều job chạy đồng thời. Tổng duration tăng khi số task tăng, ngay cả khi từng task vẫn chạy bình thường. Đối với phát hiện một job bị treo, max thường là tín hiệu phù hợp hơn; kết hợp activeTasks để hiểu số lượng công việc đang chồng lấn.
+Do not alert solely on total `duration` if the system allows multiple concurrent jobs. Total `duration` increases as task count increases, even when every individual task is running normally. To detect a stalled job, `max` is usually the better signal; combine it with `activeTasks` to understand the degree of overlapping work.
 
-## 10. Kết hợp LongTaskTimer với Timer thông thường
+## 10. Combining `LongTaskTimer` with a Regular `Timer`
 
-LongTaskTimer chỉ công bố tác vụ đang chạy. Sau khi sample dừng, nó không giữ lại count và total time của lần thực thi đã hoàn tất. Nếu cần cả hai góc nhìn, hãy dùng một metric name riêng cho Timer và LongTaskTimer.
+`LongTaskTimer` only publishes currently running tasks. Once a sample stops, it does not retain the count and total time of completed executions. If you need both perspectives, use separate metric names for the `Timer` and the `LongTaskTimer`.
 
-Spring Boot hỗ trợ @Timed trên Spring Data Repository. Với repository invocation, một @Timed có longTask = true cần metric name riêng và có thể được kết hợp với short task timer. Với service method thông thường, có thể dùng @Timed longTask cho trạng thái active và ghi Timer riêng ở lớp điều phối:
+Spring Boot supports `@Timed` on Spring Data Repositories. For repository invocations, an `@Timed` with `longTask = true` requires a separate metric name and can be combined with a short-task timer. For regular service methods, you can use `@Timed` `longTask` for active state and record a separate `Timer` in the coordinating layer:
 
 ~~~java
 @Component
@@ -318,19 +318,19 @@ public class ReportRefreshCoordinator {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- metadata.refresh.active là LongTaskTimer do @Timed longTask tạo.
-- metadata.refresh.duration là Timer ghi nhận thời lượng sau khi lần gọi hoàn tất.
-- Timer.Sample dừng trong finally nên cả trường hợp exception đều có một lần ghi nhận thời lượng hoàn tất.
+- `metadata.refresh.active` is the `LongTaskTimer` created by `@Timed` `longTask`.
+- `metadata.refresh.duration` is the `Timer` recording duration after the call completes.
+- `Timer.Sample` stops in `finally` so exception cases still record a completed duration.
 
-Không dùng cùng một metric name cho LongTaskTimer và Timer. Hai meter có loại và ý nghĩa thống kê khác nhau; hãy dùng tên rõ ràng để backend không trộn lẫn.
+Do not use the same metric name for `LongTaskTimer` and `Timer`. The two meters have different types and statistical semantics; use distinct names so the backend does not mix them up.
 
-## 11. Tag và cardinality của @Timed longTask
+## 11. Tags and Cardinality for `@Timed` `longTask`
 
-LongTaskTimer tạo meter theo tên và tổ hợp tag. Nếu mỗi lần chạy có một giá trị tag mới, registry có thể tạo thêm một meter ID. Vì vậy, tag phải phản ánh nhóm tác vụ có tập giá trị hữu hạn.
+`LongTaskTimer` creates a meter per name and tag combination. If each run introduces a new tag value, the registry can create an additional meter ID. Therefore, tags must reflect task groups with a bounded set of values.
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ~~~java
 @Timed(
@@ -343,29 +343,29 @@ public void processInvoices() {
 }
 ~~~
 
-Ví dụ không phù hợp là gắn job ID hoặc file ID vào extraTags. Những định danh riêng này tạo cardinality cao và làm tăng bộ nhớ cùng số chuỗi thời gian ở backend.
+An inappropriate example is attaching a job ID or file ID to `extraTags`. Those unique identifiers create high cardinality and increase memory usage and backend time-series counts.
 
-Một LongTaskTimer có thể đại diện cho nhiều lần chạy đồng thời có cùng tag. Các phép đo active được cộng gộp trên meter đó. Nếu cần xác định chính xác job nào đang treo, dùng log hoặc trace với định danh riêng; không đưa định danh đó vào metric tag.
+A single `LongTaskTimer` can represent multiple concurrent runs sharing the same tags. Active measurements are aggregated onto that meter. If you need to identify exactly which specific job is hung, use logs or traces with unique identifiers; do not put those identifiers into metric tags.
 
-Với LongTaskTimer, tag cần có sẵn khi sample bắt đầu. Không thể dùng trạng thái cuối cùng của method để thay đổi tag cho sample đã active. Nếu cần phân tích kết quả success/failure sau khi hoàn tất, ghi thêm Counter hoặc Timer thông thường với outcome tag có tập giá trị hữu hạn.
+For `LongTaskTimer`, tags must be available when the sample starts. You cannot use the method's final outcome to alter tags on an already active sample. If you need success/failure analysis after completion, record an additional `Counter` or regular `Timer` with a bounded `outcome` tag.
 
-## 12. Các giới hạn của AOP và @Timed
+## 12. Limitations of AOP and `@Timed`
 
-Khi sử dụng TimedAspect, cần kiểm tra các điều kiện sau:
+When using `TimedAspect`, verify the following conditions:
 
-- Bean phải do Spring quản lý hoặc được AspectJ weaving theo cách tương ứng.
-- Lời gọi phải đi qua proxy; self-invocation không được intercept bởi proxy-based Spring AOP.
-- Method không nên là private hoặc final nếu proxy strategy không thể intercept method đó.
-- TimedAspect không tự xử lý meta-annotation có chứa @Timed.
-- Spring Boot không tự động áp dụng @Timed cho mọi service method; cấu hình TimedAspect cho những method cần đo.
-- Nếu một component đã được framework instrumentation, tránh thêm @Timed trùng cho cùng một thao tác.
-- Với CompletionStage, sample được giữ đến khi stage hoàn tất; các kiểu asynchronous khác cần instrumentation riêng.
+- The bean must be Spring-managed or woven by AspectJ accordingly.
+- Calls must go through the proxy; self-invocation is not intercepted by proxy-based Spring AOP.
+- The method should not be `private` or `final` if the proxy strategy cannot intercept it.
+- `TimedAspect` does not automatically handle meta-annotations containing `@Timed`.
+- Spring Boot does not automatically apply `@Timed` to every service method; configure `TimedAspect` for methods needing measurement.
+- If a component is already instrumented by the framework, avoid adding a duplicate `@Timed` for the same operation.
+- For `CompletionStage`, the sample is held until the stage completes; other asynchronous types require separate instrumentation.
 
-Nếu method không thể được intercept, có thể dùng LongTaskTimer trực tiếp:
+If a method cannot be intercepted, you can use `LongTaskTimer` directly:
 
 ~~~java
 LongTaskTimer timer = LongTaskTimer.builder("metadata.refresh.active")
-    .description("Thời gian làm mới metadata đang chạy")
+    .description("Duration of running metadata refreshes")
     .register(registry);
 
 public void refresh() {
@@ -379,11 +379,11 @@ public void refresh() {
 }
 ~~~
 
-Cách dùng thủ công phù hợp khi cần kiểm soát ranh giới tác vụ chính xác hoặc không muốn phụ thuộc AOP. Mỗi lần start cần có một lần stop trong mọi đường thoát có kiểm soát.
+Manual usage is appropriate when you need precise control over task boundaries or want to avoid AOP dependencies. Every `start` must have a matching `stop` across all controlled exit paths.
 
-## 13. Kiểm thử @Timed longTask
+## 13. Testing `@Timed` `longTask`
 
-Kiểm thử cần chứng minh rằng meter active xuất hiện trong lúc method còn chạy và trở về 0 sau khi method kết thúc. Có thể dùng CountDownLatch để giữ method đang thực thi trong một khoảng thời gian có kiểm soát:
+Tests need to prove that the active meter appears while the method is still running and returns to 0 after the method finishes. You can use a `CountDownLatch` to hold the method execution in a controlled window:
 
 ~~~java
 @Service
@@ -399,7 +399,7 @@ public class BlockingRefreshService {
 }
 ~~~
 
-Một kiểm thử tích hợp trong Spring context có thể thực hiện như sau:
+An integration test in the Spring context can be written as follows:
 
 ~~~java
 @Test
@@ -432,57 +432,56 @@ void exposesActiveTaskUntilMethodCompletes() throws Exception {
 }
 ~~~
 
-Kiểm thử này cần TimedAspect được đăng ký trong test ApplicationContext và service phải được gọi qua Spring proxy. Trong ví dụ, executor bên ngoài chỉ giúp test quan sát method trong lúc đang chờ latch; LongTaskTimer được tạo bởi aspect.
+This test requires `TimedAspect` to be registered in the test `ApplicationContext` and `service` to be called through a Spring proxy. In the example, the external executor only lets the test observe the method while it waits on the latch; the `LongTaskTimer` is created by the aspect.
 
-Nên kiểm tra thêm:
+Additional checks to perform:
 
-- Method kết thúc bình thường thì activeTasks giảm.
-- Method ném exception thì activeTasks vẫn giảm.
-- CompletionStage chỉ dừng sample khi stage hoàn tất.
-- Hai lần gọi đồng thời cùng tag làm activeTasks tăng lên 2.
-- Meter name và extraTags đúng như cấu hình.
-- Không có tag riêng cho từng lần chạy.
-- Nếu dùng cả Timer và LongTaskTimer, hai metric name tách biệt và Timer count tăng sau khi hoàn tất.
+- When the method completes normally, `activeTasks` decreases.
+- When the method throws an exception, `activeTasks` still decreases.
+- `CompletionStage` stops the sample only when the stage completes.
+- Two concurrent calls with the same tags raise `activeTasks` to 2.
+- Meter name and `extraTags` match configuration.
+- No per-run unique tags are added.
+- If using both `Timer` and `LongTaskTimer`, the two metric names are distinct and the `Timer` count increases after completion.
 
-Dùng timeout cho latch và Future để tránh test bị treo nếu assertion thất bại. Sau mỗi test, luôn giải phóng latch và shutdown executor.
+Use timeouts on latches and `Future` calls to prevent tests from hanging if an assertion fails. After each test, always release latches and shut down executors.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ @Timed tự động chạy trên mọi method | Không có meter vì chưa có aspect hoặc framework hỗ trợ | Đăng ký TimedAspect cho service method |
-| Gọi method bằng self-invocation | AOP proxy không intercept | Gọi qua bean proxy khác |
-| Dùng Timer khi cần biết task đang chạy | Không có số liệu cho đến khi task hoàn tất | Dùng longTask = true |
-| Đọc duration như lịch sử đã hoàn tất | Diễn giải sai dữ liệu active | Chỉ xem duration là tổng của các task đang chạy |
-| Dùng cùng metric name cho Timer và LongTaskTimer | Xung đột loại meter hoặc semantics | Dùng tên riêng cho active và completed |
-| Dùng job ID làm tag | Cardinality tăng theo từng lần chạy | Dùng nhóm tác vụ có tập giá trị hữu hạn |
-| Cho rằng Future/Mono được theo dõi đến khi hoàn tất | LongTaskTimer có thể dừng khi method trả về | Kiểm tra kiểu trả về; dùng CompletionStage hoặc instrumentation reactive phù hợp |
-| Không dừng sample trong nhánh lỗi khi đo thủ công | Task active bị giữ lại sau khi công việc kết thúc | Đặt stop trong finally |
-| Coi activeTasks bằng 0 là job đã chạy thành công | Không phân biệt chưa chạy, đã xong hoặc bị bỏ lịch | Kết hợp trạng thái job, log và metric completed |
+| Assuming `@Timed` automatically runs on every method | No meter because no aspect or framework support exists | Register `TimedAspect` for service methods |
+| Calling the method via self-invocation | AOP proxy does not intercept | Call through another bean proxy |
+| Using `Timer` when needing to know active tasks | No data until the task finishes | Use `longTask = true` |
+| Reading `duration` as completed history | Misinterprets active data | Treat `duration` strictly as the sum of running tasks |
+| Using the same metric name for `Timer` and `LongTaskTimer` | Meter type or semantic conflict | Use separate names for active and completed |
+| Using job ID as a tag | Cardinality grows per run | Use bounded task groups |
+| Assuming `Future`/`Mono` is tracked until completion | `LongTaskTimer` may stop when the method returns | Check return type; use `CompletionStage` or suitable reactive instrumentation |
+| Failing to stop the sample on error paths when measuring manually | Active task remains stuck after work ends | Put `stop` in `finally` |
+| Treating `activeTasks == 0` as job succeeded | Cannot tell unstarted, completed, or skipped runs | Combine job status, logs, and completed metrics |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Chọn LongTaskTimer cho công việc cần quan sát trong lúc đang chạy.
-- [ ] Đặt tên metric riêng cho trạng thái active.
-- [ ] Dùng @Timed(longTask = true) trên method được framework hoặc TimedAspect xử lý.
-- [ ] Đăng ký TimedAspect nếu cần đo service method thông thường.
-- [ ] Bảo đảm lời gọi đi qua Spring proxy.
-- [ ] Dùng CompletionStage nếu cần aspect chờ hoàn tất công việc bất đồng bộ.
-- [ ] Đọc activeTasks, duration và max theo đúng ngữ nghĩa active.
-- [ ] Dùng Timer riêng nếu cần count và total time của tác vụ đã hoàn tất.
-- [ ] Giữ extraTags có cardinality thấp và giá trị ổn định.
-- [ ] Không đưa job ID hoặc request ID vào metric tag.
-- [ ] Kiểm tra endpoint Actuator và dữ liệu backend.
-- [ ] Kiểm thử success, exception, concurrency và async completion.
-- [ ] Đặt ngưỡng cảnh báo dựa trên max active duration và chu kỳ scrape/publish.
+- [ ] Choose `LongTaskTimer` for work that needs visibility while running.
+- [ ] Set a separate metric name for active state.
+- [ ] Use `@Timed(longTask = true)` on methods handled by the framework or `TimedAspect`.
+- [ ] Register `TimedAspect` when measuring regular service methods.
+- [ ] Ensure calls pass through a Spring proxy.
+- [ ] Use `CompletionStage` if the aspect must wait for asynchronous work completion.
+- [ ] Read `activeTasks`, `duration`, and `max` according to active semantics.
+- [ ] Use a separate `Timer` if you need count and total time of completed tasks.
+- [ ] Keep `extraTags` low-cardinality with stable values.
+- [ ] Do not put job IDs or request IDs into metric tags.
+- [ ] Verify the Actuator endpoint and backend data.
+- [ ] Test success, exception, concurrency, and async completion.
+- [ ] Base alert thresholds on `max` active duration and the scrape/publish interval.
 
-@Timed với longTask giúp theo dõi công việc trong lúc nó còn chạy. TimedAspect bắt đầu LongTaskTimer khi method được intercept và dừng khi method hoặc CompletionStage hoàn tất. Hãy đọc activeTasks, duration và max như trạng thái hiện tại; dùng Timer riêng để lưu thời lượng hoàn tất, giữ tag có cardinality thấp và xác minh method thực sự đi qua AOP proxy trước khi tin vào số liệu.
+`@Timed` with `longTask` helps monitor work while it is still running. `TimedAspect` starts a `LongTaskTimer` when the method is intercepted and stops it when the method or `CompletionStage` completes. Read `activeTasks`, `duration`, and `max` as current active state; use a separate `Timer` to capture completed durations, keep tags low-cardinality, and verify that methods actually go through the AOP proxy before trusting the numbers.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html)
 - [Micrometer Timers and @Timed](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Spring Boot Metrics — Spring Data Repository Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Timed Annotation API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/annotation/Timed.html)
 - [TimedAspect API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/aop/TimedAspect.html)
-

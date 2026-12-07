@@ -1,87 +1,87 @@
-# Composite monitor và quan hệ giữa các monitor thành phần
+# Composite Monitors and Relationships Between Constituent Monitors
 
-Một tỷ lệ lỗi cao trên vài request có thể khác với tỷ lệ lỗi cao trên hàng nghìn request. Một tín hiệu tài nguyên bất thường có thể cần được xem cùng ảnh hưởng của dịch vụ trước khi tạo thông báo khẩn cấp. Khi mỗi điều kiện đã được một monitor xác định rõ, Composite monitor cho phép kết hợp các kết quả đó thành một điều kiện vận hành cụ thể hơn.
+A high error rate across a few requests differs from a high error rate across thousands of requests. An unusual resource signal may need to be viewed alongside service impact before creating an urgent notification. When each condition has been clearly defined by a monitor, a Composite monitor lets you combine those results into a more specific operational condition.
 
-Điểm cần hiểu là composite sử dụng **trạng thái của các monitor thành phần**. Nó không tự lấy toàn bộ metric thô, tính lại công thức nghiệp vụ hoặc chứng minh quan hệ nhân quả giữa các thành phần. Thiết kế composite tốt bắt đầu từ ý nghĩa của từng đầu vào, cách ghép nhóm và những tình huống điều kiện kết hợp có thể bỏ sót.
+The key point is that a composite uses **the status of constituent monitors**. It does not pull raw metrics itself, recompute business formulas, or prove causal relationships between constituents. Good composite design starts with each input's meaning, how groups match, and scenarios the combined condition could miss.
 
-Các dịch vụ, ngưỡng, số liệu và ID trong bài đều là giả định phục vụ học tập. Bài không thực hiện việc tạo monitor hoặc gửi thông báo thật trong tài khoản Datadog.
+Services, thresholds, metrics, and IDs in this lesson are hypothetical for learning. This lesson does not create monitors or send real notifications in a Datadog account.
 
-## 1. Mô hình: các monitor tạo trạng thái, composite kết hợp trạng thái
+## 1. Model: Constituent Monitors Produce Status, Composite Combines Status
 
-Giả sử có:
+Suppose there are:
 
 ```text
-Monitor A: tỷ lệ lỗi checkout vượt ngưỡng.
-Monitor B: lưu lượng checkout đủ lớn để áp dụng chính sách tỷ lệ lỗi.
-Monitor C: kết hợp A và B.
+Monitor A: checkout error rate exceeds threshold.
+Monitor B: checkout traffic is large enough to apply the error-rate policy.
+Monitor C: combines A and B.
 ```
 
-Quan hệ dữ liệu có thể được hình dung như sau:
+The data relationship can be visualized as:
 
 ```mermaid
 flowchart LR
-    M[Metrics của checkout] --> A[Monitor A: tỷ lệ lỗi]
-    M --> B[Monitor B: mức lưu lượng]
-    A -->|Trạng thái theo nhóm| C[Composite C: a AND b]
-    B -->|Trạng thái theo nhóm| C
-    A --> NA[Chính sách thông báo A]
-    B --> NB[Chính sách thông báo B]
-    C --> NC[Chính sách thông báo C]
+    M[Checkout metrics] --> A[Monitor A: error rate]
+    M --> B[Monitor B: traffic level]
+    A -->|Group status| C[Composite C: a AND b]
+    B -->|Group status| C
+    A --> NA[Notification policy A]
+    B --> NB[Notification policy B]
+    C --> NC[Notification policy C]
 ```
 
-Trong Datadog, composite có thể dùng tối đa 10 monitor không phải composite; không lồng một composite làm thành phần của composite khác. Biểu thức dùng các toán tử `&&`, `||`, `!` và dấu ngoặc. [Composite Monitor](https://docs.datadoghq.com/monitors/types/composite/)
+In Datadog, a composite can use up to 10 non-composite monitors; you cannot nest one composite inside another. Expressions use `&&`, `||`, `!`, and parentheses. [Composite Monitor](https://docs.datadoghq.com/monitors/types/composite/)
 
-Cách đọc ví dụ:
+How to read the example:
 
 ```text
 C = a && b
 ```
 
-C chỉ phản ánh điều kiện kết hợp khi trạng thái đầu vào thỏa biểu thức cho nhóm có thể ghép. A và B vẫn là các cấu hình có mục tiêu, cửa sổ, logic thiếu dữ liệu và vòng đời riêng.
+C reflects the combined condition only when input statuses satisfy the expression for matchable groups. A and B remain configurations with their own goals, windows, missing-data logic, and lifecycles.
 
-Đây không phải quan hệ sở hữu như một đối tượng cha quản lý toàn bộ đối tượng con. Từ góc nhìn vận hành, C phụ thuộc vào ý nghĩa và khả năng hoạt động của A/B. Nếu ai đó sửa ngưỡng A, câu hỏi mà C trả lời cũng có thể thay đổi dù biểu thức `a && b` giữ nguyên.
+This is not an ownership hierarchy where a parent manages all child objects. Operationally, C depends on A and B's meaning and health. If someone edits A's threshold, the question C answers can change even if `a && b` stays untouched.
 
-## 2. Viết hợp đồng của từng đầu vào trước khi kết hợp
+## 2. Write Each Input's Contract Before Combining
 
-Một composite sẽ khó hiểu nếu các thành phần chỉ được mô tả bằng tên mơ hồ như “monitor latency” hoặc “monitor traffic”. Với mỗi đầu vào, cần biết trạng thái đáng cảnh báo thực sự có nghĩa gì.
+A composite becomes hard to understand if constituents carry vague names like "latency monitor" or "traffic monitor." For every input, know what an alert-worthy status genuinely means.
 
-| Thuộc tính | Cần ghi rõ |
+| Attribute | Must specify |
 |---|---|
-| Câu hỏi | Điều kiện nào được monitor này xác nhận? |
-| Nguồn và đơn vị | Metric, logs, check hoặc dữ liệu nào; đơn vị giá trị là gì? |
-| Phạm vi | Môi trường, dịch vụ, region và đối tượng nào? |
-| Nhóm | Mỗi trạng thái tương ứng tổ hợp tag nào? |
-| Thời gian | Cửa sổ, delay, điều kiện mới nhóm và phục hồi ra sao? |
-| Trạng thái | Alert, Warn hoặc No Data được tạo theo logic nào? |
-| Vai trò thông báo | Đầu vào chỉ hỗ trợ composite hay cần thông báo riêng? |
+| Question | Which condition does this monitor confirm? |
+| Source and unit | Which metrics, logs, checks, or data; what value unit? |
+| Scope | Which environment, service, region, and entities? |
+| Grouping | Which tag combination corresponds to each status? |
+| Timing | What are window, delay, new-group, and recovery settings? |
+| Status | By what logic are Alert, Warn, or No Data produced? |
+| Notification role | Does the input only support the composite or notify separately? |
 
-Ví dụ hợp đồng minh họa:
+Illustrative contract example:
 
 ```text
-A — Checkout error rate cao
-Phạm vi: checkout-api/prod.
-Nhóm: service,region.
-Điều kiện chính: tỷ lệ lỗi theo request vượt 5% trong cửa sổ 5 phút.
-Chưa cấu hình warning trong ví dụ đơn giản này.
-Cần xác minh: tử số, mẫu số và việc đánh dấu request lỗi.
+A — High checkout error rate
+Scope: checkout-api/prod.
+Grouping: service,region.
+Main condition: request error rate exceeds 5% over a 5-minute window.
+Warning not configured in this simple example.
+Must verify: numerator, denominator, and error request tagging.
 
-B — Checkout có đủ lưu lượng cho chính sách này
-Phạm vi: checkout-api/prod.
-Nhóm: service,region, cùng cách nhận diện với A.
-Điều kiện chính: tổng request vượt 100 trong cửa sổ 5 phút.
-Chưa cấu hình warning trong ví dụ đơn giản này.
-Vai trò: điều kiện đủ lưu lượng, không phải một sự cố tự thân.
+B — Checkout has sufficient traffic for this policy
+Scope: checkout-api/prod.
+Grouping: service,region, same identification as A.
+Main condition: total requests exceed 100 over a 5-minute window.
+Warning not configured in this simple example.
+Role: sufficient-traffic gate, not an incident on its own.
 ```
 
-Điểm có vẻ ngược trực giác là B có thể ở Alert khi lưu lượng **đủ lớn**. Đây là cách mã hóa điều kiện đầu vào của composite, không phải khẳng định lưu lượng cao đó đang gây sự cố. Tên và mô tả B cần thể hiện rõ vai trò này để người vận hành không xử lý nhầm.
+What may seem counterintuitive is that B enters Alert when traffic is **high enough**. That encodes an input condition for the composite, not a claim that high traffic is an incident. B's name and description must clearly state this role so operators do not triage it by mistake.
 
-Tài liệu Datadog có use case kết hợp một monitor tỷ lệ lỗi với một monitor hits vượt ngưỡng. Thiết kế vẫn cần chọn metric, đơn vị và ngưỡng đúng với ứng dụng thực tế. [Composite monitor cho error rates](https://docs.datadoghq.com/monitors/guide/composite_use_cases/#error-rates)
+Datadog documentation includes a use case combining an error-rate monitor with a hits-above-threshold monitor. Designs must still pick metrics, units, and thresholds matching the real application. [Composite Monitors for Error Rates](https://docs.datadoghq.com/monitors/guide/composite_use_cases/#error-rates)
 
-Không sao chép một tên metric minh họa từ tài liệu rồi mặc định nó tồn tại trong tài khoản. APM operation, metric nghiệp vụ hoặc nguồn request của hệ thống bạn có thể khác.
+Do not copy an illustrative metric name from docs and assume it exists in your account. Your system's APM operations, business metrics, or request sources may differ.
 
-## 3. Hiểu biểu thức logic trong trường hợp đầu vào chỉ có OK và Alert
+## 3. Understand Boolean Expressions When Inputs Are Only OK and Alert
 
-Trước hết dùng mô hình đơn giản: các monitor có dữ liệu hợp lệ, đã ghép đúng nhóm và chỉ xét OK/Alert. Khi đó có thể lập bảng dự kiến:
+First use a simplified model: monitors have valid data, match groups properly, and only consider OK/Alert. You can then build an expected truth table:
 
 | A | B | a && b | a || b | a && !b |
 |---|---|---|---|---|
@@ -90,41 +90,41 @@ Trước hết dùng mô hình đơn giản: các monitor có dữ liệu hợp 
 | OK | Alert | OK | Alert | OK |
 | Alert | Alert | Alert | Alert | OK |
 
-Bảng này dùng để kiểm tra ý định trong một tập trạng thái giới hạn. Nó không thay thế quy tắc Warn và No Data của Datadog.
+This table checks intent within a limited state set. It does not replace Datadog's rules for Warn and No Data.
 
-### 3.1. AND: cần cả hai điều kiện
+### 3.1. AND: Requires Both Conditions
 
 ```text
  a && b
 ```
 
-Ví dụ: tỷ lệ lỗi cao **và** lưu lượng đủ lớn. Phù hợp khi điều kiện thứ hai là một cổng kiểm tra có ý nghĩa. Tuy nhiên, mỗi điều kiện thêm vào AND tạo thêm khả năng chặn cảnh báo nếu điều kiện đó không đúng, thiếu dữ liệu hoặc không ghép được nhóm.
+Example: high error rate **and** sufficient traffic. Useful when the second condition is a meaningful gate. However, every condition added to AND introduces another way an alert can be blocked if that condition is false, lacks data, or fails to match groups.
 
-Trước khi dùng, viết một tình huống có sự cố thật nhưng B không thỏa. Nếu tình huống đó cần phát hiện, phải có một tín hiệu hoặc chính sách khác bảo vệ, không chỉ trông chờ vào composite này.
+Before using it, write a scenario with a real incident where B is not satisfied. If that scenario needs detection, another signal or policy must guard it rather than relying solely on this composite.
 
-### 3.2. OR: một trong các điều kiện là đủ
+### 3.2. OR: Either Condition Suffices
 
 ```text
  a || b
 ```
 
-Ví dụ: ít nhất một trong hai dấu hiệu ảnh hưởng cần được đưa vào cùng một phạm vi cảnh báo. Điều này không có nghĩa hai dấu hiệu cùng nguyên nhân hoặc cần một cách xử lý giống hệt.
+Example: at least one of two impact symptoms belongs in the same alert scope. This does not mean both symptoms share a root cause or need the exact same response.
 
-Nếu A và B cần hành động hoàn toàn khác nhau, gộp chúng có thể làm thông báo khó hiểu. Chọn OR khi người nhận có thể xác định đầu vào nào đang thỏa điều kiện và có bước xử lý phù hợp.
+If A and B demand completely different actions, merging them can make notifications confusing. Choose OR when recipients can tell which input triggered and have fitting steps for each.
 
-### 3.3. NOT: đảo ý nghĩa trạng thái cần được dùng cẩn thận
+### 3.3. NOT: Inverting Status Meaning Requires Care
 
 ```text
  a && !b
 ```
 
-Một ví dụ học tập là “đã có tín hiệu tạo công việc nhưng chưa có tín hiệu hoàn tất tương ứng”. Tuy nhiên, composite không tự ghép từng transaction hoặc ID nghiệp vụ. Nếu A có sự kiện tạo của đối tượng X còn B có sự kiện hoàn tất của Y, một điều kiện tổng hợp không chứng minh X đã hoàn tất.
+A learning example is "job-created signal present without a corresponding job-completed signal." However, composites do not correlate individual transactions or business IDs. If A sees creation of item X while B sees completion of Y, an aggregated condition does not prove X finished.
 
-Muốn theo dõi một quan hệ như vậy, dữ liệu và nhóm phải biểu diễn đúng đơn vị cần ghép. Chỉ có tên monitor nghe liên quan chưa đủ để biến trạng thái của chúng thành bằng chứng cho từng công việc.
+To track such a relationship, data and grouping must represent the exact unit to correlate. Related-sounding monitor names alone do not turn their statuses into per-job proof.
 
-### 3.4. Dùng ngoặc để làm rõ ý định
+### 3.4. Use Parentheses to Clarify Intent
 
-So sánh:
+Compare:
 
 ```text
 (a || b) && c
@@ -132,237 +132,237 @@ So sánh:
 a || (b && c)
 ```
 
-Ở biểu thức đầu, c là điều kiện cần cho cả hai nhánh a/b. Ở biểu thức sau, a có thể làm biểu thức thỏa mà không cần c trong mô hình OK/Alert.
+In the first expression, `c` is required for both `a` and `b` branches. In the second, `a` can satisfy the expression without `c` in the OK/Alert model.
 
-Ngay cả khi biết quy tắc ưu tiên toán tử, dùng ngoặc giúp người sửa cấu hình sau này đọc đúng ý định. Mỗi nhánh nên có một câu diễn giải bằng ngôn ngữ vận hành.
+Even if you know operator precedence rules, parentheses help future editors read intent correctly. Each branch should have a plain operational-language explanation.
 
-## 4. Warn và No Data làm mô hình khác Boolean hai giá trị
+## 4. Warn and No Data Make the Model Differ from Two-Valued Boolean Logic
 
-Datadog xem Alert, Warn và No Data là các trạng thái alert-worthy; OK không alert-worthy. Khi AND cho kết quả alert-worthy, mức kết quả lấy trạng thái ít nghiêm trọng hơn; OR lấy trạng thái nghiêm trọng hơn. Thứ tự là Alert, Warn, No Data, OK. [Quy tắc tính trạng thái composite](https://docs.datadoghq.com/monitors/types/composite/#computing-trigger-conditions)
+Datadog treats Alert, Warn, and No Data as alert-worthy statuses; OK is not alert-worthy. When AND yields an alert-worthy result, it takes the less severe status; OR takes the more severe status. Severity order is Alert, Warn, No Data, OK. [Composite Status Computation Rules](https://docs.datadoghq.com/monitors/types/composite/#computing-trigger-conditions)
 
-Hai ví dụ quan trọng:
+Two key examples:
 
 | A | B | a && b | a || b |
 |---|---|---|---|
 | Alert | Warn | Warn | Alert |
 | Warn | OK | OK | Warn |
 
-Do đó, `a && b` không có nghĩa “cả A lẫn B đều phải ở mức critical”. Nếu một đầu vào có warning, nó có thể tham gia logic theo cách khác thiết kế chỉ gồm OK/Alert ở phần trước.
+Hence, `a && b` does not mean "both A and B must be at critical level." If an input has a warning threshold, it can enter the logic differently than in the OK/Alert-only design earlier.
 
-Trong ví dụ cổng lưu lượng B, một warning được thêm về sau có thể làm thay đổi vùng mà điều kiện kết hợp trở nên đáng cảnh báo. Người sửa B phải biết nó đang được composite sử dụng; không coi warning là một thay đổi chỉ ảnh hưởng thông điệp riêng của B.
+In traffic-gate example B, adding a warning later can shift the region where the combined condition becomes alert-worthy. Anyone editing B must know it feeds a composite; do not treat adding a warning as a change affecting only B's private message.
 
-### 4.1. Không dùng ! để coi thiếu dữ liệu là khỏe
+### 4.1. Do Not Use `!` to Treat Missing Data as Healthy
 
-Theo quy tắc composite, `!No Data` vẫn cho kết quả No Data, không đơn giản trở thành OK hoặc Alert. [NOT và trạng thái No Data](https://docs.datadoghq.com/monitors/types/composite/#computing-trigger-conditions)
+Under composite rules, `!No Data` still yields No Data—it does not simply become OK or Alert. [NOT and No Data Status](https://docs.datadoghq.com/monitors/types/composite/#computing-trigger-conditions)
 
-Khi điều tra một biểu thức có NOT, cần kiểm tra cả trường hợp B thật sự OK lẫn trường hợp B không có dữ liệu. “Không thấy cảnh báo của B” không chứng minh B đang xác nhận điều kiện ngược lại.
+When investigating an expression with NOT, check both whether B is genuinely OK and whether B lacks data. "Seeing no alert from B" does not prove B confirmed the inverse condition.
 
-Ngoài trạng thái thành phần, lựa chọn thông báo No Data của composite còn ảnh hưởng kết quả được duy trì. Cần thiết kế tình huống thiếu dữ liệu riêng; đừng ép mọi trạng thái vào một bảng true/false rồi kết luận hệ thống được bảo vệ.
-## 5. Ghép nhóm: cùng loại tag chưa chắc có kết quả chung
+Beyond constituent statuses, the composite's own No Data notification setting also affects maintained results. Design missing-data cases separately; do not force every state into a true/false table and assume the system is protected.
+## 5. Group Matching: Same Tag Keys Do Not Guarantee Common Results
 
-Khi kết hợp nhiều multi alert monitor, composite xét các nguồn báo cáo chung của chúng. Có cùng tên chiều nhóm nhưng không có giá trị chung vẫn có thể gây `Group Matching Error`; biểu thức hợp lệ chưa bảo đảm composite tạo được kết quả. [Common reporting sources](https://docs.datadoghq.com/monitors/types/composite/#common-reporting-sources)
+When combining multiple multi-alert monitors, a composite evaluates their common reporting sources. Sharing the same grouping dimension name without overlapping values can still trigger `Group Matching Error`; a valid expression does not guarantee the composite can evaluate results. [Common reporting sources](https://docs.datadoghq.com/monitors/types/composite/#common-reporting-sources)
 
-Xét một ví dụ mới:
+Consider a new example:
 
 ```text
-Các host có dữ liệu ở A: api-01, api-02, api-03.
-Các host có dữ liệu ở B: api-03, api-04.
-Nguồn host chung: api-03.
+Hosts with data in A: api-01, api-02, api-03.
+Hosts with data in B: api-03, api-04.
+Common reporting host: api-03.
 ```
 
-Không nên kỳ vọng C đánh giá mọi host nằm trong hợp của hai tập. api-01 có trạng thái ở A nhưng không có đối tác tương ứng ở B trong ví dụ này. Việc OR thay cho AND không tự biến composite thành một phép nối toàn bộ nguồn theo ý muốn.
+Do not expect C to evaluate every host in the union of both sets. `api-01` has a status in A yet has no counterpart in B here. Switching AND to OR does not magically turn a composite into an arbitrary outer join over all sources.
 
-### 5.1. Tổng trạng thái Alert không đủ để kết hợp đúng đối tượng
+### 5.1. Overall Alert Status Is Not Enough to Match the Right Entity
 
-Giả sử A và B cùng nhóm theo host:
+Suppose A and B both group by `host`:
 
-| Host | A: tỷ lệ lỗi | B: đủ lưu lượng |
+| Host | A: error rate | B: sufficient traffic |
 |---|---|---|
 | api-01 | Alert | OK |
 | api-02 | OK | Alert |
 
-Nhìn tổng quan, A đang có nhóm Alert và B cũng có nhóm Alert. Nhưng không có host nào đồng thời thỏa cả hai điều kiện trong bảng. Với ý định `a && b` theo cùng host, không thể lấy trạng thái xấu của api-01 ghép với api-02 để kết luận một host thỏa cả hai.
+At a glance, A has an Alert group and B also has an Alert group. Yet no host satisfies both conditions simultaneously in this table. With `a && b` intended per host, you cannot pair `api-01`'s bad status with `api-02` to conclude one host meets both.
 
-Khi đọc composite, hỏi “A và B đang đúng cho **cùng đơn vị nào**?” thay vì chỉ hỏi “cả hai monitor có màu đỏ không?”.
+When reading a composite, ask "For **which exact unit** are A and B both true?" rather than just "Are both monitors red?"
 
-### 5.2. Giữ ý nghĩa nhóm nhất quán
+### 5.2. Keep Group Semantics Consistent
 
-Đối với checkout, nếu mục tiêu là tỷ lệ lỗi và đủ lưu lượng của từng region, nên thiết kế hai thành phần cùng phạm vi và cùng đơn vị nhận diện, chẳng hạn `service,region`.
+For checkout, if the goal is error rate and sufficient traffic per region, design both constituents with the same scope and identifier, such as `service,region`.
 
-Không ghép tỷ lệ lỗi toàn dịch vụ với lưu lượng riêng một region rồi diễn giải thành “region đó đang lỗi và có đủ lưu lượng” nếu dữ liệu A không xác nhận lỗi ở region. Đó là lỗi về ý nghĩa, ngay cả khi hệ thống cho phép kết hợp trạng thái.
+Do not pair a service-wide error rate with single-region traffic and interpret it as "that region is failing with enough traffic" if A's data did not confirm regional errors. That is a semantic flaw even if the platform allows combining statuses.
 
-Tài liệu Datadog lưu ý cơ chế ghép có thể xét giá trị tag, không chỉ tên key. Vì vậy, giá trị giống nhau thuộc hai khái niệm khác nhau cũng cần được kiểm tra. [Ghép giá trị nhóm khác tên key](https://docs.datadoghq.com/monitors/types/composite/#common-reporting-sources)
+Datadog documentation notes matching compares tag values, not solely key names. Therefore, identical values belonging to two different concepts also require scrutiny. [Matching Group Values Across Different Key Names](https://docs.datadoghq.com/monitors/types/composite/#common-reporting-sources)
 
-Ví dụ, tên một service tình cờ bằng tên host không chứng minh hai đối tượng đại diện cho cùng đơn vị vận hành. Thiết kế tag nhất quán và kiểm tra nhóm thực tế trong giao diện, không dựa vào sự trùng chuỗi.
+For example, a service name coincidentally matching a host name does not prove both represent the same operational unit. Keep tags consistent and inspect actual groups in the UI rather than relying on string coincidence.
 
-### 5.3. Khi số chiều khác nhau
+### 5.3. When Dimensions Differ
 
-Một monitor theo `host,device` và một monitor theo `host` có thể mô tả quan hệ cần kết hợp ở cấp host. Tuy nhiên, monitor theo `host,url` có thể mang một cấu trúc đối tượng khác. Không thiết kế việc ghép như thể composite là một công cụ SQL có thể tùy ý chọn khóa join.
+A monitor grouped by `host,device` and a monitor grouped by `host` may describe a relationship combinable at host level. However, a monitor by `host,url` may carry a different object structure. Do not design matching as if a composite were a SQL engine able to pick arbitrary join keys.
 
-Trước khi lưu, lập một bảng nhỏ những nhóm dự kiến ghép được và kiểm tra với nhóm đang báo dữ liệu. Nếu mục tiêu cần phép nối hoặc công thức trên dữ liệu gốc, cân nhắc thiết kế monitor nguồn thích hợp thay vì ép một quan hệ chưa rõ vào composite.
+Before saving, draft a small table of expected matched groups and check against groups actually reporting data. If the goal needs joins or math over raw series, consider designing an appropriate source monitor rather than forcing an unclear relation into a composite.
 
-Nếu toàn bộ thành phần là simple alert, composite có phạm vi simple; có thành phần multi alert thì phải xem các nhóm tương ứng. [Kiểu cảnh báo của composite](https://docs.datadoghq.com/monitors/types/composite/#number-of-alerts)
+If all constituents are simple alerts, the composite has simple scope; if any constituent is a multi-alert, check the corresponding groups. [Composite Alert Types](https://docs.datadoghq.com/monitors/types/composite/#number-of-alerts)
 
-Trộn simple và multi alert có thể là một thiết kế có chủ đích, ví dụ một điều kiện chung kết hợp với từng đối tượng. Nhưng cần diễn giải đúng: điều kiện chung không tự trở thành bằng chứng riêng cho từng host, queue hoặc region.
+Mixing simple and multi-alert monitors can be intentional—for instance, one global condition paired with individual targets. Interpret it accurately: a global condition does not become per-host, per-queue, or per-region proof.
 
-## 6. Quan hệ thời gian: đồng thời về trạng thái không phải cùng dữ liệu
+## 6. Time Relationships: Simultaneous Status Does Not Mean Same Data
 
-Mỗi monitor thành phần tự đánh giá theo cấu hình của nó. Khi kết hợp trạng thái, cần xem các khoảng dữ liệu đã tạo ra những trạng thái đó.
+Each constituent evaluates independently per its own settings. When combining statuses, inspect the data intervals that generated them.
 
-Giả sử cùng quan sát lúc 14:30 UTC+07:00:
+Suppose both are observed at 14:30 UTC+07:00:
 
-| Thành phần | Window | Evaluation delay | Khoảng dữ liệu minh họa |
+| Constituent | Window | Evaluation delay | Illustrative data range |
 |---|---|---|---|
-| A | 5 phút | 0 | 14:25–14:30 |
-| B | 15 phút | 10 phút | 14:05–14:20 |
+| A | 5 minutes | 0 | 14:25–14:30 |
+| B | 15 minutes | 10 minutes | 14:05–14:20 |
 
-A và B cùng ở trạng thái đáng cảnh báo tại 14:30 chưa chứng minh hai hiện tượng đã xuất hiện trên cùng khoảng timestamp. Composite đang sử dụng trạng thái đầu vào, không tự đồng bộ lại dữ liệu thô của hai khoảng trên.
+A and B both being alert-worthy at 14:30 does not prove both phenomena occurred over the same timestamps. The composite consumes input statuses; it does not re-align raw data from those two intervals.
 
-Đây là hệ quả cần đánh giá khi thiết kế, không phải yêu cầu mọi thành phần luôn phải có cùng window. Cửa sổ khác nhau vẫn có thể đúng nếu vai trò của B là xác nhận một điều kiện nền kéo dài. Nhưng mô tả phải nói rõ điều đó.
+This is a design consequence to evaluate, not a rule forcing all constituents to share identical windows. Different windows can still be right if B's role is confirming a sustained baseline condition. The description must state that explicitly.
 
-Những thiết lập cần đối chiếu:
+Settings to compare:
 
-- Window và phép tổng hợp của từng thành phần.
-- Evaluation delay và độ trễ nguồn.
-- New group delay với các nhóm động.
-- Điều kiện Alert, Warn và recovery.
-- Missing data, auto-resolve và dữ liệu thưa.
+- Each constituent's window and aggregation.
+- Evaluation delay and source latency.
+- New group delay for dynamic groups.
+- Alert, Warn, and recovery conditions.
+- Missing data, auto-resolve, and sparse data.
 
-Monitor giữ trạng thái qua nhiều lần đánh giá; một lần không có dữ liệu hoặc bị bỏ qua không nhất thiết tạo ra một trạng thái khỏe mới. [Trạng thái và các lần đánh giá monitor](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
+Monitors retain state across evaluations; a missing or skipped evaluation does not necessarily produce a fresh healthy state. [Monitor Status and Evaluations](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/)
 
-Ví dụ, A còn Alert từ một cửa sổ trước trong khi B mới chuyển Alert vì một nguyên nhân khác. Trước khi kết luận “hai dấu hiệu cùng sự cố”, kiểm tra lịch sử và dữ liệu nguồn của cả hai. Biểu thức Boolean không thay thế việc điều tra quan hệ nhân quả.
+For instance, A may remain Alert from a prior window while B newly turns Alert for a separate reason. Before concluding "both signals stem from the same incident," check both histories and source data. Boolean expressions do not replace causal investigation.
 
-## 7. Thiết kế No Data như một tình huống vận hành riêng
+## 7. Design No Data as Its Own Operational Scenario
 
-Một thành phần không có dữ liệu có thể phản ánh mất telemetry, sai phạm vi, nhóm vừa tạo hoặc một metric vốn chỉ phát sinh khi có sự kiện. Cần biết trường hợp nào bình thường và trường hợp nào cần can thiệp.
+A constituent lacking data can indicate lost telemetry, wrong scope, a newly created group, or an event-only metric. Know which case is normal and which needs intervention.
 
-Đối với composite, lựa chọn No Data không tự sửa cấu hình No Data ở các thành phần. Tài liệu nêu cần cấu hình phù hợp ở cả hai cấp để nhận cảnh báo thiếu dữ liệu; khi kết quả lẽ ra là No Data nhưng composite không notify No Data, nó có thể dùng trạng thái đã biết gần nhất. [No Data của composite](https://docs.datadoghq.com/monitors/guide/create-monitor-dependencies/#computing-trigger-conditions)
+For composites, the composite's No Data choice does not overwrite No Data settings on constituents. Documentation notes configuring both levels appropriately to receive missing-data alerts; when a composite evaluates to No Data yet is set not to notify on No Data, it may use the last known state. [Composite No Data Behavior](https://docs.datadoghq.com/monitors/guide/create-monitor-dependencies/#computing-trigger-conditions)
 
-Vì vậy, không suy luận:
+Thus, do not deduce:
 
 ```text
-Không có thông báo No Data của C
-→ A và B chắc chắn có dữ liệu
-→ Điều kiện không xảy ra.
+No No Data notification from C
+→ A and B definitely have data
+→ The condition is not occurring.
 ```
 
-Chuỗi suy luận đó có thể sai ở cả hai bước. Cần xem trạng thái từng thành phần, dữ liệu nguồn và cấu hình thông báo.
+That inference chain can fail at both steps. Inspect constituent statuses, source data, and notification settings.
 
-Một bảng thiết kế tối thiểu:
+Minimum design matrix:
 
-| Tình huống | Điều cần xác định |
+| Scenario | What to determine |
 |---|---|
-| A thiếu dữ liệu, B còn dữ liệu | C dự kiến ra sao; có cần báo mất tín hiệu tỷ lệ lỗi riêng không? |
-| A có dữ liệu, B thiếu dữ liệu | Cổng lưu lượng có đang chặn hoặc làm kết quả không xác định? |
-| Cả hai thiếu dữ liệu | Có đường phát hiện mất thu thập hoặc dịch vụ mất hoàn toàn không? |
-| Nhóm chưa từng xuất hiện ở một thành phần | Đây là thiếu độ bao phủ hay thay đổi hợp lệ? |
-| Nhóm từng có dữ liệu rồi biến mất | Đã kiểm tra lifecycle và retention nhóm chưa? |
+| A lacks data, B has data | What should C do; does lost error-rate signal need a separate alert? |
+| A has data, B lacks data | Is the traffic gate blocking or leaving the result undefined? |
+| Both lack data | Is there a path detecting collection loss or total service outage? |
+| Group never seen in one constituent | Is this a coverage gap or a valid change? |
+| Group previously reported then vanished | Were group lifecycle and retention checked? |
 
-Nếu một nguồn bị thiếu tag, monitor có thể không còn theo dõi được đúng nhóm dự kiến dù dashboard vẫn thấy dữ liệu theo cách khác. Việc sửa composite không thay thế việc sửa nguồn và tag. [Khắc phục No Data và thiếu tag](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
+If a source loses tags, a monitor may stop tracking expected groups even while dashboards still display data another way. Editing the composite does not fix broken sources or tags. [Troubleshooting No Data and Missing Tags](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
 
-## 8. Cổng lưu lượng có thể giảm nhiễu và cũng tạo khoảng mù
+## 8. Traffic Gates Reduce Noise Yet Also Create Blind Spots
 
-Quay lại ví dụ A/B ở phần 2, chỉ xét những đầu vào có trạng thái OK/Alert hợp lệ:
+Returning to the A/B example in Section 2, considering only inputs with valid OK/Alert states:
 
-| Request trong cửa sổ | Request lỗi | A: lỗi trên 5% | B: hơn 100 request | a && b |
+| Requests in window | Error requests | A: errors > 5% | B: > 100 requests | a && b |
 |---:|---:|---|---|---|
 | 200 | 20 | Alert | Alert | Alert |
 | 2 | 1 | Alert | OK | OK |
 | 200 | 2 | OK | Alert | OK |
 
-Trường hợp 1/2 request lỗi có tỷ lệ 50% nhưng chưa qua cổng 100 request. Đây có thể là chủ đích để tránh một tỷ lệ không ổn định tạo thông báo khẩn cấp. Tuy nhiên, cần xem những luồng ít request có thật sự ít quan trọng không.
+Having 1/2 requests fail is 50%, yet does not pass the 100-request gate. That can be intentional to prevent unstable low-volume ratios from paging. Still, check whether low-request flows are truly low criticality.
 
-Trường hợp toàn bộ request biến mất cần được thiết kế riêng. Mẫu số 0 không phải một tỷ lệ lỗi bình thường có thể coi là 0%, và B có thể không còn thỏa điều kiện đủ lưu lượng. Composite tỷ lệ lỗi cao AND đủ lưu lượng không bảo đảm phát hiện dịch vụ hoàn toàn không nhận request.
+Total disappearance of requests requires separate design. A denominator of 0 is not a normal 0% error rate, and B can stop meeting the sufficient-traffic gate. A composite of high error rate AND sufficient traffic does not guarantee catching a service receiving zero requests.
 
-Một bộ tín hiệu có thể có các vai trò bổ sung:
+A signal suite can split roles:
 
 ```text
-C: phát hiện tỷ lệ lỗi cao trong điều kiện đủ lưu lượng.
-Tín hiệu khác: phát hiện suy giảm hoặc mất lưu lượng khi đáng lẽ phải có.
-Tín hiệu khác: phát hiện mất telemetry hoặc phép thử chủ động thất bại.
+C: detect high error rate given sufficient traffic.
+Another signal: detect traffic drops or loss when traffic ought to exist.
+Another signal: detect lost telemetry or failing active probes.
 ```
 
-Không cần mọi tín hiệu cùng gửi một mức khẩn cấp. Cần bảo đảm câu hỏi bị composite chặn đã được xem xét, thay vì giả định ít thông báo luôn là kết quả tốt.
+Not every signal needs the same urgency level. Ensure questions blocked by the composite remain covered rather than assuming fewer notifications always mean a better outcome.
 
-Cũng không đồng nhất số mẫu metric với số request nghiệp vụ. Một điểm gauge có thể tóm tắt nhiều request; đếm điểm metric để làm cổng “đủ request” sẽ sai nếu không có quan hệ đã xác minh. Chọn B theo đơn vị thực sự cần bảo vệ.
-## 9. Thông báo và downtime là các cấu hình riêng
+Also do not equate metric sample count with business request count. One gauge point can summarize many requests; counting metric points as a "sufficient requests" gate fails unless verified. Base B on the actual unit requiring protection.
+## 9. Notifications and Downtimes Are Separate Configurations
 
-Kết hợp A/B thành C không đồng nghĩa đã có một chính sách gửi thông báo phù hợp. Cần xác định monitor nào dùng làm tín hiệu kỹ thuật và monitor nào cần trực tiếp liên hệ người xử lý.
+Combining A/B into C does not automatically yield a suitable notification policy. Decide which monitor serves as a technical input signal and which should contact responders directly.
 
-Tài liệu giới thiệu composite của Datadog mô tả việc có thể tắt thông báo từ monitor riêng sau khi đã thiết lập composite, nhằm giảm thông báo dư. Đây là một lựa chọn cấu hình có chủ đích, không phải lý do mặc định tắt mọi monitor thành phần. [Thông báo của các monitor thành phần](https://www.datadoghq.com/blog/composite-monitors/)
+Datadog's composite introduction notes you can disable notifications on individual monitors after creating a composite to reduce redundant alerts. That is an intentional configuration choice, not a reason to mute every constituent by default. [Notifications of Constituent Monitors](https://www.datadoghq.com/blog/composite-monitors/)
 
-Một thiết kế minh họa:
+Illustrative design:
 
-| Monitor | Vai trò | Chính sách cần thống nhất |
+| Monitor | Role | Policy to align |
 |---|---|---|
-| A: tỷ lệ lỗi | Tạo trạng thái đầu vào, hỗ trợ điều tra | Có cần thông báo riêng ngoài điều kiện C không? |
-| B: đủ lưu lượng | Cổng kiểm tra cho C | Thường không nên đặt tên như một sự cố tự thân |
-| C: lỗi cao và đủ lưu lượng | Tín hiệu hành động kết hợp | Định tuyến tới nhóm xử lý checkout |
-| Tín hiệu mất lưu lượng | Bảo vệ trường hợp C có thể bỏ sót | Xác định giờ hoạt động và ảnh hưởng thực tế |
+| A: error rate | Produces input status, aids investigation | Does it need separate notifications outside condition C? |
+| B: sufficient traffic | Gate check for C | Usually should not be named like a standalone incident |
+| C: high errors & sufficient traffic | Combined actionable signal | Route to checkout responder team |
+| Traffic-loss signal | Guards scenarios C can miss | Define active hours and real impact |
 
-Không thay đổi người nhận của A/B đang được hệ thống khác sử dụng chỉ vì một composite mới cần giảm nhiễu. Kiểm tra các mục đích hiện có và thống nhất vai trò trước khi triển khai thay đổi vận hành.
+Do not alter recipients of A/B already relied upon by other workflows just because a new composite wants less noise. Check existing uses and align roles before rolling out operational changes.
 
-### 9.1. Downtime không tự truyền theo quan hệ thành phần
+### 9.1. Downtimes Do Not Automatically Propagate Across Constituent Links
 
-Downtime trên C chỉ mute thông báo của C; downtime trên A không tự mute C. A vẫn có thể đóng góp trạng thái vào điều kiện kết hợp. [Composite và downtime](https://docs.datadoghq.com/monitors/guide/create-monitor-dependencies/#composites-and-downtimes)
+A downtime on C only mutes C's notifications; a downtime on A does not automatically mute C. A still contributes its status to the combined condition. [Composites and Downtimes](https://docs.datadoghq.com/monitors/guide/create-monitor-dependencies/#composites-and-downtimes)
 
-Vì vậy, cần mô tả phạm vi bảo trì:
-
-```text
-Nếu bảo trì một phụ thuộc ảnh hưởng A/B/C:
-- Những monitor hoặc nhóm nào dự kiến phát sinh trạng thái?
-- Thông báo nào cần tạm ngưng theo kế hoạch?
-- Phạm vi và thời hạn downtime là gì?
-- Sau bảo trì, kiểm tra trạng thái và dữ liệu nào để xác nhận?
-```
-
-Không suy luận “A đang muted nên a là false”. Mute nói về thông báo; biểu thức composite nói về trạng thái đầu vào. Dùng mute để thay thế một điều kiện logic sẽ tạo mô hình vận hành sai.
-
-### 9.2. Nội dung thông báo cần dẫn về từng đầu vào
-
-Composite có thể tham chiếu giá trị và trạng thái của các monitor thành phần qua biến như `{{a.value}}`, `{{a.status}}`. Các biến này thể hiện ngữ cảnh lúc cảnh báo và phải được kiểm tra với thành phần thực tế. [Composite monitor variables](https://docs.datadoghq.com/monitors/notify/variables/#composite-monitor-variables)
-
-Mẫu nội dung minh họa:
+Therefore, document maintenance scope:
 
 ```text
-Điều kiện checkout kết hợp đang đáng chú ý.
-
-A — Tỷ lệ lỗi:
-Trạng thái {{a.status}}, giá trị {{a.value}}.
-
-B — Điều kiện đủ lưu lượng:
-Trạng thái {{b.status}}, giá trị {{b.value}}.
-
-Kiểm tra đúng nhóm dịch vụ/region và cửa sổ của từng thành phần.
-Xem tỷ lệ lỗi, số request và tình trạng thu thập trước khi kết luận.
+If maintaining a dependency affecting A/B/C:
+- Which monitors or groups are expected to change state?
+- Which notifications need planned pausing?
+- What are the downtime scope and duration?
+- Post-maintenance, which statuses and data confirm health?
 ```
 
-Mẫu không chứa người nhận hay liên kết giả. Trong cấu hình thật, thêm liên kết tới A/B, dashboard và runbook khi đã có; ghi đơn vị và ý nghĩa giá trị thay vì để người nhận đoán.
+Do not deduce "A is muted so `a` is false." Muting governs notifications; composite expressions govern input statuses. Using mutes to stand in for logical conditions produces a broken operational model.
 
-Nếu dùng tag hoặc facet trong thông điệp, xác minh biến có sẵn theo nhóm chung và nguồn thành phần. Không mặc định mọi thuộc tính thô của mọi monitor đều hiện diện trong mọi lần Alert hoặc recovery.
+### 9.2. Notification Messages Should Point Back to Each Input
 
-Thông báo khôi phục của C cũng cần nói đúng: **điều kiện kết hợp không còn thỏa**. C có thể về trạng thái không cảnh báo vì B giảm dưới mức đủ lưu lượng trong khi A vẫn lỗi. Điều đó không chứng minh tỷ lệ lỗi đã hồi phục hoặc mọi request đã thành công.
+Composites can reference constituent values and statuses via variables like `{{a.value}}` and `{{a.status}}`. These variables show context at alert time and must be checked against real constituents. [Composite monitor variables](https://docs.datadoghq.com/monitors/notify/variables/#composite-monitor-variables)
 
-## 10. Tạo cấu hình có thể kiểm tra lại
-
-Trong giao diện Datadog, chọn tạo monitor loại Composite, chọn những monitor thành phần phù hợp rồi viết biểu thức theo nhãn `a`, `b`, `c` mà giao diện gán. Trước khi lưu, đọc lại ánh xạ nhãn tới đúng monitor và kiểm tra cảnh báo ghép nhóm nếu có.
-
-Một bản ghi thiết kế có thể là:
+Illustrative message template:
 
 ```text
-Tên C: Checkout lỗi cao trong điều kiện đủ lưu lượng.
-A: tên/ID monitor tỷ lệ lỗi đã xác minh.
-B: tên/ID monitor đủ lưu lượng đã xác minh.
-Biểu thức: a && b.
-Nhóm dự kiến: service,region trong phạm vi production.
-Điều kiện thiếu dữ liệu: ghi riêng cho A, B và C.
-Ý nghĩa recovery: điều kiện kết hợp không còn thỏa, cần đọc từng đầu vào.
-Người phụ trách: nhóm đã nhận trách nhiệm vận hành.
+Combined checkout condition requires attention.
+
+A — Error rate:
+Status {{a.status}}, value {{a.value}}.
+
+B — Sufficient-traffic condition:
+Status {{b.status}}, value {{b.value}}.
+
+Verify the exact service/region group and each constituent's window.
+Inspect error rate, request count, and ingestion health before concluding.
 ```
 
-Với API, truy vấn composite tham chiếu ID monitor, không dùng tên biến `a` và `b` như trong phần chọn của giao diện. [Composite Query trong Monitors API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+The template contains no fake recipients or links. In real configurations, add links to A/B, dashboards, and runbooks once available; include units and value meanings instead of letting recipients guess.
 
-Đoạn JSON sau chỉ minh họa cấu trúc, với hai ID giả định; không gửi nó vào tài khoản thật:
+If using tags or facets in messages, verify variables are available for common groups and constituent sources. Do not assume every raw attribute of every monitor appears on every Alert or recovery event.
+
+C's recovery message must also be accurate: **the combined condition is no longer met**. C can exit alert status because B fell below the traffic gate while A is still failing. That does not prove the error rate recovered or requests are succeeding.
+
+## 10. Create a Re-Verifiable Configuration
+
+In the Datadog UI, choose Composite monitor type, select the appropriate constituent monitors, and write the expression using the `a`, `b`, `c` labels assigned by the UI. Before saving, re-read label-to-monitor mappings and check any group-matching warnings.
+
+A design record might be:
+
+```text
+Name C: High checkout errors under sufficient traffic.
+A: verified error-rate monitor name/ID.
+B: verified sufficient-traffic monitor name/ID.
+Expression: a && b.
+Expected grouping: service,region in production scope.
+Missing-data conditions: recorded separately for A, B, and C.
+Recovery meaning: combined condition no longer met, inspect each input.
+Owner: team owning operational response.
+```
+
+Via API, composite queries reference monitor IDs rather than UI variables `a` and `b`. [Composite Query in the Monitors API](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/)
+
+The JSON snippet below illustrates structure only, using two hypothetical IDs; do not send it to a live account:
 
 ```json
 {
@@ -373,116 +373,116 @@ Với API, truy vấn composite tham chiếu ID monitor, không dùng tên biế
 }
 ```
 
-ID phải thuộc các monitor đã tồn tại và được xác minh đúng mục đích. Một tên gần giống không bảo đảm đúng phạm vi hoặc đúng môi trường. Việc API chấp nhận cấu trúc cũng chưa chứng minh logic và nhóm đang bảo vệ đúng dịch vụ.
+IDs must belong to existing monitors verified for the intended purpose. A similar-looking name does not guarantee right scope or environment. API schema acceptance alone does not prove the logic and groups protect the right service.
 
-Không cần viết biểu thức dài nhất có thể. Nếu có nhiều nhánh, tạo một bảng diễn giải mỗi nhánh và các trường hợp cần chặn. Một biểu thức mà nhóm vận hành không giải thích được sẽ khó duy trì khi một thành phần đổi ý nghĩa.
+There is no need to write the longest expression possible. With multiple branches, create a table explaining each branch and intentionally blocked cases. An expression the operations team cannot explain will be hard to maintain once a constituent's meaning shifts.
 
-## 11. Quản lý thay đổi trong quan hệ tham chiếu
+## 11. Manage Changes Across Reference Dependencies
 
-Composite phụ thuộc vào cấu hình thành phần. Những thay đổi sau cần được xem xét cùng tác động tới C:
+Composites depend on constituent configurations. Review impacts on C whenever changing:
 
-- Đổi ngưỡng hoặc thêm warning ở A/B.
-- Đổi scope hoặc tag nhóm.
-- Đổi window, evaluation delay hoặc điều kiện recovery.
-- Đổi cách xử lý thiếu dữ liệu.
-- Thay nguồn metric hoặc định nghĩa tử số/mẫu số.
-- Thay monitor bằng một cấu hình mới có ID khác.
+- Thresholds or added warnings on A/B.
+- Scope or grouping tags.
+- Windows, evaluation delays, or recovery conditions.
+- Missing-data handling.
+- Metric sources or numerator/denominator definitions.
+- Replacing a monitor with a new one carrying a different ID.
 
-Ví dụ, người sửa B từ “hơn 100 request trong 5 phút” thành “hơn 100 request trong 1 phút” đã đổi cổng áp dụng của C. Biểu thức `a && b` không đổi, nhưng câu hỏi vận hành đã đổi đáng kể.
+For example, changing B from "over 100 requests in 5 minutes" to "over 100 requests in 1 minute" alters C's gating rule. `a && b` looks unchanged, yet the operational question changed significantly.
 
-Vì thế, lưu một danh sách phụ thuộc trong hệ thống quản lý cấu hình hoặc hồ sơ vận hành của tổ chức. Khi thay một thành phần, người thực hiện cần tìm các composite đang tham chiếu nó và thử lại những trường hợp quan trọng. Đây là thực hành quản lý quan hệ, không phải yêu cầu tạo một tầng composite lồng nhau.
+Therefore, keep a dependency inventory in your configuration management or operational records. When changing a constituent, look up composites referencing it and re-test key scenarios. That is dependency management practice, not a request to create nested composite layers.
 
-Nếu một thành phần bị xóa, không giả định C tiếp tục bảo vệ hệ thống. Datadog Monitor Quality có mục phát hiện composite thiếu constituents; tài liệu nêu các composite tham chiếu thành phần đã xóa không đánh giá hoặc gửi thông báo như bình thường. [Composite thiếu thành phần trong Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
+If a constituent is deleted, do not assume C keeps protecting the system. Datadog Monitor Quality flags composites missing constituents; docs state composites referencing deleted monitors do not evaluate or notify normally. [Composites Missing Constituents in Monitor Quality](https://docs.datadoghq.com/monitors/quality/)
 
-Không dùng việc xóa A/B như một cách ngừng cảnh báo của C. Nếu cần dừng một cấu hình, chọn cách quản lý rõ ràng theo quy trình của tổ chức và xác nhận các phạm vi bảo vệ bị ảnh hưởng.
+Do not delete A/B as a way to stop C from alerting. When retiring a configuration, use explicit organizational change procedures and confirm affected protection coverage.
 
-## 12. Điều tra khi C không có hành vi như dự đoán
+## 12. Investigating When C Behaves Unexpectedly
 
-Đi từ đầu vào tới biểu thức rồi mới tới thông báo:
+Trace from inputs to expression, then to notifications:
 
-### Bước 1: Xác định đúng phiên bản cấu hình
+### Step 1: Identify the Exact Config Version
 
-Ghi thời điểm, múi giờ, biểu thức và ánh xạ nhãn tới ID thành phần. Nếu A/B vừa được sửa, phân biệt cấu hình trước và sau thay đổi.
+Record timestamp, time zone, expression, and label-to-constituent-ID mapping. If A/B was recently edited, separate pre- and post-change configurations.
 
-### Bước 2: Kiểm tra từng thành phần ở đúng nhóm
+### Step 2: Check Each Constituent in the Exact Group
 
-Mở A và B riêng. Ghi Alert, Warn, No Data hoặc OK cho cùng đơn vị cần ghép. Không lấy màu trạng thái tổng của monitor để thay thế trạng thái nhóm.
+Open A and B separately. Record Alert, Warn, No Data, or OK for the same unit to match. Do not use overall monitor status color in place of group status.
 
-Nếu một thành phần có giá trị bất thường, xem dữ liệu nguồn và lần đánh giá của chính nó. Composite không sửa lỗi mẫu số, sai đơn vị hay ngưỡng ở thành phần.
+If a constituent has an odd value, check its own source data and evaluations. A composite does not fix denominator bugs, wrong units, or constituent thresholds.
 
-### Bước 3: Kiểm tra khả năng ghép nguồn
+### Step 3: Check Source Matching Capability
 
-Liệt kê các nhóm hiện có của A/B, chỉ ra nhóm nào chung. Nếu không có, điều tra tag, scope hoặc nguồn dữ liệu trước khi chỉnh AND thành OR.
+List current groups in A/B and identify which overlap. If none do, investigate tags, scope, or data sources before changing AND to OR.
 
-Kiểm tra cả tính đúng nghĩa: hai giá trị giống chuỗi có đại diện cùng đối tượng không? Nếu có nhiều chiều, ghi cả tổ hợp thay vì chỉ một tag nổi bật.
+Also check semantic match: do matching strings represent the same entity? When multiple dimensions exist, record the entire tuple rather than one prominent tag.
 
-### Bước 4: Áp quy tắc trạng thái và No Data
+### Step 4: Apply Status and No Data Rules
 
-Dùng bảng OK/Alert chỉ khi đầu vào thật sự nằm trong hai trạng thái đó. Có Warn hoặc No Data thì đối chiếu quy tắc composite cùng cài đặt thiếu dữ liệu; tránh ép chúng thành một giá trị false thuận tiện.
+Use the OK/Alert table only when inputs genuinely sit in those two states. With Warn or No Data, check composite rules plus missing-data settings; avoid forcing them into a convenient `false`.
 
-### Bước 5: Đối chiếu thời gian và lịch sử
+### Step 5: Cross-Check Timing and History
 
-Kiểm tra window, delay, trạng thái trước đó và điều kiện recovery. Hai trạng thái cùng xuất hiện trên màn hình không nhất thiết xuất phát từ cùng cửa sổ nguồn hoặc cùng một sự cố.
+Inspect windows, delays, prior states, and recovery rules. Two states appearing together onscreen do not necessarily originate from the same source window or single incident.
 
-### Bước 6: Kiểm tra thông báo riêng
+### Step 6: Check Notifications Separately
 
-Nếu C đã có trạng thái đúng, xem người nhận, biến message, downtime/mute và chính sách thông báo. Kiểm tra A/B còn gửi thông báo riêng hay không để giải thích những tin trùng.
+If C holds the right status, review recipients, message variables, downtimes/mutes, and notification policy. Check whether A/B still notify separately to explain duplicate messages.
 
-Các màn hình và đồ thị hỗ trợ có thể khác theo loại monitor; không giả định composite có đầy đủ đồ thị dữ liệu nguồn như một metric monitor. Khi cần xác minh giá trị gốc, kiểm tra từng thành phần và nguồn của nó. [Giới hạn của đồ thị trên trang trạng thái](https://docs.datadoghq.com/monitors/status/graphs/)
+Supported screens and graphs differ by monitor type; do not assume a composite offers the same source-data graphs as a metric monitor. When raw values need verification, inspect each constituent and its source. [Status Graph Restrictions](https://docs.datadoghq.com/monitors/status/graphs/)
 
-## 13. Bài thực hành: một composite, nhiều tình huống cần kiểm chứng
+## 13. Lab Exercise: One Composite, Multiple Scenarios to Verify
 
-Dùng môi trường học hoặc bảng trạng thái mô phỏng. Không cần làm hỏng production, tắt cảnh báo hiện có hoặc gửi thử vào kênh trực thật.
+Use a learning environment or simulated state table. There is no need to break production, silence live alerts, or send tests to real on-call channels.
 
-### 13.1. Chuẩn bị hai thành phần có hợp đồng rõ
+### 13.1. Prepare Two Constituents with Clear Contracts
 
-Chọn A và B như ví dụ tỷ lệ lỗi/đủ lưu lượng, hoặc một cặp điều kiện khác có ý nghĩa. Ghi nguồn, đơn vị, scope, nhóm, thời gian, trạng thái và chính sách thông báo của từng thành phần.
+Pick A and B such as the error-rate/sufficient-traffic example, or another meaningful pair. Record source, unit, scope, grouping, timing, statuses, and notification policy for each.
 
-Nếu chỉ dùng mô phỏng, đánh dấu rõ mọi trạng thái là giả định. Nếu dùng monitor thật của môi trường học, kiểm tra dữ liệu đã có trước khi tạo C; một monitor mới chưa có nhóm chưa đủ để chứng minh ghép hoạt động.
+If simulating only, mark all statuses hypothetical. If using real learning-environment monitors, verify existing data before creating C; a brand-new monitor with no groups yet cannot prove matching works.
 
-### 13.2. Lập bảng kết quả dự kiến trước khi xem giao diện
+### 13.2. Draft an Expected Results Table Before Checking the UI
 
-Tối thiểu kiểm tra:
+At minimum test:
 
-| Tình huống | Câu hỏi cần trả lời |
+| Scenario | Question to answer |
 |---|---|
-| A OK, B OK | Biểu thức có giữ phạm vi không cảnh báo như ý định? |
-| A Alert, B OK | Vì sao C bị chặn hoặc thỏa theo biểu thức? |
-| A OK, B Alert | B là cổng kỹ thuật hay một sự cố cần xử lý? |
-| A Alert, B Alert cùng nhóm | C có kết quả mong đợi cho đúng nhóm đó không? |
-| A Alert, B Warn | Mức kết quả có đúng quy tắc severity không? |
-| A No Data hoặc B No Data | C xử lý theo cấu hình nào và ai phát hiện mất tín hiệu? |
-| A/B Alert nhưng ở hai nhóm khác nhau | Có nhóm nào thực sự thỏa cả hai điều kiện không? |
-| Không có nguồn nhóm chung | Có cảnh báo ghép nhóm hoặc thiếu khả năng đánh giá không? |
+| A OK, B OK | Does the expression stay non-alerting as intended? |
+| A Alert, B OK | Why is C blocked or satisfied by the expression? |
+| A OK, B Alert | Is B a technical gate or an actionable incident? |
+| A Alert, B Alert same group | Does C yield the expected result for that group? |
+| A Alert, B Warn | Does the result match severity rules? |
+| A No Data or B No Data | How does C handle it per config, and who catches signal loss? |
+| A/B Alert in two different groups | Does any single group satisfy both conditions? |
+| No common group sources | Is there a group-matching warning or inability to evaluate? |
 
-Dùng thêm một tình huống mất hoàn toàn lưu lượng nếu B là cổng đủ request. Giải thích tín hiệu nào bảo vệ tình huống này.
+Add a total traffic-loss case if B is a sufficient-requests gate. Explain which signal covers that scenario.
 
-### 13.3. Tạo hoặc mô tả C và đối chiếu
+### 13.3. Create or Describe C and Cross-Check
 
-Trong môi trường đã thống nhất cho thực hành, chọn đúng A/B, viết biểu thức và kiểm tra nhóm đang có dữ liệu. Đối chiếu trạng thái với bảng dự kiến; ghi nguyên nhân nếu chưa thể kiểm thử một dòng.
+In an agreed practice environment, choose A/B, write the expression, and inspect groups reporting data. Compare statuses against the expected table; note the reason if any row could not be tested.
 
-Không coi một test message thành công là xác minh logic của composite. Nó không chứng minh A/B có nhóm chung, không thử hết Warn/No Data và không xác nhận dữ liệu thực tế cùng phạm vi.
+Do not treat a successful test message as verification of composite logic. It does not prove A/B share groups, test Warn/No Data cases, or confirm real data shares scope.
 
-### 13.4. Kiểm tra phục hồi từng phần
+### 13.4. Test Partial Recovery
 
-Cho một đầu vào trở lại OK trong mô phỏng hoặc dùng lịch sử đại diện. Nếu C không còn cảnh báo, chỉ ra đầu vào nào đã đổi và điều đó có nghĩa gì với dịch vụ.
+Return one input to OK in simulation or via representative history. When C stops alerting, point out which input changed and what that means for the service.
 
-Với `a && b`, kiểm tra trường hợp tỷ lệ lỗi còn cao nhưng lưu lượng giảm dưới cổng. Thông báo recovery phải giúp người đọc nhận biết tình huống đó, không khẳng định mọi thứ đã khỏe.
+With `a && b`, check the case where error rate stays high while traffic drops below the gate. Recovery messages must help readers recognize that situation rather than claiming everything is healthy.
 
-### 13.5. Ghi hồ sơ quyết định
+### 13.5. Record a Decision Log
 
 ```text
-Mục tiêu của composite:
-Thành phần và ID đã xác minh:
-Ý nghĩa Alert/Warn/No Data của từng đầu vào:
-Biểu thức và diễn giải từng nhánh:
-Phạm vi và nhóm chung dự kiến:
-Window/delay/recovery của từng thành phần:
-Tình huống bị chặn có chủ đích:
-Khoảng mù và tín hiệu bổ sung:
-Chính sách thông báo và downtime ở từng cấp:
-Kết quả kiểm thử cùng giới hạn chưa kiểm chứng:
-Người phụ trách quan hệ phụ thuộc:
+Composite goal:
+Verified constituents and IDs:
+Meaning of Alert/Warn/No Data for each input:
+Expression and branch-by-branch interpretation:
+Scope and expected common groups:
+Window/delay/recovery per constituent:
+Intentionally blocked scenarios:
+Blind spots and supplementary signals:
+Notification and downtime policy at each level:
+Test results and unverified limitations:
+Owner of dependency relationships:
 ```
 
-Mục tiêu bài học là giải thích được C sử dụng trạng thái nào, cho đối tượng nào, trong bối cảnh thời gian nào và vì sao thông báo được gửi hoặc không gửi. Một composite tốt làm điều kiện hành động rõ hơn, đồng thời giữ các quan hệ thành phần đủ đơn giản để điều tra và duy trì.
+This lesson's goal is explaining which statuses C uses, for which entities, in which time context, and why notifications fire or stay silent. A good composite sharpens actionable conditions while keeping constituent relationships simple enough to investigate and maintain.

@@ -1,495 +1,495 @@
-# Chọn timeseries, query value, table, toplist và heatmap
+# Choosing Timeseries, Query Value, Table, Toplist, and Heatmap
 
-Một dashboard Datadog hữu ích giúp người vận hành trả lời câu hỏi cụ thể từ metrics, logs hoặc APM. Cùng một nguồn dữ liệu có thể tạo ra đường thời gian, một con số, bảng nhiều cột, danh sách xếp hạng hoặc bản đồ phân bố. Mỗi cách giữ lại một phần thông tin và làm phần khác khó thấy hơn.
+A useful Datadog dashboard helps operators answer specific questions from metrics, logs, or APM. The same data source can produce a time line, a single number, a multi-column table, a ranked list, or a distribution map. Each form keeps one part of the information prominent while making other parts harder to see.
 
-Bài học thuộc chương **Dashboard và Notebook**, hướng dẫn chọn năm loại widget theo câu hỏi vận hành, hình dạng dữ liệu và phép tổng hợp. Các metric `lab.*`, tag, số liệu và tình huống đều tự dựng để minh họa. Query chỉ là cấu hình tham khảo cho lab có dữ liệu tương ứng; bài viết không gửi metrics, tạo dashboard hoặc thay đổi monitor trong tài khoản Datadog.
+This lesson belongs to the **Dashboards and Notebooks** chapter and guides choosing among five widget types based on operational questions, data shape, and aggregations. All `lab.*` metrics, tags, numbers, and scenarios are fabricated for illustration. Queries are reference configurations for a lab with matching data; this article does not send metrics, create dashboards, or modify monitors in a Datadog account.
 
-## 1. Chọn widget từ câu hỏi cần trả lời
+## 1. Choose Widgets from the Question to Answer
 
-Trước khi mở trình chỉnh sửa, viết một câu hỏi có đối tượng, phạm vi và thời gian. “Checkout có vấn đề không?” còn rộng; “Độ trễ checkout tăng từ thời điểm nào trong 30 phút qua?” chỉ ra ngay nhu cầu xem diễn biến.
+Before opening the editor, write a question with a subject, scope, and timeframe. "Does Checkout have a problem?" is broad; "At what time did checkout latency start rising in the past 30 minutes?" immediately points to viewing a trend over time.
 
-| Câu hỏi | Widget ưu tiên | Thông tin giữ nổi bật | Thông tin cần bổ sung bằng cách khác |
+| Question | Preferred widget | Information kept prominent | Information to supplement elsewhere |
 |---|---|---|---|
-| Chỉ số bắt đầu tăng lúc nào, tăng trong bao lâu? | Timeseries | Thứ tự thời gian, đỉnh, xu hướng và khoảng trống | Phân bố bên trong một giá trị đã tổng hợp |
-| Giá trị đại diện cho cửa sổ này là bao nhiêu? | Query value | Một số dễ đọc, có đơn vị và ý nghĩa tổng hợp rõ | Diễn biến đầy đủ trong cửa sổ |
-| Mỗi service/region có traffic, lỗi và độ trễ ra sao? | Table | Nhiều cột trên cùng nhóm đối tượng | Quan hệ thời gian giữa các biến |
-| Nhóm nào đứng đầu/cuối theo một chỉ số? | Toplist | Thứ tự, chênh lệch tương đối giữa các nhóm | Những nhóm bị giới hạn ngoài danh sách |
-| Phân bố giá trị đổi hình dạng theo thời gian thế nào? | Heatmap | Dải phổ biến, độ phân tán, nhiều cụm và đuôi phân bố | Danh tính chính xác của nhóm gây ra một dải |
+| When did a metric start rising, and for how long? | Timeseries | Chronology, peaks, trends, and gaps | Distribution inside an aggregated value |
+| What is the representative value for this window? | Query value | A single readable number with unit and clear aggregation meaning | Full progression within the window |
+| What are the traffic, errors, and latency per service/region? | Table | Multiple columns on the same group of entities | Temporal relationships between variables |
+| Which groups rank highest/lowest by a metric? | Toplist | Ordering and relative differences between groups | Groups cut off outside the list |
+| How does the value distribution change shape over time? | Heatmap | Common bands, spread, multiple clusters, and distribution tails | Exact identity of the group causing a band |
 
-Đây là cách chọn cho việc điều tra, không phải giới hạn cứng của mọi tùy chọn sản phẩm. Tùy nguồn dữ liệu và tính năng đang có, editor có thể cung cấp thêm chế độ hiển thị. Tham khảo [Widget Types](https://docs.datadoghq.com/dashboards/widgets/types/) để đối chiếu các loại widget hiện hành.
+This selection guide is for investigation, not a hard limit on all product options. Depending on the data source and available features, the editor may offer additional display modes. Refer to [Widget Types](https://docs.datadoghq.com/dashboards/widgets/types/) to cross-check current widget types.
 
-Không cần đặt đủ năm loại trên mọi dashboard. Chọn ít widget nhưng mỗi widget dẫn tới một quyết định rõ thường dễ sử dụng hơn việc lặp cùng một con số bằng nhiều hình thức.
+You do not need to put all five types on every dashboard. Choosing fewer widgets where each leads to a clear decision is usually easier to use than repeating the same number in multiple forms.
 
-## 2. Hình thức hiển thị nằm sau quyết định về dữ liệu
+## 2. Visualization Form Follows Data Decisions
 
-Một biểu đồ đẹp vẫn có thể trả lời sai nếu query đã bỏ mất thông tin cần thiết.
+A nice-looking chart can still give the wrong answer if the query already discarded essential information.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi vận hành] --> B[Nguồn dữ liệu và phạm vi được thu]
-    B --> C[Filter môi trường, service và thời gian]
-    C --> D[Nhóm đối tượng và phép tổng hợp]
-    D --> E{Cần giữ hình dạng nào?}
-    E -->|Diễn biến| F[Timeseries]
-    E -->|Một số đại diện| G[Query value]
-    E -->|Nhiều cột theo nhóm| H[Table]
-    E -->|Xếp hạng| I[Toplist]
-    E -->|Phân bố qua thời gian| J[Heatmap]
+    A[Operational question] --> B[Data source and collected scope]
+    B --> C[Environment, service, and time filters]
+    C --> D[Entity grouping and aggregation]
+    D --> E{Which shape needs preserving?}
+    E -->|Progression over time| F[Timeseries]
+    E -->|One representative number| G[Query value]
+    E -->|Multiple columns per group| H[Table]
+    E -->|Ranking| I[Toplist]
+    E -->|Distribution over time| J[Heatmap]
 ```
 
-Đối với metric query, phân biệt:
+For metric queries, distinguish:
 
-- **Tổng hợp theo nhóm:** cộng request từ nhiều instance hay lấy trung bình CPU giữa các host; có chia theo `region` hoặc `host` hay không.
-- **Tổng hợp theo thời gian:** gộp các điểm trong từng khoảng để vẽ, rồi có thể rút cả cửa sổ thành một giá trị.
-- **Phép tính sau query:** tính tỷ lệ, đổi đơn vị hoặc kết hợp các chuỗi đã chọn.
+- **Space aggregation (across groups):** summing requests across instances or averaging CPU across hosts; whether to split by `region` or `host`.
+- **Time aggregation:** combining points within each interval for plotting, then optionally reducing the whole window into one value.
+- **Post-query arithmetic:** computing ratios, converting units, or combining selected series.
 
-Datadog mô tả filter, grouping, time aggregation và space aggregation trong [Querying](https://docs.datadoghq.com/dashboards/querying/). Với một widget mới, đọc lại cả query và tùy chọn reducer của widget; tên metric không thể hiện hết những phép tính này.
+Datadog describes filters, grouping, time aggregation, and space aggregation in [Querying](https://docs.datadoghq.com/dashboards/querying/). For any new widget, read both the query and the widget's reducer option; a metric name alone does not show all of these calculations.
 
-Ví dụ `avg` giữa các host và `max` trong 30 phút tạo câu hỏi “đỉnh của mức trung bình giữa host”. Nó không tự trở thành “host cao nhất từng đạt bao nhiêu”. Viết lời giải thích này bằng ngôn ngữ thông thường giúp phát hiện lựa chọn không khớp mục đích trước khi trang trí widget.
+For example, `avg` across hosts and `max` over 30 minutes answers "peak of the cross-host average." It does not automatically become "what was the highest CPU a single host reached." Writing this explanation in plain language helps catch mismatches before styling the widget.
 
-## 3. Quy ước dữ liệu lab dùng xuyên suốt
+## 3. Lab Data Conventions Used Throughout
 
-Giả sử ứng dụng checkout phát các metric sau trong môi trường `env:lab`:
+Suppose the checkout application emits the following metrics in the `env:lab` environment:
 
-| Metric tự dựng | Kiểu và đơn vị giả định | Ý nghĩa dữ liệu |
+| Fabricated metric | Assumed type and unit | Data meaning |
 |---|---|---|
-| `lab.checkout.requests` | COUNT | Số request hoàn tất trong từng khoảng gửi |
-| `lab.checkout.errors` | COUNT | Số request lỗi thuộc tập request ở trên |
-| `lab.checkout.request.duration` | DISTRIBUTION, milliseconds | Một quan sát duration cho mỗi request thuộc tập đã chọn |
-| `lab.worker.cpu_pct` | GAUGE, giá trị 0–100 | CPU phần trăm của từng worker |
-| `lab.worker.queue_depth` | GAUGE, số item | Độ dài hàng đợi tại thời điểm đo |
+| `lab.checkout.requests` | COUNT | Completed requests in each submission interval |
+| `lab.checkout.errors` | COUNT | Failed requests belonging to the request set above |
+| `lab.checkout.request.duration` | DISTRIBUTION, milliseconds | One duration observation per request in the selected set |
+| `lab.worker.cpu_pct` | GAUGE, values 0–100 | CPU percentage of each worker |
+| `lab.worker.queue_depth` | GAUGE, item count | Queue length at the time of measurement |
 
-Metric có các tag được thiết kế trước như `env`, `service`, `region` và `host` khi phù hợp. Chỉ group theo tag thực tồn tại, được lưu và query được. Không thêm request ID hoặc user ID chỉ để có thêm hàng trong bảng.
+Metrics have pre-designed tags such as `env`, `service`, `region`, and `host` where appropriate. Only group by tags that actually exist, are stored, and are queryable. Do not add request ID or user ID just to get more rows in a table.
 
-`lab.checkout.requests` trong bài là count theo khoảng, không phải một bộ đếm tích lũy từ lúc process khởi động. Nếu dữ liệu thực dùng cumulative counter, cần cấu hình xử lý đúng tại đường thu; đổi widget không sửa được một metric đang sai ngữ nghĩa.
+`lab.checkout.requests` in this lesson is an interval count, not a cumulative counter since process start. If real data uses a cumulative counter, configure proper handling at ingestion; changing widgets will not fix a metric with mismatched semantics.
 
-Với duration distribution, các ví dụ percentile yêu cầu chức năng percentile tương ứng đã bật và các tag cần dùng có thể query. Đối chiếu [Distributions](https://docs.datadoghq.com/metrics/distributions/). Nếu chỉ có average duration được phát dưới dạng gauge, không thể suy ra phân bố request ban đầu từ average đó.
+For duration distributions, percentile examples require the corresponding percentile feature to be enabled and the needed tags to be queryable. Cross-check [Distributions](https://docs.datadoghq.com/metrics/distributions/). If only average duration is emitted as a gauge, you cannot recover the original request distribution from that average.
 
-Các đơn vị được khai báo riêng cho lab. Khi dùng metric tích hợp thật, kiểm tra metadata thay vì suy đoán mọi duration đều là milliseconds hoặc mọi CPU đều trong khoảng 0–100.
+Units are declared specifically for the lab. When using real built-in metrics, check metadata instead of guessing that all durations are milliseconds or all CPU values fall within 0–100.
 
-## 4. Timeseries: chọn khi thứ tự thời gian là phần chính của câu trả lời
+## 4. Timeseries: Choose When Chronology Is the Core Answer
 
-Timeseries thích hợp cho các câu hỏi về thời điểm bắt đầu, chu kỳ, đỉnh ngắn, hồi phục và thay đổi sau một mốc triển khai. Datadog hỗ trợ line, area và bar trong [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+Timeseries fits questions about start times, cycles, short peaks, recovery, and changes after a deployment marker. Datadog supports line, area, and bar displays in [Timeseries Widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
 
-Ví dụ theo dõi request/giây của toàn checkout lab:
+Example tracking requests/second for the whole checkout lab:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout}.as_rate()
 ```
 
-Với metric COUNT giả định ở trên, mục đích là cộng traffic các nguồn phù hợp rồi biểu diễn dưới dạng rate. Đặt tiêu đề như **Checkout — request/giây — lab**. Không gọi nó là “Tổng request 30 phút” vì trục Y và phép tính đang diễn tả một đại lượng khác.
+With the assumed COUNT metric above, the goal is to sum traffic from matching sources and represent it as a rate. Give it a title like **Checkout — requests/sec — lab**. Do not call it "Total requests 30m" because the Y-axis and calculation express a different quantity.
 
-Để kiểm tra một host có bị tải cao hơn phần còn lại:
+To check whether one host is under higher load than the rest:
 
 ```text
 avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host}
 ```
 
-Query giữ mỗi host thành một chuỗi riêng. Nếu bỏ `by {host}`, đường trung bình có thể che một host quá tải. Đổi từ line sang bar vẫn không lấy lại được thông tin host đã bị gộp mất.
+The query keeps each host as a separate series. Removing `by {host}` lets the average line hide an overloaded host. Switching from line to bar still cannot recover host detail once it has been aggregated away.
 
-Chọn cách vẽ theo ý nghĩa:
+Choose the display style by meaning:
 
-| Cách vẽ | Hữu ích khi | Điểm cần đọc rõ |
+| Display style | Useful when | Detail to read carefully |
 |---|---|---|
-| Line | So diễn biến của một vài nhóm qua thời gian | Khoảng nối không chứng minh đã đo liên tục ở mọi thời điểm |
-| Bar | Xem lượng phát sinh theo từng khoảng | Độ rộng và chiều cao gắn với interval và phép tổng hợp |
-| Area/stacked area | Xem đóng góp của các nhóm có thể cộng được | Chiều cao phía trên là tổng tích lũy của các lớp |
+| Line | Comparing progression of a few groups over time | Connected segments do not prove continuous measurement at every instant |
+| Bar | Viewing volume generated per interval | Width and height tie directly to interval and aggregation |
+| Area/stacked area | Viewing contributions of additive groups | Top height is the cumulative sum of layers |
 
-Stacked area phù hợp để trình bày đóng góp traffic theo region nếu tập nhóm không chồng lặp. Không cộng các đường p95 latency, các tỷ lệ lỗi của nhiều service hoặc CPU phần trăm của các host rồi diễn giải thành “p95/tỷ lệ/CPU chung”. Những chỉ số đó cần công thức hợp lý riêng.
+Stacked area fits presenting traffic contribution by region if groups do not overlap. Do not stack p95 latency lines, error rates of multiple services, or CPU percentages across hosts and interpret the top as "overall p95/rate/CPU." Those metrics require their own valid formulas.
 
-Hạn chế số đường cùng lúc để vẫn đọc được tên và xu hướng. Nếu mỗi lần mở có hàng trăm host đè lên nhau, cân nhắc filter, tách nhóm nhỏ hoặc chuyển câu hỏi sang xếp hạng/phân bố. Việc ẩn legend không làm dữ liệu bớt phức tạp.
+Limit the number of simultaneous lines so names and trends stay readable. If hundreds of hosts overlap every time you open the chart, consider filtering, splitting into smaller groups, or shifting the question to ranking/distribution. Hiding the legend does not make the data less complex.
 
-Nếu thêm event triển khai vào timeline, dùng nó để hình thành giả thuyết. Hai tín hiệu thay đổi gần nhau chưa đủ chứng minh một tín hiệu gây ra tín hiệu kia; vẫn cần kiểm tra phạm vi service, version và các thay đổi đồng thời.
+If adding deployment events to the timeline, use them to form hypotheses. Two signals changing close together do not prove one caused the other; you still need to check service scope, versions, and concurrent changes.
 
-## 5. Độ phân giải làm thay đổi điều nhìn thấy trên timeseries
+## 5. Resolution Changes What You See on a Timeseries
 
-Một cửa sổ dài cần tổng hợp nhiều điểm hơn để hiển thị. Datadog tự áp dụng rollup; custom interval còn chịu giới hạn interval bắt buộc của query. Xem [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
+A longer window requires aggregating more points for display. Datadog applies rollups automatically; custom intervals are also subject to query-enforced minimum intervals. See [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/).
 
-Ví dụ tự dựng, CPU của một host ở năm lần đo liên tiếp:
+Fabricated example of a host's CPU over five consecutive measurements:
 
 ```text
-20, 20, 100, 20, 20  phần trăm
+20, 20, 100, 20, 20  percent
 ```
 
-Trung bình của năm mẫu là 36%, còn max là 100%. Nếu câu hỏi là “CPU thường ở mức nào”, average có ích; nếu câu hỏi là “có đỉnh ngắn không”, average ở khoảng lớn có thể làm đỉnh khó thấy. Hai cách đọc phục vụ hai mục đích khác nhau.
+The average of the five samples is 36%, while the max is 100%. If the question is "where does CPU normally sit," average helps; if the question is "were there short spikes," averaging over large intervals can make spikes hard to spot. The two readings serve two different purposes.
 
-Query minh họa cho một gauge theo từng host:
+Illustrative query for a gauge per host:
 
 ```text
 avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host}.rollup(max,60)
 ```
 
-Ở đây `rollup(max,60)` biểu đạt mong muốn giữ max trong interval 60 giây khi interval đó được phép. Không diễn giải nó như giá trị max của mọi request hoặc mọi host; phần trước vẫn giữ ngữ nghĩa metric và grouping đã chọn.
+Here `rollup(max,60)` expresses the intent to keep the max in a 60-second interval when that interval is permitted. Do not interpret it as the max across all requests or all hosts; the preceding parts preserve the chosen metric semantics and grouping.
 
-Không chép tham số rollup cho gauge sang distribution một cách máy móc. Distribution có cơ chế tổng hợp riêng; đọc tài liệu loại metric và xem lựa chọn mà editor cung cấp.
+Do not mechanically copy gauge rollup arguments to a distribution. Distributions have their own aggregation mechanisms; read the metric type documentation and inspect options offered by the editor.
 
-Khi so hai thời điểm trên graph, kiểm tra khoảng tổng hợp, dữ liệu đến trễ và interval chưa hoàn tất. Điểm cuối thấp hơn có thể do cửa sổ chưa đủ dữ liệu. Zoom vào một khoảng hẹp giúp quan sát chi tiết còn được giữ, nhưng không tái tạo những phép đo chưa từng được thu.
+When comparing two points on a graph, check the aggregation interval, late-arriving data, and incomplete intervals. A lower final point may mean the bucket lacks complete data. Zooming into a narrow range reveals retained detail, but it cannot reconstruct measurements that were never collected.
 
-## 6. Query value: một số phải đi kèm tên phép tổng hợp
+## 6. Query Value: One Number Must Include the Aggregation Name
 
-Query value phù hợp cho một con số cần đọc nhanh. Widget có thể lấy giá trị mới nhất được báo hoặc tổng hợp trên cửa sổ; `avg`, `min`, `sum`, `max`, `last` và một số percentile tùy nguồn có ý nghĩa khác nhau. Xem [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
+Query value works well for a single number meant for quick reading. The widget can fetch the latest reported value or aggregate over the window; `avg`, `min`, `sum`, `max`, `last`, and some percentiles depending on source have different meanings. See [Query Value Widget](https://docs.datadoghq.com/dashboards/widgets/query_value/).
 
-Với chuỗi queue depth tự dựng:
+With a fabricated queue depth series:
 
 ```text
-2, 8, 30, 4, 1  item
+2, 8, 30, 4, 1  items
 ```
 
-| Reducer | Giá trị minh họa | Câu hỏi được trả lời |
+| Reducer | Illustrative value | Question answered |
 |---|---:|---|
-| `last` | 1 | Điểm cuối được báo trong cửa sổ là bao nhiêu? |
-| `max` | 30 | Giá trị lớn nhất trong các điểm đang xét là bao nhiêu? |
-| `avg` | 9 | Trung bình của năm điểm đều trọng số này là bao nhiêu? |
-| `sum` | 45 | Tổng năm giá trị mẫu là bao nhiêu? |
+| `last` | 1 | What was the last reported point in the window? |
+| `max` | 30 | What was the largest value among the considered points? |
+| `avg` | 9 | What is the average of these five equally weighted points? |
+| `sum` | 45 | What is the sum of the five sample values? |
 
-`sum = 45` không có nghĩa đã xử lý 45 item: queue depth là trạng thái, một item có thể còn trong queue qua nhiều lần đo. Đối với gauge này, tiêu đề **Queue depth cuối cửa sổ — item** hoặc **Queue depth max — 30 phút** rõ hơn một số lớn chỉ ghi “Queue”.
+`sum = 45` does not mean 45 items were processed: queue depth is a state, and a single item can remain in the queue across multiple measurements. For this gauge, titles like **End-of-window queue depth — items** or **Max queue depth — 30m** are clearer than a giant number just labeled "Queue."
 
-Tổng request trong 30 phút lại có thể dùng query count:
+Total requests in 30 minutes, by contrast, can use a count query:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout}.as_count()
 ```
 
-Chọn phép rút gọn cả cửa sổ là `sum` cho mục đích đếm tổng các count interval phù hợp và kiểm tra kết quả với dữ liệu lab. `as_count()` và `as_rate()` có tác động đến tổng hợp theo interval; xem [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
+Choose `sum` as the window-wide reducer to count the sum of matching interval counts and verify the result against lab data. `as_count()` and `as_rate()` affect interval aggregation; see [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
 
-`last` nghĩa là điểm cuối có trong kết quả, không phải cam kết giá trị vừa được đo đúng ở giây hiện tại. Nếu dữ liệu ngừng gửi, một con số nhìn bình thường vẫn cần được xem cùng độ mới của dữ liệu và tình trạng thu thập.
+`last` means the last point present in the result, not a guarantee of a value measured at the exact current second. If data stops arriving, a normal-looking number still needs to be read alongside data freshness and collection health.
 
-Có thể thêm background trend để cung cấp ngữ cảnh, nhưng khi phải xác định lúc bắt đầu lỗi hoặc thời gian hồi phục, đặt timeseries đủ lớn để đọc thay vì buộc người xem suy đoán từ đường nền nhỏ.
+You can add a background trend for context, but when you need to pinpoint error onset or recovery time, place a full-sized timeseries rather than forcing viewers to guess from a tiny background sparkline.
 
-## 7. Một con số tỷ lệ hoặc percentile cần đúng tập dữ liệu
+## 7. A Single Ratio or Percentile Requires the Right Dataset
 
-Widget không sửa được công thức đang mang ý nghĩa khác câu hỏi. Hai lỗi thường gặp là lấy trung bình các tỷ lệ có mẫu số khác nhau và lấy trung bình các percentile rồi gọi đó là percentile chung.
+Widgets cannot fix a formula whose meaning differs from the question. Two common mistakes are averaging ratios with different denominators and averaging percentiles to call it an overall percentile.
 
-Ví dụ tỷ lệ lỗi của hai region trong cùng cửa sổ:
+Example error rates of two regions in the same window:
 
-| Region giả | Request | Request lỗi | Tỷ lệ lỗi |
+| Hypothetical region | Requests | Failed requests | Error rate |
 |---|---:|---:|---:|
-| east | 1.000 | 100 | 10% |
+| east | 1,000 | 100 | 10% |
 | west | 10 | 5 | 50% |
 
-Trung bình đơn giản của hai tỷ lệ là 30%. Tỷ lệ lỗi trên toàn bộ request là:
+The simple average of the two rates is 30%. The error rate across all requests is:
 
 ```text
-100 × (100 + 5) / (1.000 + 10) ≈ 10,40%
+100 × (100 + 5) / (1,000 + 10) ≈ 10.40%
 ```
 
-Đó là hai câu hỏi khác nhau. Muốn tỷ lệ lỗi toàn cửa sổ, chuẩn bị tổng errors và tổng requests trên cùng phạm vi, rồi chia các tổng đó. Không mặc định `avg` của đường tỷ lệ theo thời gian cho kết quả tương đương. Khi cấu hình formula trong widget, kiểm tra cả cách mỗi query được rút gọn và thời điểm phép chia được áp dụng bằng bộ số lab có kết quả biết trước.
+Those are two different questions. To get the window-wide error rate, prepare total errors and total requests over the same scope, then divide those totals. Do not assume `avg` of a time-varying rate line gives the equivalent result. When configuring formulas in a widget, check both how each query is reduced and when division is applied using a lab dataset with known results.
 
-Nếu mẫu số bằng 0 hoặc chưa có dữ liệu, mô tả tình trạng đó. Tự thay bằng 0% có thể khiến người xem hiểu rằng đã có traffic và tất cả request đều thành công.
+If the denominator is 0 or data is missing, describe that state. Automatically replacing it with 0% can make viewers think there was traffic and all requests succeeded.
 
-Với latency distribution:
+For latency distribution:
 
 ```text
 p95:lab.checkout.request.duration{env:lab,service:checkout}
 ```
 
-Trên timeseries, cần hiểu p95 của từng time bucket. Nếu muốn query value cho p95 toàn cửa sổ, chọn chức năng percentile toàn timeframe mà nguồn distribution hỗ trợ; không dùng `avg` các điểm p95 rồi đổi alias thành “p95 toàn kỳ”. Khả năng này được mô tả trong [Distributions](https://docs.datadoghq.com/metrics/distributions/).
+On a timeseries, understand this as the p95 of each time bucket. If you want a Query Value for the window-wide p95, select the full-timeframe percentile capability supported by the distribution source; do not apply `avg` to p95 points and rename the alias to "period p95." This capability is described in [Distributions](https://docs.datadoghq.com/metrics/distributions/).
 
-Tương tự, trung bình p95 của nhiều host không tạo ra p95 của tất cả request. Cần dữ liệu phân bố phù hợp để tính trên tập quan sát cần xét. Nếu nguồn chỉ phát sẵn p95 dạng gauge theo host, ghi đúng rằng widget đang tổng hợp các giá trị p95 đã có.
+Similarly, averaging the p95 across multiple hosts does not produce the p95 of all requests. You need appropriate distribution data to compute over the target observation set. If the source only emits pre-computed per-host p95 gauges, state accurately that the widget aggregates existing p95 values.
 
-## 8. Table: nhiều phép đo cùng một nhóm đối tượng
+## 8. Table: Multiple Measurements for the Same Group of Entities
 
-Chọn table khi người xem phải so sánh nhiều thuộc tính trước khi quyết định. Ví dụ traffic cao chưa đủ để kết luận service nào cần ưu tiên; có thể cần thêm số lỗi, tỷ lệ lỗi và latency.
+Choose a table when viewers must compare multiple attributes before deciding. For example, high traffic alone is not enough to decide which service needs priority; you may also need error count, error rate, and latency.
 
-Bảng minh họa cho cửa sổ lab 30 phút:
+Illustrative table for a 30-minute lab window:
 
-| Region | Request tổng | Errors tổng | Error rate | p95 duration |
+| Region | Total requests | Total errors | Error rate | p95 duration |
 |---|---:|---:|---:|---:|
-| east | 50.000 | 100 | 0,20% | 240 ms |
-| west | 10.000 | 300 | 3,00% | 950 ms |
-| central | 2.000 | 0 | 0,00% | 160 ms |
+| east | 50,000 | 100 | 0.20% | 240 ms |
+| west | 10,000 | 300 | 3.00% | 950 ms |
+| central | 2,000 | 0 | 0.00% | 160 ms |
 
-Người điều tra thấy west có ít traffic hơn east nhưng lỗi và latency cao hơn. Toplist chỉ theo traffic sẽ không làm nổi bật cùng một ưu tiên.
+Investigators see that west has less traffic than east but higher errors and latency. A toplist by traffic alone would not highlight the same priority.
 
-Trong Datadog, table có các cột query/formula và grouping theo tag. Các query cột được thực hiện độc lập rồi ghép theo nhóm khớp, nên có thể xuất hiện `N/A` nếu các tập nhóm không trùng đủ. Tăng query limits khi phù hợp và chọn cột dẫn dắt việc sắp xếp giúp giảm vấn đề này; xem [Table Widget](https://docs.datadoghq.com/dashboards/widgets/table/).
+In Datadog, tables have query/formula columns and grouping by tags. Column queries run independently and are joined by matching groups, so `N/A` can appear if group sets do not overlap sufficiently. Raising query limits where appropriate and choosing a driving sort column helps reduce this issue; see [Table Widget](https://docs.datadoghq.com/dashboards/widgets/table/).
 
-Ví dụ query nền cho hai cột count theo region:
+Illustrative underlying queries for two count columns by region:
 
 ```text
 A = sum:lab.checkout.requests{env:lab,service:checkout} by {region}.as_count()
 B = sum:lab.checkout.errors{env:lab,service:checkout} by {region}.as_count()
 ```
 
-Với mục tiêu tổng số trong cửa sổ, đặt tổng hợp cả cửa sổ phù hợp cho các cột count. Tên `A` và `B` ở đây là ký hiệu để giải thích cấu hình, không phải nguyên văn cú pháp một query metric cần dán chung vào ô tìm kiếm.
+For window totals, set the appropriate full-window aggregation for count columns. `A` and `B` here are labels explaining configuration, not literal syntax for a single metric query to paste into a search box.
 
-Với cột duration, giữ cùng filter và group key. Chỉ sử dụng phép tổng hợp percentile tương ứng nếu source/widget hỗ trợ; không tự thay bằng average rồi giữ nguyên tiêu đề p95.
+For the duration column, keep the same filters and group keys. Only use the corresponding percentile aggregation if the source/widget supports it; do not substitute average while keeping the p95 header.
 
-Một service có hàng count nhưng thiếu duration có thể do không có duration cùng tag, nguồn duration chưa đến, percentile chưa sẵn sàng hoặc nhóm nằm ngoài limit. `N/A` không có nghĩa duration bằng 0 hay service đã hết lỗi.
+A service with a count row but missing duration may lack duration with the same tags, have delayed duration data, lack percentile readiness, or fall outside the limit. `N/A` does not mean duration is 0 or the service has no errors.
 
-Đặt tên cột chứa đơn vị hoặc mô tả trong widget. **Request tổng**, **Errors tổng**, **Error rate (%)**, **p95 (ms)** dễ đọc hơn `query1`, `query2`, `formula1` và `duration`.
+Give columns names that include units or descriptions in the widget. **Total requests**, **Total errors**, **Error rate (%)**, and **p95 (ms)** are easier to read than `query1`, `query2`, `formula1`, and `duration`.
 
-Cột phụ chỉ nên giúp ra quyết định. Nếu phải cuộn ngang qua hàng chục cột để tìm một service, tách bảng theo câu hỏi hoặc dùng link để đi sâu. Việc thêm đủ dữ liệu có sẵn chưa chắc làm bảng hữu ích hơn.
+Extra columns should only aid decisions. If viewers must scroll horizontally across dozens of columns to find a service, split the table by question or use links to drill down. Adding every available piece of data does not necessarily make a table more useful.
 
-## 9. Toplist: xếp hạng theo một tiêu chí có nghĩa
+## 9. Toplist: Rank by a Meaningful Criterion
 
-Toplist phù hợp khi cần biết nhóm đứng đầu hoặc cuối: host CPU cao, region nhiều lỗi, queue sâu hoặc service đóng góp nhiều request. Datadog cho phép nhóm theo tag và dùng chế độ absolute hoặc relative cho các loại dữ liệu phù hợp; relative áp dụng cho count data. Xem [Top List Widget](https://docs.datadoghq.com/dashboards/widgets/top_list/).
+Toplist works when you need the highest or lowest groups: high-CPU hosts, high-error regions, deep queues, or services contributing the most requests. Datadog allows grouping by tags and using absolute or relative modes for applicable data types; relative mode applies to count data. See [Top List Widget](https://docs.datadoghq.com/dashboards/widgets/top_list/).
 
-Ví dụ tìm host có CPU peak cao trong cửa sổ lab:
+Example finding hosts with high CPU peaks in the lab window:
 
 ```text
 avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host}
 ```
 
-Sau đó chọn reducer `max` nếu câu hỏi là host có đỉnh CPU lớn nhất. Chọn `avg` nếu muốn xếp mức trung bình trong cửa sổ, hoặc `last` nếu muốn xếp theo điểm cuối được báo. Cùng query nền nhưng lựa chọn này có thể đổi thứ tự hoàn toàn.
+Then choose the `max` reducer if the question is which host had the largest CPU peak. Choose `avg` to rank by window average, or `last` to rank by the last reported point. With the same underlying query, this choice can reverse the order completely.
 
-Ví dụ tự dựng:
+Fabricated example:
 
-| Host | CPU trung bình | CPU max | CPU cuối |
+| Host | Average CPU | Max CPU | Last CPU |
 |---|---:|---:|---:|
 | worker-a | 40% | 100% | 20% |
 | worker-b | 75% | 80% | 78% |
 
-Theo max, worker-a đứng đầu; theo average hoặc điểm cuối, worker-b đứng đầu. Tiêu đề **Top host theo CPU max — 30 phút — lab** làm tiêu chí xếp hạng kiểm tra được.
+By max, worker-a ranks first; by average or last point, worker-b ranks first. The title **Top hosts by max CPU — 30m — lab** makes the ranking criterion verifiable.
 
-Toplist theo errors tổng trả lời “nhóm nào có nhiều lỗi”, không trả lời “nhóm nào có tỷ lệ lỗi cao nhất”. Tỷ lệ cần mẫu số phù hợp; một nhóm có 1 lỗi trên 1 request không giống nhóm có 10.000 lỗi trên một triệu request về tác động và độ tin cậy của số liệu.
+A toplist by total errors answers "which group has the most errors," not "which group has the highest error rate." Rates need a proper denominator; a group with 1 error out of 1 request differs from a group with 10,000 errors out of a million requests in both impact and statistical reliability.
 
-Nếu chỉ hiện top 10, sự vắng mặt của một host có thể do đứng ngoài 10 vị trí, thiếu metric hoặc filter không khớp. Không diễn giải các host không thấy là khỏe mạnh.
+If showing only top 10, a host's absence may mean it fell outside the top 10, lacks metrics, or missed a filter. Do not interpret unseen hosts as healthy.
 
-Với chế độ relative, kiểm tra mẫu số mà widget đang dùng và các giới hạn nhóm. Không gán nhãn “phần trăm toàn hệ thống” trước khi xác nhận tập dữ liệu làm mẫu số. Để điều tra đóng góp, có thể đặt tổng count toàn phạm vi bên cạnh danh sách xếp hạng.
+In relative mode, check the denominator the widget uses and group limits. Do not label it "percentage of entire system" before confirming the dataset used as denominator. To inspect contribution, you can place the scope-wide total count next to the ranked list.
 
-Toplist cho biết nơi bắt đầu điều tra. Sau khi chọn một host hoặc region, mở timeseries giữ đúng filter để xem tình trạng kéo dài hay chỉ là đỉnh ngắn.
+Toplist shows where to start investigating. After selecting a host or region, open a timeseries with the same filters to see whether the condition is sustained or just a brief spike.
 
-## 10. Heatmap: đọc phân bố theo thời gian
+## 10. Heatmap: Read Distributions Over Time
 
-Heatmap hữu ích khi một đường average hoặc một percentile chưa mô tả đủ hình dạng dữ liệu. Với phân bố latency theo thời gian, trục ngang thể hiện thời gian; trục dọc là miền giá trị latency; màu ở mỗi ô thể hiện mức tập trung của dữ liệu trong bin tương ứng theo query/mode đang chọn.
+Heatmap helps when an average line or single percentile does not adequately describe the data's shape. For latency distribution over time, the horizontal axis shows time; the vertical axis is the latency value range; cell color indicates data concentration in that bin per the selected query/mode.
 
-Datadog hỗ trợ heatmap cho distribution metrics và OpenTelemetry histograms, đồng thời có thể hiển thị phân bố giá trị đã tổng hợp của các nhóm metric. Cần phân biệt distribution of points với distribution of grouped values trong cấu hình. Xem [Heatmap Widget](https://docs.datadoghq.com/dashboards/widgets/heatmap/).
+Datadog supports heatmaps for distribution metrics and OpenTelemetry histograms, and can also show distributions of aggregated values across metric groups. Distinguish between distribution of points and distribution of grouped values in the configuration. See [Heatmap Widget](https://docs.datadoghq.com/dashboards/widgets/heatmap/).
 
-Ví dụ bảng bin tự dựng dưới đây mô phỏng điều muốn quan sát, không phải ảnh chụp hay kết quả chạy widget:
+The fabricated bin table below simulates what you want to observe, not a screenshot or widget output:
 
 | Latency band | 10:00 | 10:05 | 10:10 | 10:15 |
 |---|---:|---:|---:|---:|
-| Trên 500 ms | 10 | 20 | 300 | 20 |
+| Above 500 ms | 10 | 20 | 300 | 20 |
 | 100–500 ms | 40 | 40 | 100 | 40 |
-| Dưới 100 ms | 950 | 940 | 600 | 940 |
+| Under 100 ms | 950 | 940 | 600 | 940 |
 
-Mỗi cột có 1.000 quan sát giả. Tại 10:10, tỷ trọng request trên 500 ms tăng rõ. Trên heatmap phù hợp, một dải ở vùng latency cao sẽ nổi bật hơn. Sau đó vẫn cần truy vấn chia theo region, endpoint hoặc version được thu để tìm nhóm liên quan.
+Each column has 1,000 hypothetical observations. At 10:10, the share of requests above 500 ms clearly rises. On an appropriate heatmap, a band in the high-latency zone will stand out. Afterward, you still need to query split by collected region, endpoint, or version tags to locate the related group.
 
-Những dạng có thể gợi ý hướng điều tra:
+Patterns that can suggest investigation directions:
 
-- Dải phổ biến dịch dần lên: phần lớn quan sát đang chậm dần trong phạm vi query.
-- Hai dải tách biệt: có thể có hai nhóm hành vi, cần tìm thuộc tính phân tách.
-- Đuôi thưa kéo dài lên cao: một phần nhỏ quan sát có latency lớn.
-- Dải cao xuất hiện sau một mốc: đặt giả thuyết về thay đổi tại mốc đó rồi kiểm tra bằng nguồn khác.
+- Common band shifting steadily upward: most observations are slowing down within the query scope.
+- Two distinct bands: there may be two behavioral cohorts; look for the splitting attribute.
+- Sparse tail stretching high: a small fraction of observations have large latency.
+- High band appearing after a milestone: form a hypothesis about a change at that time and check other sources.
 
-Đây là cách diễn giải hình dạng, không phải chẩn đoán tự động. Hai dải không tự chứng minh nguyên nhân là hai version; có thể là hai endpoint, cache hit/miss, vùng mạng hoặc một cách phân nhóm khác.
+These are shape interpretations, not automatic diagnoses. Two bands do not automatically prove two versions are the cause; they could be two endpoints, cache hits/misses, network zones, or another grouping.
 
-Màu đậm không mặc định là trạng thái lỗi. Nếu màu biểu diễn số lượng quan sát trong bin, vùng nhanh có traffic lớn cũng có thể đậm. Đọc legend và tooltip để biết màu mang nghĩa gì trong widget đang dùng.
+Darker color does not mean an error state by default. If color represents observation count in a bin, a fast band with heavy traffic can also be dark. Read the legend and tooltip to know what color means in the widget in use.
 
-Một ô không có quan sát cũng khác với cả khoảng không có telemetry. Kiểm tra thêm request count hoặc metric độ phủ để phân biệt “không có request thuộc bin này” với “không thu được dữ liệu”.
+A cell with zero observations also differs from an entire interval with no telemetry. Check request count or coverage metrics to tell "no requests fell in this bin" apart from "no data was collected."
 
-## 11. Phân bố request và phân bố host trả lời hai câu khác nhau
+## 11. Request Distribution vs. Host Distribution Answer Two Different Questions
 
-Giả sử một host xử lý 10.000 request, host khác xử lý 10 request. Nếu lấy một CPU average hoặc một latency average từ mỗi host rồi đưa vào phân bố, mỗi giá trị nhóm đại diện cho một host theo phép tổng hợp đó. Nó không mang trọng số 10.000 và 10 request như phân bố các request gốc.
+Suppose one host handles 10,000 requests and another handles 10 requests. If you take one CPU average or one latency average from each host and plot their distribution, each group value represents one host per that aggregation. It does not carry weights of 10,000 and 10 requests like the distribution of original requests.
 
-| Dữ liệu đầu vào của heatmap | Đối tượng đang được phân bố | Câu hỏi phù hợp |
+| Heatmap input data | Entity being distributed | Appropriate question |
 |---|---|---|
-| Duration distribution chứa quan sát từng request | Các duration trong tập quan sát phù hợp | Request tập trung ở khoảng latency nào theo thời gian? |
-| CPU gauge được tổng hợp và group theo host | Các giá trị CPU đại diện cho host ở mỗi khoảng | Nhiều host đang ở mức CPU thấp hay cao? |
-| Latency average đã tính riêng từng host | Các average của host | Average giữa host phân tán thế nào? |
+| Duration distribution containing per-request observations | Durations within the matching observation set | Which latency bands do requests cluster in over time? |
+| CPU gauge aggregated and grouped by host | Representative CPU values per host in each interval | Are many hosts at low or high CPU levels? |
+| Per-host computed latency averages | Host averages | How widely do averages vary across hosts? |
 
-Không đổi tiêu đề hàng cuối thành “phân bố mọi request”. Những average đã lưu không chứa đủ thông tin để phục hồi đuôi latency của request gốc.
+Do not rename the last row's title to "distribution of all requests." Stored averages do not retain enough information to recover the original request latency tail.
 
-Nếu cần từng hàng là một host cụ thể và màu biểu diễn CPU host đó qua thời gian, đó là một nhu cầu khác. Datadog có [Heatgrid Widget](https://docs.datadoghq.com/dashboards/widgets/heatgrid/) dành cho timeseries group theo tag thành từng hàng. Trong phạm vi năm widget của bài, timeseries hoặc table cũng có thể giúp giữ danh tính host khi số nhóm vừa phải.
+If you need each row to be a specific host and color to show that host's CPU over time, that is a different need. Datadog has [Heatgrid Widget](https://docs.datadoghq.com/dashboards/widgets/heatgrid/) for timeseries grouped by tag into rows. Within the scope of this lesson's five widgets, timeseries or tables can also help preserve host identity when group counts are moderate.
 
-Heatmap giữ hình dạng phân bố nhưng thường không giữ nhãn host ở từng điểm như một bảng xếp hạng. Vì vậy một heatmap thường đi cùng một cách drill down theo nhóm để biến phát hiện “có một đuôi chậm” thành phạm vi cần điều tra.
+Heatmaps preserve distribution shape but usually do not keep per-point host labels like a ranked table. That is why a heatmap often pairs with a group drilldown to turn "there is a slow tail" into an actionable investigation scope.
 
-## 12. Chọn thang đo và vùng nhìn để vẫn thấy phần quan trọng
+## 12. Choose Scales and Viewports to Keep What Matters Visible
 
-Nếu phần lớn latency ở 20–100 ms nhưng đôi lúc lên vài chục giây, trục tuyến tính có thể làm dải phổ biến khó đọc. Thang khác hoặc hai widget có phạm vi rõ có thể giúp quan sát, nhưng cần giữ mô tả để người xem không so khoảng cách theo thói quen của trục tuyến tính.
+If most latencies are 20–100 ms but occasionally reach tens of seconds, a linear axis can make the common band hard to read. Another scale or two clearly scoped widgets can help observation, provided descriptions stay clear so viewers do not compare distances using linear-axis habits.
 
-Heatmap có tùy chọn chỉnh giới hạn và scale trục Y. Cắt vùng hiển thị có thể giấu phần đuôi khỏi mắt người xem; xem [Heatmap Widget](https://docs.datadoghq.com/dashboards/widgets/heatmap/). Không đồng nhất “không còn thấy outlier sau khi chỉnh trục” với việc outlier đã hết xuất hiện.
+Heatmaps offer Y-axis bounds and scale options. Cropping the visible range can hide the tail from viewers; see [Heatmap Widget](https://docs.datadoghq.com/dashboards/widgets/heatmap/). Do not equate "outliers are no longer visible after adjusting the axis" with "outliers stopped occurring."
 
-Với query value, rule màu cần dựa trên giá trị thô mà rule sử dụng. Nếu base unit là nanoseconds nhưng số được autoformat thành seconds, ngưỡng phải theo base unit theo [Visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
+For query values, color rules must follow the raw value the rule evaluates. If the base unit is nanoseconds but the number autoformats to seconds, rule thresholds must still use the base unit per [Visual formatting rules](https://docs.datadoghq.com/dashboards/widgets/query_value/#visual-formatting-rules).
 
-Ví dụ lab dùng milliseconds, mốc 500 nghĩa là 500 ms. Một metric khác dùng seconds cần mốc 0,5 cho cùng lượng thời gian; metric dùng nanoseconds cần một giá trị khác tương ứng. Đổi label thành “ms” không thay cho việc xác nhận dữ liệu và chuyển đổi đúng.
+In the lab example using milliseconds, a threshold of 500 means 500 ms. Another metric in seconds needs 0.5 for the same amount of time; a metric in nanoseconds needs a correspondingly scaled value. Changing the label to "ms" does not substitute for confirming the data and converting properly.
 
-Màu trạng thái cũng cần ngữ cảnh. Traffic tăng có thể tốt hoặc xấu tùy tình huống; lỗi tăng thường cần xem tác động; queue giảm có thể do xử lý tốt hoặc do producer ngừng hoạt động. Chọn màu gắn với câu hỏi và đặt số/đơn vị đủ rõ, không dùng màu làm bằng chứng duy nhất.
+Status colors also need context. Traffic rising can be good or bad depending on the situation; errors rising usually requires checking impact; a shrinking queue may mean good processing or a stopped producer. Tie colors to the question and make numbers/units clear instead of using color as the sole evidence.
 
-## 13. Một dashboard checkout có thể phối hợp năm widget thế nào?
+## 13. How Can a Checkout Dashboard Coordinate All Five Widgets?
 
-Giả sử người trực cần xác định tác động, thời điểm và phạm vi của một đợt chậm checkout. Thiết kế bắt đầu từ đường đi của câu hỏi:
+Suppose an on-call engineer needs to determine the impact, timing, and scope of a checkout slowdown. Design starts from the question flow:
 
 ```text
-Có tác động đáng kể không?
-  → Query value: tổng request, tổng lỗi hoặc một percentile được tính đúng
+Is there significant impact?
+  → Query value: total requests, total errors, or a properly calculated percentile
 
-Tác động bắt đầu khi nào?
-  → Timeseries: request/giây, errors/giây, latency theo khoảng
+When did the impact start?
+  → Timeseries: requests/sec, errors/sec, latency by interval
 
-Phạm vi nào cần ưu tiên?
-  → Toplist: region/host nổi bật theo tiêu chí đã chọn
-  → Table: đối chiếu traffic, lỗi và latency trên cùng group key
+Which scope should be prioritized?
+  → Toplist: standout regions/hosts per the chosen criterion
+  → Table: compare traffic, errors, and latency on the same group key
 
-Có một nhóm chậm nhỏ hay cả phân bố đã dịch chuyển?
-  → Heatmap: phân bố duration qua thời gian
+Is a small group slow, or did the entire distribution shift?
+  → Heatmap: duration distribution over time
 
-Nhóm nào, request nào giải thích được hiện tượng?
-  → Mở truy vấn hẹp sang metrics, logs hoặc APM tương ứng
+Which group or request explains the phenomenon?
+  → Open narrow queries to corresponding metrics, logs, or APM
 ```
 
-Không cần đặt request/giây, latency và CPU trên cùng một trục chỉ để tiết kiệm diện tích. Các đại lượng khác đơn vị có thể làm người xem hiểu sai mức tương quan. Đặt chúng thành các timeseries thẳng hàng theo thời gian thường dễ đối chiếu hơn; nếu dùng nhiều trục, nhãn từng trục phải rõ.
+Do not put requests/sec, latency, and CPU on the same axis just to save space. Quantities with different units can mislead viewers about correlation strength. Placing them as time-aligned timeseries is usually easier to compare; if using dual axes, label each axis clearly.
 
-Ví dụ bố cục cho lab:
+Example layout for the lab:
 
-| Vị trí | Nội dung | Mục đích |
+| Position | Content | Purpose |
 |---|---|---|
-| Đầu trang | Query value tổng request, tổng errors trong cùng 30 phút | Đọc quy mô tập dữ liệu |
-| Hàng tiếp | Timeseries request/giây và errors/giây | Xác định diễn biến và so mốc |
-| Cạnh hoặc dưới timeline | Heatmap duration | Xem phần lớn request chậm hay chỉ một nhánh |
-| Khu vực phân nhóm | Table theo region | So traffic, lỗi và latency có đủ ngữ cảnh |
-| Khu vực ưu tiên | Toplist CPU host theo max hoặc average đã nêu | Chọn host cần mở sâu |
+| Top of page | Query values for total requests and total errors in the same 30m | Read dataset scale |
+| Next row | Timeseries for requests/sec and errors/sec | Identify trends and compare markers |
+| Beside or below timeline | Duration heatmap | See whether most requests slowed or just one branch |
+| Breakdown area | Table by region | Compare traffic, errors, and latency with sufficient context |
+| Priority area | Host CPU toplist by stated max or average | Select hosts to inspect deeply |
 
-Đây là thiết kế lab, không phải quy định phải dùng đúng số lượng widget hoặc các ngưỡng đó trong production. Chỉ giữ những chỉ số mà nhóm trực có cách diễn giải và hành động tiếp.
+This is a lab design, not a rule requiring the exact widget count or thresholds in production. Keep only metrics that the on-call team knows how to interpret and act on.
 
-Nếu một widget có timeframe riêng, ghi rõ ngay trong title/description. Tổng request 24 giờ và latency 15 phút có thể cùng hữu ích, nhưng không nên để người xem tưởng chúng đều thuộc bộ lọc 30 phút đang nhìn.
+If a widget has its own timeframe, state it directly in the title/description. 24-hour total requests and 15-minute latency can both be useful, but viewers should not mistake them as both belonging to the 30-minute filter they are looking at.
 
-## 14. Các recipe cấu hình cần kiểm tra theo câu hỏi
+## 14. Configuration Recipes to Verify Against Questions
 
-Những recipe sau giả định đúng data contract lab ở mục 3. Khi đưa vào một tài khoản thật, tìm metric hiện có và xác nhận unit/type/tag trước; không tạo thêm metric chỉ để sao chép tên trong bài.
+These recipes assume the lab data contract from Section 3. When bringing them into a real account, find existing metrics and verify unit/type/tags first; do not create extra metrics just to copy names from this article.
 
-| Mục đích | Query hoặc nguồn | Cấu hình hiển thị cần chú ý |
+| Purpose | Query or source | Display settings to watch |
 |---|---|---|
-| Request/giây qua thời gian | `sum:lab.checkout.requests{env:lab,service:checkout}.as_rate()` | Timeseries, unit request/second |
-| Tổng request trong cửa sổ | `sum:lab.checkout.requests{env:lab,service:checkout}.as_count()` | Query value, rút gọn theo `sum` phù hợp |
-| CPU các host theo thời gian | `avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host}` | Timeseries; giữ grouping và đơn vị 0–100 của lab |
-| Host có CPU peak cao nhất | Cùng CPU query theo host | Toplist; reducer `max`, thứ tự giảm dần, giới hạn nhóm rõ |
-| So requests/errors theo region | Hai count query group `region` | Table; cùng timeframe, giới hạn đủ cho nhóm cần so |
-| Phân bố latency của request | Distribution `lab.checkout.request.duration` với filter lab/checkout | Heatmap; mode dùng phân bố điểm nếu mục tiêu là request, kiểm tra bins/units |
+| Requests/sec over time | `sum:lab.checkout.requests{env:lab,service:checkout}.as_rate()` | Timeseries, unit requests/second |
+| Total requests in window | `sum:lab.checkout.requests{env:lab,service:checkout}.as_count()` | Query value, appropriate `sum` reduction |
+| Host CPU over time | `avg:lab.worker.cpu_pct{env:lab,service:checkout} by {host}` | Timeseries; preserve grouping and lab 0–100 unit |
+| Host with highest peak CPU | Same CPU query by host | Toplist; `max` reducer, descending order, explicit group limit |
+| Compare requests/errors by region | Two count queries grouped by `region` | Table; same timeframe, limit large enough for groups |
+| Request latency distribution | Distribution `lab.checkout.request.duration` with lab/checkout filter | Heatmap; point distribution mode if targeting requests, check bins/units |
 
-Với heatmap request, chọn distribution trong editor và kiểm tra dạng dữ liệu mà request của widget yêu cầu. Không lấy query p95 timeseries rồi mặc định đổi biểu tượng thành heatmap sẽ phục hồi các duration gốc. Percentile là kết quả tổng hợp; nó không chứa toàn bộ phân bố ban đầu.
+For request heatmaps, select the distribution in the editor and verify the data mode the widget expects. Do not take a p95 timeseries query and assume switching the icon to heatmap recovers the original durations. Percentiles are aggregated results; they do not contain the full original distribution.
 
-Tương tự, đổi timeseries thành query value cần quyết định thêm reducer cả cửa sổ. Đổi table thành toplist cần quyết định cột/tiêu chí xếp hạng. Việc giữ nguyên filter không có nghĩa phép tính cuối cùng vẫn trả lời cùng câu hỏi.
+Similarly, switching a timeseries to a query value requires deciding on a window-wide reducer. Switching a table to a toplist requires deciding on the ranking column/criterion. Keeping the same filter does not mean the final calculation still answers the same question.
 
-Trước khi lưu một widget lab, mô tả bằng một câu: “Lấy đại lượng gì, từ tập nào, group theo gì, tổng hợp ra sao và trong thời gian nào?”. Nếu câu mô tả khác title, chỉnh cấu hình hoặc chỉnh title để chúng khớp.
+Before saving a lab widget, describe it in one sentence: "What quantity is taken, from which set, grouped by what, aggregated how, and over what time?" If the description differs from the title, adjust the configuration or the title so they match.
 
-## 15. Giữ phạm vi và thời gian thống nhất khi so các widget
+## 15. Keep Scope and Time Consistent When Comparing Widgets
 
-Hai widget có hình dạng khác nhau có thể cùng đúng nhưng không so trực tiếp được vì filter hoặc cửa sổ khác nhau.
+Two widgets of different shapes can both be accurate yet not directly comparable because their filters or windows differ.
 
-Ví dụ một timeseries lọc `service:checkout,env:lab`, còn bảng lấy mọi service. Bảng có thể hiện nhiều lỗi hơn mà không có mâu thuẫn nào. Hoặc toplist lấy max trong một giờ, còn timeseries chỉ hiển thị 15 phút cuối: host đứng đầu có thể không còn đỉnh trong graph đang xem.
+For example, a timeseries filters `service:checkout,env:lab`, while a table pulls all services. The table may show more errors with zero contradiction. Or a toplist takes max over one hour while a timeseries only displays the last 15 minutes: the top host may no longer show a peak in the viewed graph.
 
-Đối với một cụm widget được thiết kế để đối chiếu, ghi nhận:
+For a cluster of widgets designed for cross-checking, record:
 
-- Môi trường và service thực được chọn.
-- Các region, host, version hoặc tài nguyên bị lọc khỏi tập dữ liệu.
-- Thời điểm bắt đầu/kết thúc và múi giờ đang diễn giải.
-- Timeframe của dashboard và các override ở widget.
-- Group key, giới hạn nhóm và tiêu chí sắp xếp.
-- Phép tổng hợp, đơn vị và cách xử lý thiếu dữ liệu.
+- Actual selected environment and service.
+- Regions, hosts, versions, or resources filtered out of the dataset.
+- Start/end times and timezone being interpreted.
+- Dashboard timeframe and widget-level overrides.
+- Group keys, group limits, and sorting criteria.
+- Aggregations, units, and handling of missing data.
 
-Template variables giúp thay phạm vi linh hoạt khi được gắn đúng vào query; khả năng này được mô tả trong [Querying](https://docs.datadoghq.com/dashboards/querying/#filter). Một biến có mặt trên dashboard không chứng minh mọi widget đều sử dụng nó. Khi đổi `env` hoặc `service`, xác nhận các widget liên quan thực sự đổi phạm vi như thiết kế.
+Template variables enable flexible scoping when wired properly into queries; this capability is described in [Querying](https://docs.datadoghq.com/dashboards/querying/#filter). A variable appearing on a dashboard does not prove every widget uses it. When switching `env` or `service`, confirm affected widgets actually update scope as designed.
 
-Để ghi lại một sự cố, dùng khoảng thời gian cụ thể trong tài liệu điều tra. Một ảnh chụp ghi “past 30 minutes” nhưng không lưu thời điểm chụp khiến người đọc sau khó tái hiện cùng tập dữ liệu.
+To document an incident, use specific timestamps in the investigation record. A screenshot labeled "past 30 minutes" without saving when it was taken makes it hard for later readers to reproduce the same dataset.
 
-## 16. Metric, log query và span query có thể nhìn các tập khác nhau
+## 16. Metric, Log, and Span Queries Can See Different Sets
 
-Năm loại widget là cách biểu diễn, không làm các nguồn telemetry tự trở thành tương đương. Trước khi so tổng, xác định một đơn vị dữ liệu đang đại diện cho request, log event, span, mẫu CPU hay giá trị của một nhóm.
+The five widget types are presentation forms; they do not make telemetry sources equivalent. Before comparing totals, determine whether a data unit represents a request, a log event, a span, a CPU sample, or a group value.
 
-Ví dụ một request có thể tạo nhiều log và nhiều span. Query đếm log events không tự bằng request count. Nếu chỉ một phần log/span được thu hoặc có thể query trong cửa sổ đó, con số phản ánh tập query nhìn thấy. Không đổi alias thành “Tất cả request” mà chưa xác định độ phủ.
+For instance, one request can generate multiple logs and multiple spans. A query counting log events does not automatically equal request count. If only a subset of logs/spans is collected or queryable in that window, the number reflects what the query sees. Do not change the alias to "All requests" without verifying coverage.
 
-Khi dùng logs hoặc APM trong editor, chọn đúng source và các aggregation được source đó hỗ trợ. Cú pháp metric `sum:...{...}` trong bài không phải cú pháp log search hoặc span search. Widget giống nhau về mục đích hiển thị không có nghĩa các query dùng chung một ngôn ngữ.
+When using logs or APM in the editor, pick the right source and aggregations supported by that source. The metric syntax `sum:...{...}` in this lesson is not log search or span search syntax. Widgets sharing a display purpose do not mean their queries share a language.
 
-Một sự khác biệt số liệu nên dẫn tới kiểm tra lần lượt: đối tượng được đếm, filter, thời gian, độ trễ thu thập, phạm vi dữ liệu có thể query và aggregation. Không kết luận hỏng instrumentation chỉ từ việc hai ô trên dashboard có số khác nhau.
+A numeric discrepancy should trigger step-by-step checks: counted entity, filters, timeframe, collection latency, queryable data scope, and aggregation. Do not conclude instrumentation is broken merely because two dashboard tiles show different numbers.
 
-Giới hạn hiển thị cũng không tương đương giới hạn thu thập. Chỉ hiện top 5 không tự làm số series được gửi vào Datadog giảm. Nếu cần quản lý chi phí hoặc cardinality, xem thiết kế metric/tag và chính sách thu tương ứng; widget là phần đọc dữ liệu đã được chuẩn bị.
+Display limits also do not equal ingestion limits. Showing only top 5 does not reduce the number of series submitted to Datadog. If you need to manage cost or cardinality, inspect metric/tag design and ingestion policies; widgets only read prepared data.
 
-## 17. Dùng Notebook để lưu câu hỏi và diễn giải điều nhìn thấy
+## 17. Use Notebooks to Record Questions and Interpret Observations
 
-Dashboard phục vụ theo dõi lặp lại; trong một phiên điều tra, Notebook có thể đặt graph cạnh nội dung giải thích để người đọc hiểu vì sao đã chọn một phạm vi và phép tổng hợp. Datadog dùng graph editor trên cả Dashboards và Notebooks theo [Querying](https://docs.datadoghq.com/dashboards/querying/).
+Dashboards serve continuous monitoring; during an investigation, a Notebook can place graphs next to explanations so readers understand why a scope and aggregation were chosen. Datadog uses the graph editor across both Dashboards and Notebooks per [Querying](https://docs.datadoghq.com/dashboards/querying/).
 
-Ví dụ phần ghi chú tự dựng:
+Example fabricated note section:
 
 ```text
-Câu hỏi:
-  Đợt chậm có ảnh hưởng phần lớn request checkout hay một nhóm nhỏ?
+Question:
+  Does the slowdown affect most checkout requests or a small group?
 
-Phạm vi:
+Scope:
   env:lab, service:checkout
-  Khoảng thời gian cụ thể và múi giờ được ghi riêng
+  Specific timeframe and timezone recorded separately
 
-Biểu đồ:
-  Timeseries p95 theo time bucket
+Charts:
+  Timeseries p95 per time bucket
   Heatmap duration distribution
-  Table count/errors/latency theo region
+  Table count/errors/latency by region
 
-Quan sát:
-  Tại mốc T, dải latency cao có nhiều quan sát hơn trước.
-  Region west có error count và latency cao trong bảng cùng phạm vi.
+Observations:
+  At timestamp T, the high-latency band has more observations than before.
+  Region west has high error count and latency in the same-scope table.
 
-Giả thuyết tiếp:
-  Kiểm tra endpoint/version và dependency của region west.
+Next hypothesis:
+  Check endpoints/versions and dependencies for region west.
 
-Giới hạn:
-  Chưa xác định nguyên nhân từ hình dạng heatmap.
-  Chưa chứng minh mọi request đều có dữ liệu tương ứng.
+Limitations:
+  Cause not yet determined from heatmap shape.
+  Not yet proven all requests have corresponding data.
 ```
 
-Tách rõ điều thấy trong dữ liệu với điều suy luận. “Dải chậm xuất hiện cùng mốc triển khai” là một quan sát về thời gian; “bản triển khai gây ra lỗi” cần thêm bằng chứng.
+Clearly separate what is seen in the data from what is inferred. "A slow band appeared alongside the deployment marker" is a temporal observation; "the deployment caused the error" requires further evidence.
 
-Nếu chép một query vào Notebook và đổi `avg` thành `max`, ghi rõ lý do và ý nghĩa mới. Nếu filter service khác dashboard gốc, lưu phạm vi mới cùng phần giải thích. Điều này giúp người khác tiếp tục điều tra mà không phải đoán cách con số được tạo ra.
+If you copy a query into a Notebook and change `avg` to `max`, document why and state the new meaning. If the service filter differs from the source dashboard, save the new scope with an explanation. This lets others continue investigating without guessing how numbers were produced.
 
-## 18. Bài thực hành lựa chọn và đọc widget
+## 18. Hands-On Exercise: Selecting and Reading Widgets
 
-Thực hành dưới đây dùng dữ liệu lab được phép sử dụng. Nó mô tả các bước cho người học, không khẳng định đã chạy hoặc tạo tài nguyên trong quá trình soạn bài.
+The exercise below uses permitted lab data. It outlines steps for learners and does not claim resources were created or executed while authoring this lesson.
 
-**Bước 1 — Chọn câu hỏi.** Viết năm câu hỏi: diễn biến traffic, tổng request, region cần ưu tiên, host CPU cao và phân bố latency. Với mỗi câu, chọn widget và ghi lý do trong một câu.
+**Step 1 — Choose questions.** Write five questions: traffic trend, total requests, priority region, high-CPU host, and latency distribution. For each, pick a widget and state the reason in one sentence.
 
-**Bước 2 — Xác nhận dữ liệu.** Kiểm tra type, unit, group tags và thời gian có dữ liệu. Nếu thiếu distribution duration, ghi rõ chưa thể hoàn thành câu hỏi về phân bố request; không dùng average gauge làm vật thay thế mang cùng nhãn.
+**Step 2 — Verify data.** Check types, units, group tags, and time with available data. If a duration distribution is missing, note explicitly that the request distribution question cannot be completed yet; do not substitute an average gauge under the same label.
 
-**Bước 3 — Tạo timeseries và query value liên quan.** Dùng count request để xem rate qua thời gian và tổng count trong cửa sổ. Ghi đơn vị của từng widget. Kiểm tra con số bằng bộ dữ liệu lab biết trước thay vì chỉ so hình dáng.
+**Step 3 — Build linked timeseries and query value.** Use request count to view rate over time and total count in the window. Record each widget's unit. Verify numbers against a known lab dataset rather than just comparing shapes.
 
-**Bước 4 — Tạo table và toplist.** Group counts theo region cho table; chọn một tiêu chí CPU theo host cho toplist. Đổi reducer giữa `avg`, `max`, `last` và mô tả vì sao thứ tự có thể đổi. Không giữ title “max” khi đã đổi sang average.
+**Step 4 — Build table and toplist.** Group counts by region for the table; pick a host CPU metric for the toplist. Switch the reducer among `avg`, `max`, and `last`, and explain why ranking can change. Do not keep "max" in the title once switched to average.
 
-**Bước 5 — Tạo heatmap phù hợp nguồn.** Xác nhận đang xem phân bố point values hay grouped values. Ghi trục Y, ý nghĩa màu và tập dữ liệu mà mỗi bin đại diện. So với timeseries percentile để thấy hai hình thức giữ thông tin khác nhau.
+**Step 5 — Build a source-appropriate heatmap.** Confirm whether you are viewing point-value distribution or grouped-value distribution. Note the Y-axis, color meaning, and the dataset each bin represents. Compare against a percentile timeseries to see how the two forms retain different information.
 
-**Bước 6 — Thử thay phạm vi.** Đổi timeframe và một filter. Quan sát tác động tới rollup, tổng count, thứ tự top và số nhóm hiện trong table. Phân biệt thay đổi vì tập dữ liệu khác với thay đổi vì hình thức hiển thị.
+**Step 6 — Test scope changes.** Change the timeframe and one filter. Observe impacts on rollup, total count, top ordering, and row count in the table. Distinguish changes caused by a different dataset from changes caused by display format.
 
-**Bước 7 — Ghi một phát hiện và một giới hạn.** Ví dụ: “Host A đứng đầu theo CPU max 30 phút; chưa biết thời gian CPU cao kéo dài bao lâu.” Sau đó chọn widget tiếp theo để trả lời phần còn thiếu.
+**Step 7 — Record one finding and one limitation.** Example: "Host A leads in 30m max CPU; it is not yet known how long the high CPU lasted." Then select the next widget to answer the missing part.
 
-Không cần làm sai trên hệ thống thật để thấy bẫy. Với ví dụ queue depth ở mục 6, tính tay `last`, `max`, `avg`, `sum` đã đủ thấy vì sao tên reducer là một phần của ý nghĩa con số.
+You do not need to break a real system to see the traps. With the queue depth example in Section 6, computing `last`, `max`, `avg`, and `sum` by hand is enough to show why the reducer name is part of a number's meaning.
 
-## 19. Các cách đọc sai và câu hỏi giúp sửa
+## 19. Misreadings and Corrective Questions
 
-| Hiện tượng hoặc cách đọc | Câu hỏi cần đặt lại |
+| Symptom or misreading | Question to ask again |
 |---|---|
-| Query value xanh nên hệ thống chắc chắn khỏe | Nó đo đại lượng gì, cửa sổ nào, dữ liệu còn mới không? |
-| Tổng các queue depth là số item đã xử lý | Metric đang đo trạng thái hay lượng phát sinh? |
-| Top theo error count là top theo error rate | Mẫu số của từng nhóm ở đâu? |
-| Average p95 được gọi là p95 toàn kỳ | Có đang tính percentile trên phân bố phù hợp không? |
-| Host biến mất khỏi top nên đã hết vấn đề | Host còn dữ liệu không và giới hạn danh sách là bao nhiêu? |
-| `N/A` trong table nghĩa là 0 | Các cột có cùng group key, scope và nhóm được trả về không? |
-| Heatmap đậm nghĩa là lỗi nặng | Màu đang biểu diễn số quan sát, mật độ hay đại lượng nào? |
-| Heatmap của average host là phân bố mọi request | Mỗi điểm đầu vào đại diện cho host hay request? |
-| Zoom out không còn thấy đỉnh nên đỉnh không xảy ra | Rollup và vùng trục đã thay đổi ra sao? |
-| Đổi widget làm metric trở nên đúng | Filter, metric type và aggregation có đúng câu hỏi không? |
-| Ngưỡng màu trên dashboard thay cho cấu hình cảnh báo | Monitor tương ứng đã được thiết kế và kiểm tra riêng chưa? |
+| Query value is green so the system must be healthy | What quantity does it measure, over what window, and is data still fresh? |
+| Sum of queue depths equals items processed | Is the metric measuring a state or a generated volume? |
+| Top by error count equals top by error rate | Where is the denominator for each group? |
+| Average p95 is called period-wide p95 | Is the percentile calculated over a valid distribution? |
+| Host vanished from top list so the issue is over | Does the host still have data and what is the list limit? |
+| `N/A` in table means 0 | Do columns share the same group key, scope, and returned groups? |
+| Dark heatmap cell means severe errors | Does color represent observation count, density, or another metric? |
+| Heatmap of host averages is all-request distribution | Does each input point represent a host or a request? |
+| Zooming out hides the peak so no peak occurred | How did the rollup and axis bounds change? |
+| Changing widgets makes the metric correct | Do the filter, metric type, and aggregation match the question? |
+| Color thresholds on a dashboard replace alert config | Has the corresponding monitor been designed and tested separately? |
 
-Các câu hỏi này dành cho người học diễn giải dữ liệu trong lab và khi vận hành. Chúng không ghi nhận một vòng Content QA hoặc việc xác minh dashboard thật đã được thực hiện.
+These questions support learners in interpreting data in labs and operations. They do not record a Content QA pass or verification of a real dashboard.
 
-## 20. Mẫu mô tả widget để bàn giao
+## 20. Widget Description Template for Handoff
 
 ```text
-Câu hỏi vận hành:
-Người đọc và hành động tiếp theo:
+Operational question:
+Reader and next action:
 
-Loại widget và lý do chọn:
-Nguồn dữ liệu / metric hoặc query:
-Đối tượng mà một quan sát đại diện:
-Filter và biến dashboard sử dụng:
-Group key và query limits:
+Widget type and selection reason:
+Data source / metric or query:
+Entity represented by one observation:
+Filters and dashboard variables used:
+Group keys and query limits:
 
-Timeframe và múi giờ:
+Timeframe and timezone:
 Time aggregation / rollup:
 Space aggregation:
-Reducer toàn cửa sổ hoặc percentile mode:
-Formula và cách xử lý mẫu số thiếu/0:
+Window-wide reducer or percentile mode:
+Formula and missing/zero denominator handling:
 
-Đơn vị gốc và đơn vị hiển thị:
-Title / aliases / ý nghĩa màu:
-Dữ liệu thiếu hoặc N/A được diễn giải thế nào:
-Link hoặc query để điều tra tiếp:
-Phạm vi đã thử và giới hạn chưa kiểm chứng:
+Base unit and display unit:
+Title / aliases / color meaning:
+How missing data or N/A is interpreted:
+Link or query for further investigation:
+Tested scope and unverified limitations:
 ```
 
-Một lựa chọn widget tốt làm rõ điều người vận hành cần nhìn: thời gian, một số tổng hợp, nhiều thuộc tính, thứ hạng hay phân bố. Giữ query, đơn vị và phép tổng hợp phù hợp với câu hỏi; dùng widget tiếp theo để xem phần thông tin còn thiếu. Khi các lựa chọn này được ghi rõ, dashboard và Notebook trở thành công cụ điều tra có thể giải thích và tiếp tục sử dụng.
+A good widget choice clarifies what the operator needs to see: time, a single summary number, multiple attributes, ranking, or distribution. Keep queries, units, and aggregations aligned with the question; use the next widget to inspect missing aspects. When these choices are documented clearly, dashboards and Notebooks become explainable and maintainable investigation tools.

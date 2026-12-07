@@ -1,162 +1,162 @@
-# Quan sát Executor, CompletableFuture và reactive context
+# Observing Executor, CompletableFuture, and Reactive Context
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong Java, một yêu cầu có thể bắt đầu ở thread HTTP, đưa việc vào Executor, tiếp tục qua nhiều CompletableFuture rồi gọi một thư viện reactive. Tên thread thay đổi nhưng công việc vẫn thuộc cùng một hành trình nghiệp vụ. Ngược lại, một thread trong pool có thể lần lượt phục vụ hàng nghìn yêu cầu không liên quan. Quan sát đúng đòi hỏi phân biệt hai điều đó.
+In Java, a request may start on an HTTP thread, submit work to an Executor, continue across multiple `CompletableFuture` stages, and call a reactive library. Thread names change yet the work still belongs to one business journey. Conversely, a single pool thread can sequentially serve thousands of unrelated requests. Proper observability requires distinguishing those two cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả các ranh giới cần truyền ngữ cảnh trong Executor, chuỗi CompletableFuture và pipeline reactive.
-- Phân biệt span đang active trên một thread với quan hệ nhân quả giữa các span trong trace.
-- Tách thời gian chờ tài nguyên, thời gian chạy tác vụ và thời gian chờ toàn bộ kết quả.
-- Giải thích Reactor Context theo subscription và sự khác biệt với ThreadLocal hoặc MDC.
-- Điều tra trace bị tách, log thiếu liên kết, thread pool đầy và reactive pipeline chưa thực sự chạy.
-- Thiết kế bài kiểm chứng có lỗi, timeout, hủy và tái sử dụng thread; kiểm soát dữ liệu cùng chi phí thu thập.
+- Describe the boundaries requiring context propagation in Executors, `CompletableFuture` chains, and reactive pipelines.
+- Distinguish an active span on a thread from causal relationships between spans in a trace.
+- Separate resource wait time, task execution time, and overall result wait time.
+- Explain subscription-scoped Reactor Context and how it differs from `ThreadLocal` or MDC.
+- Investigate split traces, unlinked logs, saturated thread pools, and reactive pipelines that never actually ran.
+- Design verification tests covering errors, timeouts, cancellation, and thread reuse while controlling data volume and collection cost.
 
-Phạm vi là ứng dụng Java hoặc Spring Boot được quan sát bằng Datadog. Khả năng tự truyền context phụ thuộc tổ hợp JDK, tracer, framework và thư viện thực tế. Các ví dụ chỉ ra điều cần kiểm chứng; chúng không khẳng định một phiên bản tracer tự hỗ trợ mọi Executor hoặc reactive publisher.
+The scope covers Java or Spring Boot applications observed with Datadog. Automatic context propagation depends on your actual JDK, tracer, framework, and library combination. Examples show what to verify; they do not claim a given tracer version automatically supports every Executor or reactive publisher.
 
-## 2. Thread, tác vụ và trace là ba cách nhìn khác nhau
+## 2. Thread, Task, and Trace Are Three Different Perspectives
 
-Một thread là nơi chạy mã tại một thời điểm. Một tác vụ là đơn vị công việc được ứng dụng lập lịch. Một trace mô tả quan hệ giữa các hoạt động có liên quan trong một lần xử lý. Ba khái niệm này không có quan hệ một đối một.
+A thread is where code runs at an instant. A task is a unit of work scheduled by the application. A trace describes relationships among related activities in one execution. These three concepts do not map one-to-one.
 
-Ví dụ, yêu cầu tính báo giá có thể tạo hai tác vụ chạy song song: đọc chính sách và lấy giá. Chúng có thể chạy trên hai worker của cùng pool. Sau đó một callback tổng hợp kết quả chạy trên worker vừa hoàn tất tác vụ cuối cùng. Cả ba hoạt động có thể thuộc một trace, dù không dùng cùng thread.
+For instance, a quote request might spawn two concurrent tasks: reading policy rules and fetching pricing. They can run on two workers from the same pool. Afterward, a callback combining results runs on whichever worker finished the last task. All three activities can belong to one trace even without sharing the same thread.
 
-| Khái niệm | Nó giúp trả lời | Điều không nên suy ra |
-|---|---|---|
-| Thread và stack | Mã nào đang chạy hoặc đang chờ ở thời điểm lấy mẫu? | Một thread luôn thuộc một request |
-| Executor task | Công việc nào được đưa vào hàng đợi và chạy khi nào? | Mỗi task tự động tạo một span riêng |
-| CompletableFuture | Kết quả nào hoàn tất, phụ thuộc kết quả nào? | Mỗi future tương ứng một thread mới |
-| Span | Một hoạt động được đo trong khoảng thời gian nào? | Span tồn tại nghĩa là nó active trên mọi thread |
-| Trace context | Định danh và thông tin cần để liên kết hoạt động | Toàn bộ dữ liệu request cần được sao chép |
-| Reactor Context | Dữ liệu theo subscription mà operator có thể truy cập | Một bản đồ ThreadLocal chung cho cả ứng dụng |
+| Concept | What it helps answer | What must not be inferred |
+| --- | --- | --- |
+| Thread and stack | Which code is running or waiting at sample time? | A thread always belongs to one request |
+| Executor task | Which work was queued and when did it run? | Every task automatically creates its own span |
+| `CompletableFuture` | Which result completed and what depends on it? | Each future corresponds to a new thread |
+| Span | Over what interval was an activity measured? | A span existing means it is active on every thread |
+| Trace context | Identifiers and info needed to link activities | All request data must be copied along |
+| Reactor Context | Subscription-scoped data accessible by operators | A global `ThreadLocal` map shared across the application |
 
-Đừng dùng tên thread làm khóa liên kết chính giữa logs và traces. Tên thread có ích để điều tra pool hoặc scheduler, nhưng trace ID và span ID phải đến từ ngữ cảnh đúng của lần thực thi.
+Do not use thread name as the primary join key between logs and traces. Thread names help investigate pools or schedulers, but trace ID and span ID must come from the exact execution context.
 
-## 3. Nhìn thấy các ranh giới bất đồng bộ
+## 3. Seeing Asynchronous Boundaries
 
 ```mermaid
 flowchart LR
     H[HTTP request] --> S[Submit task]
-    S --> Q[Hàng đợi Executor]
-    Q --> W[Worker thực thi]
-    W --> F[Future hoàn tất]
-    F --> C[Callback hoặc bước phụ thuộc]
-    C --> R[Hoàn tất kết quả request]
-    H -. quan hệ nhân quả .-> W
-    W -. ngữ cảnh cần tiếp nối .-> C
+    S --> Q[Executor queue]
+    Q --> W[Worker executes]
+    W --> F[Future completes]
+    F --> C[Callback or dependent step]
+    C --> R[Request result completes]
+    H -. causal relationship .-> W
+    W -. context to carry forward .-> C
 ```
 
-Sơ đồ mô tả một hướng xử lý, không quy định mọi thành phần phải có span. HTTP instrumentation có thể tạo entry span; JDBC hoặc HTTP client instrumentation có thể tạo dependency span bên trong worker. Việc lập lịch tác vụ có thể được tracer xử lý để duy trì context mà không hiển thị một span mới cho từng task.
+This diagram illustrates an execution flow; it does not mandate a span on every component. HTTP instrumentation can create the entry span; JDBC or HTTP client instrumentation can create dependency spans inside the worker. Task scheduling may be handled by the tracer to preserve context without emitting a new span for every task.
 
-Có ba câu hỏi riêng ở mỗi cạnh:
+Three separate questions apply at every edge:
 
-1. Công việc đã được lập lịch hoặc được subscribe chưa?
-2. Khi công việc chạy, nó có nhận đúng context của lần xử lý không?
-3. Các hoạt động có ý nghĩa bên trong có được đo và gửi về Datadog không?
+1. Was the work scheduled or subscribed to?
+2. When the work ran, did it receive the right execution context?
+3. Were meaningful activities inside measured and sent to Datadog?
 
-Nếu tác vụ không bao giờ chạy vì bị từ chối, bạn sẽ không tìm được span của phần thân tác vụ. Nếu tác vụ chạy nhưng không có dependency nào được instrument và bạn không tạo span nghiệp vụ, việc không thấy span riêng cũng chưa chứng minh mất context.
+If a task never ran because it was rejected, you will not find spans from the task body. If a task ran yet held no instrumented dependencies and you added no business span, seeing no separate task span does not prove context was lost.
 
-## 4. Xác định tổ hợp đang quan sát
+## 4. Identify the Combination Under Observation
 
-Trước khi giải thích một trace, ghi lại cấu hình của môi trường:
+Before explaining a trace, record the environment's configuration:
 
-| Thành phần | Thông tin cần ghi nhận |
-|---|---|
-| Runtime | JDK, bản phân phối, tham số JVM |
-| Ứng dụng | Spring Boot, Spring MVC hay WebFlux, cách đóng gói |
-| Tracer | Phiên bản Java tracer, cách nạp agent, cấu hình bật hoặc tắt integration |
-| Concurrency | Loại Executor, wrapper riêng, common pool, scheduler |
-| Reactive | Reactor hoặc thư viện khác, phiên bản và client sử dụng |
-| Telemetry khác | MDC, logging framework, Micrometer, integration giám sát JVM |
-| Định danh | `service`, `env`, `version` và môi trường thử nghiệm |
+| Component | Details to record |
+| --- | --- |
+| Runtime | JDK, distribution, JVM flags |
+| Application | Spring Boot, Spring MVC or WebFlux, packaging model |
+| Tracer | Java tracer version, agent attachment method, enabled/disabled integration settings |
+| Concurrency | Executor types, custom wrappers, common pool, schedulers |
+| Reactive | Reactor or other library, version, and clients used |
+| Other telemetry | MDC, logging framework, Micrometer, JVM monitoring integrations |
+| Identity | `service`, `env`, `version`, and test environment |
 
-Spring Boot là nền tảng cấu hình ứng dụng; nó không bảo đảm mọi thư viện bất đồng bộ đều có cùng cơ chế truyền context. Spring MVC cũng có thể dùng CompletableFuture hoặc task nền. WebFlux có thể gặp mã blocking bị đặt trên scheduler không phù hợp. Cần quan sát đường chạy cụ thể.
+Spring Boot provides application configuration; it does not guarantee every async library uses the same context propagation mechanism. Spring MVC can also use `CompletableFuture` or background tasks. WebFlux can encounter blocking code placed on an unsuitable scheduler. Observe the exact execution path.
 
-Đặc biệt, wrapper nội bộ, custom publisher hoặc cơ chế chạy tác vụ ngoài integration được hỗ trợ có thể thay đổi khả năng tự tiếp nối context. Chưa nên thêm mã truyền context thủ công khi chưa biết integration hiện tại đã làm gì.
+In particular, internal wrappers, custom publishers, or task runners outside supported integrations can alter automatic context handoff. Do not add manual context-propagation code before checking what existing integrations already do.
 
-## 5. Executor: đo cả thời gian chờ lẫn thời gian thực thi
+## 5. Executor: Measure Both Wait Time and Execution Time
 
-Với một tác vụ được chấp nhận, đặt các mốc:
+For an accepted task, mark the timestamps:
 
-- `t_submit`: ứng dụng gửi tác vụ.
-- `t_start`: worker bắt đầu chạy phần thân tác vụ.
-- `t_end`: phần thân tác vụ kết thúc.
-- `t_observed`: bên chờ hoặc callback xử lý được kết quả.
+- `t_submit`: application submits the task.
+- `t_start`: worker begins executing the task body.
+- `t_end`: task body finishes.
+- `t_observed`: waiter or callback processes the result.
 
-Khi dùng cùng một đồng hồ đơn điệu trong JVM để đo khoảng thời gian:
+Using the same monotonic clock inside the JVM to measure intervals:
 
 ```text
 submit_to_start = t_start - t_submit
-execution_time = t_end - t_start
-submit_to_end  = t_end - t_submit
+execution_time  = t_end - t_start
+submit_to_end   = t_end - t_submit
 ```
 
-`submit_to_start` là thời gian từ lúc gửi đến lúc bắt đầu chạy. Nó có thể gồm chờ hàng đợi, chi phí lập lịch và các trì hoãn trước thực thi. Đừng gọi toàn bộ khoảng này là thời gian CPU hoặc suy ra nó chỉ phản ánh độ dài hàng đợi.
+`submit_to_start` is the time from submission until execution starts. It can include queue wait, scheduling overhead, and pre-execution delays. Do not call this entire interval CPU time or assume it reflects only queue depth.
 
-Ví dụ:
+Example:
 
 ```text
 0 ms       submit
-600 ms     task bắt đầu
-680 ms     JDBC query kết thúc
-700 ms     task kết thúc
-710 ms     callback tổng hợp được kết quả
+600 ms     task starts
+680 ms     JDBC query finishes
+700 ms     task finishes
+710 ms     callback aggregates result
 ```
 
-JDBC span 80 ms có thể hoàn toàn chính xác, trong khi người dùng chờ hơn 700 ms. Nếu chỉ tối ưu câu SQL, bạn có thể bỏ qua 600 ms chờ worker. Khoảng 10 ms cuối cũng có thể liên quan đến lập lịch callback hoặc công việc tổng hợp, tùy code.
+An 80 ms JDBC span can be completely accurate while the user waits over 700 ms. If you only optimize the SQL query, you may miss 600 ms of worker wait. The final 10 ms can also relate to callback scheduling or aggregation work depending on code.
 
-Các mốc của nhiều tác vụ chạy song song không cộng tuyến tính thành thời gian request. Hai tác vụ mỗi tác vụ 400 ms có thể chồng lấn gần hết; request thường chờ đường phụ thuộc dài nhất cùng phần điều phối. Hãy xem waterfall và dependency thay vì cộng mọi duration.
+Times of concurrent tasks do not add linearly into total request time. Two 400 ms tasks can overlap almost completely; the request typically waits on the longest dependency path plus orchestration. Inspect the waterfall and dependencies rather than summing all durations.
 
-## 6. Metrics cần có quanh thread pool
+## 6. Helpful Metrics Around Thread Pools
 
-Các số đo sau là tên khái niệm. Chúng không phải cam kết tên metric hoặc khẳng định Java tracer tự xuất mọi metric đó. Cần xác định nguồn thu thập từ ứng dụng, Micrometer/JMX hoặc integration phù hợp.
+The measurements below are conceptual names. They do not guarantee exact metric names or claim the Java tracer emits all of them automatically. Identify collection sources from the application, Micrometer/JMX, or matching integrations.
 
-| Số đo | Giá trị điều tra |
-|---|---|
-| Số worker active | Pool đang sử dụng bao nhiêu worker |
-| Kích thước pool và giới hạn | Pool còn khả năng mở rộng theo cấu hình không |
-| Số task đang chờ | Áp lực tích lũy trong queue |
-| Thời gian submit đến start | Người dùng chịu bao nhiêu trì hoãn trước thực thi |
-| Thời gian chạy task | Công việc bên trong thực sự kéo dài bao lâu |
-| Task completed và submitted | Tốc độ công việc đi vào và đi ra |
-| Task rejected | Công việc bị từ chối do chính sách hoặc shutdown |
-| Timeout và cancellation | Bên gọi bỏ chờ hoặc yêu cầu dừng bao nhiêu lần |
+| Measurement | Investigative value |
+| --- | --- |
+| Active workers | How many workers the pool is currently using |
+| Pool size and limits | Whether the pool still has room to scale per config |
+| Queued tasks | Backlog pressure building in the queue |
+| Submit-to-start time | Pre-execution delay experienced by callers |
+| Task execution time | How long work inside actually runs |
+| Tasks completed and submitted | Rate of work entering and leaving |
+| Tasks rejected | Work refused due to policy or shutdown |
+| Timeouts and cancellations | How often callers stop waiting or request stop |
 
-Đọc các số đo cùng nhau. Queue đang tăng trong khi worker active chạm giới hạn gợi ý thiếu năng lực xử lý so với lưu lượng đến, nhưng nguyên nhân có thể là dependency chậm, blocking, khóa hoặc CPU. Thêm worker có thể chỉ làm database bị quá tải sớm hơn.
+Read these measurements together. A growing queue while active workers hit their limit suggests insufficient throughput relative to incoming load, yet the cause can be a slow dependency, blocking, locks, or CPU. Adding workers might simply overload the database sooner.
 
-Với ThreadPoolExecutor, chính sách từ chối cũng thay đổi điều người dùng trải nghiệm. Một chính sách có thể báo lỗi; một chính sách khác có thể chạy công việc trên thread gọi. Trường hợp chạy trên thread gọi làm đường thực thi thay đổi, nên giả định “submit luôn trả về ngay” không còn đúng trong mọi tình huống.
+With `ThreadPoolExecutor`, the rejection policy also alters user experience. One policy throws an error; another runs the task on the calling thread. Running on the calling thread changes the execution path, so assuming "submit always returns immediately" no longer holds in all cases.
 
-Tránh coi hàng đợi không giới hạn là cách giải quyết tải. Nó có thể chuyển lỗi từ chối sớm thành độ trễ kéo dài, tăng bộ nhớ và công việc đã hết giá trị nhưng vẫn đang chờ.
+Avoid treating unbounded queues as a solution to load. They can convert early rejections into prolonged latency, growing memory usage, and stale work still sitting in queue.
 
-## 7. Context được capture và activate ở hai thời điểm khác nhau
+## 7. Context Is Captured and Activated at Two Different Moments
 
-Có thể hình dung cơ chế tiếp nối context theo bốn bước:
+Context propagation can be pictured in four steps:
 
 ```text
-Khi lập lịch:
-    chụp ngữ cảnh logic thích hợp của công việc
+When scheduling:
+    capture the appropriate logical context of the work
 
-Khi tác vụ bắt đầu chạy:
-    kích hoạt ngữ cảnh đó trong phạm vi thực thi
-    chạy phần thân tác vụ
+When the task starts running:
+    activate that context for the execution scope
+    run the task body
 
-Khi tác vụ kết thúc, kể cả có lỗi:
-    khôi phục ngữ cảnh trước đó của worker
+When the task finishes, even on error:
+    restore the worker's previous context
 ```
 
-Đây là mã giả mô tả nguyên tắc, không phải API Datadog để sao chép vào ứng dụng.
+This is pseudocode illustrating the principle, not Datadog API code to copy into an application.
 
-Capture không đồng nghĩa giữ một scope active từ thread gửi sang thread nhận. Scope gắn với phạm vi thực thi và cần được đóng đúng nơi. Việc kích hoạt context phải được dọn dẹp cả khi mã ném exception. Nếu không, worker tái sử dụng có thể mang context của request A vào request B.
+Capturing does not mean keeping one active scope across the submitting thread and the receiving thread. A scope is tied to an execution frame and must be closed in the right place. Context activation must also be cleaned up when code throws exceptions. Otherwise, a reused worker can carry request A's context into request B.
 
-Một lỗi khác là capture context quá sớm khi khởi tạo singleton hoặc khi dựng sẵn một task dùng lại. Context đó có thể rỗng hoặc thuộc một lần xử lý khác. Đơn vị cần xem xét là lần thực thi của công việc, không chỉ đối tượng Runnable được tạo ở đâu.
+Another mistake is capturing context too early during singleton initialization or when pre-building a reusable task. That context may be empty or belong to a different execution. The unit to examine is each execution of the work, not only where a `Runnable` object was instantiated.
 
-ThreadLocal thông thường chỉ lưu dữ liệu theo thread hiện tại. Nó không tự cung cấp quy tắc truyền ngữ cảnh qua pool hoặc publisher. InheritableThreadLocal cũng không giải quyết tổng quát việc pool tái sử dụng các thread đã tạo trước request.
+Plain `ThreadLocal` stores data per current thread only. It does not provide propagation rules across pools or publishers. `InheritableThreadLocal` also does not generally solve pools reusing threads created prior to a request.
 
-Nếu cần instrumentation thủ công, dùng API và hướng dẫn phù hợp với tracer đang chạy, xác định rõ quyền sở hữu span, activation scope và cleanup. Không tự gắn lại trace ID hoặc span ID bằng chuỗi lấy từ log để “vá” cây trace.
+If manual instrumentation is needed, use the API and guidance matching your running tracer, clearly establishing span ownership, activation scope, and cleanup. Do not manually re-attach trace IDs or span IDs from log strings to "patch" a trace tree.
 
-## 8. Quan sát một tác vụ gửi vào Executor
+## 8. Observing a Task Submitted to an Executor
 
-Đoạn mã sau thể hiện vị trí lập lịch và vị trí công việc chạy. Các phương thức nghiệp vụ và xử lý lỗi là phần ứng dụng cần cung cấp; đây không phải một chương trình hoàn chỉnh.
+The snippet below shows where scheduling occurs and where work runs. Business methods and error handling are left to the application; this is not a complete program.
 
 ```java
 Future<OrderResult> future = orderExecutor.submit(() -> {
@@ -164,41 +164,41 @@ Future<OrderResult> future = orderExecutor.submit(() -> {
 });
 ```
 
-Cần kiểm chứng ít nhất ba kết quả:
+Verify at least three outcomes:
 
-1. Trong task, các JDBC hoặc HTTP client span được hỗ trợ có nối vào đúng trace của yêu cầu đã gửi task không?
-2. Khi `loadAndPriceOrder` ném lỗi, thành phần nào nhận lỗi và biến nó thành kết quả mà người dùng nhìn thấy?
-3. Sau khi task kết thúc, worker có bị dính context khi chạy task của request tiếp theo không?
+1. Inside the task, do supported JDBC or HTTP client spans link into the trace of the request that submitted the task?
+2. When `loadAndPriceOrder` throws an error, which component catches it and turns it into the user-visible outcome?
+3. After the task ends, does the worker retain any leftover context when running a task for the next request?
 
-Với `submit`, lỗi của Callable được phản ánh qua Future. Nếu ứng dụng bỏ qua Future và không có đường quan sát lỗi khác, lỗi nghiệp vụ có thể không đi tới nơi xử lý mong muốn. Không nên suy ra không có stack trace trong log nghĩa là task thành công.
+With `submit`, `Callable` errors are surfaced via the `Future`. If the application ignores the `Future` and has no other error observability path, business failures may never reach the intended handler. Do not infer from the absence of stack traces in logs that the task succeeded.
 
-Việc gọi `future.get()` tạo một điểm chờ blocking. Đặt nó ngay trên thread xử lý request có thể làm ứng dụng vẫn chờ toàn bộ tác vụ dù đã dùng pool khác. Khi điều tra, đo thread đang chờ, queue của pool nhận task và dependency bên trong. Chuyển việc sang một Executor không tự làm tổng thời gian biến mất.
+Calling `future.get()` creates a blocking wait point. Placing it directly on the request-handling thread can still make the application wait for the full task even though another pool was used. When investigating, measure the waiting thread, the target pool's queue, and downstream dependencies. Offloading work to an Executor does not make total time vanish.
 
-Đối với fire-and-forget, cần có cơ chế ghi nhận hoàn tất và thất bại riêng. HTTP đã trả 202 hoặc 200 không chứng minh công việc nền đã hoàn tất. Nếu công việc phải tồn tại qua restart hoặc có cơ chế giao lại đáng tin cậy, một task trong bộ nhớ không tự cung cấp đặc tính đó.
+For fire-and-forget work, establish separate completion and failure tracking. HTTP returning 202 or 200 does not prove background work finished. If work must survive restarts or support reliable redelivery, an in-memory task alone does not provide those guarantees.
 
-## 9. CompletableFuture là đồ thị phụ thuộc kết quả
+## 9. CompletableFuture Is a Result Dependency Graph
 
-CompletableFuture giúp biểu diễn các bước phụ thuộc, không phải bản đồ cố định của thread. Đặc điểm quan trọng khi đọc code:
+`CompletableFuture` expresses dependent steps, not a fixed map of threads. Key traits when reading code:
 
-| Cách kết hợp | Ý nghĩa cần quan sát |
-|---|---|
-| `thenApply` | Biến đổi kết quả thành một giá trị mới |
-| `thenCompose` | Nối một bước trả về CompletionStage khác |
-| Biến thể `Async` | Có thêm ranh giới lập lịch bất đồng bộ |
-| `thenCombine` | Kết hợp kết quả của hai nhánh |
-| `allOf` | Future điều phối hoàn tất khi các future đầu vào đã hoàn tất |
-| `whenComplete` | Quan sát kết quả hoặc lỗi của một stage |
-| `handle` hoặc `exceptionally` | Có thể chuyển lỗi thành kết quả hoặc một nhánh phục hồi |
+| Combination method | Semantics to observe |
+| --- | --- |
+| `thenApply` | Transforms a result into a new value |
+| `thenCompose` | Chains a step returning another `CompletionStage` |
+| `Async` variants | Introduce an asynchronous scheduling boundary |
+| `thenCombine` | Combines results from two branches |
+| `allOf` | Coordinating future completing once all input futures complete |
+| `whenComplete` | Observes the result or error of a stage |
+| `handle` or `exceptionally` | Can turn errors into a fallback value or recovery branch |
 
-Callback không có hậu tố `Async` có thể chạy trên thread hoàn tất stage hoặc một thread gọi thao tác completion phù hợp với trạng thái và cách đăng ký. Đừng dựa vào tên thread cụ thể mà một lần chạy thử tình cờ cho thấy.
+Callbacks without the `Async` suffix may execute on the thread completing the stage or a thread invoking the completion call depending on state and registration. Do not rely on a specific thread name observed in one test run.
 
-Với biến thể `Async` không truyền Executor, ứng dụng đang để implementation dùng cơ chế thực thi mặc định tương ứng. Không nên mặc định đó là pool dành riêng cho công việc I/O của dịch vụ. Khi cần kiểm soát tài nguyên và quan sát rõ tải, xem xét Executor tường minh cùng chính sách lifecycle phù hợp.
+With `Async` variants that omit an `Executor`, the application delegates to the implementation's default execution mechanism. Do not assume that is a dedicated pool suited for your service's I/O work. When resource control and clear load visibility are needed, consider an explicit `Executor` with a managed lifecycle.
 
-Chọn Executor tường minh không tự bảo đảm context tracing. Tracer vẫn cần hỗ trợ đường lập lịch đó, hoặc ứng dụng phải có cơ chế tiếp nối đúng theo integration được chọn.
+Picking an explicit `Executor` does not automatically guarantee trace context. The tracer still must support that scheduling path, or the application needs proper propagation matching the chosen integration.
 
-## 10. Đọc một chuỗi CompletableFuture theo từng ranh giới
+## 10. Read a CompletableFuture Chain Boundary by Boundary
 
-Ví dụ dưới đây nhấn mạnh các điểm chuyển giao. `fetchOrder`, `calculatePrice`, `renderResponse` và `recordOutcome` là phương thức nghiệp vụ của ứng dụng.
+The example below highlights handoff points. `fetchOrder`, `calculatePrice`, `renderResponse`, and `recordOutcome` are application business methods.
 
 ```java
 CompletableFuture<Response> result =
@@ -212,55 +212,55 @@ CompletableFuture<Response> result =
             recordOutcome(response, error));
 ```
 
-Hãy đọc lần lượt:
+Read step by step:
 
-- Việc gửi sang `ioExecutor` là ranh giới đầu tiên; queue wait có thể xảy ra trước `fetchOrder`.
-- `thenCompose` đăng ký bước tiếp tục dựa trên kết quả. Phần tính giá lại được gửi sang `pricingExecutor`.
-- `thenApply` không chỉ định pool riêng. Cần xem nó có công việc đáng kể hay thao tác blocking nào không.
-- `whenComplete` cũng là một stage trong chuỗi trả về; nếu callback này tự ném exception, kết quả của chuỗi có thể thay đổi. Mã quan sát kết quả cần được thiết kế cẩn thận.
+- Submitting to `ioExecutor` is the first boundary; queue wait can happen before `fetchOrder`.
+- `thenCompose` registers the continuation based on the result. Pricing work is again dispatched to `pricingExecutor`.
+- `thenApply` specifies no separate pool. Check whether it performs substantial work or any blocking call.
+- `whenComplete` is also a stage in the returned chain; if this callback throws an exception, the chain's outcome can be affected. Outcome-observation code should be designed carefully.
 
-Nếu chỉ thấy span của `fetchOrder`, có nhiều khả năng: nhánh sau không chạy do lỗi, kết quả đã bị hủy, phần tính giá không tạo span, hoặc context bị mất. Trước hết hãy xác nhận stage đã chạy và có công việc được instrument, rồi mới kết luận tracer thiếu propagation.
+If only `fetchOrder`'s span appears, several possibilities exist: the later branch did not run due to an error, the result was cancelled, pricing created no spans, or context was lost. Confirm the stage ran and performed instrumented work before concluding the tracer lacks propagation.
 
-Không bọc mọi dòng code vào span để ép cây trace trông đầy hơn. Chọn các bước nghiệp vụ đủ ý nghĩa hoặc ranh giới có thời gian chờ cần đo; giữ số lượng và tên operation ổn định.
+Do not wrap every line of code in a span just to make the trace tree look fuller. Pick meaningful business steps or boundaries with wait times worth measuring; keep span counts and operation names stable.
 
-## 11. Song song, lỗi, timeout và hủy
+## 11. Concurrency, Errors, Timeouts, and Cancellation
 
-Hai nhánh song song có thể hoàn tất ở hai thời điểm khác nhau. Với `allOf`, việc một nhánh thất bại không nên được hiểu là các nhánh còn lại đã tự động ngừng hoạt động. Việc hủy future điều phối cũng không phải một cơ chế hủy tổng quát cho mọi I/O hoặc công việc downstream.
+Two parallel branches can complete at different times. With `allOf`, one branch failing should not be read as automatically stopping the remaining branches. Cancelling a coordinating future is also not a universal cancellation mechanism for all downstream I/O or work.
 
-Tương tự, một timeout của Future có thể chỉ làm bên gọi dừng chờ hoặc làm stage hoàn tất theo đường timeout. Nó không bảo đảm câu SQL, HTTP call hay tác vụ nền đã dừng. Cần kiểm tra deadline và cancellation của từng client hoặc framework liên quan.
+Similarly, a Future timeout may only make the caller stop waiting or complete the stage via a timeout path. It does not guarantee SQL queries, HTTP calls, or background tasks halted. Check deadlines and cancellation semantics for each client or framework involved.
 
-| Tình huống | Dữ liệu cần có |
-|---|---|
-| Một nhánh lỗi | Loại lỗi, stage phát sinh, nhánh phục hồi và kết quả cuối |
-| Bên gọi timeout | Mốc bắt đầu chờ, giới hạn thời gian, việc downstream có tiếp tục không |
-| Future bị cancel | Nơi yêu cầu hủy, trạng thái các công việc liên quan |
-| Task bị rejected | Pool, chính sách từ chối, kết quả trả về cho người gọi |
-| Retry thành công | Số lần thử, tổng thời gian và nguyên nhân lần thử trước |
+| Situation | Data needed |
+| --- | --- |
+| One branch errors | Error type, originating stage, recovery branch, and final outcome |
+| Caller times out | Wait start time, timeout limit, whether downstream keeps running |
+| Future is cancelled | Where cancellation was requested, state of related work |
+| Task is rejected | Pool, rejection policy, response returned to caller |
+| Retry succeeds | Attempt count, total duration, and cause of prior failures |
 
-`exceptionally` trả về một giá trị dự phòng có thể làm future cuối thành công dù một dependency đã lỗi. Khi đó cần phân biệt lỗi kỹ thuật của lần gọi dependency với trạng thái nghiệp vụ cuối cùng. Traces, logs và metrics nên cho phép nhận ra cả hai mà không đếm một lần lỗi thành nhiều sự cố độc lập.
+`exceptionally` returning a fallback value can let the final future succeed even when a dependency failed. In that case, distinguish the technical failure of the dependency call from the final business state. Traces, logs, and metrics should let you recognize both without counting one failure as multiple separate incidents.
 
-Cũng cần theo dõi công việc còn chạy sau timeout. Chúng vẫn dùng kết nối, worker và CPU. Nhiều request hết hạn nhưng để lại công việc phía sau có thể làm pool tiếp tục đầy dù lưu lượng người dùng đã giảm.
+Also monitor work still running after timeouts. It continues consuming connections, workers, and CPU. Many expired requests leaving work behind can keep pools saturated even after user traffic drops.
 
-## 12. Reactive: assembly khác execution
+## 12. Reactive: Assembly Differs from Execution
 
-Trong Reactor, khai báo một chuỗi operator thường là dựng pipeline. Với nhiều nguồn lazy, công việc chỉ bắt đầu khi có subscription và demand phù hợp. Nguồn hot, cache hoặc side effect xảy ra ngay trong mã dựng pipeline có hành vi khác; cần biết publisher đang dùng thuộc loại nào.
+In Reactor, declaring an operator chain usually assembles a pipeline. With many lazy sources, work begins only upon subscription and matching demand. Hot sources, caches, or side effects occurring right inside assembly code behave differently; know which kind of publisher is in use.
 
 ```java
 Mono<Order> pipeline = repository.findOrder(orderId)
     .map(this::normalizeOrder);
 ```
 
-Chỉ nhìn đoạn gán biến chưa đủ để khẳng định truy vấn đã chạy. Trong WebFlux, framework thường quản lý subscription của giá trị trả về. Tự gọi `subscribe()` trong handler chỉ để “cho chắc nó chạy” có thể tạo một luồng xử lý riêng, lỗi riêng và vòng đời tách khỏi response.
+Reading the variable assignment alone does not prove the query executed. In WebFlux, the framework typically manages subscription to the returned value. Calling `subscribe()` manually inside a handler "just to be sure it runs" can spawn a separate execution stream, separate errors, and a lifecycle detached from the response.
 
-Một publisher cũng có thể được subscribe nhiều lần. Retry hoặc repeat có thể tạo thêm lần thực thi, tùy operator và vị trí đặt. Vì vậy, đếm số lần assembly, số lần subscription, số lần gọi dependency và số request HTTP là các phép đếm khác nhau.
+A publisher can also be subscribed to multiple times. `retry` or `repeat` can trigger extra executions depending on the operator and placement. Thus, assembly count, subscription count, dependency call count, and HTTP request count are all different counts.
 
-Khi thiếu span, hỏi trước: pipeline đã được subscribe chưa, có demand không, có hủy sớm không, có nhánh điều kiện nào khiến dependency không chạy không? Sau đó mới kiểm tra propagation và instrumentation.
+When spans are missing, ask first: was the pipeline subscribed to, was there demand, was it cancelled early, or did a conditional branch skip the dependency? Only then inspect propagation and instrumentation.
 
-## 13. Reactor Context thuộc subscription
+## 13. Reactor Context Belongs to the Subscription
 
-Reactor Context là dữ liệu gắn với subscription mà các operator có thể truy cập theo quy tắc của Reactor. Nó không gắn cố định với một thread; scheduler có thể đổi thread trong khi cùng một subscription vẫn tiếp tục.
+Reactor Context is data attached to a subscription that operators can read per Reactor rules. It is not pinned to a single thread; schedulers can switch threads while the same subscription continues.
 
-Ví dụ dùng API Reactor có `deferContextual`:
+Example using Reactor's `deferContextual` API:
 
 ```java
 Mono<String> message = Mono.deferContextual(context -> {
@@ -269,174 +269,174 @@ Mono<String> message = Mono.deferContextual(context -> {
 }).contextWrite(context -> context.put("requestKey", "demo-a"));
 ```
 
-Ví dụ minh họa dữ liệu ứng dụng; `requestKey` không phải trace context Datadog và không phải hướng dẫn đặt ID request thành metric tag.
+The example illustrates application data; `requestKey` is not Datadog trace context and is not guidance to place request IDs as metric tags.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Context được truyền theo quá trình subscription, nên vị trí `contextWrite` trong chuỗi có ý nghĩa đối với operator nhìn thấy giá trị.
-- Context là bất biến theo thao tác cập nhật: cập nhật tạo ra context mới trong phạm vi tương ứng, không sửa một bản đồ toàn cục.
-- `deferContextual` đọc context khi subscription diễn ra, giúp tránh đọc nhầm context lúc dựng pipeline.
-- Các subscriber khác nhau có thể có context khác nhau dù dùng cùng đối tượng pipeline.
+- Context flows along the subscription process, so where `contextWrite` sits in the chain affects which operators see the value.
+- Context is immutable on update: writing produces a new context for the corresponding scope rather than mutating a global map.
+- `deferContextual` reads context when subscription occurs, avoiding stale reads during pipeline assembly.
+- Different subscribers can have different contexts even when sharing the same pipeline object.
 
-Không đặt một biến mutable dùng chung bên ngoài pipeline rồi coi đó là context theo request. Khi có nhiều subscription đồng thời, dữ liệu có thể bị ghi đè hoặc chia sẻ sai. Cũng không cất toàn bộ đối tượng HTTP request, body hoặc dữ liệu nhạy cảm vào context chỉ để liên kết trace.
+Do not place a shared mutable variable outside the pipeline and treat it as per-request context. Under concurrent subscriptions, data can be overwritten or cross-contaminated. Nor should you stash entire HTTP request objects, bodies, or sensitive data into context just to correlate traces.
 
-## 14. Chuyển scheduler không có nghĩa là mất context
+## 14. Switching Schedulers Does Not Mean Losing Context
 
-`publishOn` và `subscribeOn` tác động đến cách thực thi pipeline ở các vị trí và giai đoạn khác nhau. Chúng không phải lệnh “tạo trace mới”. Việc đổi thread cũng không tự chứng minh context đã mất.
+`publishOn` and `subscribeOn` affect where pipeline execution runs at different stages. They are not "start a new trace" commands. Changing threads also does not automatically prove context was lost.
 
-Điều cần kiểm tra là integration tracing có tiếp nối context qua các operator và client đang dùng không. Reactor Context của ứng dụng, trace context của tracer và MDC của logging là các cơ chế khác nhau; có cầu nối giữa chúng hay không phụ thuộc cấu hình và phiên bản cụ thể.
+What needs checking is whether tracing integrations carry context across the operators and clients in use. Application Reactor Context, tracer trace context, and logging MDC are separate mechanisms; whether a bridge connects them depends on specific configuration and versions.
 
-Một tình huống thường gặp:
+A common situation:
 
 ```text
-HTTP entry span liên kết đúng dependency spans
-nhưng log trong callback thiếu trace ID
+HTTP entry span links properly to dependency spans
+yet logs inside a callback lack trace IDs
 ```
 
-Trường hợp này có thể liên quan đến log injection, MDC, vị trí callback hoặc format log. Nó không đủ để kết luận toàn bộ reactive tracing bị hỏng. Ngược lại, log có cùng một chuỗi request ID do ứng dụng truyền tay cũng không chứng minh các span đã có quan hệ đúng.
+This case may involve log injection, MDC, callback location, or log formatting. It is not enough to conclude all reactive tracing is broken. Conversely, logs sharing an application-passed request ID string do not prove spans are linked properly.
 
-Nếu phải gọi API blocking trong luồng reactive, cần cơ chế điều phối tài nguyên phù hợp với workload và framework. Chuyển nó sang scheduler khác có thể tránh chặn thread xử lý sự kiện, nhưng vẫn phải quản lý giới hạn worker, hàng đợi, deadline và dependency. Scheduler có tên dành cho blocking cũng không tạo ra tài nguyên vô hạn.
+If a blocking API must be called inside a reactive flow, use resource scheduling suited to your workload and framework. Shifting it onto another scheduler avoids blocking event-loop threads, yet still requires managing worker limits, queues, deadlines, and dependencies. A scheduler named for blocking does not conjure infinite resources.
 
-Tránh gọi `block()` hoặc `join()` ở vị trí có thể chặn thread cần thiết để công việc hoàn tất. Một pipeline phản ứng chậm có thể xuất phát từ thiếu tài nguyên hoặc deadlock do cách chờ, không phải lỗi context.
+Avoid calling `block()` or `join()` where it can stall threads needed for completion. A sluggish reactive pipeline can stem from resource starvation or deadlocks caused by blocking, not a context bug.
 
-## 15. Vòng đời span khi công việc kéo dài hơn HTTP request
+## 15. Span Lifecycle When Work Outlives the HTTP Request
 
-Một span có thời điểm bắt đầu và kết thúc. Context đã được truyền sang công việc khác không đồng nghĩa HTTP span phải giữ active đến khi mọi công việc nền kết thúc. Quan hệ nhân quả và thời gian tồn tại là hai khía cạnh riêng.
+A span has a start and end time. Propagating context to other work does not mean the HTTP span must stay active until all background work finishes. Causality and lifetime are two distinct aspects.
 
-Ví dụ HTTP chấp nhận yêu cầu rồi trả kết quả trước khi task nền hoàn tất. Cần quyết định rõ điều gì được đo:
+For instance, HTTP accepts a request and returns a response before a background task completes. Decide clearly what is being measured:
 
-- Thời gian tiếp nhận yêu cầu HTTP.
-- Thời gian xếp hàng và xử lý công việc nền.
-- Thời gian đến khi trạng thái nghiệp vụ hoàn thành hoặc thất bại.
+- Time to accept the HTTP request.
+- Time queued and spent processing background work.
+- Time until business status reaches completion or failure.
 
-Không kéo dài entry span tùy tiện chỉ để bao mọi background task. Cũng không đánh dấu công việc hoàn tất ngay khi submit thành công. Nếu cần một span nghiệp vụ thủ công, ranh giới kết thúc phải khớp với mục tiêu đo và đường lỗi, hủy, từ chối đều cần được xử lý.
+Do not artificially stretch the entry span just to wrap every background task. Nor should you mark business work complete the moment submission succeeds. If a manual business span is needed, its end boundary must match the measurement goal, handling errors, cancellations, and rejections.
 
-Đối với công việc chạy lâu hoặc giao qua hệ thống khác, lựa chọn quan hệ parent, link hoặc trace riêng cần theo ngữ nghĩa nghiệp vụ và khả năng được hỗ trợ. Không sửa ID để ép mọi thứ nằm trong một trace vô hạn.
+For long-running work or cross-system handoffs, choosing parent relationships, links, or separate traces must follow business semantics and supported features. Do not tamper with IDs to force everything into an endless trace.
 
-Một trace được hiển thị không đầy đủ còn có thể chịu ảnh hưởng bởi sampling, giới hạn thu thập, thời gian tìm kiếm hoặc dữ liệu chưa tới. Hãy dùng trạng thái tác vụ, logs và metrics để xác nhận công việc thực sự chạy, thay vì dùng duy nhất việc “có thấy span trong Explorer hay không”.
+An incomplete-looking trace can also result from sampling, collection limits, query windows, or in-flight ingestion. Use task state, logs, and metrics to verify work actually ran rather than relying solely on "does a span show up in Explorer?"
 
-## 16. Quy trình điều tra trace bị tách hoặc nối sai
+## 16. Workflow to Investigate Split or Mislinked Traces
 
-Thực hiện với lưu lượng nhỏ, định danh môi trường rõ và cấu hình có thể đối chiếu:
+Test with low traffic, clear environment tags, and comparable configurations:
 
-1. Chọn một request có đường chạy biết trước, ghi nhận thời gian, service, env và version.
-2. Xác nhận HTTP entry span tồn tại và dependency thật sự được gọi.
-3. Đánh dấu ranh giới cuối còn liên kết đúng và ranh giới đầu mất liên kết: submit, callback, chuyển scheduler hay custom publisher.
-4. Kiểm tra tracer được nạp từ lúc JVM khởi động, integration liên quan và tổ hợp phiên bản.
-5. Tìm wrapper nội bộ, task được tái sử dụng, context capture quá sớm hoặc instrumentation thủ công trùng lặp.
-6. Chạy hai request đồng thời với dữ liệu phân biệt được; xác nhận chúng không dùng nhầm context của nhau.
-7. Chạy tiếp request khác trên pool đã tái sử dụng để phát hiện cleanup thiếu.
-8. Đối chiếu logs của tracer, trạng thái ứng dụng, Agent và kết quả gửi telemetry trước khi kết luận.
+1. Pick a request with a known path; record timestamp, `service`, `env`, and `version`.
+2. Confirm the HTTP entry span exists and the dependency actually ran.
+3. Mark the last boundary still linked properly and the first boundary where linkage breaks: submit, callback, scheduler switch, or custom publisher.
+4. Check tracer startup loading, relevant integrations, and version combinations.
+5. Look for internal wrappers, reused tasks, premature context capture, or duplicate manual instrumentation.
+6. Run two concurrent requests with distinguishable data; confirm they do not cross-contaminate contexts.
+7. Run another request afterward on the reused pool to detect missing cleanup.
+8. Cross-check tracer logs, application state, Agent, and telemetry delivery before concluding.
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
-|---|---|
-| Worker không có span riêng | Task có tạo hoạt động được instrument hoặc custom span không |
-| Dependency thành trace rời | Integration, propagation qua ranh giới thực thi, manual instrumentation |
-| Request B dính ID request A | Scope cleanup, MDC lifecycle, mutable context dùng chung |
-| Chỉ lỗi sau khi thêm wrapper | Wrapper thay đổi loại task, thời điểm capture hoặc cách delegate |
-| Span kết thúc sớm | Vị trí finish, completion stage đang được theo dõi, công việc còn chạy |
-| Không thấy span khi timeout | Task có bắt đầu không, có bị hủy trước không, sampling và delivery |
-| Chỉ log mất liên kết | Log injection, MDC, format log, vị trí thực thi callback |
+| Symptom | First direction to check |
+| --- | --- |
+| Worker has no separate span | Does the task execute instrumented work or a custom span? |
+| Dependency becomes a detached trace | Integration, propagation across execution boundary, manual instrumentation |
+| Request B gets request A's ID | Scope cleanup, MDC lifecycle, shared mutable context |
+| Breaks only after adding a wrapper | Wrapper alters task type, capture timing, or delegation |
+| Span ends early | Finish placement, which completion stage is tracked, still-running work |
+| No span on timeout | Did the task start, was it cancelled early, sampling and delivery |
+| Only logs lose linkage | Log injection, MDC, log format, callback execution site |
 
-Đừng sửa bằng cách lưu một span active vào static field hoặc dùng một global ThreadLocal cho mọi công việc. Những cách này có thể làm một lần thử đơn giản trông đúng nhưng tạo rò ngữ cảnh khi có concurrency.
+Do not work around this by storing an active span in a static field or using a global `ThreadLocal` across all work. Those hacks may make a single-user test appear right yet cause context leakage under concurrency.
 
-## 17. Tình huống: latency tăng nhưng JDBC vẫn nhanh
+## 17. Scenario: Latency Rises Yet JDBC Remains Fast
 
-Một dịch vụ báo giá có P95 HTTP tăng từ 200 ms lên 1,5 giây. JDBC spans vẫn khoảng 40–70 ms. Đội vận hành ban đầu nghi rằng Datadog đo thiếu thời gian database.
+A quoting service sees HTTP P95 climb from 200 ms to 1.5 seconds. JDBC spans remain around 40–70 ms. Operations initially suspect Datadog is under-measuring database time.
 
-Dữ liệu bổ sung cho thấy:
+Additional evidence reveals:
 
-- HTTP request gửi việc vào một Executor dùng chung với một tác vụ đồng bộ dữ liệu.
-- Worker active thường xuyên đạt giới hạn.
-- Số task chờ và thời gian submit đến start cùng tăng.
-- JDBC duration trong những task đã bắt đầu không tăng tương ứng.
-- Một số request timeout, nhưng task của chúng vẫn tiếp tục chạy.
+- HTTP requests submit tasks to an Executor shared with a data-sync job.
+- Active workers frequently hit the pool limit.
+- Queued tasks and submit-to-start time rise together.
+- JDBC durations inside tasks that have started do not increase correspondingly.
+- Several requests time out, yet their tasks continue running.
 
-Giả thuyết phù hợp hơn là công việc đang chờ tài nguyên thực thi, cộng với công việc quá hạn chưa được dừng. Vẫn cần điều tra vì sao worker bị chiếm lâu: đồng bộ dữ liệu, I/O, khóa hay CPU. Không thể chỉ từ queue tăng mà kết luận phải tăng pool.
+A better-supported hypothesis is work waiting on execution resources compounded by expired tasks still running. You still need to investigate why workers are held so long: data sync, I/O, locks, or CPU. Growing queues alone do not dictate enlarging the pool.
 
-Hướng xử lý có thể gồm tách workload theo mục tiêu tài nguyên, giới hạn hàng đợi, áp dụng deadline và kiểm soát tải. Mỗi thay đổi cần theo dõi cả lỗi, throughput, queue wait, dependency và kết quả nghiệp vụ. P95 HTTP giảm do hệ thống từ chối nhiều request hơn chưa phải bằng chứng mọi mục tiêu đã cải thiện.
+Remediation options may include isolating workloads by resource goals, bounding queues, enforcing deadlines, and load shedding. Each change requires monitoring errors, throughput, queue wait, dependencies, and business outcomes. HTTP P95 dropping because the system rejects more requests is not proof that all goals improved.
 
-## 18. Bài thực hành có kiểm soát
+## 18. Controlled Lab Exercise
 
-Dùng môi trường thử nghiệm, dữ liệu giả và giới hạn tải nhỏ. Chuẩn bị một endpoint hoặc luồng nghiệp vụ cho từng trường hợp; chưa cần gắn span vào mọi task.
+Use a test environment, synthetic data, and small bounded load. Prepare an endpoint or business flow per case; there is no need to attach spans to every task.
 
-| Trường hợp | Hành vi tạo ra | Bằng chứng cần quan sát |
-|---|---|---|
-| Executor bình thường | Task gọi một dependency có instrumentation | Trace liên kết đúng và task hoàn tất |
-| Hàng đợi có chờ | Một ít task chậm chiếm worker | Submit-to-start tăng, không gán nhầm thành query time |
-| Task lỗi | Ném lỗi trong Callable hoặc supplier | Future/stage phản ánh lỗi, ứng dụng xử lý đúng |
-| Callback Async | Chuyển một bước sang Executor khác | Quan hệ trace và pool thực thi được xác nhận |
-| Hai nhánh song song | Hai dependency có độ trễ khác nhau | Span chồng lấn và thời gian request phù hợp |
-| Phục hồi lỗi | Một stage trả fallback | Dependency lỗi nhưng kết quả cuối có ngữ nghĩa rõ |
-| Timeout | Bên gọi dừng chờ trước downstream | Biết downstream đã dừng hay còn chạy |
-| Reactor đổi scheduler | Pipeline chạy qua một scheduler boundary | Đúng subscription, không nối nhầm request |
-| Nhiều request | Hai context chạy đồng thời rồi tái sử dụng pool | Không dính context hoặc MDC giữa các request |
+| Case | Behavior induced | Evidence to observe |
+| --- | --- | --- |
+| Normal Executor | Task calls an instrumented dependency | Trace links properly and task completes |
+| Queue wait | A few slow tasks occupy workers | Submit-to-start rises; do not mislabel as query time |
+| Task failure | Throw an error inside `Callable` or supplier | Future/stage reflects error; app handles it cleanly |
+| Async callback | Hand off a step to another Executor | Trace linkage and execution pool confirmed |
+| Two parallel branches | Two dependencies with different latencies | Overlapping spans and matching request duration |
+| Error recovery | One stage returns a fallback | Dependency fails yet final outcome has clear semantics |
+| Timeout | Caller stops waiting before downstream | Know whether downstream stopped or kept running |
+| Reactor scheduler switch | Pipeline crosses a scheduler boundary | Right subscription, no cross-request linking |
+| Multiple requests | Two contexts run concurrently then reuse the pool | No context or MDC bleed across requests |
 
-Không tăng tải vô hạn để làm queue đầy. Có thể dùng ít worker và số tác vụ giới hạn trong cấu hình lab, đồng thời có thời hạn chờ và cách dọn tài nguyên. Executor do ứng dụng tạo cần được quản lý shutdown; tài nguyên do framework quản lý phải theo lifecycle tương ứng.
+Do not apply unbounded load to fill queues. Use few workers and bounded task counts in lab configuration, with wait limits and resource cleanup. Application-created Executors must handle shutdown; framework-managed resources must follow their lifecycle.
 
-Ghi kết quả bằng mốc thời gian và kết quả quan sát được. Đừng ghi “tracing hoạt động” chỉ vì thấy một trace của một request đơn lẻ. Những lỗi context thường xuất hiện khi có nhiều request, callback lỗi hoặc worker tái sử dụng.
+Record results with timestamps and observed outcomes. Do not write "tracing works" from seeing a single trace of a single request. Context bugs typically surface under concurrency, failing callbacks, or worker reuse.
 
-## 19. Tag, log correlation và chi phí
+## 19. Tags, Log Correlation, and Cost
 
-Dùng `service`, `env`, `version` nhất quán để lọc cùng phiên bản triển khai. Với pool hoặc loại công việc, chọn giá trị có tập hữu hạn và tên ổn định, chẳng hạn loại workload hoặc tên pool do ứng dụng quản lý.
+Use `service`, `env`, and `version` consistently to filter by deployment version. For pools or work types, pick finite sets with stable names, such as workload category or application-managed pool name.
 
-Tránh dùng task ID, future ID, request ID, user ID hoặc tên thread chứa chuỗi biến thiên làm tag cho mọi metric. Chúng có thể tạo cardinality lớn. Khi cần tìm một lần xử lý cụ thể, chọn trường log hoặc thuộc tính trace thích hợp theo chính sách dữ liệu, thay vì biến mọi định danh thành chiều tổng hợp.
+Avoid using task IDs, future IDs, request IDs, user IDs, or variable thread names as tags on every metric. They can create high cardinality. When you need to trace a specific execution, use appropriate log fields or trace attributes per data policy instead of turning every identifier into an aggregation dimension.
 
-Không đưa token, cookie, request body hoặc đối tượng chứa dữ liệu cá nhân vào context chỉ để tiện chuyển qua thread. Context có thể bị giữ lâu hơn dự kiến khi task ở queue, future chưa hoàn tất hoặc subscription chưa được giải phóng. Chọn dữ liệu tối thiểu cần thiết và xác định vòng đời.
+Do not place tokens, cookies, request bodies, or objects containing personal data into context just for convenience across threads. Context can stay alive longer than expected when tasks sit in queues, futures remain incomplete, or subscriptions stay unreleased. Select minimal required data and define its lifetime.
 
-Tạo thêm custom span cho từng callback rất nhỏ có thể tăng overhead, dữ liệu và độ khó đọc. Ưu tiên điểm có giá trị điều tra: công đoạn nghiệp vụ, hàng đợi quan trọng, dependency và lỗi. Đo ảnh hưởng lên CPU, bộ nhớ, throughput, latency và lượng telemetry trong workload đại diện.
+Adding custom spans to every tiny callback can increase overhead, volume, and visual clutter. Prioritize points with investigative value: business stages, critical queues, dependencies, and errors. Measure impacts on CPU, memory, throughput, latency, and telemetry volume in a representative workload.
 
-Không suy ra cơ chế tính phí từ số thread hoặc số future. Chi phí phụ thuộc sản phẩm, lượng dữ liệu được thu thập và cấu hình đang áp dụng. Mục tiêu là có đủ bằng chứng để điều tra, cùng giới hạn thu thập được đo và hiểu rõ.
+Do not infer billing mechanics from thread or future counts. Cost depends on products, collected volume, and active configuration. The goal is sufficient evidence to investigate alongside measured, well-understood collection limits.
 
-## 20. Mẫu ghi nhận vận hành
+## 20. Operational Record Template
 
 ```text
-Luồng nghiệp vụ:
+Business flow:
 Service / env / version:
 JDK / Spring / tracer / Reactor:
-Entry point và kết quả trả cho người dùng:
+Entry point and user-facing outcome:
 
-Ranh giới async:
-Executor hoặc scheduler:
-Loại queue và chính sách từ chối:
-Điểm capture context / điểm thực thi:
-Hoạt động được instrument bên trong:
+Async boundaries:
+Executor or scheduler:
+Queue type and rejection policy:
+Context capture point / execution point:
+Instrumented work inside:
 
-Đo thời gian:
+Timing breakdown:
 Submit-to-start:
 Execution:
-Thời gian toàn bộ kết quả:
-Các nhánh chạy song song:
+Total outcome duration:
+Parallel branches:
 
-Lỗi và vòng đời:
-Lỗi được quan sát ở stage nào:
-Timeout/cancel có dừng downstream không:
-Công việc còn chạy sau response:
-Cleanup và lifecycle tài nguyên:
+Errors and lifecycle:
+Stage where errors are observed:
+Does timeout/cancel stop downstream:
+Work still running after response:
+Resource cleanup and lifecycle:
 
-Bằng chứng:
-Trace hoặc khoảng thời gian điều tra:
-Metrics pool / scheduler / dependency:
-Logs có liên kết:
-Kết quả thử nhiều request và tái sử dụng worker:
-Giới hạn quan sát còn lại:
+Evidence:
+Traces or investigation timeframe:
+Pool / scheduler / dependency metrics:
+Correlated logs:
+Multi-request and worker-reuse test results:
+Remaining observability limits:
 ```
 
-Mẫu này giúp chuyển từ nhận xét “context bị mất ở async” sang một ranh giới cụ thể có thể kiểm chứng. Không cần lưu dữ liệu nhạy cảm để mô tả hiện tượng.
+This template helps shift from "context was lost in async" to a specific verifiable boundary. No sensitive data needs to be stored to describe the phenomenon.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao cùng một thread name không chứng minh hai log thuộc cùng request?
-2. Một JDBC span 50 ms có mâu thuẫn với task hoàn tất sau 900 ms không? Cần đo thêm khoảng nào?
-3. Capture context và activate context khác nhau thế nào? Vì sao cleanup cần chạy cả khi có lỗi?
-4. Vì sao không thể kết luận `thenApply` luôn chạy trên một thread cụ thể?
-5. `thenCompose` giúp biểu diễn loại phụ thuộc nào trong chuỗi future?
-6. Timeout hoặc cancel của một future có bảo đảm mọi I/O downstream dừng không?
-7. Assembly và subscription khác nhau thế nào? Tự gọi `subscribe()` trong handler có thể thay đổi điều gì?
-8. Vì sao Reactor Context không nên được hiểu là ThreadLocal dùng chung?
-9. Khi traces nối đúng nhưng log thiếu trace ID, cần tách những giả thuyết nào?
-10. Một task không có span riêng có đủ để chứng minh tracer không truyền context không?
-11. Bạn sẽ phát hiện rò context giữa hai request dùng lại cùng worker bằng cách nào?
-12. Cần quan sát gì để biết giảm latency không chỉ do tăng tỷ lệ từ chối hoặc trả fallback?
+1. Why does sharing the same thread name not prove two logs belong to the same request?
+2. Does a 50 ms JDBC span contradict a task finishing after 900 ms? Which extra interval should be measured?
+3. How do capturing context and activating context differ? Why must cleanup run even on errors?
+4. Why can you not conclude `thenApply` always runs on one specific thread?
+5. What kind of dependency does `thenCompose` express in a future chain?
+6. Does a future timeout or cancellation guarantee all downstream I/O stops?
+7. How do assembly and subscription differ? What can calling `subscribe()` manually inside a handler alter?
+8. Why should Reactor Context not be viewed as a shared `ThreadLocal`?
+9. When traces link cleanly yet logs lack trace IDs, which hypotheses should be separated?
+10. Is a task having no separate span enough to prove the tracer failed to propagate context?
+11. How would you detect context leakage between two requests reusing the same worker?
+12. What must you observe to tell that lower latency did not merely come from higher rejection or fallback rates?
 
-Hãy giải thích bằng một luồng xử lý cụ thể, chỉ rõ tác vụ được lập lịch ở đâu, context cần tồn tại trong phạm vi nào và kết quả nghiệp vụ được xác nhận lúc nào. Quan sát bất đồng bộ có giá trị khi bạn nối đúng hành trình công việc, đo được thời gian chờ và nhận ra cả phần việc vẫn chạy sau khi người gọi đã ngừng chờ.
+Explain using a concrete flow, pointing out where tasks are scheduled, where context must live, and when business outcomes are confirmed. Asynchronous observability pays off when you connect the full work journey, measure wait times, and spot work that keeps running after callers stop waiting.

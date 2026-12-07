@@ -1,55 +1,55 @@
-# Đọc số đếm, tổng thời gian hoặc max khi bước thời gian vừa thay đổi
+# Reading Count, Total Time, or Max Right After a Step Changes
 
-Timer của Micrometer thường cung cấp ít nhất ba thống kê quan trọng: **count** (số lần ghi nhận), **totalTime** (tổng thời lượng) và **max** (thời lượng lớn nhất). Khi dùng registry tích lũy, count và totalTime thường tăng trong vòng đời tiến trình. Với step registry, hai giá trị này được gom theo từng khoảng xuất bản (publishing step), còn max được duy trì theo cửa sổ thống kê riêng. Vì vậy, ngay sau khi một step vừa đổi, ba giá trị không nhất thiết cùng phản ánh một khoảng thời gian.
+A Micrometer Timer typically provides at least three key statistics: **count** (number of recordings), **totalTime** (total duration), and **max** (maximum duration). When using a cumulative registry, count and totalTime usually increase over the process lifetime. With a step registry, these two values are collected per publishing step, while max is maintained over a separate statistical window. Therefore, right after a step changes, the three values do not necessarily reflect the exact same time range.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, việc hiểu khác biệt này giúp đọc dashboard đúng cách, tránh kết luận nhầm rằng dữ liệu bị mất khi count hoặc totalTime đổi về 0, hoặc cho rằng max luôn là độ trễ lớn nhất của đúng step vừa hoàn tất. Bài này giải thích cách step registry luân chuyển dữ liệu, cách tính count và totalTime của một interval, vòng đời time-window max, và cách đối chiếu với cumulative registry như Prometheus.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, understanding this distinction helps you read dashboards accurately and avoid mistakenly concluding that data was lost when count or totalTime drops to 0, or assuming max is always the highest latency of the exact step that just finished. This article explains how a step registry rotates data, how count and totalTime are calculated for an interval, the lifecycle of time-window max, and how to compare against a cumulative registry like Prometheus.
 
-## 1. Step registry và cumulative registry có cách báo cáo khác nhau
+## 1. Step registries and cumulative registries report differently
 
-Micrometer cung cấp API meter thống nhất, nhưng mỗi backend có thể mong đợi kiểu dữ liệu khác nhau. Một số hệ thống nhận giá trị tích lũy và tự tính rate ở phía truy vấn; một số hệ thống nhận dữ liệu đã được chuẩn hóa theo publishing interval.
+Micrometer provides a unified meter API, yet each backend may expect different data semantics. Some systems receive cumulative values and compute rates on the query side; other systems receive data normalized by publishing interval.
 
 ### Cumulative registry
 
-Với registry tích lũy, count và totalTime thường tăng liên tục từ khi meter được tạo trong tiến trình. Ví dụ, sau 100 request, Timer có count 100; sau 150 request, count là 150. Khi tiến trình khởi động lại, bộ đếm của tiến trình mới thường bắt đầu lại.
+With a cumulative registry, count and totalTime usually increase continuously from when the meter is created in the process. For example, after 100 requests, the Timer has a count of 100; after 150 requests, the count is 150. When the process restarts, the new process's counters typically start over.
 
-Prometheus là ví dụ phổ biến: Prometheus scrape các giá trị tích lũy, sau đó PromQL dùng rate() hoặc increase() để tính tốc độ hoặc lượng tăng trong một khoảng thời gian.
+Prometheus is a common example: Prometheus scrapes cumulative values, and PromQL uses rate() or increase() to compute the rate or increment over a time range.
 
 ### Step registry
 
-Step registry gom dữ liệu trong một publishing interval. Trong interval hiện tại, meter tích lũy các lần ghi nhận. Khi interval kết thúc và registry poll/rollover, dữ liệu của interval vừa hoàn tất chuyển sang trạng thái previous để được báo cáo trong interval kế tiếp. Dữ liệu của interval mới tiếp tục được ghi vào trạng thái current.
+A step registry groups data within a publishing interval. During the current interval, the meter accumulates recordings. When the interval ends and the registry polls/rolls over, data from the just-completed interval moves to the previous state to be reported during the next interval. Data for the new interval continues to be recorded in the current state.
 
-Giá trị step được báo cáo tương ứng với lượng đo trong interval hoàn tất. Về mặt rate aggregation, Micrometer giữ dữ liệu cho interval hiện tại và khi poll chuyển dữ liệu đó sang previous; giá trị previous được báo cáo cho đến lần rollover tiếp theo.
+The reported step value corresponds to the amount measured in the completed interval. In terms of rate aggregation, Micrometer holds data for the current interval and, when polled, shifts that data to previous; the previous value is reported until the next rollover.
 
-Điều này có nghĩa là ở step registry, count và totalTime thường mô tả **interval vừa hoàn tất**, không phải tổng từ lúc tiến trình khởi động.
+This means that in a step registry, count and totalTime usually describe the **just-completed interval**, not the total since the process started.
 
-## 2. Một step được luân chuyển như thế nào?
+## 2. How is a step rotated?
 
-Giả sử registry xuất dữ liệu mỗi 10 giây. Có thể hình dung hai vùng dữ liệu:
+Suppose a registry exports data every 10 seconds. You can picture two data regions:
 
-- **current**: nhận các lần ghi nhận trong step đang chạy.
-- **previous**: giữ dữ liệu của step vừa hoàn tất để registry xuất bản.
+- **current**: receives recordings during the active step.
+- **previous**: holds data from the just-completed step for the registry to publish.
 
 ~~~text
-Thời gian       0s                 10s                20s
+Time            0s                 10s                20s
                 |------------------|------------------|
 Step            A                  B                  C
 
-Ghi nhận        current = A        current = B        current = C
-Tại rollover                       A -> previous       B -> previous
-Giá trị publish                    dữ liệu A           dữ liệu B
+Recording       current = A        current = B        current = C
+At rollover                        A -> previous       B -> previous
+Published value                    data A              data B
 ~~~
 
-Khi step A kết thúc, registry poll giá trị step và chuyển dữ liệu A sang previous. Trong step B, backend nhận dữ liệu của A cho đến khi dữ liệu B được rollover ở ranh giới kế tiếp.
+When step A ends, the registry polls the step values and moves data A to previous. During step B, the backend receives A's data until B's data rolls over at the next boundary.
 
-Nếu step B không có sự kiện, khi B hoàn tất, giá trị của B có thể là count = 0 và totalTime = 0. Khi đó dữ liệu được báo cáo cho interval B là 0, thay thế dữ liệu của A trong trạng thái previous.
+If step B has no events, when B finishes, B's values may be count = 0 and totalTime = 0. Then the reported data for interval B is 0, replacing A's data in the previous state.
 
-Việc poll và publish được điều phối bởi registry. Thời điểm chính xác tại ranh giới phụ thuộc scheduler và clock của registry; không nên giả định một lệnh đọc dashboard đúng tại mili giây chuyển step sẽ luôn thấy dữ liệu đã rollover xong.
+Polling and publishing are coordinated by the registry. Exact timing at the boundary depends on the registry's scheduler and clock; do not assume a dashboard read at the exact millisecond of a step transition will always reflect the completed rollover.
 
-## 3. Đọc count và totalTime của interval vừa hoàn tất
+## 3. Reading count and totalTime of the completed interval
 
-Timer ghi nhận thời lượng của từng thao tác. Với step registry, count là số lần ghi nhận trong interval và totalTime là tổng thời lượng của các lần ghi nhận trong interval đó.
+A Timer records the duration of each operation. With a step registry, count is the number of recordings in the interval, and totalTime is the total duration of the recordings in that interval.
 
-Giả sử step dài 10 giây và trong step A có 20 request, mỗi request mất 100 ms:
+Suppose the step is 10 seconds long and during step A there are 20 requests, each taking 100 ms:
 
 \[
 \text{count} = 20
@@ -59,7 +59,7 @@ Giả sử step dài 10 giây và trong step A có 20 request, mỗi request m�
 \text{totalTime} = 20 \times 100\text{ ms} = 2\text{ s}
 \]
 
-Từ hai giá trị này có thể tính độ trễ trung bình:
+From these two values you can calculate average latency:
 
 \[
 \text{mean} = \frac{\text{totalTime}}{\text{count}}
@@ -67,7 +67,7 @@ Từ hai giá trị này có thể tính độ trễ trung bình:
 = 100\text{ ms}
 \]
 
-Thông lượng trung bình trong step:
+Average throughput in the step:
 
 \[
 \text{throughput} = \frac{\text{count}}{\text{step}}
@@ -75,83 +75,83 @@ Thông lượng trung bình trong step:
 = 2\text{ requests/s}
 \]
 
-Ví dụ này cho thấy count là số sự kiện của interval, totalTime là tổng thời lượng trong interval, còn totalTime/count là latency trung bình. totalTime không phải latency của một request đơn lẻ.
+This example shows that count is the event count of the interval, totalTime is the total duration within the interval, and totalTime/count is the average latency. totalTime is not the latency of a single request.
 
-| Thống kê | Giá trị trong step A | Ý nghĩa |
+| Statistic | Value in step A | Meaning |
 |---|---:|---|
-| count | 20 | 20 request được ghi nhận |
-| totalTime | 2 giây | Tổng thời gian của 20 request |
-| mean | 100 ms | Thời gian trung bình mỗi request |
-| throughput | 2 request/giây | Tốc độ request trung bình của step 10 giây |
+| count | 20 | 20 requests recorded |
+| totalTime | 2 seconds | Total duration of the 20 requests |
+| mean | 100 ms | Average time per request |
+| throughput | 2 requests/second | Average request rate over the 10-second step |
 
-Với step registry, Micrometer chuẩn hóa số đo theo publishing interval để backend có thể cộng các interval hoặc biểu diễn rate theo khả năng của hệ thống giám sát. Giá trị được poll tương ứng với rate trên giây nhân với độ dài interval, nên ví dụ 10 giây ở trên vẫn cho count 20 và totalTime 2 giây.
+With a step registry, Micrometer normalizes measurements by the publishing interval so the backend can sum intervals or represent rates according to the monitoring system's capabilities. The polled value corresponds to the per-second rate multiplied by the interval length, so the 10-second example above still yields count 20 and totalTime 2 seconds.
 
-## 4. Điều gì xảy ra ngay sau khi step thay đổi?
+## 4. What happens right after a step changes?
 
-Hãy tiếp tục ví dụ step 10 giây:
+Continuing the 10-second step example:
 
-| Khoảng đo | Request | count được báo cáo | totalTime được báo cáo | Mean |
+| Measurement interval | Requests | Reported count | Reported totalTime | Mean |
 |---|---:|---:|---:|---:|
-| Step A: 0–10s | 20 × 100 ms | 20 | 2 giây | 100 ms |
-| Step B: 10–20s | 12 × 200 ms | 12 | 2,4 giây | 200 ms |
-| Step C: 20–30s | Không có | 0 | 0 | Không xác định |
+| Step A: 0–10s | 20 × 100 ms | 20 | 2 seconds | 100 ms |
+| Step B: 10–20s | 12 × 200 ms | 12 | 2.4 seconds | 200 ms |
+| Step C: 20–30s | None | 0 | 0 | Undefined |
 
-Sau rollover của step A, registry báo cáo dữ liệu A trong step B. Sau rollover của step B, dữ liệu B thay thế dữ liệu A. Sau rollover của step C, count và totalTime được báo cáo là 0 vì step C không có request.
+After step A rolls over, the registry reports A's data during step B. After step B rolls over, B's data replaces A's data. After step C rolls over, count and totalTime are reported as 0 because step C had no requests.
 
-Không nên đọc count = 0 ở một step rỗng như thể toàn bộ dịch vụ chưa từng xử lý request. Nó chỉ có nghĩa interval vừa hoàn tất không ghi nhận request. Nếu muốn tổng số request trong một giờ, cần tổng hợp các interval hoặc dùng hệ thống cumulative và truy vấn increase/rate phù hợp.
+Do not read count = 0 in an empty step as though the entire service has never processed a request. It only means the just-completed interval recorded no requests. If you want total requests over an hour, aggregate across intervals or use a cumulative system and query increase/rate appropriately.
 
-Cũng không nên tính mean khi count bằng 0. Khi đó totalTime/count không có ý nghĩa; dashboard nên hiển thị khoảng trống hoặc trạng thái không có mẫu, thay vì tự diễn giải thành latency bằng 0.
+Also do not compute mean when count is 0. At that point totalTime/count is meaningless; dashboards should display a gap or a no-samples state instead of interpreting it as 0 latency.
 
-## 5. max có cửa sổ thời gian riêng
+## 5. max has its own time window
 
-Max của Timer cơ bản trong Micrometer là **time-window maximum**. Nó thể hiện thời lượng lớn nhất trong một cửa sổ thống kê, không nhất thiết là giá trị lớn nhất của đúng publishing step vừa hoàn tất.
+Max on a basic Timer in Micrometer is a **time-window maximum**. It represents the largest duration within a statistical window, not necessarily the maximum value of the exact publishing step that just finished.
 
-Cửa sổ max được xác định bởi:
+The max window is determined by:
 
 \[
 \text{window size} = \text{expiry} \times \text{bufferLength}
 \]
 
-Với step registry, expiry mặc định thường bằng step size nếu không được cấu hình khác. bufferLength mặc định là 3. Ví dụ step 10 giây và bufferLength 3 tạo cửa sổ max xấp xỉ 30 giây.
+With a step registry, the default expiry usually equals the step size unless configured otherwise. The default bufferLength is 3. For example, a 10-second step and bufferLength of 3 create a max window of roughly 30 seconds.
 
-Điều này khiến max có thể giữ lại một đỉnh latency từ step trước trong nhiều step tiếp theo. Khi không có mẫu mới trong toàn bộ cửa sổ và dữ liệu cũ đã hết hạn, max mới trở về 0.
+This allows max to retain a latency peak from a previous step across several subsequent steps. Only when there are no new samples across the entire window and old data has expired does max drop back to 0.
 
-Ví dụ:
+For example:
 
-- Step A ghi nhận một request mất 2,5 giây; max trở thành 2,5 giây.
-- Step B chỉ có request tối đa 300 ms; max có thể vẫn là 2,5 giây vì mẫu cũ còn trong cửa sổ.
-- Step C không có request; max vẫn có thể giữ 2,5 giây nếu mẫu cũ chưa hết hạn hoàn toàn.
-- Sau khi toàn bộ cửa sổ tính từ mẫu lớn đã trôi qua mà không có mẫu lớn hơn, max có thể trở về 0.
+- Step A records a request taking 2.5 seconds; max becomes 2.5 seconds.
+- Step B only has requests up to 300 ms; max may remain 2.5 seconds because the old sample is still within the window.
+- Step C has no requests; max may still hold 2.5 seconds if the old sample has not fully expired.
+- After the full window since the large sample elapses without a larger sample, max can return to 0.
 
-Do đó, max không phải lúc nào cũng đổi đồng thời với count và totalTime. Đây là hành vi có chủ đích để giữ dấu vết của một spike latency trong một khoảng thời gian sau khi sự cố tài nguyên đã xảy ra.
+Consequently, max does not always change at the same time as count and totalTime. This is intentional behavior to preserve visibility of a latency spike for a period after a resource incident occurs.
 
-## 6. Đọc ba thống kê cùng nhau
+## 6. Reading the three statistics together
 
-Khi step vừa thay đổi, hãy đọc count, totalTime và max theo đúng ý nghĩa:
+When a step has just changed, read count, totalTime, and max according to their respective meanings:
 
-| Quan sát | Cách diễn giải |
+| Observation | Interpretation |
 |---|---|
-| count > 0, totalTime > 0, max > 0 | Interval có request; max có thể thuộc cửa sổ dài hơn interval |
-| count = 0, totalTime = 0, max > 0 | Interval vừa hoàn tất không có request, nhưng cửa sổ max vẫn còn mẫu cũ |
-| count > 0, totalTime > 0, max = 0 | Cần kiểm tra cấu hình/export hoặc cách backend xử lý max; với dữ liệu Timer hợp lệ, thường có mẫu duration dương |
-| count = 0, totalTime = 0, max = 0 | Interval không có request và cửa sổ max cũng không còn mẫu |
-| count tăng theo tổng vòng đời thay vì từng step | Có thể đang dùng cumulative registry, hoặc đang xem phép tổng hợp ở backend |
+| count > 0, totalTime > 0, max > 0 | Interval had requests; max may span a window longer than the interval |
+| count = 0, totalTime = 0, max > 0 | Just-completed interval had no requests, but the max window still holds an older sample |
+| count > 0, totalTime > 0, max = 0 | Check configuration/export or how the backend handles max; with valid Timer data, there are usually positive duration samples |
+| count = 0, totalTime = 0, max = 0 | Interval had no requests and the max window has no remaining samples |
+| count increases by lifetime total instead of per step | Likely using a cumulative registry, or viewing a backend aggregation |
 
-Một ví dụ thực tế: dịch vụ nhận một đợt tải lớn trong step A, trong đó có một request bị chậm 2,5 giây. Sang step B, tải giảm và các request chỉ mất 100–300 ms. count và totalTime của B phản ánh riêng B; max có thể vẫn hiển thị 2,5 giây để người vận hành thấy spike vừa xảy ra.
+A practical example: a service receives a heavy burst in step A, including one slow 2.5-second request. Moving into step B, traffic drops and requests take only 100–300 ms. B's count and totalTime reflect B alone; max may still display 2.5 seconds so operators see the spike that just occurred.
 
-Nếu dashboard đặt cả ba đường biểu diễn trên cùng một trục thời gian mà không giải thích semantics, người xem có thể nghĩ max của B phải nhỏ hơn hoặc bằng latency lớn nhất của B. Thực tế max có thể đang đại diện cho cửa sổ gồm nhiều step.
+If a dashboard plots all three lines on the same timeline without explaining semantics, viewers might assume B's max must be less than or equal to B's highest latency. In reality, max may be representing a multi-step window.
 
-## 7. So sánh với Prometheus cumulative registry
+## 7. Comparing with the Prometheus cumulative registry
 
-Prometheus registry thường xuất count và total time theo dạng tích lũy. Ví dụ sau 20 request, count là 20; sau 12 request tiếp theo, count là 32. totalTime cũng tiếp tục tăng theo tổng thời lượng.
+The Prometheus registry typically exports count and total time cumulatively. For example, after 20 requests, count is 20; after 12 more requests, count is 32. totalTime also continues increasing with total duration.
 
-Có thể dùng PromQL để tính tốc độ request:
+PromQL can be used to compute request rate:
 
 ~~~promql
 sum(rate(checkout_request_seconds_count[5m]))
 ~~~
 
-Tính latency trung bình trong cửa sổ năm phút:
+Computing average latency over a five-minute window:
 
 ~~~promql
 sum(rate(checkout_request_seconds_sum[5m]))
@@ -159,18 +159,18 @@ sum(rate(checkout_request_seconds_sum[5m]))
 sum(rate(checkout_request_seconds_count[5m]))
 ~~~
 
-rate() xử lý counter reset do tiến trình khởi động lại. Đây là phép tính ở phía backend, khác với step registry vốn chuẩn hóa số đo theo publishing interval ở phía ứng dụng.
+rate() handles counter resets caused by process restarts. This calculation happens on the backend side, unlike a step registry which normalizes measurements by publishing interval on the application side.
 
-Đối với max, Prometheus vẫn có thể nhận một series max từ Timer, nhưng đó là giá trị max theo cửa sổ của Micrometer. Nếu dùng max_over_time() trong PromQL, đó lại là phép lấy max trên các mẫu lịch sử mà Prometheus đã scrape. Hai cửa sổ này khác nhau:
+For max, Prometheus can still receive a max series from a Timer, which is Micrometer's windowed max. If you use max_over_time() in PromQL, that is instead taking the maximum across historical points scraped by Prometheus. These two windows are different:
 
-- Micrometer time-window max: cửa sổ của các mẫu duration trong ứng dụng.
-- PromQL max_over_time: cửa sổ của các điểm dữ liệu đã được Prometheus lưu.
+- Micrometer time-window max: window of duration samples inside the application.
+- PromQL max_over_time: window of data points already stored by Prometheus.
 
-Không dùng max_over_time() như thể nó thay thế hoàn toàn cấu hình expiry và bufferLength trong Micrometer.
+Do not use max_over_time() as though it completely replaces Micrometer's expiry and bufferLength configuration.
 
-## 8. Đọc giá trị trực tiếp từ Timer
+## 8. Reading values directly from Timer
 
-Trong code, Timer cung cấp các phép đọc count, totalTime và max:
+In code, Timer provides methods to read count, totalTime, and max:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -188,79 +188,79 @@ public void inspect(Timer timer) {
 }
 ~~~
 
-Ý nghĩa của những giá trị này phụ thuộc loại Timer và registry:
+The meaning of these values depends on the Timer type and registry:
 
-- Với cumulative Timer, count và totalTime là tích lũy.
-- Với step Timer, count và totalTime đại diện cho step đã hoàn tất theo cơ chế rollover của registry.
-- max là time-window max, chịu ảnh hưởng của expiry và bufferLength.
+- With a cumulative Timer, count and totalTime are cumulative.
+- With a step Timer, count and totalTime represent the completed step according to the registry's rollover mechanism.
+- max is a time-window max, affected by expiry and bufferLength.
 
-Không nên dùng các phép đọc này để tự xây dựng logic nghiệp vụ phụ thuộc vào ranh giới step. Step registry chủ yếu điều khiển cách xuất metrics; thời điểm scheduler poll và publish có thể không trùng tuyệt đối với thời điểm một thread khác đọc Timer.
+Do not use these read methods to build business logic that depends on step boundaries. A step registry primarily governs how metrics are exported; scheduler polling and publishing times may not align strictly with when another thread reads the Timer.
 
-Nếu cần đếm chính xác sự kiện nghiệp vụ hoặc tổng hợp lịch sử lâu dài, hãy dùng dữ liệu nghiệp vụ hoặc backend metrics với truy vấn thích hợp thay vì coi giá trị step hiện tại là tổng tích lũy.
+If you need exact business event counts or long-term historical aggregation, use business data or backend metrics with appropriate queries instead of treating the current step value as a cumulative total.
 
-## 9. Những nguyên nhân khiến số liệu có vẻ không khớp
+## 9. Reasons numbers appear mismatched
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| count giảm về một số nhỏ sau mỗi step | Step registry báo cáo dữ liệu của interval hoàn tất | Xác nhận registry có step semantics và xem publishing interval |
-| totalTime giảm hoặc về 0 | Interval mới có ít hoặc không có request | So sánh count cùng interval |
-| max vẫn cao sau khi count đã thay đổi | max còn giữ mẫu trong time window | Tính expiry × bufferLength và kiểm tra thời điểm mẫu lớn được ghi |
-| max về 0 sau một khoảng không có traffic | Toàn bộ cửa sổ max đã hết mẫu | Kiểm tra expiry, bufferLength và lần record cuối |
-| Dashboard chỉ thấy dữ liệu trễ một nhịp | Rollover/poll và publish diễn ra theo lịch | Đối chiếu step boundary, poll và thời điểm nhận dữ liệu |
-| Giá trị Prometheus tăng liên tục | Prometheus registry xuất cumulative series | Dùng rate() hoặc increase() để xem thay đổi theo khoảng |
-| count và totalTime có vẻ thuộc khoảng khác max | Hai nhóm statistic có semantics cửa sổ khác nhau | Kiểm tra loại registry và cấu hình distribution statistic |
+| count drops to a small number after each step | Step registry reports data for the completed interval | Confirm whether the registry has step semantics and check publishing interval |
+| totalTime drops or resets to 0 | The new interval has few or no requests | Compare count for the same interval |
+| max stays high after count changed | max still holds a sample inside its time window | Compute expiry × bufferLength and check when the large sample was recorded |
+| max drops to 0 after a quiet period | The entire max window has run out of samples | Check expiry, bufferLength, and the last recorded observation |
+| Dashboard shows data delayed by one beat | Rollover/poll and publish run on a schedule | Correlate step boundary, poll, and backend ingestion time |
+| Prometheus values increase continuously | Prometheus registry exports cumulative series | Use rate() or increase() to view changes over an interval |
+| count and totalTime seem to belong to a different period than max | The two statistic groups have different window semantics | Check registry type and distribution statistic configuration |
 
-Một bước quan trọng là xác định chính xác registry đang dùng. Không suy ra semantics chỉ từ tên meter hoặc dashboard. Kiểm tra loại registry, step size, cấu hình expiry, bufferLength và kiểu series mà backend nhận được.
+A crucial step is identifying the exact registry in use. Never infer semantics solely from meter names or dashboards. Inspect the registry type, step size, expiry, bufferLength, and the series types received by the backend.
 
-## 10. Kiểm thử hành vi tại ranh giới step
+## 10. Testing behavior at step boundaries
 
-Để kiểm tra step registry, nên dùng clock giả hoặc cơ chế test của registry để điều khiển thời gian. Không dùng Thread.sleep() dài trong unit test vì test dễ chậm và không ổn định theo scheduler của máy chạy.
+To test a step registry, use a mock clock or the registry's testing mechanisms to control time. Do not use long Thread.sleep() calls in unit tests because tests become slow and flaky depending on the host's scheduler.
 
-Một kiểm thử tích hợp nên xác minh các điểm sau:
+An integration test should verify the following:
 
-1. Ghi nhận một số request trong step A.
-2. Poll/rollover qua ranh giới step.
-3. Xác nhận count và totalTime của step A được chuyển sang trạng thái báo cáo.
-4. Ghi nhận request trong step B và xác nhận chúng không cộng lẫn vào dữ liệu step A đã hoàn tất.
-5. Để một step không có request và xác nhận count/totalTime của step rỗng bằng 0 sau rollover tương ứng.
-6. Ghi một latency lớn rồi ghi các latency nhỏ ở step sau; xác nhận max có thể còn giữ đỉnh cũ.
-7. Tiến clock qua toàn bộ expiry × bufferLength mà không ghi thêm mẫu; xác nhận max hết hạn theo cấu hình.
-8. Kiểm tra dữ liệu thực sự được exporter gửi đi, không chỉ đọc meter trong bộ nhớ.
+1. Record several requests in step A.
+2. Poll/rollover past the step boundary.
+3. Confirm that count and totalTime of step A move into the reported state.
+4. Record requests in step B and confirm they do not mix into the completed step A data.
+5. Leave a step with no requests and confirm count/totalTime for the empty step are 0 after its rollover.
+6. Record a large latency followed by small latencies in the next step; confirm max can still retain the prior peak.
+7. Advance the clock past the full expiry × bufferLength without recording further samples; confirm max expires as configured.
+8. Verify data actually sent by the exporter, not just reading meters in memory.
 
-API kiểm thử cụ thể phụ thuộc loại StepMeterRegistry và phiên bản Micrometer. Với registry của nhà cung cấp, có thể cần fake publisher hoặc kiểm tra request gửi đến endpoint test. Không nên dùng SimpleMeterRegistry để kết luận về step rollover vì SimpleMeterRegistry không có publishing step như StepMeterRegistry.
+Exact testing APIs depend on the StepMeterRegistry type and Micrometer version. With vendor registries, you may need a fake publisher or inspect requests sent to a test endpoint. Do not use SimpleMeterRegistry to draw conclusions about step rollover because SimpleMeterRegistry does not have publishing steps like StepMeterRegistry.
 
-## 11. Quy trình đọc dashboard khi step vừa đổi
+## 11. Workflow for reading a dashboard right after a step changes
 
-Khi thấy count, totalTime hoặc max thay đổi ở ranh giới step, hãy làm theo thứ tự:
+When you see count, totalTime, or max change at a step boundary, follow this order:
 
-1. Xác định backend đang dùng step registry hay cumulative registry.
-2. Xác định độ dài step và thời điểm registry poll/rollover.
-3. Đọc count và totalTime như dữ liệu của interval đã hoàn tất nếu registry dùng step semantics.
-4. Tính mean bằng totalTime/count chỉ khi count lớn hơn 0.
-5. Đọc max như giá trị lớn nhất trong cửa sổ expiry × bufferLength, không mặc định là max của một step.
-6. Đối chiếu timestamp nhận dữ liệu ở backend để phát hiện độ trễ publish.
-7. Nếu dùng Prometheus cumulative registry, dùng rate()/increase() thay vì mong count tự reset theo step.
-8. Ghi rõ đơn vị thời gian và cửa sổ trên panel dashboard.
+1. Identify whether the backend uses a step registry or a cumulative registry.
+2. Identify the step length and when the registry polls/rolls over.
+3. Read count and totalTime as data of the completed interval if the registry uses step semantics.
+4. Calculate mean as totalTime/count only when count is greater than 0.
+5. Read max as the maximum over the expiry × bufferLength window, rather than assuming it is the max of a single step.
+6. Cross-check the timestamp when the backend received data to spot publish delays.
+7. If using the Prometheus cumulative registry, use rate()/increase() rather than expecting count to reset by step.
+8. Clearly label time units and windows on dashboard panels.
 
-Một dashboard tốt nên đặt tên panel và mô tả rõ: "request count per step", "total request time per step", "mean latency per step" và "time-window max latency". Cách đặt tên này giúp người vận hành hiểu được mỗi đường biểu diễn đang nói về interval nào.
+A well-designed dashboard should name and describe panels clearly: "request count per step," "total request time per step," "mean latency per step," and "time-window max latency." Naming panels this way helps operators understand which interval each curve represents.
 
-## 12. Checklist diễn giải count, totalTime và max
+## 12. Checklist for interpreting count, totalTime, and max
 
-Trước khi kết luận từ dữ liệu Timer, xác nhận:
+Before drawing conclusions from Timer data, verify:
 
-- Đã biết registry là step-based hay cumulative.
-- Đã biết step size và cách poll/rollover của registry.
-- Count và totalTime được hiểu theo đúng interval hoặc vòng đời tiến trình.
-- Mean chỉ được tính khi count lớn hơn 0.
-- Max được hiểu là time-window max, không tự động là max của step vừa kết thúc.
-- Đã biết expiry và bufferLength thực tế.
-- Đã phân biệt cửa sổ Micrometer với query range và retention của backend.
-- Đã đối chiếu thời điểm publish với thời điểm dashboard nhận mẫu.
-- Đã kiểm thử ranh giới step bằng clock hoặc registry test phù hợp.
+- You know whether the registry is step-based or cumulative.
+- You know the step size and the registry's poll/rollover behavior.
+- Count and totalTime are interpreted per interval or per process lifetime as appropriate.
+- Mean is computed only when count is greater than 0.
+- Max is understood as a time-window max, not automatically the max of the just-ended step.
+- Actual expiry and bufferLength are known.
+- Micrometer windows are distinguished from backend query ranges and retention.
+- Publish time has been correlated with the time dashboards receive samples.
+- Step boundaries have been tested using an appropriate clock or registry test.
 
-Khi step vừa thay đổi, count và totalTime của step registry chuyển sang biểu diễn interval đã hoàn tất, trong khi max có thể tiếp tục phản ánh một cửa sổ gồm nhiều step. Cumulative registry như Prometheus lại giữ count và totalTime tích lũy để backend tính rate hoặc increase. Nắm rõ ba semantics này giúp đọc latency và throughput chính xác, đặc biệt khi dashboard có số liệu thay đổi ngay sau ranh giới publishing interval.
+Right after a step changes, a step registry's count and totalTime shift to represent the completed interval, while max may continue reflecting a window spanning multiple steps. A cumulative registry like Prometheus instead keeps count and totalTime cumulative so the backend can calculate rate or increase. Mastering these three semantics ensures accurate latency and throughput readings, especially when dashboard metrics change right after a publishing interval boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Rate Aggregation](https://docs.micrometer.io/micrometer/reference/concepts/rate-aggregation.html)
 - [Micrometer - Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

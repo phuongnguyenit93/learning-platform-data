@@ -1,20 +1,20 @@
-# Meter.Id và danh tính theo tổ hợp tên với tập tag
+# Meter.Id and Identity by Name-and-Tag-Set Combination
 
-Trong Micrometer, một meter không chỉ được nhận diện bằng tên. Danh tính của nó trong một `MeterRegistry` được xác định bởi **tên metric và tập tag**. Hai meter có cùng tên nhưng khác ít nhất một cặp key-value tag là hai meter khác nhau; hai lần đăng ký có cùng tên và cùng tập tag sẽ trỏ đến cùng một danh tính trong registry đó.
+In Micrometer, a meter is not identified by its name alone. Its identity within a `MeterRegistry` is determined by its **metric name and tag set**. Two meters with the same name but differing by at least one tag key-value pair are two distinct meters; two registrations with the same name and the same tag set point to the same identity in that registry.
 
-`Meter.Id` là đối tượng mô tả danh tính này. Hiểu đúng `Meter.Id` giúp bạn dự đoán khi nào một lần đăng ký sẽ dùng lại meter đã có, khi nào một chuỗi thời gian mới được tạo, và vì sao tag động có thể làm cardinality tăng nhanh. Đây là kiến thức nền để thiết kế instrumentation Micrometer ổn định trong ứng dụng Java và khi tích hợp Spring Boot với hệ thống giám sát.
+`Meter.Id` is the object that describes this identity. Understanding `Meter.Id` properly helps you predict when a registration will reuse an existing meter, when a new time series is created, and why dynamic tags can cause cardinality to grow rapidly. This is foundational knowledge for designing stable Micrometer instrumentation in Java applications and when integrating Spring Boot with monitoring systems.
 
-## 1. Meter, Meter.Id và MeterRegistry
+## 1. Meter, Meter.Id, and MeterRegistry
 
-Ba khái niệm có vai trò khác nhau:
+The three concepts play distinct roles:
 
-- **Meter** là đối tượng ghi nhận hoặc cung cấp số đo, ví dụ `Counter`, `Gauge`, `Timer` hay `DistributionSummary`.
-- **Meter.Id** mô tả meter bằng tên và các tag, đồng thời mang theo một số metadata như loại meter, mô tả và đơn vị cơ sở.
-- **MeterRegistry** quản lý các meter đã đăng ký trong phạm vi registry đó và cung cấp cách đọc hoặc xuất số liệu đến backend.
+- **Meter** is the object that records or provides measurements, such as `Counter`, `Gauge`, `Timer`, or `DistributionSummary`.
+- **Meter.Id** describes the meter by its name and tags, and also carries metadata such as meter type, description, and base unit.
+- **MeterRegistry** manages registered meters within that registry's scope and provides ways to read or export measurements to a backend.
 
-Có thể hình dung `Meter.Id` như khóa để registry tra cứu meter. Giá trị counter hiện tại, thời lượng timer hoặc giá trị gauge không nằm trong danh tính. Hai counter cùng danh tính có thể có count thay đổi theo thời gian nhưng vẫn là cùng một meter.
+You can think of `Meter.Id` as the key used by the registry to look up a meter. The current counter value, timer duration, or gauge value is not part of the identity. Two counters with the same identity can have their counts change over time while still being the same meter.
 
-Ví dụ một metric đếm đơn hàng thành công từ kênh web:
+For example, a metric counting successful orders from the web channel:
 
 ```java
 Counter ordersCreated = Counter.builder("shop.orders.created")
@@ -26,25 +26,25 @@ Counter ordersCreated = Counter.builder("shop.orders.created")
 Meter.Id id = ordersCreated.getId();
 ```
 
-Ở ví dụ này, tên là `shop.orders.created`; tập tag gồm `channel=web` và `result=success`. `Meter.Id` của counter giữ thông tin nhận diện đó. Khi cần kiểm tra một meter đang được đăng ký với tên và tag nào, hãy đọc `getId()` thay vì suy đoán từ tên biến Java đang giữ meter.
+In this example, the name is `shop.orders.created`; the tag set consists of `channel=web` and `result=success`. The counter's `Meter.Id` holds that identifying information. When you need to check what name and tags a meter is registered with, read `getId()` instead of guessing from the Java variable name holding the meter.
 
-## 2. Thành phần tạo nên danh tính
+## 2. Components That Form Identity
 
-### 2.1. Tên metric
+### 2.1. Metric Name
 
-Tên mô tả đại lượng được đo, không nên mô tả một giá trị cụ thể của lần gọi. Ví dụ:
+The name describes the quantity being measured and should not describe a specific value of a single invocation. For example:
 
-- `shop.orders.created` biểu diễn số đơn hàng được tạo.
-- `shop.orders.processing` biểu diễn thời lượng xử lý đơn hàng.
-- `shop.orders.inflight` biểu diễn số đơn hàng hiện đang được xử lý.
+- `shop.orders.created` represents the number of created orders.
+- `shop.orders.processing` represents the order processing duration.
+- `shop.orders.inflight` represents the number of orders currently being processed.
 
-Tên cần ổn định giữa các lần chạy và giữa các instance cùng một dịch vụ. Đặt tên theo nghiệp vụ và đại lượng giúp người đọc dashboard hiểu số liệu mà không phải mở mã nguồn.
+Names should remain stable across runs and across instances of the same service. Naming according to business domain and measured quantity helps dashboard readers understand metrics without opening the source code.
 
-Tên là một phần của danh tính. `shop.orders.created` và `shop.orders.cancelled` là hai meter khác nhau, kể cả khi tập tag giống nhau. Tương tự, `shop.orders.created` và `shop.orders.created.total` là hai tên khác nhau ở cấp Micrometer; việc backend có chuẩn hóa hoặc thêm hậu tố khi xuất dữ liệu là một bước khác.
+The name is part of the identity. `shop.orders.created` and `shop.orders.cancelled` are two different meters, even when their tag sets are identical. Similarly, `shop.orders.created` and `shop.orders.created.total` are two different names at the Micrometer level; whether a backend normalizes or appends a suffix during export is a separate step.
 
-### 2.2. Tag key và tag value
+### 2.2. Tag Keys and Tag Values
 
-Tag là một cặp key-value dùng để phân loại số liệu. Ví dụ:
+A tag is a key-value pair used to categorize measurements. For example:
 
 ```text
 name = shop.orders.created
@@ -54,22 +54,22 @@ tags = {
 }
 ```
 
-Tag key cho biết chiều phân loại; tag value cho biết nhóm cụ thể. Với metric đơn hàng, các chiều như `channel`, `result`, `payment_method` có thể hữu ích nếu tập giá trị được giới hạn và phục vụ một câu hỏi vận hành rõ ràng.
+The tag key indicates the dimension of classification; the tag value indicates the specific group. For order metrics, dimensions such as `channel`, `result`, and `payment_method` can be useful if their value sets are bounded and serve a clear operational question.
 
-Mỗi tag tham gia vào danh tính. Các trường hợp sau tạo ra danh tính khác nhau:
+Every tag participates in the identity. The following cases produce different identities:
 
-| Tên | Tập tag | Quan hệ |
+| Name | Tag Set | Relationship |
 | --- | --- | --- |
-| `shop.orders.created` | `channel=web` | Danh tính A |
-| `shop.orders.created` | `channel=mobile` | Khác A vì value khác |
-| `shop.orders.created` | `channel=web`, `result=success` | Khác A vì có thêm tag |
-| `shop.orders.cancelled` | `channel=web` | Khác A vì tên khác |
+| `shop.orders.created` | `channel=web` | Identity A |
+| `shop.orders.created` | `channel=mobile` | Different from A due to different value |
+| `shop.orders.created` | `channel=web`, `result=success` | Different from A due to additional tag |
+| `shop.orders.cancelled` | `channel=web` | Different from A due to different name |
 
-Một tag bị thiếu cũng tạo ra danh tính khác với tag có value `unknown` hoặc value rỗng. Vì vậy, hãy thống nhất chính sách chuẩn hóa: hoặc luôn có tag với một giá trị dự phòng được định nghĩa, hoặc chủ động không gắn tag đó. Tránh để cùng một metric lúc có tag, lúc không có tag chỉ vì các nhánh code xử lý đầu vào khác nhau.
+A missing tag also produces a different identity from a tag with value `unknown` or an empty value. Therefore, standardize on a normalization policy: either always include the tag with a defined fallback value, or intentionally omit that tag. Avoid having the same metric sometimes include a tag and sometimes omit it merely because different code branches handle inputs differently.
 
-### 2.3. Thứ tự tag không tạo danh tính mới
+### 2.3. Tag Order Does Not Create a New Identity
 
-Về mặt ý nghĩa, tập tag là một tập cặp key-value; thứ tự truyền các tag không làm thay đổi danh tính. Micrometer chuẩn hóa thứ tự tag theo key khi tạo cấu trúc `Tags`, nhờ đó hai lần đăng ký sau tương đương:
+Semantically, a tag set is a set of key-value pairs; the order in which tags are passed does not change the identity. Micrometer normalizes tag order by key when constructing the `Tags` structure, so the following two registrations are equivalent:
 
 ```java
 Counter fromWeb = Counter.builder("shop.orders.created")
@@ -83,25 +83,25 @@ Counter sameIdentity = Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-Hai builder cung cấp cùng tên và cùng các cặp tag. Đổi thứ tự khai báo không có nghĩa là tạo một chiều dữ liệu mới. Tuy nhiên, key và value phải khớp; đổi `channel` thành `sales_channel`, hoặc đổi `web` thành `WEB`, là thay đổi dữ liệu tag và có thể tạo danh tính khác.
+Both builders supply the same name and the same tag pairs. Changing the declaration order does not mean creating a new data dimension. However, keys and values must match; changing `channel` to `sales_channel`, or changing `web` to `WEB`, changes the tag data and can create a different identity.
 
-Để tránh lỗi khó tìm, mỗi chiều phân loại nên có một tên key thống nhất trong toàn dịch vụ. Không dùng `status` ở một nơi và `result` ở nơi khác nếu cả hai cùng diễn tả một khái niệm nghiệp vụ.
+To avoid hard-to-find bugs, each classification dimension should have a consistent key name across the entire service. Do not use `status` in one place and `result` in another if both express the same business concept.
 
-## 3. Những metadata khác trong Meter.Id
+## 3. Other Metadata in Meter.Id
 
-Ngoài tên và tag, `Meter.Id` còn cung cấp metadata hữu ích:
+In addition to name and tags, `Meter.Id` also provides useful metadata:
 
-| Metadata | Ý nghĩa | Có tạo danh tính mới khi thay đổi không? |
+| Metadata | Meaning | Does changing it create a new identity? |
 | --- | --- | --- |
-| `type` | Loại meter như counter, gauge, timer hoặc distribution summary | Không; nhưng đăng ký khác loại meter dưới cùng tên và tag là xung đột thiết kế cần tránh. |
-| `description` | Mô tả ý nghĩa của metric | Không |
-| `baseUnit` | Đơn vị cơ sở của số đo, ví dụ `bytes`, `seconds` hoặc `items` | Không |
+| `type` | Meter type such as counter, gauge, timer, or distribution summary | No; however, registering different meter types under the same name and tags is a design conflict to avoid. |
+| `description` | Description of the metric's meaning | No |
+| `baseUnit` | Base unit of the measurement, such as `bytes`, `seconds`, or `items` | No |
 
-Điểm quan trọng là không dùng description hay base unit để phân biệt hai đại lượng. Nếu hai đại lượng có ý nghĩa khác nhau, hãy đặt tên khác nhau. Nếu cùng một đại lượng được ghi nhận ở nhiều nơi, hãy thống nhất đơn vị và mô tả.
+The key point is not to use description or base unit to distinguish two quantities. If two quantities have different meanings, give them different names. If the same quantity is recorded in multiple places, standardize the unit and description.
 
-Ví dụ, hai timer cùng tên và tag nhưng một nơi ghi thời gian theo milliseconds còn nơi khác lại tự quy đổi theo một quy ước khác sẽ làm số liệu khó hiểu. Hãy để API timer nhận đơn vị thời gian rõ ràng và để Micrometer thực hiện quy đổi; đừng thay đổi ý nghĩa của cùng một meter giữa các call site.
+For example, two timers with the same name and tags where one records time in milliseconds while another converts manually using a different convention will make the measurements confusing. Let the timer API accept an explicit time unit and let Micrometer perform the conversion; do not change the meaning of the same meter across call sites.
 
-Bạn có thể đọc thông tin của `Meter.Id` như sau:
+You can read information from `Meter.Id` as follows:
 
 ```java
 Meter.Id id = ordersCreated.getId();
@@ -114,13 +114,13 @@ Meter.Type type = id.getType();
 Iterable<Tag> tags = id.getTags();
 ```
 
-`description` và `baseUnit` có thể không được khai báo nên không nên giả định luôn có giá trị. Khi viết công cụ chẩn đoán hoặc log thông tin meter, hãy xử lý metadata tùy chọn một cách an toàn.
+`description` and `baseUnit` may not be declared, so you should not assume they always have a value. When writing diagnostic tools or logging meter information, handle optional metadata safely.
 
-## 4. Quy tắc cùng danh tính trong một registry
+## 4. Same-Identity Rules Within a Registry
 
-Trong một `MeterRegistry`, khi đăng ký meter bằng cùng tên và cùng tập tag, Micrometer tra cứu danh tính tương ứng và dùng lại meter đã đăng ký. Vì vậy, nhiều thành phần trong ứng dụng có thể cùng ghi nhận một đại lượng nếu chúng thật sự có cùng ý nghĩa.
+Within a `MeterRegistry`, when registering a meter with the same name and the same tag set, Micrometer looks up the corresponding identity and reuses the already registered meter. As a result, multiple components in an application can record the same quantity together if they truly share the same meaning.
 
-Ví dụ:
+For example:
 
 ```java
 Counter first = Counter.builder("shop.orders.created")
@@ -135,9 +135,9 @@ first.increment();
 second.increment();
 ```
 
-Hai biến tham chiếu đến counter có cùng danh tính trong registry. Sau hai lần gọi `increment()`, count của meter đó tăng tổng cộng hai đơn vị. Đây là hành vi hữu ích khi nhiều component cùng ghi nhận một sự kiện chung, nhưng cũng có thể gây nhầm lẫn nếu hai component vô tình dùng chung tên và tag cho hai ý nghĩa khác nhau.
+Both variables reference the counter with the same identity in the registry. After two calls to `increment()`, the count of that meter increases by a total of two. This is useful behavior when multiple components record a shared event, though it can also cause confusion if two components accidentally share a name and tags for two different meanings.
 
-Nếu thêm tag `channel=mobile`, registry sẽ quản lý một meter khác:
+If you add the tag `channel=mobile`, the registry manages a different meter:
 
 ```java
 Counter mobileOrders = Counter.builder("shop.orders.created")
@@ -145,19 +145,19 @@ Counter mobileOrders = Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-Meter web và meter mobile có thể được tổng hợp theo tên metric khi truy vấn, nhưng vẫn là hai chuỗi thời gian riêng vì tag value khác nhau.
+The web meter and mobile meter can be aggregated by metric name when querying, yet remain two separate time series because their tag values differ.
 
-Phạm vi dùng lại là từng registry. Hai `MeterRegistry` độc lập có thể chứa các meter có cùng `Meter.Id` nhưng chúng là các đối tượng trong hai registry khác nhau. Khi cả hai registry cùng xuất dữ liệu về một backend, backend có thể nhận các chuỗi thời gian cùng nhãn; hãy thiết kế pipeline xuất dữ liệu để tránh thu thập trùng ngoài ý muốn.
+The scope of reuse is per registry. Two independent `MeterRegistry` instances can contain meters with the same `Meter.Id`, but they are objects in two different registries. When both registries export data to the same backend, the backend may receive time series with identical labels; design your export pipeline to avoid unintended duplicate collection.
 
-### 4.1. Không đăng ký nhiều loại meter cho cùng một danh tính
+### 4.1. Do Not Register Multiple Meter Types for the Same Identity
 
-Tên và tập tag xác định danh tính; loại meter là metadata mô tả cách đo. Vì thế, không nên đăng ký một `Counter` và một `Gauge` với cùng tên và cùng tag rồi kỳ vọng chúng trở thành hai phép đo độc lập. Chúng đang tranh cùng một danh tính trong registry và có thể dẫn đến cảnh báo hoặc kết quả đăng ký không như mong muốn.
+The name and tag set define the identity; the meter type is metadata describing how the measurement is taken. Therefore, you should not register a `Counter` and a `Gauge` with the same name and tags and expect them to become two independent measurements. They contend for the same identity in the registry and can lead to warnings or unintended registration results.
 
-Nếu cần đếm tổng sự kiện và đo trạng thái hiện tại, hãy đặt tên riêng, ví dụ `shop.orders.created` cho counter và `shop.orders.inflight` cho gauge. Hai metric có ý nghĩa khác nhau cần hai tên khác nhau ngay cả khi tag giống nhau.
+If you need to count total events and measure current state, assign separate names—for example, `shop.orders.created` for the counter and `shop.orders.inflight` for the gauge. Two metrics with different meanings require two different names even when their tags are identical.
 
-## 5. Quan sát Meter.Id trong mã Java
+## 5. Inspecting Meter.Id in Java Code
 
-`Meter` cung cấp `getId()` để đọc danh tính. Ví dụ sau in các thành phần chính của một counter:
+`Meter` provides `getId()` to read its identity. The following example prints the main components of a counter:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -191,11 +191,11 @@ public class MeterIdentityInspector {
 }
 ```
 
-Đây là cách kiểm tra tại chỗ khi một metric xuất hiện với tag không như mong đợi. Trong ứng dụng thực tế, nên dùng logger của ứng dụng thay cho `System.out.println`; ví dụ chỉ tập trung vào API đọc `Meter.Id`.
+This is a way to inspect on the spot when a metric appears with unexpected tags. In a real application, use the application logger instead of `System.out.println`; the example focuses solely on the API for reading `Meter.Id`.
 
-### 5.1. Tìm meter bằng tên và tag
+### 5.1. Finding Meters by Name and Tags
 
-`MeterRegistry` cũng cung cấp API tìm meter. Dùng `find()` để truy vấn theo tên và lọc theo tag:
+`MeterRegistry` also provides an API for finding meters. Use `find()` to query by name and filter by tags:
 
 ```java
 Counter webSuccess = registry.find("shop.orders.created")
@@ -207,11 +207,11 @@ if (webSuccess != null) {
 }
 ```
 
-Giá trị trả về có thể là `null` nếu registry không có meter phù hợp hoặc meter không phải counter. Khi cần tìm nhiều loại meter, có thể dùng các phương thức tương ứng như `timer()`, `gauge()` hoặc `meter()`. Đừng giả định rằng chỉ truyền tên là đủ nếu cùng metric có nhiều tập tag.
+The returned value can be `null` if the registry has no matching meter or if the meter is not a counter. When you need to find other meter types, you can use corresponding methods such as `timer()`, `gauge()`, or `meter()`. Do not assume that passing only the name is sufficient if the same metric has multiple tag sets.
 
-## 6. Ví dụ kiểm thử danh tính bằng SimpleMeterRegistry
+## 6. Testing Identity with SimpleMeterRegistry
 
-`SimpleMeterRegistry` phù hợp để kiểm tra quy tắc đăng ký mà không cần kết nối đến hệ thống giám sát. Test sau xác minh rằng thứ tự tag không làm đổi danh tính, còn thay đổi value tạo meter riêng:
+`SimpleMeterRegistry` is well suited for verifying registration rules without connecting to a monitoring system. The following test verifies that tag order does not change identity, while changing a value creates a separate meter:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -252,41 +252,41 @@ class MeterIdentityTest {
 }
 ```
 
-Test có ba điểm cần chú ý:
+The test highlights three points:
 
-1. Hai builder đầu tiên có cùng tên và cùng cặp tag dù thứ tự khai báo khác nhau, nên chúng dùng chung meter.
-2. Builder thứ ba đổi `channel` từ `web` sang `mobile`, nên registry tạo danh tính khác.
-3. Hai lần tăng qua hai biến cùng danh tính làm count chung tăng lên hai; meter mobile vẫn có count bằng không.
+1. The first two builders have the same name and the same tag pairs despite different declaration order, so they share the same meter.
+2. The third builder changes `channel` from `web` to `mobile`, so the registry creates a different identity.
+3. Incrementing twice through the two variables with the same identity increases the shared count to two; the mobile meter still has a count of zero.
 
-Khi kiểm thử instrumentation của một service, hãy khởi tạo service bằng `SimpleMeterRegistry`, thực hiện hành vi cần đo rồi kiểm tra `Meter.Id` và giá trị meter. Cách này giúp phát hiện sớm trường hợp thiếu tag, sai tag key, dùng nhầm tên hoặc đăng ký trùng ngoài dự kiến.
+When testing a service's instrumentation, initialize the service with `SimpleMeterRegistry`, perform the behavior to be measured, and inspect `Meter.Id` and meter values. This approach helps catch missing tags, wrong tag keys, incorrect names, or unintended duplicate registrations early.
 
-## 7. Từ Meter.Id đến chuỗi thời gian và cardinality
+## 7. From Meter.Id to Time Series and Cardinality
 
-Hệ thống giám sát thường biểu diễn một chuỗi thời gian bằng tên metric cộng với các nhãn (labels). Cách này tương ứng với mô hình tên và tag của Micrometer. Mỗi tổ hợp tag khác nhau tạo ra một chuỗi thời gian riêng cho cùng một tên metric.
+Monitoring systems typically represent a time series by a metric name plus labels. This maps directly to Micrometer's name-and-tag model. Each distinct tag combination creates a separate time series for the same metric name.
 
-Ví dụ metric `shop.orders.created` có hai tag:
+For example, suppose the metric `shop.orders.created` has two tags:
 
 ```text
 channel = web | mobile | partner
 result  = success | rejected | error
 ```
 
-Tổ hợp tối đa là 3 × 3 = 9 danh tính cho tên metric này. Nếu thêm tag `customer_id` có hàng trăm nghìn giá trị, số tổ hợp có thể tăng lên hàng trăm nghìn hoặc nhiều hơn. Đây là cardinality cao và có thể làm tăng đáng kể bộ nhớ, dung lượng lưu trữ, chi phí scrape và thời gian truy vấn.
+The maximum number of combinations is 3 × 3 = 9 identities for this metric name. If you add a `customer_id` tag with hundreds of thousands of values, the number of combinations can grow to hundreds of thousands or more. This is high cardinality and can significantly increase memory usage, storage capacity, scrape cost, and query latency.
 
-Vì tag là thành phần của `Meter.Id`, quyết định gắn tag cũng chính là quyết định tạo thêm chiều dữ liệu. Hãy dùng tag có tập giá trị nhỏ, ổn định và hữu ích cho phân tích, chẳng hạn `channel`, `result`, `method` hoặc nhóm status code.
+Because tags are part of `Meter.Id`, deciding to attach a tag is also deciding to create an extra data dimension. Use tags with small, stable value sets that are useful for analysis, such as `channel`, `result`, `method`, or status code groups.
 
-Không đưa các giá trị thay đổi theo từng request hoặc từng thực thể vào tag:
+Do not put values that vary per request or per entity into tags:
 
-- ID đơn hàng, ID người dùng, email hoặc session ID;
-- request ID, trace ID hoặc transaction ID;
-- URL đầy đủ có path variable hoặc query string;
-- exception message, nội dung tìm kiếm hoặc chuỗi đầu vào tự do.
+- Order IDs, user IDs, emails, or session IDs;
+- Request IDs, trace IDs, or transaction IDs;
+- Full URLs containing path variables or query strings;
+- Exception messages, search terms, or free-form input strings.
 
-Ví dụ, hãy dùng route template `/orders/{id}` hoặc một tag `route=order_detail` thay vì mỗi URL `/orders/1001`, `/orders/1002` tạo một value khác nhau. Nếu cần tìm một request cụ thể, log và distributed trace phù hợp hơn metrics.
+For example, use a route template `/orders/{id}` or a tag `route=order_detail` instead of letting `/orders/1001` and `/orders/1002` create different values for each URL. If you need to locate a specific request, logs and distributed traces are a better fit than metrics.
 
-### 7.1. Chuẩn hóa tag trước khi đăng ký
+### 7.1. Normalizing Tags Before Registration
 
-Một cách kiểm soát danh tính là chuẩn hóa dữ liệu đầu vào thành tập value đã định nghĩa:
+One way to control identity is to normalize input data into a predefined set of values:
 
 ```java
 private String normalizeChannel(String channel) {
@@ -297,7 +297,7 @@ private String normalizeChannel(String channel) {
 }
 ```
 
-Khi đăng ký meter, chỉ dùng kết quả chuẩn hóa:
+When registering the meter, use only the normalized result:
 
 ```java
 registry.counter(
@@ -306,42 +306,42 @@ registry.counter(
 ).increment();
 ```
 
-Nhờ vậy, giá trị lạ không tạo thêm một danh tính mới cho từng chuỗi đầu vào. Hãy quy định rõ cách xử lý `null`, chuỗi rỗng, chữ hoa-thường và giá trị ngoài danh sách để các call site tạo ra cùng danh tính trong cùng trường hợp nghiệp vụ.
+As a result, unexpected values do not create a new identity for every input string. Clearly define how `null`, empty strings, letter casing, and out-of-list values are handled so all call sites produce the same identity for the same business case.
 
-## 8. Phân biệt danh tính Micrometer và tên xuất ra backend
+## 8. Distinguishing Micrometer Identity from Backend Export Names
 
-`Meter.Id` là danh tính ở lớp Micrometer. Khi xuất số liệu, registry có thể áp dụng `NamingConvention` để chuyển tên và tag sang quy ước của backend. Ví dụ, một tên dạng dấu chấm có thể được chuyển thành tên dùng dấu gạch dưới ở định dạng Prometheus; timer cũng có thể được biểu diễn bằng đơn vị thời gian chuẩn của backend.
+`Meter.Id` is the identity at the Micrometer layer. When exporting metrics, the registry can apply a `NamingConvention` to convert names and tags to the backend's conventions. For example, a dot-separated name may be converted to an underscore-separated name in Prometheus format; a timer may also be represented in the backend's standard time unit.
 
-Vì vậy, tên nhìn thấy trong endpoint xuất metrics có thể khác cách viết trong `Meter.Id`. Đây là chuyển đổi định dạng, không nhất thiết có nghĩa ứng dụng đã đăng ký một meter mới. Khi viết truy vấn hoặc dashboard, hãy kiểm tra tên thực tế mà registry xuất ra.
+Therefore, the name seen on the metrics export endpoint may differ from how it is written in `Meter.Id`. This is a format transformation and does not necessarily mean the application registered a new meter. When writing queries or dashboards, check the actual names exported by the registry.
 
-Cũng cần lưu ý khả năng va chạm sau chuẩn hóa. Hai tên khác nhau ở lớp ứng dụng có thể trở nên giống nhau nếu backend loại bỏ hoặc thay thế một số ký tự. Hãy chọn quy ước tên rõ ràng và nhất quán, đồng thời kiểm tra đầu ra của registry trước khi triển khai dashboard.
+You should also watch for potential collisions after normalization. Two different names at the application layer can become identical if the backend strips or replaces certain characters. Choose a clear, consistent naming convention and inspect the registry output before deploying dashboards.
 
-`MeterFilter` có thể được cấu hình để loại bỏ meter, đổi tên hoặc chuẩn hóa tag trước khi meter được đăng ký. Nếu áp dụng filter, hãy tính đến việc filter có thể làm thay đổi danh tính cuối cùng trong registry. Không nên để nhiều filter độc lập đổi cùng một tag theo các quy tắc mâu thuẫn.
+`MeterFilter` can be configured to deny meters, rename them, or normalize tags before a meter is registered. If filters are applied, account for the fact that a filter can change the final identity in the registry. Avoid having multiple independent filters modify the same tag with conflicting rules.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-- **Chỉ nhìn tên metric:** cho rằng cùng tên là cùng meter. Thực tế phải xét cả tập tag.
-- **Nghĩ thứ tự tag tạo chiều mới:** đổi thứ tự khai báo tag không tạo danh tính mới nếu các cặp key-value vẫn giống nhau.
-- **Không thống nhất tag key:** `channel` và `sales_channel` tạo các tập tag khác nhau dù value giống nhau.
-- **Để tag động:** ID hoặc URL riêng cho từng request làm phát sinh quá nhiều danh tính và chuỗi thời gian.
-- **Dùng metadata để phân biệt đại lượng:** description, base unit hoặc biến Java khác tên không tạo danh tính độc lập. Hãy đặt tên metric khác nếu ý nghĩa đo khác nhau.
-- **Dùng chung tên và tag cho nhiều loại meter:** counter và gauge có cùng danh tính sẽ xung đột về thiết kế; hãy đặt tên riêng cho từng đại lượng.
-- **Giả định hai registry dùng chung đối tượng meter:** mỗi registry quản lý tập meter riêng, dù chúng có thể xuất ra các nhãn giống nhau.
-- **Nhầm tên trong code với tên backend:** naming convention có thể chuyển đổi tên khi xuất; hãy xác minh endpoint thực tế.
-- **Chuẩn hóa không đồng nhất:** một nơi dùng `WEB`, nơi khác dùng `web` hoặc `unknown`; các value khác nhau tạo các danh tính khác nhau.
+- **Looking only at the metric name:** assuming the same name means the same meter. In reality, you must consider the entire tag set as well.
+- **Thinking tag order creates a new dimension:** changing tag declaration order does not create a new identity if the key-value pairs remain the same.
+- **Inconsistent tag keys:** `channel` and `sales_channel` create different tag sets even when their values are identical.
+- **Allowing dynamic tags:** per-request IDs or URLs generate too many identities and time series.
+- **Using metadata to distinguish quantities:** descriptions, base units, or differently named Java variables do not create independent identities. Use a different metric name if the measurement meaning differs.
+- **Sharing name and tags across meter types:** a counter and a gauge with the same identity create a design conflict; give each quantity its own name.
+- **Assuming two registries share meter objects:** each registry manages its own set of meters, even though they may export identical labels.
+- **Confusing code names with backend names:** naming conventions can transform names during export; verify the actual endpoint.
+- **Inconsistent normalization:** using `WEB` in one place and `web` or `unknown` in another; different values create different identities.
 
-## 10. Checklist thiết kế Meter.Id
+## 10. Meter.Id Design Checklist
 
-Trước khi đưa một metric vào ứng dụng, hãy kiểm tra:
+Before introducing a metric into an application, verify:
 
-- [ ] Tên metric mô tả một đại lượng và ý nghĩa nghiệp vụ ổn định.
-- [ ] Các tag key được đặt tên nhất quán trong toàn dịch vụ.
-- [ ] Mỗi tag value thuộc tập giá trị có giới hạn và đã có quy tắc chuẩn hóa.
-- [ ] Không có ID người dùng, ID giao dịch, request ID hoặc dữ liệu tự do trong tag.
-- [ ] Các thành phần cùng ghi nhận một đại lượng dùng cùng tên và tập tag.
-- [ ] Các đại lượng khác nhau dùng tên riêng, kể cả khi có cùng tag.
-- [ ] Description và base unit được khai báo rõ, thống nhất.
-- [ ] Test xác minh cùng tên và tập tag được dùng lại, còn thay đổi tag tạo meter khác.
-- [ ] Tên và tag sau khi xuất phù hợp với quy ước backend, không va chạm ngoài dự kiến.
+- [ ] The metric name describes a stable quantity and business meaning.
+- [ ] Tag keys are named consistently across the entire service.
+- [ ] Every tag value belongs to a bounded set and has normalization rules.
+- [ ] No user IDs, transaction IDs, request IDs, or free-form data appear in tags.
+- [ ] Components recording the same quantity use the same name and tag set.
+- [ ] Different quantities use separate names, even when they share the same tags.
+- [ ] Description and base unit are declared clearly and consistently.
+- [ ] Tests verify that the same name and tag set are reused, while changing tags creates a different meter.
+- [ ] Exported names and tags conform to backend conventions without unintended collisions.
 
-Khi nắm vững `Meter.Id`, bạn có thể đọc danh sách meter trong registry, giải thích vì sao hai lần ghi nhận được gộp vào cùng một chuỗi thời gian hoặc tách thành hai chuỗi khác nhau, và dự đoán tác động của mỗi tag đến cardinality. Đây là nền tảng để thiết kế instrumentation Micrometer có ý nghĩa, nhất quán và dễ vận hành.
+Once you master `Meter.Id`, you can inspect the list of meters in a registry, explain why two recordings are merged into the same time series or split into different series, and predict each tag's impact on cardinality. This is the foundation for designing Micrometer instrumentation that is meaningful, consistent, and easy to operate.

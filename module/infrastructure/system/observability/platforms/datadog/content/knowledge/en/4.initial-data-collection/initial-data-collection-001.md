@@ -1,53 +1,53 @@
-# Dựng ứng dụng thử nghiệm và Agent trong môi trường riêng
+# Setting Up a Test Application and Agent in an Isolated Environment
 
-Một môi trường thử nghiệm nhỏ giúp bạn nhìn rõ đường đi từ ứng dụng tới Agent rồi tới Datadog. Bạn có thể tạo request thành công, request chậm và request lỗi mà không ảnh hưởng dịch vụ thật; đồng thời biết chính xác metric và log nào cần xuất hiện.
+A small test environment helps you clearly see the path from the application to the Agent and then to Datadog. You can generate successful requests, slow requests, and error requests without affecting real services, while knowing exactly which metrics and logs should appear.
 
-Bài học dựng hai container bằng Docker Compose: một ứng dụng HTTP dùng thư viện chuẩn Python và một Datadog Agent. Ứng dụng gửi metrics qua DogStatsD trong mạng của project, đồng thời ghi log JSON vào volume dùng chung để Agent đọc. Chỉ cổng HTTP của ứng dụng được ánh xạ về loopback của máy lab.
+This lesson sets up two containers using Docker Compose: an HTTP application using the Python standard library and a Datadog Agent. The application sends metrics via DogStatsD within the project network while writing JSON logs to a shared volume for the Agent to read. Only the application's HTTP port is mapped to the lab machine's loopback address.
 
-Lab phục vụ mục tiêu thu thập đầu tiên của module: xác nhận dữ liệu, tag và đích nhận trước khi xây dashboard, cảnh báo hay kết nối APM traces ở các bước tiếp theo.
+The lab serves the module's initial collection goal: verifying data, tags, and the destination before building dashboards, monitors, or connecting APM traces in subsequent steps.
 
-## 1. Kết quả cần đạt và điều kiện chuẩn bị
+## 1. Expected Outcomes and Prerequisites
 
-Sau bài học, bạn cần chứng minh được:
+After this lesson, you should be able to demonstrate that:
 
-- Ứng dụng phản hồi các route được định nghĩa.
-- Agent nhận metrics ứng dụng và đọc log của đúng nguồn.
-- Dữ liệu xuất hiện trong organization Datadog đích với `env:lab` và tên dịch vụ nhất quán.
-- Có thể tạo một ít dữ liệu lỗi hoặc chậm để luyện điều tra.
-- Có thể dừng lab và biết những dữ liệu nào còn lưu lại.
+- The application responds to the defined routes.
+- The Agent receives application metrics and reads logs from the right source.
+- Data appears in the target Datadog organization with `env:lab` and a consistent service name.
+- You can generate a small amount of error or slow data to practice investigation.
+- You can stop the lab and know which data remains stored.
 
-Chuẩn bị:
+Prerequisites:
 
-- Một máy hoặc máy ảo dành cho học tập có Docker và Docker Compose hỗ trợ Linux containers.
-- Kết nối mạng để tải image và để Agent gửi dữ liệu tới Datadog.
-- Organization, site và API key đã được cấp cho mục đích lab.
-- Quyền xem dữ liệu và phạm vi sử dụng sản phẩm cần thiết.
-- Một thư mục lab riêng, tách khỏi mã và secret của hệ thống production.
+- A machine or virtual machine dedicated to learning with Docker and Docker Compose supporting Linux containers.
+- Network connectivity to pull images and for the Agent to send data to Datadog.
+- An organization, site, and API key provisioned for lab purposes.
+- Permissions to view data and the required product usage scope.
+- A dedicated lab directory, separated from production code and secrets.
 
-Agent và telemetry lab có thể phát sinh mức sử dụng hoặc chi phí theo organization. Xác nhận phạm vi được phép trước khi chạy. Không tự bắt đầu trial hoặc mở rộng sản phẩm chỉ để vượt qua một màn hình chưa có dữ liệu.
+The Agent and lab telemetry may incur usage or costs per organization. Confirm the allowed scope before running. Do not start a trial or expand products just to get past a screen that does not yet have data.
 
-Các tag image trong ví dụ là lựa chọn minh họa cho lab. Khi cần tái hiện chặt chẽ, ghi lại image digest đã kiểm tra và dùng phiên bản được môi trường của bạn phê duyệt.
+The image tags in the examples are illustrative choices for the lab. When strict reproducibility is needed, record the verified image digest and use the version approved by your environment.
 
-## 2. Kiến trúc lab và phạm vi cách ly
+## 2. Lab Architecture and Isolation Scope
 
 ```mermaid
 flowchart LR
-    U[Máy người học: 127.0.0.1:18080] --> A[Container ứng dụng]
-    A -->|DogStatsD UDP trong mạng project| G[Container Agent]
-    A -->|Ghi JSON Lines| V[(Volume logs của lab)]
-    V -->|Agent chỉ đọc| G
-    G -->|Kết nối ra ngoài| D[Datadog site và organization đích]
+    U["Learner machine: 127.0.0.1:18080"] --> A[Application container]
+    A -->|DogStatsD UDP in project network| G[Agent container]
+    A -->|Write JSON Lines| V[(Lab logs volume)]
+    V -->|Agent read-only| G
+    G -->|Outbound connection| D[Target Datadog site and organization]
 ```
 
-Mạng riêng của project vẫn cho phép Agent kết nối ra ngoài để gửi dữ liệu. Đây là cách tách tài nguyên lab về mặt triển khai; container vẫn chia sẻ tài nguyên máy Docker theo cơ chế nền tảng. Với yêu cầu cách ly cao hơn, dùng máy ảo lab riêng.
+The dedicated project network still allows the Agent to connect outbound to send data. This is a deployment-level separation of lab resources; containers still share the Docker host's resources according to the underlying platform mechanism. For stricter isolation requirements, use a dedicated lab virtual machine.
 
-Thiết kế này không cần Docker socket, mount toàn bộ filesystem host hoặc chế độ `privileged`. Dữ liệu ứng dụng chỉ đi qua mạng project và volume được tạo cho bài học.
+This design does not require the Docker socket, mounting the entire host filesystem, or `privileged` mode. Application data only passes through the project network and the volume created for the lesson.
 
-Lab tập trung vào metrics tùy chỉnh và file logs. Khả năng quan sát toàn bộ host hoặc APM chi tiết cần cấu hình phù hợp ở những bài liên quan.
+The lab focuses on custom metrics and file logs. Full host observability or detailed APM requires appropriate configuration in related lessons.
 
-## 3. Cấu trúc thư mục
+## 3. Directory Structure
 
-Tạo một thư mục riêng với cấu trúc sau:
+Create a dedicated directory with the following structure:
 
 ```text
 datadog-learning/
@@ -60,38 +60,38 @@ datadog-learning/
       └─ conf.yaml
 ```
 
-Những đường dẫn trong bài là đường dẫn tương đối tính từ thư mục lab. Hãy chạy các lệnh Compose tại thư mục đó và giữ cùng tên project trong suốt bài.
+The paths in this lesson are relative to the lab directory. Run Compose commands from that directory and keep the same project name throughout the lesson.
 
-Tạo `.gitignore` trước khi điền secret:
+Create `.gitignore` before filling in secrets:
 
 ```gitignore
 .env
 .env.*
 ```
 
-`.gitignore` giúp tránh thêm file vào Git theo cách thông thường; nó không bảo vệ file đã được commit, bản sao, ảnh chụp hay log. Giữ quyền truy cập file phù hợp và không chia sẻ thư mục có secret.
+`.gitignore` helps prevent adding files to Git in the usual way; it does not protect files that have already been committed, copies, screenshots, or logs. Keep appropriate file permissions and do not share directories containing secrets.
 
-## 4. Khai báo thông tin lab
+## 4. Declaring Lab Information
 
-Tạo `.env` với nội dung mẫu:
+Create `.env` with the sample content:
 
 ```dotenv
-DD_API_KEY=<api-key-cua-organization-lab>
+DD_API_KEY=<lab-organization-api-key>
 DD_SITE=datadoghq.eu
 LAB_HOSTNAME=datadog-learning-lab-01
 DATADOG_AGENT_IMAGE=datadog/agent:7
 PYTHON_IMAGE=python:3.12-slim
 ```
 
-Thay placeholder API key bằng giá trị được cấp qua cách quản lý secret phù hợp với môi trường học. File `.env` trong ví dụ là dữ liệu nhạy cảm lưu cục bộ, không phải một hệ thống quản lý secret hoàn chỉnh. Nếu môi trường có cơ chế cấp secret riêng, sử dụng cơ chế đó thay cho lưu key thật trong thư mục.
+Replace the API key placeholder with the value provisioned through a secret management method suitable for your learning environment. The `.env` file in the example is locally stored sensitive data, not a complete secret management system. If your environment has a dedicated secret provisioning mechanism, use it instead of storing real keys in the directory.
 
-`DD_SITE=datadoghq.eu` chỉ phù hợp với organization thuộc site EU. Ví dụ US1 thường dùng `datadoghq.com`. Với site khác, lấy giá trị tương ứng đã được xác nhận cho organization. Giá trị `DD_SITE` là tên site, không phải URL giao diện.
+`DD_SITE=datadoghq.eu` is only suitable for organizations on the EU site. For example, US1 typically uses `datadoghq.com`. For other sites, obtain the corresponding confirmed value for your organization. The `DD_SITE` value is the site name, not the UI URL.
 
-`LAB_HOSTNAME` nên ổn định trong một lab và phân biệt được giữa các lab cùng organization. Không dùng dữ liệu cá nhân không cần thiết làm định danh.
+`LAB_HOSTNAME` should be stable within a lab and distinguishable across labs in the same organization. Do not use unnecessary personal data as an identifier.
 
-## 5. Viết ứng dụng HTTP nhỏ
+## 5. Writing a Small HTTP Application
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 import json
@@ -150,7 +150,7 @@ def record_request(route, status, duration_ms):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        # Dùng log JSON ở record_request thay cho access log mặc định.
+        # Use JSON log in record_request instead of the default access log.
         return
 
     def do_GET(self):
@@ -181,22 +181,22 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Ứng dụng không có dependency Python bên ngoài. Image Python sẽ chạy mã bằng thư viện chuẩn; bạn không cần cài Python lên host để thực hiện lab.
+The application has no external Python dependencies. The Python image runs the code using the standard library; you do not need to install Python on the host to complete the lab.
 
-### Những lựa chọn có chủ đích trong mã
+### Intentional Choices in the Code
 
-- Route được chuyển thành tập giá trị hữu hạn để tránh dùng URL tùy ý làm tag metric.
-- Không ghi query string, token, nội dung biểu mẫu hoặc địa chỉ người dùng vào log.
-- `lab.demo.requests` là counter gửi qua DogStatsD.
-- `lab.demo.last_duration_ms` là gauge của thời lượng lần xử lý được gửi theo tổ hợp tag. Nó không phải phân bố độ trễ và không dùng để suy ra P95.
-- `metric_send_error=false` chỉ cho biết thao tác gửi UDP không báo lỗi cục bộ. UDP không có xác nhận rằng Agent đã nhận và chuyển tiếp thành công.
-- `/health` xác nhận HTTP server phản hồi; nó không kiểm tra toàn bộ đường telemetry tới Datadog.
+- Routes are mapped to a finite set of values to avoid using arbitrary URLs as metric tags.
+- Query strings, tokens, form payloads, or user addresses are not written to logs.
+- `lab.demo.requests` is a counter sent via DogStatsD.
+- `lab.demo.last_duration_ms` is a gauge of the processing duration sent per tag combination. It is not a latency distribution and is not used to derive P95.
+- `metric_send_error=false` only indicates that the UDP send operation did not report a local error. UDP provides no confirmation that the Agent successfully received and forwarded the data.
+- `/health` confirms that the HTTP server responds; it does not check the entire telemetry path to Datadog.
 
-Dữ liệu của log và metrics có cùng `env`, `service`, `version` để dễ đối chiếu. Các biến `DD_AGENT_HOST` và `DD_DOGSTATSD_PORT` ở đây được chính mã lab đọc; chúng không tự instrument ứng dụng hay tạo traces.
+Logs and metrics share the same `env`, `service`, and `version` for easy correlation. The `DD_AGENT_HOST` and `DD_DOGSTATSD_PORT` variables here are read by the lab code itself; they do not automatically instrument the application or generate traces.
 
-## 6. Cấu hình nguồn logs cho Agent
+## 6. Configuring the Log Source for the Agent
 
-Tạo `agent-conf/lab-app.d/conf.yaml`:
+Create `agent-conf/lab-app.d/conf.yaml`:
 
 ```yaml
 logs:
@@ -209,20 +209,20 @@ logs:
       - project:datadog-learning
 ```
 
-Agent sẽ đọc file trong container Agent. Vì vậy, đường dẫn này phải khớp nơi volume được mount vào Agent, không phải đường dẫn `app.py` trên host.
+The Agent reads the file inside the Agent container. Therefore, this path must match where the volume is mounted inside the Agent, not the path of `app.py` on the host.
 
-Ứng dụng cũng in log ra stdout để người học kiểm tra cục bộ, nhưng Agent trong lab được cấu hình thu thập từ file dùng chung. Cách này giúp xác định rõ một nguồn thu thập và tránh vô tình gửi cả log của các container khác.
+The application also prints logs to stdout for local inspection, but the Agent in the lab is configured to collect from the shared file. This clearly defines a single collection source and avoids accidentally sending logs from other containers.
 
-Việc các trường JSON có được xử lý và hiển thị theo cách mong muốn cần được kiểm tra trong pipeline. Có bản ghi log xuất hiện và có trường `duration_ms` truy vấn được là hai kết quả cần xác nhận riêng khi mở rộng bài tập.
+Whether JSON fields are processed and displayed as desired needs to be checked in the pipeline. Having log records appear and having the `duration_ms` field queryable are two separate outcomes to verify when extending the exercise.
 
-## 7. Khai báo Docker Compose
+## 7. Declaring Docker Compose
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
   app:
-    image: '${PYTHON_IMAGE:?Can_cung_cap_PYTHON_IMAGE}'
+    image: '${PYTHON_IMAGE:?PYTHON_IMAGE_is_required}'
     command: ["python", "-u", "/app/app.py"]
     environment:
       DD_AGENT_HOST: agent
@@ -239,11 +239,11 @@ services:
       - agent
 
   agent:
-    image: '${DATADOG_AGENT_IMAGE:?Can_cung_cap_DATADOG_AGENT_IMAGE}'
+    image: '${DATADOG_AGENT_IMAGE:?DATADOG_AGENT_IMAGE_is_required}'
     environment:
-      DD_API_KEY: '${DD_API_KEY:?Can_cung_cap_API_key}'
-      DD_SITE: '${DD_SITE:?Can_xac_nhan_site}'
-      DD_HOSTNAME: '${LAB_HOSTNAME:?Can_dat_hostname_lab}'
+      DD_API_KEY: '${DD_API_KEY:?API_key_is_required}'
+      DD_SITE: '${DD_SITE:?Site_must_be_confirmed}'
+      DD_HOSTNAME: '${LAB_HOSTNAME:?Lab_hostname_must_be_set}'
       DD_ENV: lab
       DD_TAGS: "project:datadog-learning purpose:training"
       DD_DOGSTATSD_NON_LOCAL_TRAFFIC: "true"
@@ -263,21 +263,21 @@ networks:
   labnet:
 ```
 
-### Vì sao có những cấu hình này?
+### Why Are These Configurations Used?
 
-`DD_DOGSTATSD_NON_LOCAL_TRAFFIC=true` cho phép nhận metrics từ container ứng dụng qua mạng project. Cổng DogStatsD không được publish ra host trong ví dụ.
+`DD_DOGSTATSD_NON_LOCAL_TRAFFIC=true` allows receiving metrics from the application container over the project network. The DogStatsD port is not published to the host in this example.
 
-`DD_LOGS_ENABLED=true` bật pipeline logs; file cấu hình ở bước trước mới xác định nguồn cần đọc. Không dùng việc bật pipeline làm bằng chứng rằng mọi file log đã được thu thập.
+`DD_LOGS_ENABLED=true` enables the logs pipeline; the configuration file in the previous step specifies the source to read. Do not treat enabling the pipeline as proof that all log files are being collected.
 
-Volume logs được ứng dụng ghi và Agent đọc. Container Agent không nhận Docker socket hoặc toàn bộ thư mục của host.
+The logs volume is written to by the application and read by the Agent. The Agent container does not receive the Docker socket or full host directories.
 
-`depends_on` thiết lập quan hệ khởi động cơ bản; nó không tự bảo đảm Agent đã sẵn sàng nhận telemetry. Hãy kiểm tra trạng thái trước khi tạo tập dữ liệu dùng làm bằng chứng.
+`depends_on` establishes a basic startup relationship; it does not guarantee that the Agent is ready to receive telemetry. Check the status before generating the dataset used as evidence.
 
-API key chỉ được truyền cho Agent. Ứng dụng lab gửi tới Agent trong mạng project và không cần giữ key organization.
+The API key is passed only to the Agent. The lab application sends to the Agent within the project network and does not need to hold the organization key.
 
-## 8. Kiểm tra cấu hình và khởi động
+## 8. Validating Configuration and Starting Up
 
-Tại thư mục lab, chạy:
+From the lab directory, run:
 
 ```powershell
 docker compose -p datadog-learning config --quiet
@@ -285,31 +285,31 @@ docker compose -p datadog-learning up -d
 docker compose -p datadog-learning ps
 ```
 
-Lệnh kiểm tra dùng `--quiet` để tránh in toàn bộ cấu hình đã nội suy. Một bản cấu hình Compose được render đầy đủ có thể chứa API key; không chia sẻ output đó.
+The validation command uses `--quiet` to avoid printing the entire interpolated configuration. A fully rendered Compose configuration may contain the API key; do not share that output.
 
-Nếu có lỗi biến thiếu, kiểm tra nguồn cung cấp biến. Docker Compose đọc và nội suy cấu hình trước khi tạo container. Đây là bước khác với cách Agent đọc môi trường bên trong container.
+If there is a missing variable error, check the source providing the variables. Docker Compose reads and interpolates the configuration before creating containers. This is a different step from how the Agent reads environment variables inside the container.
 
-Nếu có lỗi tải image, cổng đang được dùng hoặc mount file, xử lý lỗi đó trước khi đi tiếp. Container ở trạng thái khởi động lại liên tục chưa được coi là lab sẵn sàng.
+If there are image pull errors, port conflicts, or file mount errors, resolve them before proceeding. A container that is continuously restarting is not considered a ready lab.
 
-Kiểm tra log ứng dụng:
+Check application logs:
 
 ```powershell
 docker compose -p datadog-learning logs --tail=30 app
 ```
 
-Kiểm tra trạng thái Agent:
+Check Agent status:
 
 ```powershell
 docker compose -p datadog-learning exec agent agent status
 ```
 
-Tên section thay đổi theo phiên bản. Tập trung kiểm tra Agent có chạy, DogStatsD có đầu vào phù hợp, pipeline logs có nhận nguồn và có lỗi chuyển tiếp nào đang tiếp diễn không.
+Section names vary by version. Focus on checking whether the Agent is running, DogStatsD has the proper input, the logs pipeline recognizes the source, and there are any ongoing forwarding errors.
 
-Một số tính năng Agent không dùng trong lab có thể không có dữ liệu hoặc không được cấu hình. Hãy phân biệt thông báo ngoài phạm vi với lỗi ảnh hưởng trực tiếp tới metrics và log đang cần thu thập.
+Some Agent features not used in the lab may have no data or be unconfigured. Distinguish out-of-scope notices from errors that directly affect the metrics and logs you need to collect.
 
-## 9. Tạo một tập request nhỏ
+## 9. Generating a Small Set of Requests
 
-Ví dụ trong PowerShell:
+Example in PowerShell:
 
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:18080/health'
@@ -325,61 +325,61 @@ Invoke-RestMethod 'http://127.0.0.1:18080/health'
 curl.exe -i 'http://127.0.0.1:18080/error'
 ```
 
-Trên môi trường khác, có thể gọi cùng URL bằng HTTP client phù hợp. `curl.exe` trong ví dụ Windows giúp thấy trực tiếp mã HTTP 500 mà không cần coi exception của một HTTP client khác là lỗi ngoài dự kiến.
+In other environments, you can call the same URLs with an appropriate HTTP client. Using `curl.exe` in the Windows example lets you directly see the HTTP 500 status code without treating another HTTP client's exception as an unexpected failure.
 
-Kết quả mong đợi:
+Expected results:
 
-| Route | Phản hồi | Mục đích |
+| Route | Response | Purpose |
 | --- | --- | --- |
-| `/health` | HTTP 200 | Kiểm tra ứng dụng có phản hồi |
-| `/work` | HTTP 200, chờ ngắn | Tạo request bình thường |
-| `/slow` | HTTP 200, chờ dài hơn | Tạo khác biệt độ trễ dễ nhận biết |
-| `/error` | HTTP 500 | Tạo lỗi chủ động có kiểm soát |
+| `/health` | HTTP 200 | Verify the application is responding |
+| `/work` | HTTP 200, short wait | Generate a normal request |
+| `/slow` | HTTP 200, longer wait | Create a noticeable latency difference |
+| `/error` | HTTP 500 | Generate a controlled intentional error |
 
-Các thời gian chờ trong mã chỉ là dữ liệu mô phỏng. Độ trễ đo thực tế có thể lớn hơn do lập lịch, container và máy lab.
+The wait times in the code are only simulated data. Actual measured latency may be higher due to scheduling, containers, and the lab machine.
 
-Không tạo vòng lặp vô hạn hoặc tải lớn. Một số ít request đủ để xác nhận đường dữ liệu ban đầu và hạn chế mức sử dụng không cần thiết.
+Do not create infinite loops or heavy load. A small number of requests is enough to verify the initial data path and limit unnecessary usage.
 
-## 10. Xác nhận dữ liệu ở cả ba chặng
+## 10. Verifying Data Across All Three Stages
 
-### Chặng 1: ứng dụng đã tạo dữ liệu
+### Stage 1: The Application Generated Data
 
-Đọc log ứng dụng:
+Read the application logs:
 
 ```powershell
 docker compose -p datadog-learning logs --tail=50 app
 ```
 
-Tìm các bản ghi có route `work`, `slow`, `error`, trạng thái tương ứng và thời gian phù hợp. Nếu `metric_send_error=true`, kiểm tra tên `agent`, mạng project và cấu hình đầu vào DogStatsD.
+Look for records with routes `work`, `slow`, `error`, corresponding status codes, and matching timestamps. If `metric_send_error=true`, check the `agent` hostname, the project network, and the DogStatsD input configuration.
 
-Nếu không có lỗi gửi UDP, vẫn cần đi tiếp vì không có xác nhận nhận ở cấp ứng dụng.
+Even if there are no UDP send errors, you still need to proceed because there is no delivery acknowledgment at the application level.
 
-### Chặng 2: Agent thu thập và chuyển tiếp
+### Stage 2: The Agent Collects and Forwards
 
-Xem trạng thái sau khi tạo request:
+Check the status after generating requests:
 
 ```powershell
 docker compose -p datadog-learning exec agent agent status
 ```
 
-Kiểm tra dấu hiệu nhận metrics, nguồn file logs và lỗi chuyển tiếp. Nếu cần xem log Agent, chỉ lấy phạm vi liên quan và che thông tin nhạy cảm trước khi chia sẻ:
+Check for signs of receiving metrics, the file log source, and forwarding errors. If you need to inspect Agent logs, retrieve only the relevant scope and redact sensitive information before sharing:
 
 ```powershell
 docker compose -p datadog-learning logs --tail=100 agent
 ```
 
-File `app.jsonl` có thể chỉ xuất hiện sau request đầu tiên. Một nguồn đang chờ file trước thời điểm đó cần được diễn giải khác với một file đã có nhưng Agent không đọc được.
+The `app.jsonl` file may only appear after the first request. A source waiting for a file before that point should be interpreted differently from an existing file that the Agent cannot read.
 
-### Chặng 3: dữ liệu xuất hiện trong organization đích
+### Stage 3: Data Appears in the Target Organization
 
-Mở đúng organization và site. Trong công cụ xem metrics, tìm:
+Open the correct organization and site. In the metrics viewer, search for:
 
 ```text
 lab.demo.requests
 lab.demo.last_duration_ms
 ```
 
-Lọc theo ngữ cảnh:
+Filter by context:
 
 ```text
 env:lab
@@ -387,92 +387,92 @@ service:datadog-lab-app
 project:datadog-learning
 ```
 
-Metrics qua DogStatsD được xử lý theo chu kỳ và cách tổng hợp; không kỳ vọng từng gói UDP xuất hiện ngay như một sự kiện riêng. Khi đọc counter, cần hiểu giao diện đang biểu diễn số lượng hay tốc độ theo thời gian.
+Metrics sent via DogStatsD are processed by intervals and aggregation methods; do not expect each UDP packet to appear immediately as a separate event. When reading a counter, understand whether the UI is displaying a count or a rate over time.
 
-Trong công cụ tìm logs, bắt đầu với:
+In the log search tool, start with:
 
 ```text
 service:datadog-lab-app env:lab
 ```
 
-Chọn khoảng thời gian bao phủ lúc chạy request và kiểm tra các bản ghi tương ứng. Dùng `status_code` và `duration_ms` theo khả năng parse dữ liệu thực tế để phân biệt request lỗi và chậm.
+Select a time range covering when the requests were run and inspect the corresponding records. Use `status_code` and `duration_ms` according to actual data parsing capabilities to distinguish error and slow requests.
 
-Dữ liệu gauge thời lượng trong bài chỉ dùng để nhìn giá trị được gửi gần nhất theo tổ hợp tag. Muốn phân tích phân bố hoặc phân vị độ trễ toàn bộ request, cần chọn loại dữ liệu và cách thu thập phù hợp ở bài về metrics hoặc APM.
+The duration gauge in this lesson is only for viewing the most recently sent value per tag combination. To analyze the latency distribution or percentiles across all requests, you need to choose an appropriate data type and collection method in the lessons on metrics or APM.
 
-## 11. Tiêu chí hoàn thành lab
+## 11. Lab Completion Criteria
 
-| Hạng mục | Bằng chứng cần ghi nhận |
+| Item | Evidence to Record |
 | --- | --- |
-| Ứng dụng | Các route phản hồi đúng tình huống đã thiết kế |
-| Metrics | Tìm được hai metric đúng tên với tag lab trong khoảng thời gian đã chạy |
-| Logs | Tìm được bản ghi bình thường, chậm và lỗi của đúng dịch vụ |
-| Đích nhận | Organization và site đúng với thiết kế |
-| Cấu hình | API key chỉ cấp cho Agent; không xuất hiện trong mã ứng dụng hoặc tài liệu |
-| Khả năng giải thích | Chỉ ra được nguồn, đường gửi và giới hạn của dữ liệu |
+| Application | Routes respond according to the designed scenarios |
+| Metrics | Both metrics found with exact names and lab tags within the run timeframe |
+| Logs | Normal, slow, and error records found for the correct service |
+| Destination | Organization and site match the design |
+| Configuration | API key provided only to the Agent; does not appear in application code or documentation |
+| Explainability | Able to identify the source, delivery path, and limitations of the data |
 
-Không đánh dấu hoàn thành chỉ vì `docker compose ps` cho thấy container đang chạy. Kết quả cần được kiểm chứng đầu cuối.
+Do not mark the lab as complete just because `docker compose ps` shows containers running. The result must be verified end to end.
 
-Ghi mốc thời gian, hostname lab và phiên bản image đã dùng. Không đưa key hoặc toàn bộ cấu hình đã nội suy vào ghi chú.
+Record the timestamps, lab hostname, and image versions used. Do not include keys or the entire interpolated configuration in your notes.
 
-## 12. Khoanh vùng lỗi thường gặp
+## 12. Isolating Common Errors
 
-| Hiện tượng | Kiểm tra trước tiên |
+| Symptom | What to Check First |
 | --- | --- |
-| Không mở được HTTP | Container ứng dụng, lỗi mã hoặc mount, cổng 18080 và địa chỉ loopback |
-| Ứng dụng có log nhưng không có metrics | Tên service `agent`, mạng project, DogStatsD nhận lưu lượng không cục bộ và trạng thái gửi |
-| Có metrics nhưng không có logs | Đường dẫn file trong hai container, volume, cấu hình nguồn và pipeline logs |
-| Agent báo lỗi xác thực | Key đúng loại, đúng organization và đúng site; biến thực sự được truyền |
-| Dữ liệu không ở nơi đang xem | Organization, site, secret tham chiếu và bộ lọc |
-| Đã sửa `.env` nhưng hành vi chưa đổi | Workload đã nhận cấu hình mới chưa; container cũ có cần được tạo lại không |
-| Logs xuất hiện nhiều lần | Có đang bật thêm một nguồn thu thập khác ngoài nguồn file không? |
-| Có metrics nhưng không có traces | Lab đang xác nhận metrics và logs; APM cần instrumentation và cấu hình tương ứng |
+| Cannot open HTTP | Application container, code or mount errors, port 18080, and loopback address |
+| Application has logs but no metrics | `agent` service name, project network, DogStatsD non-local traffic setting, and send status |
+| Metrics present but no logs | File path in both containers, volume, source configuration, and logs pipeline |
+| Agent reports authentication error | Correct key type, organization, and site; whether variables are actually passed |
+| Data not appearing where viewing | Organization, site, referenced secret, and filters |
+| Edited `.env` but behavior unchanged | Whether the workload received the new config; whether old containers need to be recreated |
+| Logs appear multiple times | Is another collection source enabled in addition to the file source? |
+| Metrics present but no traces | The lab verifies metrics and logs; APM requires corresponding instrumentation and configuration |
 
-Không dùng cách in toàn bộ môi trường container để debug vì Agent có API key. Không thử key trên nhiều site tùy ý; xác nhận đích trước khi sửa.
+Do not print the entire container environment for debugging because the Agent has the API key. Do not test the key across arbitrary sites; confirm the destination before making changes.
 
-Nếu file hoặc volume không đọc được trên một nền tảng có chính sách truy cập riêng, kiểm tra quyền và cơ chế mount của chính môi trường đó. Không bật đặc quyền rộng để che một lỗi chưa được xác định.
+If a file or volume cannot be read on a platform with specific access policies, check permissions and the mounting mechanism of that environment. Do not enable broad privileges to mask an unidentified error.
 
-## 13. Dừng và dọn tài nguyên lab
+## 13. Stopping and Cleaning Up Lab Resources
 
-Để dừng và xóa các container cùng mạng project theo cấu hình:
+To stop and remove containers along with the project network as configured:
 
 ```powershell
 docker compose -p datadog-learning down
 ```
 
-Named volume logs vẫn có thể được giữ lại để dùng tiếp. Nếu muốn xóa cả dữ liệu log cục bộ của lab, trước tiên xác nhận đang ở đúng thư mục và đúng project, rồi mới dùng:
+The named logs volume may still be retained for reuse. If you want to delete local lab log data as well, first confirm you are in the right directory and right project, then run:
 
 ```powershell
 docker compose -p datadog-learning down --volumes
 ```
 
-Lệnh có `--volumes` xóa volume thuộc phạm vi xử lý của project. Không áp dụng cho một project có dữ liệu cần giữ hoặc dùng các lệnh dọn toàn bộ Docker của máy chỉ để kết thúc bài này.
+The `--volumes` flag deletes volumes scoped to the project. Do not apply this to a project with data you need to keep, and do not run commands that prune all Docker resources on the machine just to finish this lesson.
 
-Dữ liệu đã gửi lên Datadog không biến mất cùng container. Nó tiếp tục chịu chính sách lưu giữ và quản trị của organization. Khi không dùng key lab nữa, xử lý việc thu hồi hoặc lưu giữ theo quy trình quản lý secret.
+Data already sent to Datadog does not disappear with the containers. It remains subject to the organization's retention and governance policies. When the lab key is no longer needed, handle revocation or retention according to your secret management process.
 
-Nếu khởi động lại với volume cũ, file log cũ có thể vẫn tồn tại. Khi đọc kết quả, luôn dùng mốc thời gian và hiểu trạng thái đọc file; không giả định mỗi lần `up` đều là một tập dữ liệu hoàn toàn mới.
+If you restart with the old volume, the old log file may still exist. When reading results, always use timestamps and understand file reading state; do not assume every `up` produces a completely fresh dataset.
 
-## 14. Bài tập mở rộng có giới hạn
+## 14. Bounded Extension Exercise
 
-Sau khi lab đạt tiêu chí hoàn thành:
+After the lab meets the completion criteria:
 
-1. Tạo thêm ba request `/slow` và một request `/error`.
-2. Ghi lại khoảng thời gian thực hiện.
-3. So sánh log của hai loại request và tìm các tag giúp liên hệ metrics với logs.
-4. Giải thích vì sao gauge thời lượng không đủ để tính P95 của toàn bộ request.
-5. Dừng ứng dụng nhưng giữ Agent trong một khoảng kiểm tra ngắn theo phạm vi lab; quan sát khác biệt giữa “Agent còn chạy” và “ứng dụng còn phục vụ”.
-6. Kết thúc bằng lệnh dừng project và ghi lại tài nguyên còn giữ.
+1. Generate three more `/slow` requests and one `/error` request.
+2. Record the execution time range.
+3. Compare the logs of the two request types and find tags that help correlate metrics with logs.
+4. Explain why a duration gauge is insufficient to compute P95 across all requests.
+5. Stop the application while keeping the Agent running for a short verification period within lab scope; observe the difference between "Agent is running" and "application is serving".
+6. Finish by stopping the project and noting which resources remain.
 
-Không mở rộng sang dữ liệu người dùng thật hoặc tải production trong bài tập. Mục tiêu là hiểu đường đi và giới hạn của tín hiệu trong một môi trường có thể kiểm soát.
+Do not expand to real user data or production load in this exercise. The goal is to understand the path and limits of signals in a controllable environment.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao cổng HTTP được bind vào `127.0.0.1` và DogStatsD không được publish ra host?
-2. Vì sao ứng dụng không cần API key khi gửi metrics tới Agent trong mô hình này?
-3. `depends_on` có đảm bảo Agent sẵn sàng nhận dữ liệu không?
-4. Vì sao gửi UDP không báo lỗi chưa đủ để xác nhận metric đã tới Datadog?
-5. Hai container cần nhìn thấy cùng file log bằng cơ chế nào?
-6. Vì sao phải kiểm tra đúng site và organization trước khi đổi cấu hình pipeline?
-7. Những dữ liệu nào còn lại sau `down`, sau `down --volumes` và tại Datadog?
-8. Cần bổ sung gì để chuyển từ lab metrics và logs sang quan sát đường đi request bằng APM?
+1. Why is the HTTP port bound to `127.0.0.1` and DogStatsD not published to the host?
+2. Why does the application not need an API key when sending metrics to the Agent in this model?
+3. Does `depends_on` guarantee that the Agent is ready to receive data?
+4. Why is sending UDP without errors insufficient to confirm metrics have reached Datadog?
+5. Through what mechanism do the two containers see the same log file?
+6. Why must you verify the correct site and organization before changing pipeline configuration?
+7. What data remains after `down`, after `down --volumes`, and in Datadog?
+8. What additions are needed to move from a metrics and logs lab to observing request paths with APM?
 
-Hãy trả lời bằng ba chặng: ứng dụng tạo dữ liệu, Agent nhận và chuyển tiếp, Datadog hiển thị dữ liệu đúng phạm vi. Đây cũng là cách kiểm tra những integration phức tạp hơn trong các bài sau.
+Answer in terms of the three stages: the application generates data, the Agent receives and forwards it, and Datadog displays the data in the right scope. This is also how you verify more complex integrations in later lessons.

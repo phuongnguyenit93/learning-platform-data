@@ -1,16 +1,16 @@
-# Gửi qua Collector và kiểm chứng dữ liệu bằng một đích thử nghiệm
+# Sending via Collector and Verifying Data with a Test Sink
 
-Micrometer có thể xuất metric theo OpenTelemetry Protocol (OTLP) đến OpenTelemetry Collector. Collector nhận dữ liệu từ ứng dụng, xử lý qua pipeline rồi chuyển đến một exporter. Khi cần kiểm tra đường truyền trước khi nối backend giám sát thật, có thể dùng `debug` exporter làm đích thử nghiệm: Collector in resource, metric, attribute và datapoint nhận được ra log.
+Micrometer can export metrics over the OpenTelemetry Protocol (OTLP) to the OpenTelemetry Collector. The Collector receives data from the application, processes it through a pipeline, and forwards it to an exporter. When verifying the transport path before connecting a real monitoring backend, you can use the `debug` exporter as a test sink: the Collector prints received resources, metrics, attributes, and data points to logs.
 
-Luồng này giúp kiểm chứng cả cấu hình phía ứng dụng lẫn cấu hình phía Collector. Một metric chỉ xuất hiện trong registry của JVM chưa chứng minh nó đã được gửi đi; một request OTLP thành công cũng chưa chứng minh metric đã được chuyển đến backend lưu trữ. Đọc log của test sink giúp xác nhận Collector thực sự nhận được dữ liệu và hiểu nó dưới dạng OTLP Metrics.
+This flow validates both application-side configuration and Collector-side configuration. A metric appearing only in the JVM's registry does not prove it was sent; a successful OTLP request alone does not prove the metric reached a storage backend. Reading the test sink logs confirms that the Collector actually received the data and understood it as OTLP Metrics.
 
-## Kiến trúc luồng dữ liệu
+## Data Flow Architecture
 
-Trong ứng dụng Spring Boot, `micrometer-registry-otlp` cung cấp registry gửi metric qua OTLP. Ứng dụng ghi nhận số đo bằng API Micrometer quen thuộc. Registry xuất metric theo chu kỳ cấu hình đến OTLP receiver của Collector. Collector đưa dữ liệu qua pipeline metrics rồi chuyển đến `debug` exporter.
+In a Spring Boot application, `micrometer-registry-otlp` provides the registry that exports metrics over OTLP. The application records measurements using familiar Micrometer APIs. The registry exports metrics at the configured interval to the Collector's OTLP receiver. The Collector routes data through the metrics pipeline and passes it to the `debug` exporter.
 
 ```mermaid
 flowchart LR
-    A[Service Java] --> B[MeterRegistry]
+    A[Java Service] --> B[MeterRegistry]
     B --> C[OtlpMeterRegistry]
     C -->|OTLP HTTP /v1/metrics| D[OTLP Receiver]
     D --> E[Metrics Pipeline]
@@ -19,19 +19,19 @@ flowchart LR
     G --> H[Collector logs]
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **Micrometer instrumentation:** định nghĩa metric, loại meter, tag và thời điểm ghi nhận.
-- **OTLP registry:** chuyển meter thành cấu trúc OTLP Metrics và gửi theo lịch xuất.
-- **OTLP receiver:** nhận payload OTLP từ ứng dụng.
-- **Collector pipeline:** nối receiver, processor và exporter cho tín hiệu metrics.
-- **Debug exporter:** in dữ liệu đã nhận để kiểm tra trong môi trường thử nghiệm.
+- **Micrometer instrumentation:** defines metric names, meter types, tags, and when measurements are recorded.
+- **OTLP registry:** converts meters into OTLP Metrics structures and sends them on the export schedule.
+- **OTLP receiver:** receives OTLP payloads from the application.
+- **Collector pipeline:** connects receivers, processors, and exporters for the metrics signal.
+- **Debug exporter:** prints received data for inspection in a test environment.
 
-Collector không tự tạo metric nghiệp vụ. Nếu service chưa ghi nhận observation, Collector không thể in ra một giá trị nghiệp vụ mới chỉ nhờ có receiver.
+The Collector does not synthesize business metrics on its own. If the service has not recorded an observation, the Collector cannot log a new business value merely by having a receiver.
 
-## Thêm OTLP registry vào ứng dụng
+## Adding the OTLP Registry to the Application
 
-Với Gradle và Spring Boot:
+With Gradle and Spring Boot:
 
 ```kotlin
 dependencies {
@@ -40,7 +40,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -54,15 +54,15 @@ Với Maven:
 </dependency>
 ```
 
-Các ví dụ giả định dự án dùng Spring Boot dependency management hoặc BOM tương thích để quản lý phiên bản Micrometer. Không tự ghép phiên bản `micrometer-registry-otlp` khác dòng với Micrometer Core do Spring Boot quản lý.
+These examples assume the project uses Spring Boot dependency management or a compatible BOM to manage Micrometer versions. Do not manually pair a `micrometer-registry-otlp` version from a different line than the Micrometer Core managed by Spring Boot.
 
-Khi registry implementation có trên classpath và cấu hình export được bật, Spring Boot có thể auto-configure OTLP registry. Service nghiệp vụ tiếp tục inject `MeterRegistry`; không cần phụ thuộc trực tiếp vào `OtlpMeterRegistry`.
+When the registry implementation is on the classpath and export configuration is enabled, Spring Boot can auto-configure the OTLP registry. Business services continue to inject `MeterRegistry`; there is no need to depend directly on `OtlpMeterRegistry`.
 
-## Cấu hình endpoint OTLP/HTTP
+## Configuring the OTLP/HTTP Endpoint
 
-Micrometer OTLP registry gửi metrics qua OTLP HTTP/protobuf. Collector OTLP receiver thường lắng nghe HTTP ở cổng `4318`; endpoint nhận metrics có đường dẫn `/v1/metrics`.
+Micrometer's OTLP registry sends metrics via OTLP HTTP/protobuf. The Collector's OTLP receiver typically listens for HTTP on port `4318`; the metrics receiving endpoint uses path `/v1/metrics`.
 
-Ví dụ `application.yml` cho ứng dụng chạy trực tiếp trên máy host:
+Example `application.yml` for an application running directly on the host machine:
 
 ```yaml
 management:
@@ -78,23 +78,23 @@ management:
           "deployment.environment": local
 ```
 
-Ý nghĩa các thuộc tính:
+Meaning of properties:
 
-- `url`: địa chỉ OTLP HTTP metrics endpoint của Collector, gồm cả `/v1/metrics`.
-- `step`: khoảng xuất dữ liệu của registry. Ví dụ `10s` nghĩa là registry gửi metric theo chu kỳ khoảng 10 giây.
-- `connect-timeout`: giới hạn thời gian thiết lập kết nối.
-- `read-timeout`: giới hạn thời gian chờ phản hồi.
-- `resource-attributes`: thuộc tính mô tả resource phát metric, ví dụ tên service và môi trường triển khai.
+- `url`: Collector's OTLP HTTP metrics endpoint address, including `/v1/metrics`.
+- `step`: export interval of the registry. For example, `10s` means the registry sends metrics roughly every 10 seconds.
+- `connect-timeout`: time limit for establishing a connection.
+- `read-timeout`: time limit for waiting for a response.
+- `resource-attributes`: attributes describing the resource emitting metrics, such as service name and deployment environment.
 
-Prefix và thuộc tính cấu hình có thể thay đổi theo phiên bản Spring Boot. Hãy đối chiếu metadata cấu hình của phiên bản dự án đang dùng nếu binder không nhận thuộc tính. Không đặt API key hoặc thông tin bí mật trực tiếp trong file cấu hình được commit.
+Configuration prefixes and properties may vary by Spring Boot version. Check configuration metadata for the project's version if the binder does not recognize a property. Do not place API keys or secrets directly in committed configuration files.
 
-Nếu ứng dụng cũng chạy trong Docker Compose cùng Collector, `localhost` bên trong container ứng dụng là chính container đó. Khi đó dùng tên service trên network Compose, ví dụ `http://otel-collector:4318/v1/metrics`. Nếu ứng dụng chạy trên host và Collector chạy trong container, dùng `http://localhost:4318/v1/metrics` khi cổng đã publish về loopback host.
+If the application also runs inside Docker Compose alongside the Collector, `localhost` inside the application container refers to that container itself. In that case, use the Compose network service name, e.g., `http://otel-collector:4318/v1/metrics`. If the application runs on the host and the Collector runs in a container, use `http://localhost:4318/v1/metrics` when the port is published to the host loopback.
 
-Không nhầm cổng OTLP/HTTP `4318` với cổng OTLP/gRPC `4317`. Một endpoint gRPC không thể được dùng như endpoint HTTP chỉ bằng cách đổi port. Cấu hình protocol của client phải khớp receiver đang bật ở Collector.
+Do not confuse OTLP/HTTP port `4318` with OTLP/gRPC port `4317`. A gRPC endpoint cannot be used as an HTTP endpoint simply by changing the port. Client protocol configuration must match the receiver enabled on the Collector.
 
-## Ghi nhận metric mẫu trong ứng dụng
+## Recording Sample Metrics in the Application
 
-Tạo một component nhỏ để ghi nhận Counter và Timer. Ví dụ sử dụng tag có tập giá trị hữu hạn:
+Create a small component to record a Counter and a Timer. Example using tags with a bounded set of values:
 
 ```java
 import java.util.function.Supplier;
@@ -112,7 +112,7 @@ public class CheckoutMetrics {
     public CheckoutMetrics(MeterRegistry registry) {
         this.registry = registry;
         this.paymentDuration = Timer.builder("payment.processing")
-                .description("Thời gian xử lý thanh toán")
+                .description("Payment processing duration")
                 .register(registry);
     }
 
@@ -136,13 +136,13 @@ public class CheckoutMetrics {
 }
 ```
 
-Gọi `orderCreated(...)` sau khi đơn hàng được xác nhận theo định nghĩa nghiệp vụ của ứng dụng. Dùng `measurePayment(...)` để bọc thao tác thanh toán cần đo. `normalizeChannel(...)` giới hạn label về bốn giá trị; không đưa `orderId`, email hoặc request ID vào attribute.
+Call `orderCreated(...)` after an order is confirmed according to the application's business definition. Use `measurePayment(...)` to wrap the payment operation being measured. `normalizeChannel(...)` restricts the label to four values; do not put `orderId`, email, or request ID into attributes.
 
-Tên metric và attribute trong OTLP không nên được đoán từ quy tắc Prometheus. OTLP giữ cấu trúc metric và attribute theo mô hình OpenTelemetry; cách biểu diễn trong debug output có thể giữ dấu chấm của tên meter. Hãy quan sát payload đã nhận thay vì giả định tên phải đổi thành dấu gạch dưới như Prometheus exposition.
+Metric and attribute names in OTLP should not be guessed from Prometheus conventions. OTLP preserves metric and attribute structure per the OpenTelemetry model; debug output representation may keep dots in meter names. Inspect received payloads instead of assuming names must convert to underscores like Prometheus exposition.
 
-## Tạo Collector pipeline với debug exporter
+## Creating a Collector Pipeline with the Debug Exporter
 
-Tạo file `otel-collector.yaml` trong thư mục chạy thử nghiệm:
+Create `otel-collector.yaml` in the test directory:
 
 ```yaml
 receivers:
@@ -168,19 +168,19 @@ service:
       exporters: [debug]
 ```
 
-Pipeline `metrics` khai báo rõ ba giai đoạn:
+The `metrics` pipeline explicitly declares three stages:
 
-- `receivers: [otlp]` nhận dữ liệu metrics từ OTLP HTTP receiver.
-- `processors: [batch]` gom dữ liệu trước khi chuyển tiếp, giúp giảm số lần gọi exporter.
-- `exporters: [debug]` in dữ liệu đã xử lý ra log để kiểm chứng.
+- `receivers: [otlp]` receives metrics data from the OTLP HTTP receiver.
+- `processors: [batch]` batches data before forwarding, reducing exporter call frequency.
+- `exporters: [debug]` prints processed data to logs for verification.
 
-Collector chỉ khởi tạo component được khai báo trong pipeline. Nếu receiver hoặc exporter không được nối vào pipeline `metrics`, nó sẽ không tham gia luồng dữ liệu dù phần cấu hình component có tồn tại.
+The Collector only instantiates components declared in pipelines. If a receiver or exporter is not wired into the `metrics` pipeline, it will not participate in the data flow even if its component section exists.
 
-`debug` exporter là test sink, không phải backend lưu trữ. Nó không cung cấp truy vấn lịch sử, retention, dashboard hoặc cảnh báo. Dùng nó để xác nhận Collector nhận đúng dữ liệu trong quá trình phát triển; khi triển khai thật, thay hoặc bổ sung exporter gửi đến backend quan sát.
+The `debug` exporter is a test sink, not a storage backend. It provides no historical queries, retention, dashboards, or alerting. Use it to verify the Collector receives the right data during development; in real deployments, replace or supplement it with an exporter sending to an observability backend.
 
-## Chạy Collector thử nghiệm bằng Docker Compose
+## Running the Test Collector with Docker Compose
 
-Tạo `compose.yaml` cạnh file cấu hình Collector:
+Create `compose.yaml` next to the Collector configuration file:
 
 ```yaml
 services:
@@ -193,28 +193,28 @@ services:
       - "127.0.0.1:4318:4318"
 ```
 
-Thay `<pinned-version>` bằng phiên bản Collector đã chọn và cố định trong môi trường dự án. Cổng được bind vào loopback host để chỉ cho phép máy local truy cập trong bài thử nghiệm. Receiver lắng nghe `0.0.0.0` bên trong container để nhận kết nối qua cổng được publish.
+Replace `<pinned-version>` with the Collector version selected and pinned in your project environment. The port is bound to the host loopback so only the local machine can access it during testing. The receiver listens on `0.0.0.0` inside the container to accept connections through the published port.
 
-Khởi động Collector:
+Start the Collector:
 
 ```bash
 docker compose up -d
 docker compose logs -f otel-collector
 ```
 
-Kiểm tra log khởi động để xác nhận OTLP receiver đã lắng nghe ở `4318` và metrics pipeline đã được tạo. Nếu Collector báo component không tồn tại, kiểm tra image distribution có chứa OTLP receiver và debug exporter, đồng thời kiểm tra cú pháp file cấu hình theo đúng phiên bản image.
+Check startup logs to verify the OTLP receiver is listening on `4318` and the metrics pipeline has been created. If the Collector reports missing components, verify that the image distribution includes the OTLP receiver and debug exporter, and check config file syntax against the exact image version.
 
-## Kiểm chứng dữ liệu đã đến test sink
+## Verifying Data Reached the Test Sink
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Khởi động Collector và theo dõi log của service `otel-collector`.
-2. Khởi động ứng dụng Spring Boot với OTLP registry và URL trỏ đến Collector.
-3. Gọi luồng nghiệp vụ tạo đơn hàng hoặc thanh toán để phát sinh metric.
-4. Chờ ít nhất một chu kỳ `step` và thêm thời gian cho batch processor chuyển dữ liệu.
-5. Quan sát log Collector để tìm resource, metric name, type, attributes và datapoint.
+1. Start the Collector and tail logs for the `otel-collector` service.
+2. Start the Spring Boot application with the OTLP registry and URL pointing to the Collector.
+3. Trigger the order creation or payment business flow to generate metrics.
+4. Wait at least one `step` interval plus time for the batch processor to flush data.
+5. Inspect Collector logs for resource, metric name, type, attributes, and data points.
 
-Một phần log debug có thể có hình dạng tương tự:
+Part of the debug log may look similar to:
 
 ```text
 ResourceMetrics #0
@@ -224,7 +224,7 @@ ResourceMetrics #0
   ScopeMetrics #0
     Metrics #0
       Name: orders.created
-      Description: Số đơn hàng được tạo
+      Description: Number of created orders
       DataType: Sum
       Data points:
         Data point attributes:
@@ -232,54 +232,54 @@ ResourceMetrics #0
         Value: 1
 ```
 
-Định dạng log cụ thể thay đổi theo phiên bản Collector. Các trường cần xác nhận là:
+Exact log formatting varies across Collector versions. The fields to confirm are:
 
-- Resource có `service.name` đúng với ứng dụng gửi.
-- Metric có tên và loại phù hợp với meter đã đăng ký.
-- Attribute của datapoint có tag như `channel=web`.
-- Giá trị count hoặc sum thay đổi sau khi gọi nghiệp vụ.
-- Timestamp và temporality có mặt theo cấu trúc metric được xuất.
+- Resource has the `service.name` matching the sending application.
+- Metric has the name and type matching the registered meter.
+- Data point attributes contain tags such as `channel=web`.
+- Count or sum values change after triggering business operations.
+- Timestamps and temporality are present according to the exported metric structure.
 
-Nếu tạo hai đơn hàng qua channel `web`, có thể thấy giá trị counter tương ứng tăng. Nếu chạy payment operation, Timer cung cấp dữ liệu count và duration; nếu bật histogram, dữ liệu phân phối cũng có thể xuất hiện tùy cấu hình và registry.
+If two orders are created via the `web` channel, the corresponding counter value increases. Running the payment operation makes Timer provide count and duration data; if histograms are enabled, distribution data may also appear depending on configuration and registry.
 
-## Phân biệt Resource attributes và metric attributes
+## Distinguishing Resource Attributes and Metric Attributes
 
-OTLP phân biệt thông tin resource với attribute gắn trên datapoint:
+OTLP separates resource information from attributes attached to data points:
 
-| Loại dữ liệu | Ví dụ | Ý nghĩa |
+| Data type | Example | Meaning |
 |---|---|---|
-| Resource attributes | `service.name`, `deployment.environment`, `service.instance.id` | Mô tả tiến trình hoặc service phát metric |
-| Metric/datapoint attributes | `channel`, `outcome`, `payment.provider` | Phân biệt nhóm quan sát của một metric |
-| Instrumentation scope | Tên thư viện hoặc scope instrumentation | Cho biết thành phần tạo ra telemetry |
+| Resource attributes | `service.name`, `deployment.environment`, `service.instance.id` | Describes the process or service emitting metrics |
+| Metric/data point attributes | `channel`, `outcome`, `payment.provider` | Distinguishes observation groups within a metric |
+| Instrumentation scope | Library or instrumentation scope name | Identifies the component producing telemetry |
 
-Không đưa `service.name` vào từng meter tag nếu nó là thuộc tính chung của resource và đã được cấu hình ở resource attributes. Tách đúng hai lớp giúp payload gọn, giữ định danh service nhất quán và tránh nhân bản các tag chung trên mọi datapoint.
+Do not put `service.name` into every meter tag if it is a shared resource property already configured in resource attributes. Separating the two layers properly keeps payloads compact, keeps service identity consistent, and avoids duplicating common tags on every data point.
 
-`service.instance.id` có thể phân biệt từng instance nếu backend cần phân tích theo tiến trình. Giá trị này nên ổn định trong vòng đời một instance và không được tạo ngẫu nhiên ở mỗi lần scrape hoặc mỗi lần publish. Các resource attribute và cách tạo instance ID phụ thuộc cấu hình registry, Spring Boot và môi trường triển khai.
+`service.instance.id` can distinguish individual instances if the backend needs per-process analysis. This value should remain stable over an instance's lifetime and must not be randomly generated on each scrape or publish. Resource attributes and instance ID generation depend on registry configuration, Spring Boot, and the deployment environment.
 
-## Step, batch và độ trễ xuất dữ liệu
+## Step, Batching, and Export Latency
 
-`step` của OTLP registry xác định khoảng tổng hợp/xuất metric. Nếu đặt `step: 10s`, đừng kỳ vọng mỗi lần gọi `increment()` lập tức tạo một log ở Collector. Registry có thể gửi dữ liệu khi step được đóng hoặc theo lịch publisher.
+The OTLP registry's `step` determines the metric aggregation/export interval. If `step: 10s` is set, do not expect every call to `increment()` to immediately produce a log line in the Collector. The registry sends data when the step closes or according to the publisher schedule.
 
-`batch` processor ở Collector là một lớp gom dữ liệu khác với step của Micrometer:
+The `batch` processor in the Collector is a separate buffering layer from Micrometer's step:
 
-- Step thuộc phía registry, quyết định chu kỳ xuất metric từ ứng dụng.
-- Batch processor thuộc phía Collector, gom các request hoặc phần dữ liệu đã nhận trước khi chuyển đến exporter.
+- Step belongs to the registry side and governs the application's metric export interval.
+- The batch processor belongs to the Collector side and groups received requests or data chunks before passing them to the exporter.
 
-Hai khoảng thời gian này có thể cộng thêm độ trễ quan sát. Trong thử nghiệm, chờ ít nhất một step cộng thời gian batch là hợp lý. Trong production, chọn step và batch timeout dựa trên yêu cầu độ trễ cảnh báo, lượng metric, số instance và chi phí ingest.
+These two intervals add to observable latency. In testing, waiting at least one step plus batch time is reasonable. In production, choose step and batch timeout based on alert latency requirements, metric volume, instance count, and ingestion cost.
 
-Nếu metric không xuất hiện ngay sau một request, trước tiên kiểm tra step và lịch publish. Đừng kết luận endpoint sai chỉ vì chưa có log trong vài mili giây đầu.
+If a metric does not appear right after a request, check step and publish schedule first. Do not conclude the endpoint is wrong merely because no log appears in the first few milliseconds.
 
-## Temporality và cách diễn giải dữ liệu
+## Temporality and Data Interpretation
 
-OTLP metric có thể biểu diễn dữ liệu theo cumulative hoặc delta temporality tùy loại metric và cấu hình registry. Cumulative giữ giá trị tích lũy từ một thời điểm bắt đầu; delta biểu diễn phần tăng trong một khoảng. Backend cần hiểu đúng temporality để tính rate, tổng và cửa sổ dữ liệu.
+OTLP metrics can represent data with cumulative or delta temporality depending on metric type and registry configuration. Cumulative keeps totals accumulated from a start time; delta represents increments within an interval. The backend must interpret temporality correctly to compute rates, totals, and time windows.
 
-Trong debug output, kiểm tra metric type, aggregation temporality và start timestamp nếu có. Không mặc định mọi registry OTLP đều gửi cùng temporality hoặc cùng cách biểu diễn histogram. Cấu hình Micrometer OTLP registry và phiên bản thư viện quyết định chi tiết; Collector chuyển tiếp cấu trúc nhận được nếu pipeline không có processor biến đổi nó.
+In debug output, inspect metric type, aggregation temporality, and start timestamp if present. Do not assume every OTLP registry sends the same temporality or histogram representation. Micrometer OTLP registry configuration and library version determine the details; the Collector forwards the received structure unless a pipeline processor transforms it.
 
-Nếu backend nhận delta mà truy vấn xử lý như cumulative counter, kết quả có thể sai. Ngược lại, nếu dữ liệu cumulative bị cộng lặp như các delta độc lập, tổng sẽ bị đếm nhiều lần. Khi thay registry hoặc backend, hãy xác minh temporality bằng dữ liệu thực tế trước khi triển khai dashboard và alert.
+If the backend receives delta while queries treat it as a cumulative counter, results will be wrong. Conversely, if cumulative data is summed repeatedly like independent deltas, totals will be overcounted. When changing registries or backends, verify temporality using real data before deploying dashboards and alerts.
 
-## Thay test sink bằng backend thật
+## Replacing the Test Sink with a Real Backend
 
-Sau khi xác nhận debug exporter nhận đúng metric, có thể thay bằng exporter gửi đến backend OTLP. Pipeline vẫn giữ receiver và processor, chỉ đổi exporter đích. Ví dụ cấu trúc:
+Once you confirm the debug exporter receives the expected metrics, replace it with an exporter sending to an OTLP backend. The pipeline keeps the receiver and processor, changing only the target exporter. Example structure:
 
 ```yaml
 exporters:
@@ -296,62 +296,62 @@ service:
       exporters: [otlp/backend]
 ```
 
-Đây là cấu hình minh họa cho backend OTLP/gRPC trong mạng thử nghiệm. Thay hostname, cổng, TLS và xác thực theo tài liệu backend thực tế. `insecure: true` chỉ phù hợp cho môi trường thử nghiệm không dùng TLS; không dùng cấu hình đó để gửi telemetry qua mạng không tin cậy.
+This illustrates a configuration for an OTLP/gRPC backend in a test network. Replace hostname, port, TLS, and authentication per the real backend's documentation. `insecure: true` is appropriate only for test environments without TLS; do not use it when sending telemetry across untrusted networks.
 
-Có thể giữ cả `debug` và exporter backend trong pipeline khi cần đối chiếu, nhưng log chi tiết có thể chứa giá trị metric và attribute. Không bật debug exporter lâu dài trong production nếu log không được kiểm soát về dung lượng và quyền truy cập.
+You can keep both `debug` and the backend exporter in the pipeline during comparison, but detailed logs can contain metric values and attributes. Do not leave the debug exporter enabled long-term in production unless log volume and access controls are properly managed.
 
-## Chẩn đoán khi Collector không nhận được metric
+## Diagnosing When the Collector Receives No Metrics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Connection refused | Collector chưa chạy, cổng chưa publish hoặc ứng dụng dùng sai hostname | Kiểm tra trạng thái container, port mapping và địa chỉ từ network của ứng dụng |
-| HTTP 404 | Sai path, thường thiếu `/v1/metrics` | Kiểm tra URL OTLP metrics endpoint và HTTP receiver |
-| HTTP 400 hoặc lỗi decode | Client và receiver không cùng protocol/content type hoặc payload không hợp lệ | Xác nhận client dùng OTLP HTTP/protobuf và receiver bật `http` |
-| Collector chạy nhưng không có log metric | Metrics pipeline chưa nối receiver/exporter, chưa hết step hoặc app chưa ghi observation | Kiểm tra pipeline, chờ step và phát sinh metric mẫu |
-| Có log metric nhưng thiếu attribute | Tag chưa được thêm hoặc filter loại bỏ meter/tag | Kiểm tra meter trong ứng dụng và payload debug |
-| Resource thiếu `service.name` | Resource attributes chưa bind hoặc sai cấu hình | Kiểm tra thuộc tính resource và cấu hình export của Spring Boot |
-| Metric xuất hiện trễ | Step hoặc batch timeout dài | Đối chiếu chu kỳ registry với batch processor |
-| Backend thật không có dữ liệu dù debug có | Exporter backend sai endpoint, TLS, auth hoặc pipeline | Kiểm tra log exporter, xác thực và trạng thái ingest phía backend |
-| Dữ liệu bị nhân đôi | Gửi cùng metric qua nhiều đường hoặc backend hợp nhất trùng dữ liệu | Kiểm tra pipeline và các đường export đang hoạt động |
+| Connection refused | Collector not running, port not published, or app using wrong hostname | Check container status, port mapping, and address from the app's network |
+| HTTP 404 | Wrong path, often missing `/v1/metrics` | Check OTLP metrics endpoint URL and HTTP receiver |
+| HTTP 400 or decode error | Client and receiver disagree on protocol/content type or invalid payload | Confirm client uses OTLP HTTP/protobuf and receiver enables `http` |
+| Collector running but no metric logs | Metrics pipeline not wired to receiver/exporter, step not elapsed, or app recorded no observations | Check pipeline, wait for step, and trigger sample metrics |
+| Metric logs present but missing attributes | Tags not added or filter drops meters/tags | Inspect meters in app and debug payload |
+| Resource missing `service.name` | Resource attributes not bound or misconfigured | Check resource properties and Spring Boot export configuration |
+| Metrics appear delayed | Long step or batch timeout | Compare registry interval with batch processor settings |
+| Real backend has no data though debug does | Backend exporter has wrong endpoint, TLS, auth, or pipeline | Check exporter logs, auth, and backend ingestion status |
+| Data duplicated | Sending same metric via multiple paths or backend merges duplicates improperly | Check pipelines and active export paths |
 
-Một cách khoanh vùng hiệu quả là kiểm tra lần lượt ba điểm: registry có tạo dữ liệu không; Collector có nhận payload OTLP không; exporter cuối có chuyển payload đến backend không. Debug exporter giúp xác nhận điểm thứ hai. Nếu debug có dữ liệu nhưng backend không có, lỗi nằm ở exporter đích hoặc backend ingest thay vì instrumentation ban đầu.
+An effective isolation strategy checks three points in order: does the registry produce data; does the Collector receive the OTLP payload; does the final exporter deliver the payload to the backend. The debug exporter verifies the second point. If debug has data while the backend does not, the issue lies in the target exporter or backend ingestion rather than initial instrumentation.
 
-## Kiểm thử tự động và thủ công
+## Automated and Manual Testing
 
-Unit test với `SimpleMeterRegistry` phù hợp để xác nhận service gọi `increment()` hoặc `record(...)` đúng lúc. Nó không kiểm tra OTLP serialization hoặc mạng. Để kiểm chứng đường gửi, cần integration test có OTLP receiver thật hoặc receiver giả lập tương thích giao thức.
+Unit tests with `SimpleMeterRegistry` are suitable for verifying that a service calls `increment()` or `record(...)` at the right times. They do not test OTLP serialization or networking. To verify the sending path, write integration tests with a real OTLP receiver or a protocol-compatible mock receiver.
 
-Một bài kiểm thử tích hợp nên xác nhận:
+An integration test should confirm:
 
-1. Ứng dụng khởi tạo OTLP registry với endpoint của Collector.
-2. Một thao tác nghiệp vụ tạo ra metric có tên đã dự kiến.
-3. Resource attributes nhận diện đúng service và môi trường.
-4. Meter tag xuất hiện dưới dạng datapoint attributes.
-5. Count, sum hoặc histogram thay đổi đúng sau thao tác.
-6. Collector ghi nhận payload trong metrics pipeline.
-7. Khi backend tạm ngừng, ứng dụng không bị treo vô hạn và lỗi export được quan sát qua log hoặc metric sức khỏe phù hợp.
+1. The application initializes the OTLP registry with the Collector endpoint.
+2. A business operation produces a metric with the expected name.
+3. Resource attributes accurately identify the service and environment.
+4. Meter tags appear as data point attributes.
+5. Count, sum, or histogram values change properly after the operation.
+6. The Collector records the payload in the metrics pipeline.
+7. When the backend is temporarily down, the application does not hang indefinitely and export errors are observable via logs or appropriate health metrics.
 
-Không dựa vào một `Thread.sleep(...)` ngắn cố định rồi khẳng định dữ liệu phải xuất hiện. Dùng step có thể kiểm soát, timeout đủ dài, log collector hoặc test receiver có latch để xác nhận request đã đến. Đóng registry và ứng dụng sau test để publisher nền được dừng đúng cách.
+Do not rely on a short fixed `Thread.sleep(...)` and assert data must have arrived. Use a controllable step, sufficient timeout, collector logs, or a test receiver with a latch to confirm the request arrived. Close the registry and application after tests so background publishers shut down cleanly.
 
-## Bảo mật và vận hành Collector
+## Collector Security and Operations
 
-OTLP receiver có thể nhận telemetry từ nhiều ứng dụng. Trong môi trường local, chỉ publish cổng ra loopback host như ví dụ Compose. Trong môi trường dùng chung, đặt receiver sau network policy, firewall, TLS và xác thực phù hợp; tránh mở cổng nhận telemetry không xác thực ra Internet.
+An OTLP receiver can accept telemetry from many applications. In local environments, publish ports only to the host loopback as in the Compose example. In shared environments, place the receiver behind appropriate network policies, firewalls, TLS, and authentication; avoid exposing unauthenticated telemetry ports to the Internet.
 
-Metric attribute có thể chứa dữ liệu do ứng dụng tạo. Không gửi token, email, thông tin cá nhân hoặc ID nhạy cảm trong tag. Debug exporter in payload ra log, do đó log của test sink cũng cần được bảo vệ và dọn dẹp theo chính sách môi trường.
+Metric attributes may contain application-generated data. Do not send tokens, emails, personal information, or sensitive IDs in tags. The debug exporter prints payloads to logs, so test sink logs must also be protected and cleaned up according to environment policies.
 
-Trong production, Collector cần được theo dõi sức khỏe riêng: receiver có nhận dữ liệu, processor có làm rơi dữ liệu do giới hạn, exporter có gửi thành công, queue/retry có tăng và Collector có đủ CPU/bộ nhớ hay không. Cấu hình batch, retry, sending queue và memory limiter theo năng lực của backend và lưu lượng telemetry.
+In production, monitor the Collector's own health: whether receivers accept data, whether processors drop data due to limits, whether exporters succeed, whether queues/retries grow, and whether the Collector has enough CPU/memory. Configure batching, retries, sending queues, and memory limiters according to backend capacity and telemetry volume.
 
-## Checklist hoàn thành
+## Completion Checklist
 
-- [ ] Ứng dụng có `micrometer-registry-otlp` tương thích với Spring Boot.
-- [ ] OTLP registry trỏ đúng HTTP endpoint `/v1/metrics` của Collector.
-- [ ] Cổng và protocol khớp: OTLP/HTTP thường dùng `4318`, OTLP/gRPC thường dùng `4317`.
-- [ ] `step`, timeout và resource attributes được cấu hình có chủ đích.
-- [ ] Collector có OTLP receiver và metrics pipeline nối đến `debug` exporter.
-- [ ] Collector khởi động thành công và lắng nghe đúng địa chỉ/cổng.
-- [ ] Đã phát sinh metric từ luồng nghiệp vụ và chờ qua ít nhất một step.
-- [ ] Debug output xác nhận resource, metric name, type, attributes và datapoint value.
-- [ ] Đã kiểm tra temporality và cấu trúc histogram trước khi viết query backend.
-- [ ] Đã phân biệt test sink với backend lưu trữ thật.
-- [ ] Cổng receiver, log debug và metric attributes được bảo vệ phù hợp.
+- [ ] Application includes `micrometer-registry-otlp` compatible with Spring Boot.
+- [ ] OTLP registry points to the Collector's HTTP `/v1/metrics` endpoint.
+- [ ] Port and protocol match: OTLP/HTTP typically uses `4318`, OTLP/gRPC typically uses `4317`.
+- [ ] `step`, timeouts, and resource attributes are deliberately configured.
+- [ ] Collector has an OTLP receiver and a metrics pipeline connected to the `debug` exporter.
+- [ ] Collector starts cleanly and listens on the expected address/port.
+- [ ] Triggered metrics from a business flow and waited past at least one step.
+- [ ] Debug output confirms resource, metric name, type, attributes, and data point value.
+- [ ] Checked temporality and histogram structure before writing backend queries.
+- [ ] Distinguished the test sink from a real storage backend.
+- [ ] Receiver port, debug logs, and metric attributes are appropriately secured.
 
-Khi debug exporter in ra đúng resource và datapoint, đã xác nhận được đường gửi từ Micrometer qua OTLP receiver và metrics pipeline của Collector. Bước tiếp theo là thay test sink bằng exporter backend, cấu hình bảo mật và xác minh dữ liệu sau ingest. Giữ riêng kiểm thử instrumentation, kiểm thử truyền OTLP và kiểm thử backend sẽ giúp khoanh vùng lỗi nhanh khi metric không xuất hiện.
+Once the debug exporter prints the expected resource and data points, you have verified the sending path from Micrometer through the Collector's OTLP receiver and metrics pipeline. The next step is replacing the test sink with the backend exporter, configuring security, and verifying data after ingestion. Keeping instrumentation tests, OTLP transport tests, and backend tests separate helps isolate failures quickly when metrics go missing.

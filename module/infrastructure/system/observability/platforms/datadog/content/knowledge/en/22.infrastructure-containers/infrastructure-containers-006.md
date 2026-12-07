@@ -1,42 +1,42 @@
-# Autodiscovery qua Docker labels
+# Autodiscovery via Docker Labels
 
-Trong môi trường Docker, container có thể được tạo lại với ID hoặc IP khác. Nếu cấu hình check của Datadog Agent giữ một IP cũ, việc thu metrics sẽ hỏng dù service mới vẫn chạy. Autodiscovery giải quyết phần ghép cấu hình theo container: Agent phát hiện container, đọc template và thay các biến bằng thông tin phù hợp trước khi lên lịch check.
+In a Docker environment, a container can be recreated with a different ID or IP. If a Datadog Agent check configuration holds onto an old IP, metric collection breaks even though the new service is still running. Autodiscovery solves pairing configuration to containers: the Agent detects containers, reads templates, and substitutes variables with matching values before scheduling checks.
 
-Bài này sử dụng Docker labels để cấu hình Redis check trong một lab Linux. Ta theo dõi đầy đủ từ label ở container tới cấu hình được resolve, kết quả check và metric trong Datadog. Phần cuối phân biệt labels dành cho checks, logs và service tags, cùng cách quản lý credentials và vòng đời cấu hình.
+This lesson uses Docker labels to configure the Redis check in a Linux lab. We trace end to end from container labels to resolved configuration, check results, and metrics in Datadog. The final sections distinguish labels for checks, logs, and service tags, as well as credential management and configuration lifecycles.
 
-## 1. Autodiscovery làm gì và không tự làm gì?
+## 1. What does Autodiscovery do and what does it not do automatically?
 
-Một template mô tả cách Agent quan sát một service, chẳng hạn Redis ở cổng 6379. Container cung cấp thông tin động như IP; Agent kết hợp chúng thành một instance cụ thể.
+A template describes how the Agent observes a service, such as Redis on port 6379. The container supplies dynamic information such as IP; the Agent combines them into a concrete instance.
 
 ```mermaid
 flowchart LR
-    A[Container được Docker tạo] --> B[Agent phát hiện container]
-    L[Docker labels chứa template] --> C[Đọc và resolve cấu hình]
+    A[Container created by Docker] --> B[Agent detects container]
+    L[Docker labels containing template] --> C[Read and resolve configuration]
     B --> C
-    C --> D[Agent chạy integration check]
-    D --> E[Metrics và service checks]
-    E --> F[Datadog nhận dữ liệu]
+    C --> D[Agent runs integration check]
+    D --> E[Metrics and service checks]
+    E --> F[Datadog receives data]
 ```
 
-Tách rõ các giai đoạn:
+Separate the stages clearly:
 
-| Giai đoạn | Bằng chứng | Chưa chứng minh |
+| Stage | Evidence | Does not yet prove |
 | --- | --- | --- |
-| Container được nhìn thấy | Agent/runtime thấy metadata container | Label hợp lệ |
-| Template được đọc | Có cấu hình tương ứng trong diagnostics | Biến đã resolve đúng |
-| Cấu hình được resolve | Endpoint và tham số cụ thể đã có | Agent kết nối được service |
-| Check chạy thành công | Status/check có kết quả phù hợp | Backend đã nhận dữ liệu mới |
-| Metric xuất hiện | Query đúng scope có điểm mới | Logs và traces cũng đã được bật |
+| Container is visible | Agent/runtime sees container metadata | Labels are valid |
+| Template is read | Corresponding config appears in diagnostics | Variables resolved properly |
+| Configuration is resolved | Concrete endpoint and parameters exist | Agent can connect to the service |
+| Check runs successfully | Status/check has matching results | Backend has received new data |
+| Metrics appear | Query in right scope has fresh points | Logs and traces are also enabled |
 
-Autodiscovery không cài Redis, không tự cấp credential và không vượt qua Docker network. Nó cũng không biến mọi phần mềm trong container thành một integration được hỗ trợ.
+Autodiscovery does not install Redis, does not provision credentials automatically, and does not bypass Docker networking. Nor does it turn arbitrary software inside a container into a supported integration.
 
-Agent có cơ chế phát hiện các runtime/API có thể tiếp cận và dùng templates để cấu hình dịch vụ động. Nếu không hoạt động, cần kiểm tra feature detection và cấu hình của bản Agent đang chạy. [Tài liệu Basic Agent Autodiscovery](https://docs.datadoghq.com/getting_started/containers/autodiscovery/).
+The Agent has mechanisms to detect reachable runtimes/APIs and uses templates to configure dynamic services. If it is not working, check feature detection and configuration for your running Agent version. [Basic Agent Autodiscovery documentation](https://docs.datadoghq.com/getting_started/containers/autodiscovery/).
 
-## 2. Label nằm trên container được giám sát
+## 2. Labels live on the monitored container
 
-Với Docker labels, template được gắn vào container ứng dụng hoặc service cần thu, ví dụ container Redis. Agent đọc label đó qua runtime API. Gắn Redis label vào container Agent chỉ để “Agent thấy dễ hơn” sẽ làm sai đối tượng mang cấu hình.
+With Docker labels, the template is attached to the application or service container to be collected—for example, the Redis container. The Agent reads those labels via the runtime API. Putting a Redis label on the Agent container "so the Agent finds it easier" puts the configuration on the wrong object.
 
-Trong Docker Compose thông thường:
+In standard Docker Compose:
 
 ```yaml
 services:
@@ -47,17 +47,17 @@ services:
         {"redisdb":{"init_config":{},"instances":[{"host":"%%host%%","port":6379}]}}
 ```
 
-`labels` ở đây nằm trực tiếp dưới service `redis`, để trở thành container labels. Docker phân biệt nó với `deploy.labels`, vốn mô tả service của nền tảng triển khai và không tự đặt các labels đó lên container. [Docker Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/), [Docker Compose Deploy labels](https://docs.docker.com/reference/compose-file/deploy/#labels).
+Here, `labels` sits directly under the `redis` service so it becomes container labels. Docker distinguishes it from `deploy.labels`, which describes the deployment platform's service and does not automatically place those labels onto containers. [Docker Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/), [Docker Compose Deploy labels](https://docs.docker.com/reference/compose-file/deploy/#labels).
 
-Kiểm tra container thực tế sau triển khai, không chỉ nhìn file nguồn. Một file đúng có thể chưa được áp dụng, một override Compose khác có thể đổi labels, hoặc bạn đang xem container thuộc project khác.
+Inspect the actual container after deployment rather than looking only at the source file. A valid file might not be applied yet, another Compose override might alter labels, or you may be inspecting a container from a different project.
 
-Với Docker Swarm, Kubernetes hoặc ECS, vị trí cấu hình có quy tắc riêng. Bài này dùng Docker Compose trên một host, không dùng cấu hình service của Swarm hay pod annotations để thay thế Docker container labels.
+In Docker Swarm, Kubernetes, or ECS, configuration placement follows separate rules. This lesson uses Docker Compose on a single host, not Swarm service configs or pod annotations in place of Docker container labels.
 
-## 3. Label v2: một JSON object cho checks
+## 3. Label v2: a JSON object for checks
 
-Với Agent 7.36 trở lên, tài liệu Datadog mô tả label `com.datadoghq.ad.checks` theo cấu trúc v2. Key bên trong là integration name; mỗi integration có cấu hình và danh sách instances. [Tài liệu Docker and Integrations](https://docs.datadoghq.com/containers/docker/integrations/).
+For Agent 7.36 and later, Datadog documentation describes the `com.datadoghq.ad.checks` label using the v2 structure. The inner key is the integration name; each integration has its configuration and list of instances. [Docker and Integrations documentation](https://docs.datadoghq.com/containers/docker/integrations/).
 
-Ví dụ tách dòng để đọc:
+Multi-line example for readability:
 
 ```json
 {
@@ -74,60 +74,60 @@ Ví dụ tách dòng để đọc:
 }
 ```
 
-Đọc cấu trúc:
+Reading the structure:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `redisdb` | Tên integration/check của Agent |
-| `init_config` | Cấu hình chung của integration; ví dụ này để rỗng |
-| `instances` | Các instance check cần tạo theo template |
-| `host` | Endpoint sẽ được Agent thay bằng thông tin container |
-| `port` | Cổng service trong container, ở đây là Redis 6379 |
-| `tags` | Tags bổ sung cho dữ liệu instance để tìm lab |
+| `redisdb` | Agent integration/check name |
+| `init_config` | Shared integration configuration; left empty in this example |
+| `instances` | Check instances to instantiate from the template |
+| `host` | Endpoint that the Agent will replace with container information |
+| `port` | Service port in the container, here Redis 6379 |
+| `tags` | Extra tags on instance data to locate the lab |
 
-Đừng thay `redisdb` bằng service name như `orders-cache` chỉ vì đó là tên bạn muốn hiển thị. Integration name cho Agent biết check nào phải chạy; tên service dùng để nhận diện telemetry có vai trò khác.
+Do not replace `redisdb` with a service name like `orders-cache` just because that is the display name you want. The integration name tells the Agent which check to run; the service name used to identify telemetry has a different role.
 
-Label chứa JSON dưới dạng chuỗi. Trong Compose, YAML hợp lệ chưa đảm bảo chuỗi JSON hợp lệ. Cần đúng dấu ngoặc, dấu phẩy, dấu nháy kép của JSON và kiểu dữ liệu theo integration.
+The label holds JSON as a string. In Compose, valid YAML does not guarantee a valid JSON string. You still need exact JSON braces, commas, double quotes, and data types expected by the integration.
 
-## 4. Template variables được resolve bởi Agent
+## 4. Template variables resolved by the Agent
 
-Một số biến quan trọng:
+Some key variables:
 
-| Biến | Mục đích trong bài |
+| Variable | Purpose in this lesson |
 | --- | --- |
-| `%%host%%` | Lấy IP mạng của container được ghép với template |
-| `%%port%%` | Lấy cổng được chọn theo quy tắc của Autodiscovery |
-| `%%env_<ENV_VAR>%%` | Đọc biến môi trường như Agent process nhìn thấy |
+| `%%host%%` | Gets the network IP of the container matched with the template |
+| `%%port%%` | Gets the port selected per Autodiscovery rules |
+| `%%env_<ENV_VAR>%%` | Reads an environment variable as seen by the Agent process |
 
-Đây không phải nội suy `${VAR}` của Compose hoặc mở rộng `$VAR` của shell. Agent xử lý chúng khi template được gắn với service. Tài liệu cũng có biến theo network/port cụ thể; support phụ thuộc nền tảng. [Tham chiếu Autodiscovery Template Variables](https://docs.datadoghq.com/containers/guide/template_variables/).
+These are not Compose `${VAR}` interpolations or shell `$VAR` expansions. The Agent processes them when the template is matched to a service. Documentation also covers specific network/port variables; support depends on platform. [Autodiscovery Template Variables reference](https://docs.datadoghq.com/containers/guide/template_variables/).
 
-Trong lab, ta dùng `%%host%%` nhưng ghi cố định port 6379 vì đó là port Redis đã chọn. Với container mở nhiều cổng, không giả định `%%port%%` luôn lấy cổng application bạn muốn. Kiểm tra quy tắc và cấu hình đã resolve trước khi dùng.
+In the lab, we use `%%host%%` while hardcoding port 6379 because that is the chosen Redis port. For containers exposing multiple ports, do not assume `%%port%%` always picks the application port you want. Check the rules and resolved configuration before relying on it.
 
-Một kết quả mong đợi về mặt hình thức:
+Expected form of the result:
 
 ```text
 Template: host: %%host%%, port: 6379
-Resolved: host: <IP container Redis>, port: 6379
+Resolved: host: <Redis container IP>, port: 6379
 ```
 
-Không hardcode IP ví dụ vào file triển khai. IP có thể thay sau khi recreate; chính việc resolve theo container giúp tránh phụ thuộc địa chỉ cũ.
+Do not hardcode an example IP into deployment files. The IP can change after recreation; resolving per container is what avoids depending on an old address.
 
-Với nhiều network, IP được chọn phải nằm trên một đường Agent có thể tiếp cận. Phát hiện metadata không tự tạo network route. Nếu dùng biến theo network, hãy xác nhận network name thật và hành vi fallback theo tài liệu của bản Agent đang dùng.
+With multiple networks, the chosen IP must be on a path reachable by the Agent. Metadata discovery does not create network routes. If using network-specific variables, verify actual network names and fallback behavior per your running Agent's documentation.
 
-## 5. Điều kiện trước khi chạy lab
+## 5. Prerequisites before running the lab
 
-Lab cần:
+The lab requires:
 
-- Docker Engine Linux và Compose plugin hỗ trợ cấu hình mẫu.
-- Quyền dùng Docker trên host thử.
-- Một Datadog organization/site và API key cho đường gửi dữ liệu.
-- Agent image có Redis integration và hỗ trợ label v2.
-- Quyền Agent đọc runtime metadata qua Docker socket.
-- Network giữa Agent và Redis, cùng đường outbound từ Agent tới Datadog.
+- Linux Docker Engine and Compose plugin supporting the sample configuration.
+- Permission to run Docker on the test host.
+- A Datadog organization/site and API key for the data ingestion path.
+- An Agent image that includes the Redis integration and supports v2 labels.
+- Agent permission to read runtime metadata via the Docker socket.
+- Network connectivity between Agent and Redis, plus outbound access from Agent to Datadog.
 
-Redis check được đóng gói trong Agent theo tài liệu integration; credentials và quyền bên Redis cần được cấu hình khi service yêu cầu. [Tài liệu Redis integration](https://docs.datadoghq.com/integrations/redisdb/).
+The Redis check is bundled in the Agent per integration docs; credentials and permissions on the Redis side must be configured when the service requires them. [Redis integration documentation](https://docs.datadoghq.com/integrations/redisdb/).
 
-Kiểm tra daemon đích và container đang có:
+Check the target daemon and existing containers:
 
 ```bash
 docker context show
@@ -136,13 +136,13 @@ docker compose version
 docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 ```
 
-Nếu host đã có Agent đảm nhiệm cùng vai trò, dùng Agent đó và kết nối lab đúng cách hoặc chọn một VM riêng. Không tạo thêm Agent cùng thu toàn bộ host chỉ để thử label.
+If the host already has an Agent serving the same role, use that Agent and wire up the lab appropriately or choose a separate VM. Do not spawn a second Agent collecting the entire host just to test a label.
 
-Trong bài, Redis là dữ liệu thử ngắn hạn, không chứa dữ liệu thật, không publish port ra host. Cấu hình không xác thực chỉ phục vụ lab mạng được kiểm soát. Với Redis thực tế, giữ cơ chế authentication/ACL/TLS của môi trường và cấu hình check phù hợp.
+In this lesson, Redis holds short-lived test data with no real data and no port published to the host. An unauthenticated setup is strictly for a controlled lab network. For real Redis instances, preserve your environment's authentication/ACL/TLS mechanisms and configure the check accordingly.
 
-## 6. Bộ cấu hình Compose cho lab
+## 6. Compose configuration set for the lab
 
-Chuẩn bị `datadog-agent.env` ngoài Git và hạn chế người đọc. Ví dụ:
+Prepare `datadog-agent.env` outside Git with restricted read permissions. Example:
 
 ```dotenv
 DD_API_KEY=REPLACE_WITH_DATADOG_API_KEY
@@ -153,9 +153,9 @@ DD_APM_ENABLED=false
 DD_LOGS_ENABLED=false
 ```
 
-Thay key và site thật trước khi chạy. Tệp env chứa secret dạng văn bản; không đưa vào output hướng dẫn hoặc bản chụp dùng chung.
+Replace the real key and site before running. The env file contains a plaintext secret; do not include it in guide outputs or shared screenshots.
 
-Tạo `compose.yaml` cho một project lab riêng:
+Create `compose.yaml` for an isolated lab project:
 
 ```yaml
 services:
@@ -199,34 +199,34 @@ networks:
     driver: bridge
 ```
 
-Các host mounts và namespace của Agent là cấu hình Linux thông thường; đối chiếu hướng dẫn riêng nếu dùng môi trường khác. Docker socket vẫn là quyền truy cập daemon đáng kể dù mount có `:ro`. [Tài liệu Docker Agent](https://docs.datadoghq.com/containers/docker/).
+The Agent's host mounts and namespaces are standard Linux configuration; consult specific guides if using another environment. The Docker socket still grants significant daemon access even when mounted `:ro`. [Docker Agent documentation](https://docs.datadoghq.com/containers/docker/).
 
-Hai container cùng network `lab`. Agent dùng container IP và port 6379 bên trong network; không cần publish 6379 ra host để check đi theo đường này. Network mặc định/được khai báo trong Compose cung cấp liên lạc giữa các service tham gia cùng network. [Tài liệu Docker Compose networking](https://docs.docker.com/compose/how-tos/networking/).
+Both containers share the `lab` network. The Agent uses the container IP and port 6379 inside that network; there is no need to publish 6379 to the host for the check to take this path. Default or declared networks in Compose provide communication between participating services. [Docker Compose networking documentation](https://docs.docker.com/compose/how-tos/networking/).
 
-Image major tags trong mẫu có thể thay đổi theo thời gian. Ghi Agent version/image đã chạy; pin phiên bản hoặc digest khi cần tái lập một triển khai cụ thể.
+Major image tags in examples can change over time. Record the running Agent version/image; pin versions or digests when reproducibility of a specific deployment is required.
 
-## 7. Vì sao lab tắt Redis auto-configuration?
+## 7. Why does the lab disable Redis auto-configuration?
 
-Redis thuộc nhóm integration có auto-configuration. Vì vậy, thấy Redis metrics sau khi chạy container chưa đủ chứng minh label do bạn viết đang được dùng.
+Redis belongs to the group of integrations that have auto-configuration. Therefore, seeing Redis metrics after starting the container does not prove the label you wrote is being used.
 
-Trong lab, `DD_IGNORE_AUTOCONF: redisdb` tắt auto-configuration của integration này để dễ quan sát cấu hình chủ động từ label. Nó không có nghĩa Redis check bị gỡ khỏi image hoặc mọi cấu hình Redis đều bị vô hiệu hóa. [Tài liệu Autodiscovery Auto-Configuration](https://docs.datadoghq.com/containers/guide/auto_conf/).
+In the lab, `DD_IGNORE_AUTOCONF: redisdb` disables auto-configuration for this integration so it is easy to observe explicit configuration from the label. It does not mean the Redis check was removed from the image or that all Redis configurations are disabled. [Autodiscovery Auto-Configuration documentation](https://docs.datadoghq.com/containers/guide/auto_conf/).
 
-Khi vận hành thật:
+In real operations:
 
-| Nguồn cấu hình | Câu hỏi cần trả lời |
+| Config source | Question to answer |
 | --- | --- |
-| Default auto-configuration | Có phù hợp endpoint/credential thực tế không? |
-| Docker labels | Template nào nằm trên container hiện tại? |
-| File cấu hình Agent | Có instance tĩnh hoặc template cùng integration không? |
-| Nguồn cấu hình khác | Có đang tạo thêm instance cho cùng endpoint không? |
+| Default auto-configuration | Does it match the actual endpoint/credentials? |
+| Docker labels | Which template is on the current container? |
+| Agent config files | Are there static instances or templates for the same integration? |
+| Other config sources | Are extra instances being created for the same endpoint? |
 
-Không áp dụng quy tắc “có nhiều file nghĩa chắc chắn bị đếm đôi”. Cần đọc cấu hình resolved, nguồn provider, integration và endpoint thực sự được schedule. Cơ chế ưu tiên/dedup còn phụ thuộc loại cấu hình và Agent version.
+Do not apply a rule of thumb that "having multiple files guarantees double counting". Read the resolved configuration, provider sources, integrations, and endpoints actually scheduled. Precedence/deduplication mechanisms also depend on configuration type and Agent version.
 
-Mục tiêu của lab là một nguồn chủ động, một Redis endpoint và một tập instance giải thích được. Sau khi hiểu, bạn có thể chọn giữ auto-configuration hoặc quản lý template riêng theo nhu cầu.
+The lab's goal is one active source, one Redis endpoint, and one explainable set of instances. Once understood, you can choose to keep auto-configuration or manage custom templates as needed.
 
-## 8. Khởi động và kiểm tra container labels thực tế
+## 8. Start and inspect actual container labels
 
-Trong đúng project lab:
+In the designated lab project:
 
 ```bash
 docker compose -p dd-ad-lab config --quiet
@@ -234,15 +234,15 @@ docker compose -p dd-ad-lab up -d
 docker compose -p dd-ad-lab ps
 ```
 
-Kiểm tra Redis sẵn sàng:
+Check Redis readiness:
 
 ```bash
 docker compose -p dd-ad-lab exec -T redis redis-cli PING
 ```
 
-Kết quả `PONG` cho biết Redis trả lời từ bên trong container Redis. Nó chưa chứng minh Agent ở container khác kết nối được.
+`PONG` confirms Redis responds from inside the Redis container. It does not prove the Agent in another container can connect.
 
-Lấy label của container Redis thực tế:
+Retrieve the label from the actual Redis container:
 
 ```bash
 docker inspect \
@@ -250,144 +250,144 @@ docker inspect \
   "$(docker compose -p dd-ad-lab ps -q redis)"
 ```
 
-Đây là lệnh Bash, dùng command substitution để lấy đúng container ID của service. Nếu service chưa chạy hoặc có nhiều replica, xác định từng ID trước khi inspect thay vì gộp output thành một tên container.
+This is a Bash command using command substitution to obtain the service's exact container ID. If the service is not running or has multiple replicas, identify each ID before inspecting rather than collapsing output into a single container name.
 
-Đọc chuỗi JSON nhận được và so sánh với template dự định. Tránh dump toàn bộ container inspect/environment để chia sẻ, vì các phần khác có thể chứa secret.
+Read the returned JSON string and compare it against the intended template. Avoid dumping entire container inspect/environment output for sharing, as other sections may contain secrets.
 
-Ba trường hợp dễ phân biệt:
+Three easy-to-distinguish cases:
 
 ```text
-Không có label: lỗi vị trí/triển khai/đối tượng container
-Có label nhưng nội dung sai: lỗi cấu hình hoặc override
-Có label đúng: chuyển sang kiểm tra Agent đọc và resolve
+No label: error in placement/deployment/target container
+Label present with wrong content: error in config or override
+Correct label present: proceed to check Agent reading and resolving
 ```
 
-`compose config --quiet` không xác nhận mọi JSON bên trong labels hợp lệ với Agent. Docker có thể lưu một label chuỗi lỗi hoàn toàn bình thường; Agent mới là nơi phải hiểu nội dung template.
+`compose config --quiet` does not validate that all JSON inside labels is valid for the Agent. Docker can store a broken string label without complaint; the Agent is what must parse the template content.
 
-## 9. Kiểm tra cấu hình đã resolve trong Agent
+## 9. Check resolved configuration inside the Agent
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p dd-ad-lab exec -T datadog-agent agent version
 docker compose -p dd-ad-lab exec -T datadog-agent agent configcheck -v
 ```
 
-`configcheck -v` giúp xem cả templates chưa resolve và nguồn cấu hình. Tài liệu troubleshooting đưa ví dụ cấu hình đến từ Docker container labels cùng các cảnh báo unresolved. [Tài liệu Autodiscovery Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/autodiscovery/).
+`configcheck -v` lets you inspect both unresolved templates and configuration sources. Troubleshooting docs show examples of configs sourced from Docker container labels along with unresolved warnings. [Autodiscovery Troubleshooting documentation](https://docs.datadoghq.com/agent/troubleshooting/autodiscovery/).
 
-Tìm bằng chứng tương ứng:
+Look for corresponding evidence:
 
-| Điều cần tìm | Kỳ vọng của lab |
+| What to look for | Lab expectation |
 | --- | --- |
 | Integration | `redisdb` |
-| Provider/source | Có thể xác định template đến từ labels container |
-| Host sau resolve | IP của container Redis trên đường Agent tiếp cận được |
+| Provider/source | Can confirm template came from container labels |
+| Resolved host | Redis container IP on a path reachable by Agent |
 | Port | 6379 |
-| Tag lab | `autodiscovery_lab:labels_v2` |
-| Warnings | Không có lỗi parse/resolve liên quan template này |
+| Lab tag | `autodiscovery_lab:labels_v2` |
+| Warnings | No parse/resolve errors related to this template |
 
-Output thay đổi theo version; không yêu cầu tên heading giống từng ký tự. Điều quan trọng là giải thích được cấu hình nào được tạo cho container nào.
+Output varies by version; do not require character-for-character heading matches. What matters is being able to explain which configuration was generated for which container.
 
-Nếu vẫn thấy `%%host%%` ở phần unresolved, đừng chạy query backend rồi kết luận Datadog chưa ingest. Trước tiên kiểm tra container/runtime listener, điều kiện matching và biến không resolve được.
+If you still see `%%host%%` under unresolved, do not run a backend query and conclude Datadog failed to ingest. First check the container/runtime listener, matching conditions, and unresolvable variables.
 
-Một template đã resolve nhưng trỏ IP sai network cũng chưa đạt yêu cầu. Cấu hình cụ thể là bằng chứng để chẩn đoán kết nối, không phải bằng chứng kết nối thành công.
+A resolved template pointing to an IP on the wrong network is also insufficient. Concrete configuration is diagnostic evidence for connectivity, not proof that connectivity succeeded.
 
-## 10. Kiểm tra check chạy và dữ liệu gửi đi
+## 10. Check running checks and submitted data
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p dd-ad-lab exec -T datadog-agent agent status
 ```
 
-Trong thông tin checks, tìm `redisdb` và đọc instance, lần chạy, warnings/errors cùng số mẫu nếu có. Cần phân biệt:
+In the checks output, locate `redisdb` and read its instance, run count, warnings/errors, and sample count if present. Distinguish:
 
-- Không có check: template chưa được schedule hoặc integration chưa có.
-- Có check nhưng lỗi: đã đi qua discovery, cần xử lý endpoint/auth/permission/schema.
-- Check thành công: kiểm tra đường gửi và dữ liệu ở backend.
+- No check: template not scheduled or integration absent.
+- Check present with error: discovery succeeded, now resolve endpoint/auth/permissions/schema.
+- Check succeeds: verify submission path and backend data.
 
-Một lỗi `connection refused` thường đưa việc điều tra về endpoint/listener/service readiness. Lỗi authentication đưa về credential/ACL. Không sửa JSON ngẫu nhiên khi bằng chứng đang cho thấy một lỗi mạng cụ thể.
+A `connection refused` error typically points investigation to endpoint/listener/service readiness. An authentication error points to credentials/ACL. Do not tweak JSON randomly when evidence points directly to a concrete network error.
 
-Có thể phát thao tác thử nhỏ trên Redis lab:
+You can issue a small test operation against lab Redis:
 
 ```bash
 docker compose -p dd-ad-lab exec -T redis redis-cli SET ad_lab_marker 1
 docker compose -p dd-ad-lab exec -T redis redis-cli GET ad_lab_marker
 ```
 
-Đây là thao tác trên Redis thử của bài học, không chạy trên Redis production. Các lệnh này giúp tạo một khoảng hoạt động biết trước; chúng không bảo đảm một metric trong UI phải bằng đúng số lệnh vừa gõ, vì Agent và các client khác cũng có thể gửi commands.
+These operations are against the lesson's test Redis, never production Redis. They help generate a known window of activity; they do not guarantee a metric in the UI equals the exact number of commands typed, because the Agent and other clients also send commands.
 
-Ở Datadog, tìm một metric của Redis như `redis.net.clients`, lọc tag lab và xem dữ liệu mới:
+In Datadog, find a Redis metric such as `redis.net.clients`, filter by the lab tag, and view fresh data:
 
 ```text
 avg:redis.net.clients{autodiscovery_lab:labels_v2} by {host}
 ```
 
-Metric này mô tả clients, không phải số request HTTP của `orders-api`. Nếu không thấy, kiểm tra tên metric và metadata thật, cửa sổ thời gian, organization/site và trạng thái submission. Có host/container CPU trong UI không thay thế bằng chứng Redis check đã gửi metric riêng.
+This metric describes clients, not `orders-api` HTTP requests. If it does not appear, check actual metric name and metadata, time window, organization/site, and submission status. Having host/container CPU in the UI does not substitute for proof that the Redis check sent its own metrics.
 
-## 11. Thử lỗi endpoint có kiểm soát
+## 11. Controlled endpoint failure test
 
-Một bài kiểm tra hữu ích là cho template sai đúng một yếu tố rồi quan sát lỗi thuộc giai đoạn nào. Trong project lab, đổi port trong label từ 6379 sang một cổng không có Redis listener, ví dụ 6380.
+A useful check is introducing exactly one error in the template and observing which stage fails. In the lab project, change the port in the label from 6379 to a port with no Redis listener, such as 6380.
 
-Áp lại container Redis mang label:
+Reapply the Redis container carrying the label:
 
 ```bash
 docker compose -p dd-ad-lab up -d --force-recreate redis
 ```
 
-Sau khoảng thời gian discovery/collection cần thiết, kiểm tra:
+After the necessary discovery/collection interval, check:
 
 ```bash
 docker compose -p dd-ad-lab exec -T datadog-agent agent configcheck -v
 docker compose -p dd-ad-lab exec -T datadog-agent agent status
 ```
 
-Kỳ vọng về mặt suy luận:
+Expected reasoning outcome:
 
 ```text
-Label vẫn là JSON hợp lệ
-Template có thể resolve được
-Endpoint resolved có port 6380
-Check kết nối Redis không thành công
+Label remains valid JSON
+Template still resolves
+Resolved endpoint has port 6380
+Redis connection check fails
 ```
 
-Không yêu cầu một thông điệp lỗi cố định vì runtime và thời điểm kết nối có thể khác. Mục tiêu là thấy “resolve được” không đồng nghĩa “check thành công”.
+Do not insist on a single fixed error string because runtimes and connection timing can vary. The objective is seeing that "resolving" does not mean "check succeeded".
 
-Khôi phục port 6379 trong label, recreate đúng service Redis rồi xác nhận check phục hồi và có điểm dữ liệu mới. Đừng chỉ mở lại graph còn giữ dữ liệu cũ và gọi đó là thành công sau sửa.
+Restore port 6379 in the label, recreate the `redis` service properly, then confirm the check recovers and fresh data points arrive. Do not merely reopen a graph showing old data and declare the fix successful.
 
-Bài thử này recreate Redis lab và có thể làm mất dữ liệu thử. Không áp dụng như một thao tác chẩn đoán tùy tiện cho service có trạng thái thực.
+This test recreates the lab Redis and can discard test data. Do not apply it as an ad-hoc diagnostic step on stateful real services.
 
-## 12. Label thay đổi phải được áp lên container mới
+## 12. Label changes must be applied to a new container
 
-Sửa file Compose chỉ sửa nguồn khai báo. Container đang tồn tại vẫn có cấu hình/labels được gắn lúc tạo, cho tới khi được thay thế theo cơ chế triển khai.
+Editing the Compose file only changes the declarative source. An existing container keeps the configuration/labels attached at creation time until replaced via the deployment mechanism.
 
-Phân biệt:
+Distinguish:
 
-| Thao tác | Điều xảy ra |
+| Operation | What happens |
 | --- | --- |
-| Sửa JSON trong editor | File thay đổi, runtime chưa nhất thiết đổi |
-| `docker restart` container cũ | Chạy lại cùng container với cấu hình labels cũ |
-| Compose cập nhật/recreate service | Container mới nhận cấu hình khai báo hiện tại |
-| Rebuild image có Dockerfile LABEL mới | Image mới có metadata mới; container cũ vẫn cần được thay |
+| Edit JSON in editor | File changes, runtime does not necessarily change |
+| `docker restart` old container | Reruns the same container with old labels |
+| Compose update/recreate service | New container receives current declared config |
+| Rebuild image with new Dockerfile LABEL | New image has new metadata; old container still needs replacement |
 
-Khi container mới thay thế container cũ, ID sẽ khác; IP có thể thay đổi. Autodiscovery phải gắn template vào container hiện tại và tạo endpoint phù hợp. Không dùng điều kiện “IP nhất định phải khác” làm tiêu chí test vì runtime có thể cấp lại địa chỉ.
+When a new container replaces the old one, its ID will differ; its IP may change. Autodiscovery must attach the template to the current container and produce the matching endpoint. Do not make "IP must definitely change" a test criterion, since the runtime may reassign the same address.
 
-Lưu bằng chứng trước/sau:
+Save before/after evidence:
 
 ```text
 Container ID
-Label thực tế
+Actual label
 Resolved endpoint
-Nguồn cấu hình
-Kết quả check
-Metric mới và timestamp
+Configuration source
+Check result
+Fresh metric and timestamp
 ```
 
-Nếu muốn đổi label gắn từ Dockerfile, cần phân biệt build image và rollout container. Nếu gắn label ở Compose khi deploy, không nhất thiết phải rebuild application image chỉ để thay giá trị môi trường/tag.
+If changing labels baked via a Dockerfile, distinguish image builds from container rollouts. If attaching labels in Compose at deploy time, you do not necessarily need to rebuild the application image just to change environment/tag values.
 
-## 13. Logs label là một cấu hình khác
+## 13. Logs label is a separate configuration
 
-Để chọn logs cho một container, có thể dùng label riêng:
+To select logs for a container, you can use a separate label:
 
 ```yaml
 labels:
@@ -395,25 +395,25 @@ labels:
     [{"source":"redis","service":"orders-cache-lab"}]
 ```
 
-Với stdout/stderr theo Docker log collection, đây là chỉ dẫn nguồn logs; nó không phải Redis metric check. Agent cần bật log collection và có đường đọc logs phù hợp log driver/mounts của môi trường. [Tài liệu Docker Log Collection](https://docs.datadoghq.com/containers/docker/log/).
+For stdout/stderr under Docker log collection, this directs the log source; it is not a Redis metric check. The Agent must have log collection enabled and a log reading path matching the environment's log driver/mounts. [Docker Log Collection documentation](https://docs.datadoghq.com/containers/docker/log/).
 
-Lab cơ sở đang đặt `DD_LOGS_ENABLED=false`. Thêm logs label mà giữ Logs Agent tắt sẽ không tự sinh logs trong backend. Để mở rộng, làm theo cấu hình Docker log collection cho phiên bản/runtime đang dùng, áp lại Agent và chọn đúng nguồn thử.
+The baseline lab set `DD_LOGS_ENABLED=false`. Adding a logs label while keeping the Logs Agent disabled will not automatically produce logs in the backend. To extend, follow Docker log collection config for your version/runtime, reapply the Agent, and pick a proper test source.
 
-Phân biệt ba đường file:
+Distinguish three file paths:
 
-| Đường | Câu hỏi |
+| Path | Question |
 | --- | --- |
-| stdout/stderr của container | Docker log driver lưu/đưa dữ liệu ở đâu? |
-| File bên trong application container | Agent có mount đọc được file đó không? |
-| Path trong logs config | Path nhìn từ Agent có đúng không? |
+| Container stdout/stderr | Where does the Docker log driver store/forward data? |
+| File inside application container | Does the Agent have a mount able to read that file? |
+| Path in logs config | Is the path as seen from the Agent correct? |
 
-Không đặt `/var/log/app.log` vào label rồi mặc định Agent có thể đọc filesystem riêng của mọi container. Với file logs, cần chia sẻ đường dẫn phù hợp và gắn cấu hình đúng lifecycle.
+Do not put `/var/log/app.log` into a label and assume the Agent can read every container's private filesystem. For file logs, share the appropriate path and tie configuration to the right lifecycle.
 
-Dùng một marker thử đã biết để xác minh logs, rồi xem source/service/timestamp và duplicate. Có label đúng cùng check metrics thành công chưa chứng minh logs đang được đọc.
+Use a known test marker to verify logs, then check source/service/timestamp and duplicates. Having the right label alongside a passing metric check does not prove logs are being read.
 
-## 14. Service tags không phải check templates
+## 14. Service tags are not check templates
 
-Các label sau phục vụ Unified Service Tagging:
+The following labels serve Unified Service Tagging:
 
 ```yaml
 labels:
@@ -422,28 +422,28 @@ labels:
   com.datadoghq.tags.version: "7-lab"
 ```
 
-Chúng giúp gắn metadata nhất quán cho telemetry được hỗ trợ. Với phần mềm bên thứ ba không dùng SDK Datadog, các Docker labels này có thể được dùng cho phần tagging liên quan. [Tài liệu Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+They help attach consistent metadata to supported telemetry. For third-party software not using a Datadog SDK, these Docker labels can supply the corresponding tagging. [Unified Service Tagging documentation](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-So sánh:
+Comparison:
 
-| Label family | Mục đích |
+| Label family | Purpose |
 | --- | --- |
-| `com.datadoghq.ad.checks` | Khai báo integration/check instances |
-| `com.datadoghq.ad.logs` | Khai báo log collection cho container |
-| `com.datadoghq.tags.*` | Nhận diện environment/service/version |
-| Label nghiệp vụ tùy ý | Metadata Docker; việc đưa thành tag cần cơ chế phù hợp |
+| `com.datadoghq.ad.checks` | Declare integration/check instances |
+| `com.datadoghq.ad.logs` | Declare log collection for the container |
+| `com.datadoghq.tags.*` | Identify environment/service/version |
+| Arbitrary business labels | Docker metadata; converting to tags requires appropriate mechanisms |
 
-Một label tự đặt `team:platform` không mặc nhiên trở thành mọi loại Datadog tag ở mọi tín hiệu. Xác minh extraction và metadata thực tế trước khi viết query phụ thuộc nó.
+A custom label `team:platform` does not automatically become every kind of Datadog tag across every signal. Verify extraction and actual metadata before writing queries that depend on it.
 
-Cũng không dùng Redis integration name `redisdb` làm tên service của mọi ứng dụng đang gọi Redis. Service tag cần thể hiện phạm vi bạn muốn quan sát, còn integration name chỉ định logic check.
+Nor should you use the Redis integration name `redisdb` as the service name for every application calling Redis. The `service` tag should represent the scope you want to observe, whereas the integration name specifies the check logic.
 
-Traces vẫn cần instrumentation và đường gửi APM riêng. Gắn service labels không tự tạo span hoặc tự theo dõi mọi request.
+Traces still require instrumentation and a separate APM ingestion path. Attaching service labels does not automatically create spans or trace every request.
 
-## 15. Credential trong template phải được quản lý riêng
+## 15. Credentials in templates must be managed separately
 
-Không ghi mật khẩu thật vào labels. Người có quyền inspect container hoặc đọc cấu hình triển khai có thể thấy metadata đó.
+Never write real passwords into labels. Anyone with permission to inspect containers or read deployment configs can see that metadata.
 
-Ví dụ hình thức thêm credential vào instance:
+Illustrative form of adding a credential to an instance:
 
 ```json
 {
@@ -453,17 +453,17 @@ Ví dụ hình thức thêm credential vào instance:
 }
 ```
 
-Điểm dễ nhầm: biến `REDIS_PASSWORD` ở đây phải có trong môi trường mà Agent process nhìn thấy. Đặt một biến chỉ trên Redis container không tự truyền nó sang Agent. Cơ chế authentication của Redis cũng phải được cấu hình đúng riêng; label không thay mật khẩu của Redis server.
+Common pitfall: the `REDIS_PASSWORD` variable here must exist in the environment seen by the Agent process. Setting a variable only on the Redis container does not automatically pass it to the Agent. Redis authentication must also be configured properly on its own; a label does not change the Redis server's password.
 
-Env template giảm việc hardcode secret trong label, nhưng env vẫn là dữ liệu nhạy cảm có thể đọc bởi người có quyền phù hợp. Không coi nó là một ranh giới bảo mật đối với quản trị Docker.
+Env templates avoid hardcoding secrets inside labels, yet env remains sensitive data readable by users with appropriate privileges. Do not treat it as a security boundary against Docker administrators.
 
-Khi dùng secret backend, Datadog có cơ chế secrets management và tham chiếu theo backend/phiên bản hỗ trợ. Chọn cách được triển khai trong tổ chức, cấp quyền lấy secret và kiểm tra việc resolve; không sao chép một chuỗi tham chiếu mà chưa cấu hình backend. [Tài liệu Agent Secrets Management](https://docs.datadoghq.com/agent/configuration/secrets-management/).
+When using a secret backend, Datadog provides secrets management and reference syntax depending on supported backends/versions. Choose the method deployed in your organization, grant permission to fetch secrets, and verify resolution; do not copy a reference string without configuring the backend. [Agent Secrets Management documentation](https://docs.datadoghq.com/agent/configuration/secrets-management/).
 
-Khi rotate credential, xác định tầng nào cập nhật giá trị và cần reload/recreate gì. Tiếp tục kiểm tra check authentication thành công, tránh chỉ xác nhận file secret đã đổi.
+When rotating credentials, identify which layer updates the value and what reload/recreate is needed. Continue checking that check authentication succeeds rather than only confirming the secret file changed.
 
-## 16. Tương thích label v1 và nhiều check
+## 16. Label v1 compatibility and multiple checks
 
-Các Agent cũ có bộ label v1 như:
+Older Agents have a v1 label set such as:
 
 ```yaml
 labels:
@@ -472,65 +472,65 @@ labels:
   com.datadoghq.ad.instances: '[{"host":"%%host%%","port":6379}]'
 ```
 
-Đây là cú pháp khác với object v2 trong bài. Nếu phải duy trì bản cũ, dùng template đúng version và kiểm tra cách liên kết cấu hình khi có nhiều checks/instances. Không đổi một label đơn lẻ trong bộ v1 rồi coi đó là migration hoàn chỉnh.
+This is a different syntax from the v2 object in this lesson. If you must maintain an older version, use the matching version's template and check how configurations pair when there are multiple checks/instances. Do not change a single label in the v1 set and call it a complete migration.
 
-Không gắn đồng thời cả bộ v1 và v2 cho cùng mục đích chỉ để hy vọng một bộ được đọc. Chọn một định dạng phù hợp Agent đang chạy và dùng diagnostics để chứng minh nguồn cấu hình có hiệu lực.
+Do not attach both v1 and v2 sets for the same purpose hoping one gets read. Choose one format matching your running Agent and use diagnostics to prove which config source is active.
 
-V2 có thể chứa nhiều integration keys hoặc nhiều instances khi cần. Chỉ làm vậy nếu container thực sự cung cấp các endpoint tương ứng và bạn giải thích được mỗi check đo gì. Hai instance cùng trỏ một Redis không tự trở thành hai replica; nó có thể chỉ là hai cách thu cùng nguồn.
+V2 can hold multiple integration keys or multiple instances when needed. Only do so if the container actually exposes the corresponding endpoints and you can explain what each check measures. Two instances pointing at the same Redis do not become two replicas; they may simply be two ways of collecting the same source.
 
-Đừng dùng label để thay việc cài integration còn thiếu. Với integration không có trong image, cần image/installation phù hợp; với check cần filesystem/process access đặc thù, phải xem hướng dẫn hỗ trợ riêng.
+Do not use labels to substitute for installing a missing integration. If an integration is absent from the image, you need the right image/installation; if a check requires special filesystem/process access, consult its specific support guide.
 
-## 17. Giới hạn phạm vi và tránh cấu hình trùng
+## 17. Limit scope and avoid duplicate configuration
 
-Một Agent nhìn thấy nhiều container không có nghĩa phải tạo check cho tất cả. Quy tắc include/exclude của container discovery, nguồn templates và nhãn thực tế đều ảnh hưởng phạm vi thu.
+The Agent seeing many containers does not mean checks should be created for all of them. Container discovery include/exclude rules, template sources, and actual labels all affect collection scope.
 
-Khi thiếu check, xem filters hiện hữu trước khi bổ sung template khác. Khi có nhiều dữ liệu hơn dự kiến, xem số resolved instances và nguồn provider trước khi giảm query bằng một phép trung bình có thể che duplicate.
+When a check is missing, check existing filters before adding another template. When more data arrives than expected, inspect resolved instance counts and provider sources before hiding duplicates in a query with an average.
 
-Một bảng kiểm phạm vi hữu ích:
+A helpful scope checklist:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Có bao nhiêu Agent thu cùng host/service? | Xác định chủ sở hữu đường thu |
-| Có bao nhiêu instance check cho endpoint này? | Phát hiện cấu hình lặp hoặc nhiều mục đích |
-| Có default/file/label cùng integration? | Hiểu nguồn nào đang được schedule |
-| Filter nào áp dụng cho container? | Giải thích container bị bỏ qua |
-| Tag nào được tạo theo mỗi instance? | Viết query và quản lý series đúng |
-| Template có được gắn sang môi trường khác? | Tránh credential/endpoint sai khi rollout |
+| How many Agents collect the same host/service? | Identify ownership of the collection path |
+| How many check instances target this endpoint? | Detect duplicate configs or multiple purposes |
+| Are default/file/label configs sharing an integration? | Understand which source is scheduled |
+| Which filters apply to containers? | Explain skipped containers |
+| Which tags are produced per instance? | Write accurate queries and manage series |
+| Are templates propagated to other environments? | Avoid wrong credentials/endpoints during rollout |
 
-Giữ tag lab ổn định như `autodiscovery_lab:labels_v2`. Không đặt timestamp, request ID hoặc user ID vào instance tags để tìm lần thử; các giá trị thay đổi liên tục có thể làm số series tăng mà không giúp quan sát dài hạn.
+Keep lab tags stable, such as `autodiscovery_lab:labels_v2`. Do not put timestamps, request IDs, or user IDs into instance tags to track trial runs; continuously changing values can inflate series counts without helping long-term observation.
 
-Với nhiều replica, cần biết mỗi endpoint được thu một lần theo thiết kế nào. Autodiscovery hỗ trợ tài nguyên động; nó không miễn yêu cầu thiết kế semantics và quyền sở hữu dữ liệu.
+With multiple replicas, know by design how each endpoint is collected once. Autodiscovery handles dynamic resources; it does not waive the need to design semantics and data ownership.
 
-## 18. Lỗi thường gặp và bài thực hành hoàn chỉnh
+## 18. Common errors and complete practice exercise
 
-| Triệu chứng | Hướng chẩn đoán |
+| Symptom | Diagnostic direction |
 | --- | --- |
-| Không thấy labels trong inspect | Đúng container/project, vị trí `labels`, đã recreate chưa? |
-| Docker có label nhưng Agent không có template | Runtime access, provider, filter và version |
-| Có parse error | JSON bên trong chuỗi YAML và tên key |
-| Template unresolved | Container matching, biến được hỗ trợ, metadata nguồn |
-| Resolved nhưng connection refused | IP/port/listener/readiness/network |
-| Authentication failed | Credential nhìn từ Agent, Redis auth/ACL |
-| Có Redis metrics dù label sai | Default auto-configuration hoặc nguồn cấu hình khác |
-| Metrics trùng hoặc khó giải thích | Agent/instance/provider/endpoint và tag |
-| Có metrics nhưng không có logs | Logs Agent, nguồn, driver, mounts và logs label |
-| Có service tag nhưng không có traces | Instrumentation/APM là đường cấu hình riêng |
-| Sửa file nhưng vẫn dùng port cũ | Label runtime cũ, chưa recreate đúng service |
-| Recreate xong query trống | Discovery delay, IP/identity mới, timeframe và submission |
+| Labels missing in inspect | Right container/project, `labels` placement, recreated yet? |
+| Docker has label but Agent lacks template | Runtime access, provider, filters, and version |
+| Parse error present | JSON inside YAML string and key names |
+| Template unresolved | Container matching, supported variables, source metadata |
+| Resolved but connection refused | IP/port/listener/readiness/network |
+| Authentication failed | Credentials seen by Agent, Redis auth/ACL |
+| Redis metrics exist despite broken label | Default auto-configuration or another config source |
+| Duplicate or hard-to-explain metrics | Agent/instance/provider/endpoint and tags |
+| Metrics exist but no logs | Logs Agent, source, driver, mounts, and logs label |
+| Service tag exists but no traces | Instrumentation/APM is a separate config path |
+| Edited file but still using old port | Old runtime label, target service not recreated |
+| Query empty after recreate | Discovery delay, new IP/identity, timeframe, and submission |
 
-Bài thực hành gồm bốn mốc:
+The practice exercise has four milestones:
 
-1. Dùng Compose lab, kiểm tra label thực tế và cấu hình resolved đến từ labels.
-2. Chứng minh Redis check chạy thành công và có metric mới mang tag lab.
-3. Đổi sai port trong label, phân biệt lỗi check với lỗi parse/resolve, sau đó khôi phục.
-4. Recreate Redis, đối chiếu container ID/endpoint và xác nhận dữ liệu tiếp tục đến mà không hardcode IP.
+1. Using the Compose lab, verify actual container labels and that resolved configuration originates from labels.
+2. Prove the Redis check runs successfully and fresh metrics arrive with the lab tag.
+3. Intentionally break the port in the label, distinguish check failure from parse/resolve failure, then restore it.
+4. Recreate Redis, reconcile container ID/endpoint, and verify data continues arriving without hardcoding IPs.
 
-Dọn đúng project lab khi kết thúc. Nếu project chỉ chứa tài nguyên do bài này tạo, có thể dùng:
+Clean up only the lab project when finished. If the project contains only resources created for this lesson, you can run:
 
 ```bash
 docker compose -p dd-ad-lab down
 ```
 
-Không thêm tùy chọn xóa volumes hay dùng cleanup toàn Docker host nếu không có mục tiêu riêng. Trên project dùng chung, dừng/xóa đúng service thử thay vì áp lệnh dọn cả project.
+Do not add volume-removal flags or run host-wide Docker cleanups without a specific reason. On shared projects, stop/remove only the test services rather than tearing down the entire project.
 
-Kết quả cần ghi lại là Agent version, container ID, label template, endpoint resolved, nguồn provider, kết quả check và một metric mới cùng thời gian. Không ghi credentials. Khi có đủ các bằng chứng đó, bạn có thể giải thích vì sao một container được giám sát và xác định đúng giai đoạn gặp lỗi khi dữ liệu biến mất.
+Record Agent version, container ID, label template, resolved endpoint, provider source, check result, and a fresh metric with timestamp. Do not record credentials. With that evidence, you can explain why a container is monitored and pinpoint the exact failing stage when data disappears.

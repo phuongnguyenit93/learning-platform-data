@@ -1,81 +1,81 @@
-# Đánh giá false positive, false negative và dữ liệu thưa
+# Evaluating False Positives, False Negatives, and Sparse Data
 
-Một monitor ít gửi thông báo chưa chắc phát hiện tốt. Nó có thể đang lọc đúng nhiễu, nhưng cũng có thể bỏ qua tình huống quan trọng vì threshold, scope hoặc dữ liệu không đủ để đánh giá. Muốn cải thiện cảnh báo Datadog, cần nhìn cả báo thừa, bỏ sót và độ phủ dữ liệu.
+A monitor sending few notifications does not automatically detect well. It might be filtering noise accurately, yet it could equally be missing critical events because thresholds, scope, or data lack coverage to evaluate. Improving Datadog alerts requires looking at false alarms, misses, and data coverage together.
 
-Bài học thuộc chương **Cảnh báo nâng cao**, hướng dẫn đánh giá false positive/false negative theo mục tiêu vận hành và phân tích ảnh hưởng của dữ liệu thưa. Các metric, nhãn tình huống, con số và kết quả so sánh đều tự dựng cho lab. Bài viết không đọc dữ liệu tài khoản thật, chạy query, tạo/sửa monitor, gây lỗi hoặc gửi thông báo thử.
+This lesson belongs to the **Advanced Alerting** chapter, guiding how to evaluate false positives/false negatives against operational goals and analyze sparse-data effects. Metrics, scenario labels, figures, and comparison results are all self-constructed for lab purposes. This article does not read real account data, run queries, create/edit monitors, induce failures, or send test notifications.
 
-## 1. Định nghĩa “cần cảnh báo” trước khi đếm đúng/sai
+## 1. Define "Alert-Worthy" Before Counting Right vs. Wrong
 
-Một cảnh báo chỉ có thể được gọi đúng hay sai so với một mục tiêu cụ thể. “CPU vượt 85%” là điều kiện kỹ thuật; “cần nhóm trực điều tra CPU checkout kéo dài” là một mục tiêu hành động cần thêm scope, thời gian và context.
+An alert can only be called right or wrong against a concrete goal. "CPU above 85%" is a technical condition; "on-call needs to investigate sustained checkout CPU" is an actionable goal requiring scope, timing, and context.
 
-Ghi tối thiểu:
+Record at minimum:
 
 ```text
-Tình huống cần phát hiện:
-Đối tượng/service/group:
-Mức tác động hoặc hành động cần thiết:
-Khoảng thời gian cần phát hiện:
-Những tình huống dự kiến không cần cùng hành động:
-Nguồn bằng chứng xác định tình huống:
+Scenario to detect:
+Target/service/group:
+Impact level or required action:
+Timeframe within which detection is needed:
+Expected scenarios not requiring the same action:
+Evidence source confirming the scenario:
 ```
 
-Nếu monitor được thiết kế để cảnh báo nguy cơ trước tác động, một thông báo xuất hiện mà chưa có lỗi người dùng không tự là false positive. Nếu nhóm không có hành động cho một đỉnh hợp lệ đã biết, cảnh báo đó có thể là tín hiệu cần thiết kế lại theo mục tiêu, dù phép so threshold vẫn đúng.
+If a monitor is designed to warn of risk ahead of impact, an alert firing before user errors occur is not automatically a false positive. If the team has no action for a known valid spike, that alert signals a need to redesign toward the goal, even if the threshold check was technically true.
 
-Tách hai mức đánh giá:
+Separate two evaluation layers:
 
-| Mức | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Đúng logic cấu hình | Query và trạng thái có tuân theo thiết kế đã chọn không? |
-| Hữu ích với mục tiêu | Thiết kế có phát hiện tình huống cần hành động, với nhiễu/độ trễ phù hợp không? |
+| Logical configuration accuracy | Do query and status follow the chosen design? |
+| Goal usefulness | Does the design catch actionable scenarios with acceptable noise and latency? |
 
-Một monitor có thể hoàn toàn đúng logic nhưng ít hữu ích vì theo dõi sai đối tượng hoặc mốc không dẫn tới hành động. Cũng có thể thiết kế hợp lý nhưng đường thu/routing làm mục tiêu đầu cuối chưa đạt.
+A monitor can be logically spotless yet unhelpful because it watches the wrong target or threshold. Or the design can be sound while ingestion/routing breaks the end-to-end goal.
 
-## 2. TP, FP, FN và TN phải dùng cùng đơn vị đánh giá
+## 2. TP, FP, FN, and TN Must Share the Same Evaluation Unit
 
-| Thực tế theo nhãn độc lập | Monitor phát hiện phù hợp | Monitor không phát hiện phù hợp |
+| Reality per independent label | Monitor detected appropriately | Monitor did not detect appropriately |
 |---|---|---|
-| Có tình huống cần phát hiện | True positive — TP | False negative — FN |
-| Không có tình huống cần phát hiện | False positive — FP | True negative — TN |
+| Actionable scenario occurred | True positive — TP | False negative — FN |
+| No actionable scenario occurred | False positive — FP | True negative — TN |
 
-“Phù hợp” cần được định nghĩa: đúng phạm vi, đúng thời gian cho phép và đúng loại tín hiệu. Một thông báo cho service khác không tự được tính là phát hiện đúng sự cố đang đánh giá.
+"Appropriately" must be defined: right scope, within allowed detection latency, and right signal type. An alert on a different service does not automatically count as catching the incident under review.
 
-Chọn đơn vị trước:
+Choose the unit first:
 
-- **Episode/tình huống:** một đợt cần hành động được tính một lần theo quy ước gộp.
-- **Window đánh giá:** mỗi khoảng thời gian cố định và scope cụ thể là một mẫu.
-- **Group:** xác định tình huống theo host/region hoặc đơn vị sở hữu cần xử lý.
+- **Episode/scenario:** one actionable event counted once per grouping convention.
+- **Evaluation window:** each fixed time interval and concrete scope counts as one sample.
+- **Group:** scenarios tracked by host/region or remediating ownership unit.
 
-Không trộn một FN tính theo incident với hàng trăm TP tính theo từng evaluation vượt mốc của cùng incident. Khi so candidate, giữ quy ước gộp và ghép alert–tình huống nhất quán.
+Do not mix one incident-level FN against hundreds of per-evaluation TPs from the same incident. When comparing candidates, keep episode-grouping and alert-to-incident matching rules consistent.
 
-Một episode có thể có nhiều group alert và nhiều renotify. Số thông báo là một số đo tải vận hành riêng, không tự là số sự cố phát hiện đúng.
+One episode can emit multiple group alerts and renotifications. Notification count is a separate operational-load measure, not the count of correctly detected incidents.
 
-## 3. Nhãn thực tế cần độc lập với chính monitor
+## 3. Ground-Truth Labels Must Be Independent of the Monitor
 
-Nguồn nhãn có thể là incident timeline, ghi nhận điều tra, kiểm tra triệu chứng độc lập, dữ liệu nghiệp vụ hoặc thay đổi hệ thống đã được xác minh trong phạm vi được phép. Không dùng “monitor đã báo” làm định nghĩa duy nhất của “có tình huống cần báo”.
+Label sources can be incident timelines, investigation logs, independent symptom checks, business metrics, or verified system changes within authorized scope. Do not use "the monitor fired" as the sole definition of "an actionable event happened."
 
-Với mỗi nhãn:
+For each label:
 
 ```text
-Tham chiếu tình huống:
-Thời điểm bắt đầu/kết thúc và múi giờ:
-Service/group liên quan:
-Điều cần hành động và bằng chứng:
-Khoảng phát hiện được chấp nhận:
-Mức độ chắc chắn:
-Can thiệp bảo trì, mute hoặc thay cấu hình liên quan:
+Scenario reference:
+Start/end timestamps and time zone:
+Related service/group:
+Actionable condition and evidence:
+Acceptable detection window:
+Confidence level:
+Related maintenance, mutes, or config edits:
 ```
 
-Giữ nhãn **chưa chắc chắn** nếu thiếu bằng chứng. Nhưng cũng cần phân biệt một tình huống chưa biết có thật với một incident đã xác nhận mà telemetry lại thiếu.
+Keep an **uncertain** label when evidence is missing. Also distinguish an unconfirmed scenario from a confirmed incident where telemetry was lost.
 
-Nếu incident được xác nhận độc lập và monitor không phát hiện vì mất dữ liệu, đó vẫn là một lần thất bại của mục tiêu giám sát đầu cuối khi nằm trong phạm vi đã cam kết. Có thể phân loại nguyên nhân là “độ phủ dữ liệu”, nhưng không âm thầm loại khỏi tổng để làm recall trông cao.
+If an incident is independently confirmed and the monitor missed it due to missing data, that remains an end-to-end monitoring failure within committed scope. You can categorize its cause as "data coverage," yet must not silently drop it from totals just to make recall look high.
 
-Nếu chỉ muốn đánh giá logic trên những window đủ dữ liệu, báo tập con đó riêng và ghi rõ những ca bị loại. Người đọc cần thấy cả khả năng của logic khi có dữ liệu lẫn lỗ hổng quan sát của hệ thống.
+If you also evaluate logic strictly over windows with sufficient data, report that subset separately and disclose excluded cases. Readers need to see both logic performance when data exists and system visibility gaps.
 
-Không chép raw logs hoặc thông tin riêng vào báo cáo rộng để chứng minh nhãn. Dùng tham chiếu được quản lý quyền và tóm tắt kỹ thuật cần thiết.
+Do not copy raw logs or private details into broad reports just to justify labels. Use access-controlled references and concise technical summaries.
 
-## 4. Precision và recall giúp đọc hai loại sai khác nhau
+## 4. Precision and Recall Capture Two Different Failure Modes
 
-Ví dụ tự dựng gồm 15 tình huống cần phát hiện. Candidate A phát hiện 12, bỏ sót 3 và có 8 episode cảnh báo không tương ứng mục tiêu:
+Self-constructed example with 15 actionable scenarios. Candidate A catches 12, misses 3, and produces 8 alert episodes matching no target scenario:
 
 ```text
 TP = 12
@@ -86,334 +86,334 @@ Precision = TP / (TP + FP) = 12 / 20 = 60%
 Recall    = TP / (TP + FN) = 12 / 15 = 80%
 ```
 
-Precision trả lời trong các episode được tính là phát hiện, bao nhiêu phần phù hợp nhãn mục tiêu. Recall trả lời trong các tình huống cần phát hiện, bao nhiêu phần đã được phát hiện phù hợp.
+Precision answers: among episodes counted as detections, what share matched target labels? Recall answers: among actionable scenarios, what share was appropriately caught?
 
-Với mẫu số bằng 0, ghi chưa xác định theo phép đo này. Không có alert không đủ để ghi precision 100%; không có tình huống được gán nhãn cũng không đủ để kết luận recall 100%.
+When a denominator is 0, mark it undefined under that metric. Zero alerts is not enough to claim 100% precision; zero labeled scenarios is not enough to claim 100% recall.
 
-Hai tỷ lệ chưa nói cảnh báo tới sớm hay muộn, có đúng người nhận không hoặc nhãn có chắc không. Kèm theo số đếm gốc, phạm vi, độ trễ và các ca chưa chắc chắn.
+Neither ratio reveals whether alerts arrived early or late, reached the right owner, or relied on shaky labels. Always pair raw counts, scope, latency, and uncertain cases.
 
-Không đặt mục tiêu “giảm FP” một mình. Có thể giảm FP bằng cách làm monitor gần như không báo nữa, đồng thời làm FN tăng mạnh.
+Never chase "lower FP" in isolation. You can drive FP down simply by making a monitor barely fire, sending FN soaring.
 
-## 5. Accuracy dễ gây hiểu nhầm khi sự cố hiếm
+## 5. Accuracy Misleads When Incidents Are Rare
 
-Ví dụ khác, dùng **10000 window cố định**, trong đó chỉ 10 window được gán nhãn có tình huống cần phát hiện. Một monitor không phát hiện bất cứ window nào sẽ có:
+Another example uses **10,000 fixed windows**, only 10 of which are labeled actionable. A monitor detecting nothing at all produces:
 
 ```text
-TP = 0, FP = 0, FN = 10, TN = 9990
-Accuracy = (TP + TN) / 10000 = 99,9%
+TP = 0, FP = 0, FN = 10, TN = 9,990
+Accuracy = (TP + TN) / 10000 = 99.9%
 Recall = 0 / 10 = 0%
 ```
 
-Accuracy trông rất cao nhưng monitor bỏ sót toàn bộ tình huống trong ví dụ. Đây là lý do cần đọc recall, các ca quan trọng và độ phủ thay vì chỉ chọn một tỷ lệ tổng thể.
+Accuracy looks impressive while the monitor missed every single incident in the example. This is why you inspect recall, high-impact cases, and coverage instead of picking one headline percentage.
 
-Ví dụ window này dùng đơn vị khác ví dụ episode ở mục 4; không cộng các số của hai ví dụ với nhau. Nếu muốn dùng TN hoặc false-positive rate, phải định nghĩa rõ tập “không có sự cố” và cách lấy các window đó.
+This window example uses a different unit than Section 4's episode example; never add numbers across the two. To use TN or false-positive rate, explicitly define the "non-incident" set and how windows are sampled.
 
-Trong vận hành, chọn nhiều window bình thường hơn có thể làm accuracy đổi mà không thay cách monitor phát hiện incident. Ghi cách chọn dữ liệu để người đọc không bị một con số lớn đánh lạc hướng.
+In operations, adding more normal windows shifts accuracy without changing how the monitor detects incidents. Document data selection so large percentages do not mislead readers.
 
-Một tập chỉ có vài incident cũng chưa đủ để cam kết hiệu năng tương lai. Đọc từng ca, mức chắc chắn và phần workload chưa gặp thay vì dùng nhiều chữ số sau dấu phẩy để tạo cảm giác chính xác.
+A dataset with only a handful of incidents also cannot promise future performance. Inspect individual cases, confidence, and unseen workloads rather than printing excessive decimal places to feign precision.
 
-## 6. Dữ liệu thưa là đặc điểm của nguồn hoặc là vấn đề cần điều tra
+## 6. Sparse Data Is Either a Source Trait or an Investigation Target
 
-Datadog có hướng dẫn [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/). Dữ liệu báo không thường xuyên có thể làm query/evaluation khác dự kiến, dù graph đường nhìn có vẻ liên tục.
+Datadog provides guidance in [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/). Infrequent reporting can make queries/evaluations behave unexpectedly, even when line charts look continuous.
 
-| Loại thưa | Ví dụ tự dựng | Ý nghĩa cần xác định |
+| Sparsity type | Self-constructed example | Meaning to clarify |
 |---|---|---|
-| Thưa theo contract | Job chỉ chạy mỗi vài giờ | Không có điểm giữa các lần chạy có thể bình thường |
-| Thưa vì ít hoạt động | Endpoint hiếm có request | Percentile/ratio dựa trên ít observation |
-| Thưa do chỉ báo sự kiện | Metric chỉ phát khi có lỗi | Im lặng chưa phân biệt hết lỗi với mất đường thu |
-| Thưa bất thường | Gauge phải báo đều nhưng bị đứt | Cần điều tra telemetry/nguồn |
-| Lệch thời điểm giữa các nguồn | Numerator và denominator tới khác lúc | Arithmetic có thể thiếu cặp dữ liệu |
-| Đến trễ/backfill | Timestamp cũ xuất hiện sau | Cửa sổ đã đánh giá có thể chưa đủ điểm |
+| Sparse by contract | Job runs every few hours | Absence of points between runs can be normal |
+| Sparse from low activity | Endpoint rarely gets requests | Percentiles/ratios rest on few observations |
+| Sparse from event-only emission | Metric emits only on errors | Silence alone does not separate zero errors from lost collection |
+| Unexpectedly sparse | Gauge meant to emit steadily breaks | Investigate telemetry/source |
+| Cross-source time skew | Numerator and denominator arrive at different times | Arithmetic can miss paired data |
+| Late/backfilled | Old timestamps arrive afterward | Evaluated window may have lacked points |
 
-Dùng bars/điểm dữ liệu và hover để xem cadence thực theo hướng dẫn nguồn. Một đoạn line thẳng nối hai điểm xa nhau không chứng minh đã có phép đo tại mọi thời điểm ở giữa.
+Use bar/point views and hover tooltips to check actual cadence per source docs. A straight line connecting two distant points does not prove measurements existed in between.
 
-Không biến dữ liệu thưa thành nhãn “không có sự cố” ngay. Trước hết ghi nhịp kỳ vọng, timestamp, filter/group và những gì nguồn thật sự phát khi không có hoạt động.
+Do not label sparse data "no incident" immediately. First record expected cadence, timestamps, filters/groups, and what the source genuinely emits during idle periods.
 
-Một bản contract tốt cho đánh giá FP/FN cần nói rõ phần nào là giá trị 0 thật, phần nào là không có observation và phần nào là dữ liệu chưa tới kịp.
+A solid data contract for FP/FN review clearly separates true zero values, absent observations, and data that arrived too late.
 
-## 7. Evaluation bị skip không phải một phép đo âm tính mới
+## 7. A Skipped Evaluation Is Not a Fresh Negative Measurement
 
-Datadog phân biệt kết quả evaluation với trạng thái monitor được giữ theo group. Với dữ liệu thưa, evaluation có thể bị skip và trạng thái trước không đổi theo cơ chế tương ứng. Xem [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/).
+Datadog distinguishes evaluation outcomes from monitor status retained per group. With sparse data, evaluations can skip while prior status stays unchanged under that mechanism. See [Troubleshooting Monitor Alerts](https://docs.datadoghq.com/monitors/guide/troubleshooting-monitor-alerts/).
 
-Từ đó, khi đánh giá chất lượng cảnh báo, cần tách:
+Accordingly, separate when scoring alert quality:
 
-| Quan sát | Điều đã biết | Kết luận không nên tự thêm |
+| Observation | What is known | Conclusion not to invent |
 |---|---|---|
-| Evaluation có đủ dữ liệu và không thỏa điều kiện | Query đã cho kết quả theo cấu hình | Mọi vấn đề ngoài scope cũng không tồn tại |
-| Evaluation skip, trạng thái cũ OK | Chưa có cập nhật trạng thái từ lần đánh giá đó | Hệ thống vừa được đo khỏe |
-| Evaluation skip, trạng thái cũ ALERT | Trạng thái cảnh báo còn được giữ | Có một lần vượt threshold mới |
-| Không nhận thông báo | Chưa thấy delivery ở nơi đang nhìn | Query chắc chắn không phát hiện |
-| Group biến mất khỏi status | Group không còn được giữ theo vòng đời hiện có | Group đã hồi phục bằng dữ liệu |
+| Evaluation had enough data and did not trigger | Query yielded a result per config | Issues outside scope do not exist either |
+| Evaluation skipped, prior status OK | No status update from that evaluation | System was freshly measured healthy |
+| Evaluation skipped, prior status ALERT | Prior alert state remains held | A fresh threshold breach just happened |
+| No notification received | No delivery observed where checked | Query definitely did not detect |
+| Group vanished from status | Group no longer retained under current lifecycle | Group recovered via data |
 
-Trong báo cáo, đếm window đủ dữ liệu, window không đủ và episode đã được gán nhãn riêng. Nếu một monitor im lặng vì không đánh giá được nhiều window, sự giảm FP bề ngoài có thể chỉ là giảm độ phủ.
+In reports, tally sufficient-data windows, insufficient windows, and labeled episodes separately. If a monitor looks quiet because it skips evaluating many windows, apparent FP drops may merely reflect lost coverage.
 
-Một incident thực được xác nhận trong khoảng skip vẫn cần được ghi vào đánh giá mục tiêu đầu cuối. Chỉ số conditional recall trên các ca có dữ liệu có thể hữu ích cho phân tích, nhưng phải đặt cạnh tỷ lệ không đánh giá được và tổng ca bị bỏ sót.
+Confirmed incidents occurring during skipped stretches still belong in end-to-end scoring. Conditional recall over data-present cases can aid analysis, provided it sits beside un-evaluable rates and total missed incidents.
 
-## 8. Arithmetic với các nguồn thưa có thể làm phần dữ liệu được xét khác dự kiến
+## 8. Arithmetic on Sparse Sources Can Alter Evaluated Data
 
-Một tỷ lệ có thể cần hai nguồn đồng thời. Nếu numerator/denominator không cùng có mặt, phép tính không tự mang ý nghĩa như khi cả hai đều đầy đủ.
+A ratio may require two simultaneous sources. If numerator and denominator are not present together, division does not automatically mean what it does when both are complete.
 
-Bảng raw observation tự dựng trước các biến đổi query:
+Self-constructed raw observation table prior to query transforms:
 
-| Khoảng | Errors | Requests | Điều có thể tính trực tiếp từ cặp đã thấy |
+| Interval | Errors | Requests | What can be computed directly from seen pairs |
 |---|---:|---:|---|
 | T1 | 4 | 100 | 4% |
-| T2 | Chưa có điểm | 100 | Chưa đủ cặp raw để kết luận tỷ lệ |
-| T3 | 4 | Chưa có điểm | Chưa đủ cặp raw để kết luận tỷ lệ |
+| T2 | No point yet | 100 | Insufficient raw pair to conclude ratio |
+| T3 | 4 | No point yet | Insufficient raw pair to conclude ratio |
 
-Kết quả monitor thực còn phụ thuộc type, modifiers, alignment và evaluation path. Không lấy T1 làm đại diện cho toàn bộ ba khoảng mà không xem những biến đổi đó.
+Actual monitor outcomes also depend on metric types, modifiers, alignment, and evaluation path. Do not take T1 as representative of all three intervals without checking those transformations.
 
-Datadog mô tả trường hợp denominator bằng 0/thưa và nhiều bucket null có thể làm evaluation bị bỏ qua tại [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
+Datadog notes zero/sparse denominators and multiple null buckets can cause skipped evaluations in [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
 
-Với metric COUNT lab giả định theo khoảng gửi, một query tỷ lệ tham khảo có thể được thiết kế theo đường `as_count()`:
+For hypothetical interval-count COUNT metrics, a reference ratio query can follow the `as_count()` path:
 
 ```text
 sum(last_5m):sum:lab.checkout.errors{env:lab,service:checkout}.as_count() / sum:lab.checkout.requests{env:lab,service:checkout}.as_count() > 0.05
 ```
 
-Mốc `0.05` là fraction 5% trong ví dụ. Query chưa chạy; metric contract, cùng scope và cách báo khi không có hoạt động phải được xác nhận tại nơi dùng.
+`0.05` represents a 5% fraction here. This query is unexecuted; metric contract, matching scope, and idle-reporting behavior must be verified where used.
 
-`as_count()` thay thứ tự arithmetic/time aggregation trong monitor; xem [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/). Đừng thêm modifier chỉ để có số mà chưa xác định tỷ lệ tổng cửa sổ hay phép tổng hợp các tỷ lệ theo bucket là mục tiêu.
+`as_count()` changes arithmetic and time-aggregation order in monitors; see [as_count() in Monitor Evaluations](https://docs.datadoghq.com/monitors/guide/as-count-in-monitor-evaluations/). Do not add modifiers just to produce numbers before deciding whether whole-window ratios or aggregated per-bucket ratios are the goal.
 
-Nếu mẫu số thực bằng 0 hoặc không có dữ liệu hợp lệ, tự thay nó thành 1 tạo ra một đại lượng khác. Điều đó có thể giảm lỗi hiển thị nhưng không tự sửa độ phủ hay chất lượng nhãn.
+If real denominators equal 0 or lack valid data, swapping them to 1 invents a different metric. That reduces display gaps yet does not fix coverage or label quality.
 
-## 9. Điền thiếu bằng zero hoặc last value có thể đổi cả FP lẫn FN
+## 9. Filling Gaps with Zero or Last Value Shifts Both FP and FN
 
-Datadog có `fill()` và `default_zero()` với hành vi phụ thuộc type/query; xem [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/). Chọn cách điền là thêm một giả định về phần chưa đo, không phải tạo bằng chứng nguồn mới.
+Datadog provides `fill()` and `default_zero()` with behavior depending on type/query; see [Interpolation](https://docs.datadoghq.com/dashboards/functions/interpolation/). Choosing a fill injects an assumption about unmeasured intervals rather than creating real source evidence.
 
-Ví dụ số học tự dựng:
-
-```text
-Gauge CPU: 80, thiếu, 80
-
-Average hai phép đo hiện có:       80
-Nếu giả định khoảng thiếu là 0:    (80 + 0 + 80)/3 ≈ 53,33
-Nếu giả định giữ last value 80:    80
-```
-
-Nếu mục tiêu theo dõi mức cao quanh mốc lab 70, việc điền 0 có thể làm lượng số được tính thấp đi và tăng nguy cơ bỏ sót theo mục tiêu đó. Nếu điều kiện lại cảnh báo giá trị thấp, zero có thể tạo cảnh báo không mong muốn. Bảng là minh họa arithmetic, không khẳng định mọi query Datadog thực thi đúng ba mẫu này theo cùng thứ tự.
-
-Giữ last value có thể làm graph trông liên tục sau khi nguồn đã dừng. Nó có thể phù hợp cho một trạng thái ít đổi nhưng không nên được diễn giải như một phép đo độ mới của nguồn.
-
-Với error rate dùng `as_count()`, tài liệu `default_zero()` có khuyến cáo riêng; không thêm hàm như một cách sửa chung cho ratio. COUNT/RATE query bằng các modifier tương ứng cũng có hành vi alignment khác gauge.
-
-Ghi rõ trước khi đổi:
+Self-constructed arithmetic example:
 
 ```text
-Thiếu dữ liệu được coi là gì và vì sao?
-Loại metric/query nào áp dụng?
-Zero có làm điều kiện xấu thỏa hay được giải quyết?
-Các ca mất đường thu sẽ được phát hiện bằng cách nào?
+CPU gauge: 80, missing, 80
+
+Average of the two existing measurements:   80
+If missing interval is assumed 0:          (80 + 0 + 80)/3 ≈ 53.33
+If holding last value 80:                   80
 ```
 
-Kiểm chứng cả thiếu interval trong series còn tồn tại, rỗng toàn window, group biến mất và group chưa từng có. Một ví dụ lấp được khoảng trống không đủ để chứng minh mọi dạng thiếu đã được xử lý đúng.
+If watching high levels around a lab threshold of 70, zero-filling lowers the computed figure and raises miss risk under that goal. If alerting on low values, zeros can trigger unwanted alarms. This arithmetic table illustrates concepts rather than claiming every Datadog query executes these exact three patterns identically.
 
-## 10. Window, full-window và delay là các trade-off khác nhau
+Holding last value keeps graphs continuous after a source stops. It can fit slow-changing states yet should never be mistaken for fresh source measurements.
 
-Cửa sổ quá ngắn có thể thiếu điểm hoặc gặp numerator/denominator tới không đồng thời. Cửa sổ dài hơn có thể giảm ảnh hưởng một đỉnh ngắn nhưng cũng có thể làm phát hiện muộn hoặc pha loãng một sự cố ngắn đáng quan tâm.
+For error rates using `as_count()`, `default_zero()` docs advise specifically against adding it as a generic ratio fix. COUNT/RATE queries with matching modifiers also align differently than gauges.
 
-Require full window kiểm soát điều kiện đủ dữ liệu để đánh giá; với dữ liệu thưa có thể làm một số lần bị skip. Evaluation delay dời cửa sổ về quá khứ để chờ dữ liệu tới. Datadog hướng dẫn xem các lựa chọn này tại [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/).
+Document before changing:
 
-Ví dụ lab tại 12:00:
+```text
+What does missing data represent and why?
+Which metric/query types apply?
+Could zero satisfy a bad condition or prematurely resolve one?
+How will lost collection paths be caught?
+```
 
-| Thiết kế | Khoảng timestamp minh họa | Hệ quả cần xem |
+Verify missing intervals inside live series, completely empty windows, vanished groups, and never-seen groups. Fixing one single gap does not prove all missing-data modes behave safely.
+
+## 10. Window, Full-Window, and Delay Represent Different Trade-Offs
+
+Windows too short risk missing points or asynchronous numerator/denominator arrivals. Longer windows dampen brief spikes yet can delay detection or dilute short critical outages.
+
+`Require full window` controls data completeness needed for evaluation; on sparse data it can skip evaluations. `Evaluation delay` shifts the window backward to wait for arriving points. Datadog guides these options in [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/).
+
+Lab example at 12:00:
+
+| Design | Illustrative timestamps | Consequence to review |
 |---|---|---|
-| Window 5 phút, không delay | 11:55–12:00 | Phần mới nhất có thể chưa đủ dữ liệu |
-| Window 5 phút, delay 3 phút | 11:52–11:57 | Chờ dữ liệu cũ hơn nhưng phản ứng trễ hơn |
-| Window 10 phút, không delay | 11:50–12:00 | Tập dài hơn nhưng vẫn có đoạn sát hiện tại |
+| 5-minute window, no delay | 11:55–12:00 | Latest edge may lack complete data |
+| 5-minute window, 3-minute delay | 11:52–11:57 | Waits for older data yet reacts slower |
+| 10-minute window, no delay | 11:50–12:00 | Larger set yet still touches present edge |
 
-Con số delay này chỉ minh họa quan hệ thời gian. Chọn delay theo nguồn và độ trễ có bằng chứng, không áp một giá trị chung để mọi monitor bớt thông báo.
+These delay figures merely illustrate time shifts. Base delays on verified source latency rather than picking one global number to quiet monitors.
 
-Không yêu cầu full window không có nghĩa dữ liệu đã đầy đủ; nó cho phép đánh giá theo cơ chế hiện có với phần dữ liệu được nhìn thấy. Khi một nửa nguồn ngừng báo mà query vẫn có kết quả, giá trị đó có thể không đại diện toàn phạm vi kỳ vọng.
+Not requiring a full window does not mean data is complete; it lets evaluation run on visible data under existing mechanics. If half the sources stop reporting while queries still return values, results may no longer represent expected scope.
 
-Để tìm nguyên nhân timing, ghi timestamp và lúc dữ liệu có sẵn. Một điểm backfill nhìn thấy trên graph sau đó không chứng minh monitor đã có nó trước lần cảnh báo cũ.
+To debug timing, record timestamps alongside data-availability times. A backfilled point visible on a chart later does not prove the monitor saw it before an earlier alert cycle.
 
-## 11. Low traffic làm ratio và percentile biến động, nhưng không tự làm cảnh báo thành sai
+## 11. Low Traffic Makes Ratios and Percentiles Volatile Without Making Alerts Wrong
 
-Một request lỗi trong một request là 100%; một request lỗi trong 1000 request là 0,1%. Cùng một lỗi quan sát nhưng tỷ lệ mang ý nghĩa và mức ổn định khác nhau.
+One failed request out of one is 100%; one failed request out of 1,000 is 0.1%. The same single error yields vastly different stability and meaning as a ratio.
 
-Nếu endpoint hiếm nhưng quan trọng, một lỗi duy nhất có thể cần hành động. Vì vậy, không gán nhãn FP chỉ vì denominator nhỏ. Phải quay lại mục tiêu và tác động đã định nghĩa.
+If an endpoint is rare yet critical, a single failure may require action. Thus, never mark an alert FP merely because the denominator is small. Return to defined goals and impact.
 
-Một điều kiện volume tối thiểu có thể giảm thông báo từ những window ít quan sát, nhưng nó cũng tạo phạm vi không phát hiện theo điều kiện đó. Ghi các câu hỏi:
+A minimum-volume gate cuts alerts from low-sample windows, yet creates a blind zone under that condition. Note these questions:
 
-- Điều kiện volume dùng cùng source/scope/group/window với tỷ lệ không?
-- Khi volume thấp, có còn tình huống nào phải được phát hiện không?
-- Những ca thật bị chặn sẽ được tính vào đánh giá đầu cuối thế nào?
-- Có tín hiệu hiện diện hoặc kiểm tra kết quả khác phù hợp cho phạm vi này không?
+- Does the volume condition use the exact same source/scope/group/window as the ratio?
+- During low traffic, are there still incidents that must be caught?
+- How will blocked true incidents count in end-to-end scoring?
+- Is a presence signal or active check more suitable for this scope?
 
-Đối với percentile đuôi, vài observation có thể làm p99 gần một giá trị cực trị theo phương pháp tính tương ứng. Đọc count cùng percentile và lịch sử context; không mặc định p99 của một nhóm hiếm có độ ổn định như nhóm hàng vạn request.
+For tail percentiles, a few observations can push `p99` right to an extreme value per calculation rules. Inspect `count` alongside percentiles and historical context; do not expect rare-group `p99` to match the stability of tens of thousands of requests.
 
-Nếu dùng điều kiện bổ sung, kiểm tra cơ chế thực hỗ trợ và sự ghép group. Đừng dùng volume toàn service để tự hợp thức hóa một percentile theo endpoint chỉ có vài request.
+When adding supplementary gates, verify supported mechanics and group matching. Never use service-wide volume to validate a per-endpoint percentile holding only a handful of requests.
 
-## 12. Missing-data policy có thể che hoặc tạo tín hiệu theo chiều threshold
+## 12. Missing-Data Policies Can Mask or Manufacture Signals by Threshold Direction
 
-Ở loại monitor có lựa chọn tương ứng, hành vi khi query rỗng có thể là đánh giá thành zero, giữ trạng thái trước, NO DATA hoặc OK. Đối chiếu [Configure Monitors — No data](https://docs.datadoghq.com/monitors/configuration/#no-data) theo loại đang dùng.
+Where supported by the monitor type, empty queries can evaluate as zero, hold prior status, trigger NO DATA, or resolve OK. Cross-check [Configure Monitors — No data](https://docs.datadoghq.com/monitors/configuration/#no-data) for the active type.
 
-| Hành vi | Rủi ro đánh giá nếu thiếu context |
+| Behavior | Evaluation risk without context |
 |---|---|
-| Evaluate as zero | Zero có thể làm cảnh báo cao biến mất hoặc cảnh báo thấp xuất hiện |
-| Giữ last known status | OK cũ không chứng minh đo khỏe mới; ALERT cũ không phải lần vượt mới |
-| NO DATA | Cần người xử lý chất lượng dữ liệu, không tự đồng nhất sự cố dịch vụ |
-| Show OK/resolve theo policy | Kết quả trạng thái không chứng minh tín hiệu đã hồi phục bằng phép đo |
+| Evaluate as zero | Zeros can erase high-value alerts or create low-value alerts |
+| Keep last known status | Old OK does not prove fresh health; old ALERT is not a new breach |
+| NO DATA | Demands data-quality triage, not automatically a service outage |
+| Show OK/resolve by policy | Status alone does not prove measured signal recovery |
 
-Trong log monitor, count và measure có hành vi mặc định khác nhau; xem [Log Monitor — No data and below alerts](https://docs.datadoghq.com/monitors/types/log/#no-data-and-below-alerts). Không dùng “không có error log” làm bằng chứng duy nhất rằng request không lỗi nếu đường log chưa được xác nhận.
+In log monitors, counts and measures carry different defaults; see [Log Monitor — No data and below alerts](https://docs.datadoghq.com/monitors/types/log/#no-data-and-below-alerts). Do not use "zero error logs" as sole proof of error-free requests without verifying log ingestion.
 
-Một group chưa từng được query thấy cũng khác một group đã biết ngừng báo. Cần nguồn kỳ vọng về đối tượng phải tồn tại và onboarding, thay vì chỉ dựa vào việc chưa có cảnh báo.
+A group never yet seen in queries also differs from a known group going silent. Maintain an expected-entities inventory and onboarding check rather than relying on silence meaning healthy.
 
-Khi báo cáo FP/FN, đánh dấu những ca policy này tham gia. Nếu hệ thống giám sát không quan sát được một incident đã xác nhận, giữ nguyên tác động bỏ sót ở mức đầu cuối và phân tích nguyên nhân telemetry riêng.
+When reporting FP/FN, flag cases shaped by missing-data policies. If monitoring failed to observe a confirmed incident, preserve the miss in end-to-end scoring and analyze the telemetry failure separately.
 
-## 13. So sánh phương án trên cùng tập tình huống
+## 13. Compare Options Against the Exact Same Scenario Set
 
-Giả sử tập lab đã được gắn nhãn độc lập có 15 incident cần hành động. Hai phương án dùng cùng scope, quy tắc gộp episode và giới hạn trễ phát hiện:
+Suppose an independently labeled lab set has 15 actionable incidents. Both candidates share identical scope, episode-grouping rules, and detection-latency limits:
 
-| Kết quả | Phương án A | Phương án B |
+| Result | Option A | Option B |
 |---|---:|---:|
 | TP | 12 | 11 |
 | FP | 8 | 2 |
 | FN | 3 | 4 |
-| Tổng episode cảnh báo | 20 | 13 |
-| Precision | 12 / 20 = 60% | 11 / 13 ≈ 84,6% |
-| Recall | 12 / 15 = 80% | 11 / 15 ≈ 73,3% |
+| Total alert episodes | 20 | 13 |
+| Precision | 12 / 20 = 60% | 11 / 13 ≈ 84.6% |
+| Recall | 12 / 15 = 80% | 11 / 15 ≈ 73.3% |
 
-B có ít FP hơn và precision cao hơn, nhưng bỏ sót thêm một incident. Chưa đủ căn cứ chọn B chỉ từ việc số thông báo giảm. Cần biết incident bị bỏ thêm là gì, ảnh hưởng ra sao, việc giảm FP có giúp người trực xử lý nhanh hơn và độ trễ phát hiện của các TP thay đổi thế nào.
+B cuts FP and lifts precision, yet misses one more incident. Fewer notifications alone are not enough to pick B. Check what that extra missed incident was, its impact, whether fewer FPs sped up response, and how TP detection latency shifted.
 
-Có thể trình bày kết quả theo lớp severity, service hoặc giờ vận hành khi số liệu cho phép. Luôn giữ cả số đếm gốc; một tỷ lệ đẹp từ mẫu rất nhỏ có thể kém ổn định. Nếu lớp quan trọng chỉ có một incident, việc bắt được hoặc bỏ lỡ incident đó làm recall thay đổi mạnh; báo rõ kích thước mẫu thay vì suy ra độ tin cậy cao từ phần trăm.
+Break results down by severity, service, or operating hours when data allows. Always retain raw counts; polished percentages over tiny samples fluctuate wildly. If a critical tier holds only one incident, catching or missing it swings recall dramatically; report sample size instead of implying certainty from percentages.
 
-Để so sánh có ý nghĩa:
+For meaningful comparisons:
 
-1. Cố định nhãn, phạm vi dữ liệu và cách ghép cảnh báo với incident.
-2. Ghi phiên bản query, filter, group, threshold, window, delay và missing-data policy của từng phương án.
-3. Thay đổi từng giả thuyết có thể giải thích được; nếu đổi nhiều thứ cùng lúc, ghi rõ đây là một gói thay đổi chưa tách được tác dụng từng thành phần.
-4. Đánh giá thêm trên một giai đoạn chưa dùng để chọn tham số, nếu có dữ liệu phù hợp.
-5. Báo những khoảng không thể tái hiện hoặc không đủ bằng chứng, thay vì điền kết quả giả định.
+1. Lock labels, data scope, and alert-to-incident matching rules.
+2. Record exact query, filter, group, threshold, window, delay, and missing-data policy versions per option.
+3. Change one explainable hypothesis at a time; if bundling changes, mark them as an unseparated bundle.
+4. Validate on a holdout period not used to tune parameters, if suitable data exists.
+5. Disclose unreproducible or evidence-lacking periods rather than inventing placeholder outcomes.
 
-Cùng một tập lịch sử dùng lặp lại để chỉnh threshold có thể khiến phương án khớp tốt với những ca đã biết. Nó chưa chứng minh sẽ phát hiện tốt mọi sự cố mới hoặc sau khi kiến trúc, traffic và nhịp phát metric đổi.
+Reusing one historical dataset repeatedly to tune thresholds overfits candidates to known cases. It does not prove resilience on future incidents or after architecture, traffic, and metric cadence change.
 
-## 14. Tách nguyên nhân phát hiện với nguyên nhân chuyển giao cảnh báo
+## 14. Separate Detection Causes from Alert-Delivery Causes
 
-Một incident bỏ sót cần được lần theo chuỗi tín hiệu. Việc gọi mọi ca là “threshold quá cao” dễ dẫn đến chỉnh sai chỗ.
+A missed incident must be traced down the signal chain. Calling every miss "threshold too high" leads to tweaking the wrong knob.
 
-| Lớp cần kiểm tra | Ví dụ giả thuyết | Bằng chứng cần tìm |
+| Layer to check | Example hypothesis | Evidence to gather |
 |---|---|---|
-| Nguồn dữ liệu | Agent/check dừng hoặc ứng dụng không phát trường hợp lỗi | Timestamp và trạng thái nguồn; contract khi có/không có hoạt động |
-| Định danh và scope | `service`, `env` hoặc group sai làm loại đối tượng | Tag thực, filter và đối tượng kỳ vọng |
-| Phép đo và query | Nhầm đơn vị, population, aggregation hoặc mẫu số | Dữ liệu đầu vào, loại metric, công thức và cửa sổ tương ứng |
-| Điều kiện đánh giá | Window không đủ, dữ liệu tới trễ hoặc phép toán không có kết quả | Lịch evaluation, khoảng thời gian được xét và bằng chứng gap |
-| Logic quyết định | Threshold hoặc điều kiện volume không phù hợp mục tiêu | Giá trị đã tính được và điều kiện của phiên bản monitor |
-| Trạng thái và thông báo | Monitor chuyển ALERT nhưng người trực không nhận được | Transition, downtime/mute, routing và bằng chứng bàn giao được phép xem |
+| Data source | Agent/check stopped or app omitted error path | Source timestamps/status; idle vs. active contract |
+| Identity and scope | Wrong `service`, `env`, or grouping excluded entity | Actual tags, filters, and expected entities |
+| Measurement and query | Unit, population, aggregation, or denominator mix-up | Inputs, metric types, formula, and window alignment |
+| Evaluation condition | Incomplete window, late data, or invalid arithmetic | Evaluation schedule, evaluated span, and gap logs |
+| Decision logic | Threshold or volume gate misaligned with goal | Computed values and active monitor version |
+| Status and notification | Monitor went ALERT yet responders never got paged | Transitions, downtimes/mutes, routing, and authorized delivery logs |
 
-Cần định nghĩa rõ đầu ra đang chấm. Với đánh giá **phát hiện của monitor**, một transition ALERT đúng lúc có thể là TP dù routing gặp lỗi. Với đánh giá **cảnh báo đến người chịu trách nhiệm**, cùng incident có thể là thất bại chuyển giao. Báo cả hai lớp khi cần, giữ chung mã incident để tránh đếm một incident thành nhiều FN trong cùng thước đo.
+Define clearly what output is being scored. Evaluating **monitor detection**, a timely ALERT transition can score TP despite broken routing. Evaluating **responder notification**, that same incident is a delivery failure. Report both layers when needed, sharing one incident ID so one incident is not double-counted as multiple FNs in one metric.
 
-Tương tự, một monitor phát hiện đúng nhưng lặp nhiều thông báo không làm số incident TP tăng. Số lần renotify, số lần chuyển qua lại và thời gian người trực phải dành cho episode là các chỉ số tải vận hành riêng.
+Similarly, a monitor detecting right yet repeating notifications does not multiply incident TPs. Renotifications, state flips, and responder hours spent per episode are separate operational-load measures.
 
-Phân loại nguyên nhân không dùng để xóa FN khỏi báo cáo đầu cuối. Nó giúp chọn hành động: sửa đường dữ liệu, sửa tag/query, đổi cách đánh giá hay sửa chuyển giao. Hạ threshold không khôi phục metric chưa được thu thập; tăng delay không sửa được filter loại nhầm production.
+Root-cause classification never erases FNs from end-to-end scoring. It directs remediation: fix ingestion, fix tags/queries, adjust evaluation, or fix delivery. Lowering thresholds cannot restore uncollected metrics; raising delays cannot fix a filter dropping production.
 
-## 15. Lập một hồ sơ đánh giá có thể giải thích lại
+## 15. Build a Re-Explainable Evaluation Record
 
-Một hồ sơ gọn nên cho người khác trả lời được: đang đánh giá mục tiêu gì, trên dữ liệu nào, dưới cấu hình nào và vì sao từng ca được gắn nhãn như vậy.
+A crisp record lets someone else answer: what goal was evaluated, on which data, under which settings, and why each case received its label.
 
-### Phạm vi và nhãn
+### Scope and Labels
 
-Ghi service, environment, group, thời gian và múi giờ. Xác định thời điểm bắt đầu/kết thúc incident, thời hạn phát hiện được chấp nhận, cách gộp episode và quy tắc ghép nhiều monitor vào cùng incident. Đánh dấu tình huống không đủ bằng chứng bằng nhãn riêng.
+Record service, environment, grouping, timeframe, and time zone. Define incident start/end marks, acceptable detection deadline, episode grouping, and rules linking multiple monitors to one incident. Mark insufficient-evidence cases distinctly.
 
-Phân biệt ca nằm ngoài mục tiêu từ đầu với ca bị cấu hình vô tình loại bỏ. Ví dụ, endpoint được tuyên bố ngoài phạm vi lab có thể không thuộc mẫu đánh giá; endpoint production quan trọng bị tag sai vẫn là khoảng hở cần thể hiện. Không định nghĩa lại scope sau khi thấy kết quả chỉ để làm recall đẹp hơn.
+Separate deliberately out-of-scope cases from accidentally excluded ones. For instance, an endpoint declared outside lab scope may stay outside the sample; a critical production endpoint mis-tagged remains a gap to surface. Never redefine scope post-hoc just to polish recall.
 
-### Cấu hình theo thời điểm
+### Point-in-Time Configuration
 
-Giữ thông tin cấu hình hiệu lực tại thời gian cần đánh giá. Query hiện tại không tự giải thích trạng thái của monitor trước khi filter hoặc threshold được sửa. Một biểu đồ dựng lại hôm nay cũng có thể đã chứa dữ liệu đến trễ mà lần evaluation khi đó chưa có.
+Track settings active during the evaluated window. Today's query does not explain monitor states prior to a filter or threshold edit. Rebuilt charts today may also show late-arriving data absent during original evaluations.
 
-Dữ liệu dùng để giải thích cần giữ đúng granularity và timestamp có ích. Ảnh nhìn ở khoảng thời gian rất dài có thể che gap ngắn. Với dữ liệu thưa, ghi rõ đâu là điểm nguồn quan sát được, đâu là giá trị đã được nội suy hoặc căn chỉnh để query.
+Explanatory data needs helpful granularity and timestamps. Long-range charts hide brief gaps. On sparse data, distinguish observed source points from interpolated or query-aligned values.
 
-### Các kết quả song song
+### Side-by-Side Metrics
 
-- Số TP/FP/FN, precision và recall theo đúng đơn vị đã chọn.
-- Độ trễ phát hiện của các ca bắt được, với mốc bắt đầu và mốc cảnh báo rõ ràng.
-- Độ phủ dữ liệu, số khoảng/group đủ điều kiện và các khoảng không đánh giá được.
-- Nếu có đánh giá chỉ trên phần dữ liệu đủ dùng, ghi riêng mẫu số và kết quả đó.
-- Những incident đã xác nhận nhưng thiếu telemetry vẫn hiện trong đánh giá đầu cuối.
-- Tải thông báo và lỗi chuyển giao nếu mục tiêu bao gồm người trực nhận được cảnh báo.
+- TP/FP/FN counts, precision, and recall in the chosen unit.
+- Detection latency for caught cases, with explicit start and alert marks.
+- Data coverage, eligible intervals/groups, and un-evaluable intervals.
+- If scoring data-sufficient subsets separately, report that denominator and result distinctly.
+- Confirmed incidents missing telemetry remain visible in end-to-end scores.
+- Notification load and delivery errors when responder receipt is part of the goal.
 
-Có thể dùng số khoảng có dữ liệu hợp lệ chia cho số khoảng kỳ vọng để mô tả một loại độ phủ. Phải nêu “hợp lệ” và “kỳ vọng” được định nghĩa thế nào theo contract; tỷ lệ này không tự thay thế recall. Đừng cộng các group khác nhịp, khác mức quan trọng rồi gọi một con số chung là bảo đảm mọi đối tượng được quan sát.
+You can divide valid-data intervals by expected intervals to express one coverage metric. Define "valid" and "expected" per contract; coverage never replaces recall. Do not pool groups with differing cadences or criticality and claim one number guarantees full visibility.
 
-## 16. Ví dụ điều tra ratio thưa trước khi đổi threshold
+## 16. Example: Investigating a Sparse Ratio Before Touching Thresholds
 
-Giả sử `checkout` trong lab phát số request và số lỗi theo từng khoảng. Người trực mô phỏng nhận thấy có incident độc lập đã xác nhận, nhưng monitor error ratio không có cảnh báo mới tại thời điểm đó.
+Suppose lab `checkout` emits request and error counts per interval. A simulated responder spots an independently confirmed incident, yet the error-ratio monitor raised no fresh alert then.
 
-Một trình tự điều tra hợp lý là:
+A sound investigation sequence:
 
-1. **Chốt ca cần phát hiện.** Incident có thuộc `env:lab,service:checkout`, đúng group và đúng giới hạn thời gian của bài thử không? Bằng chứng nào xác nhận request lỗi?
-2. **Kiểm tra contract.** Khi không có lỗi, nguồn phát số lỗi bằng 0 hay không phát điểm? Khi không có request, mẫu số được phát thế nào? Hai nguồn có cùng nhịp và population không?
-3. **Xem điểm thật và thời điểm tới.** Nếu request count của khoảng liên quan đến muộn, query ratio có thể chưa có dữ liệu cần thiết tại lần evaluation đó. Dữ liệu xuất hiện sau không chứng minh monitor đã thấy nó trước đó.
-4. **Xem cấu hình và evaluation tương ứng.** Có full-window requirement, phép chia không hợp lệ, delay, group mới hay missing-data policy tham gia không?
-5. **Chọn giả thuyết sửa nhỏ.** Chẳng hạn điều chỉnh delay nếu bằng chứng cho thấy độ trễ nhập dữ liệu thường xuyên; hoặc sửa contract phát metric nếu các nguồn không biểu đạt cùng khoảng. Sau đó so lại cả TP, FP, FN và độ trễ phát hiện.
+1. **Confirm the target case.** Did the incident belong to `env:lab,service:checkout`, exact group, and test timeframe? What evidence confirms failed requests?
+2. **Verify the contract.** When zero errors occur, does the source emit `0` or emit nothing? With zero requests, how does the denominator emit? Do both share cadence and population?
+3. **Inspect raw points and arrival time.** If request counts arrived late, the ratio query may have lacked required inputs at that evaluation cycle. Later-visible points do not prove the monitor saw them back then.
+4. **Inspect settings and evaluation.** Did full-window checks, invalid division, delays, new groups, or missing-data policies intervene?
+5. **Pick a small fix hypothesis.** For example, adjust delay if evidence shows steady ingestion lag; or align emission contracts if branches describe mismatched intervals. Then re-score TP, FP, FN, and detection latency together.
 
-Đây là tình huống giả định, chưa kết luận nguyên nhân thật. Nếu error count thực sự phát sự kiện chỉ khi có lỗi, khoảng vắng điểm có thể đúng contract. Nếu error count đáng lẽ luôn có heartbeat nhưng ngừng báo, cùng hình dạng gap lại là dấu hiệu mất quan sát. Chỉ nhìn đường ratio không phân biệt chắc hai trường hợp này.
+This is a hypothetical scenario without pre-judging real causes. If error counts genuinely emit only upon errors, gaps can follow contract. If error counts ought to emit a steady heartbeat yet went silent, the identical gap shape signals lost visibility. Ratio lines alone cannot distinguish those two safely.
 
-Việc thêm zero cho mọi khoảng thiếu có thể làm biểu đồ đầy hơn nhưng đồng thời che sự cố thu thập. Việc tăng delay quá nhiều có thể làm phép toán ổn định hơn trong lịch sử nhưng khiến cảnh báo không còn đáp ứng thời hạn vận hành. Cần thử tác dụng của thay đổi đối với các ca âm tính, dương tính và thiếu dữ liệu đã gắn nhãn.
+Zero-filling every gap makes charts look solid while masking collection failures. Pushing delays too far stabilizes history yet breaks operational reaction deadlines. Test changes across labeled negative, positive, and missing-data cases.
 
-Nếu cần giám sát tính liên tục của telemetry, cân nhắc tín hiệu freshness/heartbeat riêng theo contract. Nó trả lời “đường quan sát có còn hoạt động không”, trong khi monitor ratio trả lời mục tiêu chất lượng request. Hai câu hỏi bổ sung cho nhau, nhưng một heartbeat khỏe không chứng minh business request thành công.
+If telemetry continuity requires monitoring, consider a dedicated freshness/heartbeat signal per contract. It answers "is the pipeline alive?" while the ratio monitor tracks request quality. Both complement each other, yet a healthy heartbeat does not prove business requests succeed.
 
-## 17. Bài thực hành với ma trận tình huống giả định
+## 17. Lab Exercise with a Hypothetical Scenario Matrix
 
-Bài tập có thể thực hiện bằng dữ liệu và timeline tự dựng, không cần tạo sự cố hoặc gửi thông báo. Nếu dùng lịch sử thật, chỉ đọc dữ liệu trong phạm vi được cấp quyền và giữ bằng chứng tối thiểu cần cho việc giải thích.
+This exercise works with self-constructed data and timelines without breaking systems or paging anyone. If using real history, stay within read permissions and retain only minimal explanatory evidence.
 
-Trước hết chọn một mục tiêu cụ thể, ví dụ: “phát hiện episode checkout lỗi cần can thiệp trong thời hạn đã thống nhất”. Ghi contract cho request/error count, đơn vị ratio, group và quy ước episode. Sau đó hoàn thiện ma trận:
+First choose a concrete goal, e.g.: "detect actionable checkout error episodes within the agreed deadline." Document contracts for request/error counts, ratio units, grouping, and episode conventions. Then complete the matrix:
 
-| Ca | Nhãn thực tế cần quyết định độc lập | Điều cần quan sát ở monitor |
+| Case | Independent reality label to decide | What to observe on the monitor |
 |---|---|---|
-| Nhiều request, lỗi kéo dài | Có incident cần hành động | Có cảnh báo đúng scope và đúng hạn không |
-| Một spike ngắn đã biết không cần can thiệp | Không cần hành động theo mục tiêu | Có FP và episode kéo dài bao lâu |
-| Traffic ít nhưng request quan trọng thất bại | Có thể là incident thực, theo tiêu chí đã chốt | Volume gate có loại bỏ ca này không |
-| Có điểm zero thật và nguồn vẫn hoạt động | Tùy mục tiêu cao/thấp | Zero được tính theo query và threshold nào |
-| Chỉ một nguồn của ratio bị thiếu | Chưa đủ để coi là không có incident | Query có kết quả, skip hay giữ trạng thái nào |
-| Cả cửa sổ không có observation | Cần kết luận chất lượng dữ liệu riêng | Missing-data policy và tình trạng quan sát |
-| Dữ liệu đến sau evaluation | Có nhãn incident theo bằng chứng độc lập | Kết quả tại thời điểm đó khác lịch sử dựng lại ra sao |
-| Group kỳ vọng chưa từng được quan sát | Khoảng hở onboarding cần xác định | Nguồn nào cho biết group phải tồn tại |
-| Group đã biết biến mất | Có thể dừng hợp lệ hoặc mất dữ liệu | Lịch hoạt động, scope và bằng chứng ngừng báo |
-| Batch ngoài giờ kỳ vọng phát dữ liệu | Không tự coi là sự cố nguồn | Lịch kỳ vọng có được thể hiện trong đánh giá không |
+| High requests, sustained errors | Actionable incident | Alerts in right scope and on time? |
+| Known brief spike needing no action | Non-actionable per goal | Causes FP, and how long does episode last? |
+| Low traffic yet critical request fails | Potentially real incident per agreed criteria | Does a volume gate suppress it? |
+| True zero points with active source | Depends on high/low goal | How are zeros computed under query and threshold? |
+| Only one ratio branch missing | Insufficient to assume no incident | Yields result, skips, or holds state? |
+| Entire window lacks observations | Needs separate data-quality verdict | Missing-data policy and visibility state |
+| Data arrives after evaluation | Incident labeled from independent proof | How did point-in-time outcome differ from rebuilt history? |
+| Expected group never observed yet | Onboarding gap to flag | Which source defines expected groups? |
+| Known group disappears | Valid shutdown or lost data | Schedule, scope, and silence evidence |
+| Scheduled off-hours batch emits data | Do not automatically call source failure | Is expected schedule reflected in scoring? |
 
-Với mỗi ca, điền bốn cột bổ sung: kết quả thực tế đã xác nhận, kết quả monitor quan sát được, nhãn TP/FP/FN hoặc chưa thể chấm, và nguyên nhân dự kiến cần xác minh. Không buộc mọi ca thiếu telemetry thành “không chấm” nếu đã có incident thuộc mục tiêu: vẫn ghi thất bại đầu cuối và tách nguyên nhân dữ liệu.
+For each case, add four columns: confirmed real outcome, observed monitor outcome, TP/FP/FN or unscorable label, and suspected cause to verify. Do not mark every telemetry-missing incident "unscored" if it sat inside goal scope: keep the end-to-end miss and separate the data cause.
 
-Tiếp theo so hai phương án. Chẳng hạn A là cấu hình ban đầu, B đổi một điều kiện về window hoặc dữ liệu trễ. Tính lại precision/recall từ số đếm episode, rồi giải thích ca nào đổi nhãn và vì sao. Nếu B bỏ một FP nhưng cũng bỏ một TP quan trọng, báo rõ cả hai tác động.
+Next compare two candidates. Say A is baseline and B adjusts one window or late-data rule. Recompute precision/recall from episode counts, explaining which cases flipped labels and why. If B drops one FP yet also drops one key TP, report both effects explicitly.
 
-Đầu ra của bài tập là bảng có nhãn và lập luận, cùng danh sách điều chưa xác minh. Không dùng nhãn “đã tốt hơn” chỉ vì biểu đồ trông mượt hơn hoặc tổng notification giảm.
+The exercise deliverable is a labeled table, reasoning, and an unverified-items list. Never call a candidate "better" simply because graphs look smoother or total notifications fell.
 
-## 18. Những cách đọc kết quả dễ dẫn tới quyết định sai
+## 18. Interpretations That Often Lead to Bad Decisions
 
-| Nhận định | Cách đánh giá chính xác hơn |
+| Claim | More accurate assessment |
 |---|---|
-| “Không ai báo sự cố nên không có FN” | Cần nguồn kiểm chứng độc lập; sự cố chưa được biết khác sự cố chắc chắn không tồn tại |
-| “Monitor đang OK nên dữ liệu khỏe” | Phân biệt evaluation mới với trạng thái được giữ/đặt theo policy |
-| “Dữ liệu thiếu thì bỏ khỏi mọi mẫu số” | Tách độ phủ và đánh giá có điều kiện; giữ ca bỏ sót đã xác nhận ở mức đầu cuối |
-| “Ít request thì cảnh báo lỗi là FP” | Nhãn phụ thuộc nhu cầu hành động, mức quan trọng và bằng chứng thực tế |
-| “Precision cao hơn là phương án tốt hơn” | Xem recall, severity của FN, độ trễ phát hiện, độ phủ và tải vận hành |
-| “Tăng window luôn cải thiện monitor” | Kiểm tra nhiễu giảm bao nhiêu và các ca ngắn bị pha loãng hoặc phát hiện trễ thế nào |
-| “Fill zero chỉ thay đổi hình vẽ” | Nó có thể thay đầu vào phép tính, ý nghĩa ratio và chiều vượt threshold |
-| “Một incident, mười renotify là mười TP” | Gộp episode theo quy ước, đo tải thông báo bằng thước đo riêng |
-| “Lịch sử hôm nay có điểm nên evaluation lúc trước cũng có” | Phải xét độ trễ nhập dữ liệu và cấu hình có hiệu lực lúc đó |
+| "Nobody reported an outage so FN is zero" | Requires independent verification; unknown incidents differ from verified zero |
+| "Monitor is OK so data is healthy" | Separate fresh evaluations from retained/policy-set states |
+| "Exclude missing data from all denominators" | Split coverage from conditional evaluation; keep confirmed misses end-to-end |
+| "Low-traffic error alerts are always FPs" | Labels depend on actionability, criticality, and actual evidence |
+| "Higher precision means better candidate" | Inspect recall, FN severity, detection latency, coverage, and responder load |
+| "Longer windows always improve monitors" | Check noise reduction against how short outages get diluted or delayed |
+| "Zero-fill only changes chart visuals" | It alters math inputs, ratio meanings, and threshold crossings |
+| "One incident, ten renotifies equal ten TPs" | Group episodes by rule; measure alert load separately |
+| "Today's history shows points so past evaluation had them" | Account for ingestion lag and config active at that time |
 
-## 19. Mẫu ghi kết quả và quyết định tiếp theo
+## 19. Results Log and Next-Step Template
 
-Có thể dùng mẫu ngắn sau trong hồ sơ đánh giá. Điền dữ kiện đã có; để rõ phần chưa biết thay vì biến giả thuyết thành kết luận:
+Use this short template in evaluation records. Fill in confirmed facts; keep unknowns explicit instead of turning hypotheses into conclusions:
 
 ```text
-Mục tiêu cần phát hiện và thời hạn:
-Scope, group, thời gian, múi giờ:
-Contract phát dữ liệu, ý nghĩa zero/missing:
-Nguồn nhãn độc lập và các ca chưa chắc:
-Đơn vị đánh giá, quy tắc episode và ghép incident:
-Phiên bản A/B, cấu hình hiệu lực theo thời điểm:
-TP / FP / FN; TN nếu có đơn vị âm tính hợp lệ:
-Precision / recall và số đếm tạo nên từng tỷ lệ:
-Độ trễ phát hiện; tải notification; lỗi chuyển giao:
-Độ phủ dữ liệu, skip/gap và hành vi missing data:
-Kết quả chỉ trên dữ liệu đủ dùng, nếu có, với mẫu số riêng:
-Incident bỏ sót đầu cuối và lớp nguyên nhân cần xử lý:
-Ca được loại khỏi scope từ đầu và lý do:
-Thay đổi đề xuất, tác dụng mong đợi và bằng chứng còn thiếu:
-Cách so lại kết quả và điều kiện khôi phục cấu hình trước:
+Target to detect and deadline:
+Scope, grouping, timeframe, time zone:
+Emission contract, zero/missing semantics:
+Independent label source and uncertain cases:
+Evaluation unit, episode rules, and incident matching:
+Option A/B versions, point-in-time active settings:
+TP / FP / FN; TN if valid negative units exist:
+Precision / recall and counts behind each ratio:
+Detection latency; notification load; delivery failures:
+Data coverage, skips/gaps, and missing-data behavior:
+Data-sufficient subset results, if any, with separate denominator:
+End-to-end missed incidents and causal layer to fix:
+Initially out-of-scope cases and rationale:
+Proposed change, expected effect, and missing evidence:
+Re-evaluation plan and rollback criteria:
 ```
 
-Một quyết định tốt nối trực tiếp kết quả với hành động. Nếu FP chủ yếu do các spike đã được xác nhận không cần can thiệp, thử thay đổi điều kiện rồi kiểm tra tác động lên các incident ngắn thực sự cần phát hiện. Nếu FN bắt nguồn từ telemetry ngừng báo, ưu tiên phục hồi đường quan sát và khả năng nhận biết mất dữ liệu. Nếu monitor đã phát hiện mà người trực không nhận được, xử lý chuyển giao và đo lại ở lớp đó.
+Good decisions connect findings straight to action. If FPs come mostly from confirmed non-actionable spikes, test condition adjustments and check effects on brief real incidents. If FNs stem from silent telemetry, prioritize restoring collection and silence detection. If the monitor detected properly yet responders missed pages, fix delivery and re-measure at that layer.
 
-Đánh giá có giá trị khi người vận hành hiểu được cả những lần cảnh báo đúng, những lần làm phiền và những khoảng chưa nhìn thấy hệ thống. Precision/recall, độ trễ phát hiện và độ phủ dữ liệu cùng giúp lựa chọn thay đổi phù hợp với mục tiêu vận hành của Datadog.
+Evaluation creates value when operators understand accurate alerts, noisy alerts, and unmonitored blind spots alike. Precision/recall, detection latency, and data coverage together guide adjustments aligned with Datadog operational goals.

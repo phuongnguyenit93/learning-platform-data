@@ -1,23 +1,23 @@
-# Đăng ký meter tùy chỉnh với Measurement và Statistic
+# Registering Custom Meters with Measurement and Statistic
 
-Micrometer cung cấp sẵn Counter, Gauge, Timer, DistributionSummary và một số meter chuyên biệt khác. Các kiểu này đáp ứng phần lớn nhu cầu đo lường ứng dụng. Khi một nguồn dữ liệu có cấu trúc riêng hoặc cần xuất nhiều đại lượng liên quan theo một định danh chung, có thể triển khai Meter tùy chỉnh.
+Micrometer provides Counter, Gauge, Timer, DistributionSummary, and several specialized meters out of the box. These types cover most application measurement needs. When a data source has a custom structure or needs to export multiple related quantities under a shared identity, you can implement a custom Meter.
 
-Một Meter tùy chỉnh mô tả danh tính bằng Meter.Id và cung cấp các Measurement thông qua phương thức measure(). Mỗi Measurement gồm một nguồn giá trị dạng DoubleSupplier và một Statistic cho biết ý nghĩa của giá trị đó. Registry gọi các supplier khi thu thập hoặc export metrics.
+A custom Meter describes its identity with Meter.Id and supplies Measurements via the measure() method. Each Measurement consists of a value source in the form of a DoubleSupplier and a Statistic indicating the meaning of that value. The registry invokes these suppliers when collecting or exporting metrics.
 
-Custom Meter phù hợp khi cần tích hợp một mô hình trạng thái đặc thù với Micrometer. Hãy ưu tiên meter có sẵn nếu semantics của dữ liệu đã được Counter, Gauge, Timer hoặc DistributionSummary biểu diễn chính xác.
+A custom Meter is appropriate when you need to integrate a specialized state model with Micrometer. Prefer built-in meters if the data's semantics are already accurately represented by Counter, Gauge, Timer, or DistributionSummary.
 
-## 1. Cấu trúc của một Meter
+## 1. Structure of a Meter
 
-Meter là abstraction cơ bản trong Micrometer. Một Meter có hai phần quan trọng:
+Meter is the fundamental abstraction in Micrometer. A Meter has two key parts:
 
-- **Meter.Id:** định danh meter, gồm tên, tags, base unit, description và type.
-- **Measurement:** các đại lượng mà meter cung cấp khi được thu thập.
+- **Meter.Id:** the meter's identifier, consisting of name, tags, base unit, description, and type.
+- **Measurement:** the quantities the meter provides when collected.
 
-Hợp đồng chính của Meter gồm getId() và measure(). getId() trả về định danh ổn định; measure() trả về tập Measurement hiện tại.
+The core contract of Meter consists of getId() and measure(). getId() returns a stable identifier; measure() returns the current collection of Measurements.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn trạng thái của ứng dụng"] --> B["Custom Meter"]
+    A["Application state source"] --> B["Custom Meter"]
     B --> C["Meter.Id<br/>name + tags + metadata"]
     B --> D["measure()"]
     D --> E["Measurement"]
@@ -29,81 +29,81 @@ flowchart TD
     H --> I["Exporter / backend"]
 ~~~
 
-Meter không bắt buộc phải lưu dữ liệu sự kiện. Nó có thể đọc trạng thái đang được một thành phần khác quản lý. Nếu muốn đo số lần xảy ra, ứng dụng phải duy trì bộ đếm hoặc dùng Counter có sẵn; custom Meter chỉ cung cấp cách trình bày các giá trị đó cho registry.
+A Meter is not required to store event data itself. It can read state managed by another component. If you want to measure how many times something occurred, the application must maintain a counter or use a built-in Counter; a custom Meter only provides a way to present those values to the registry.
 
-## 2. Measurement và Statistic
+## 2. Measurement and Statistic
 
-Measurement đại diện cho một giá trị mà meter có thể cung cấp. Về mặt API, nó kết hợp:
+A Measurement represents a single value that a meter can provide. At the API level, it pairs:
 
-- Một DoubleSupplier: hàm trả về giá trị số khi được đọc.
-- Một Statistic: ý nghĩa của giá trị, ví dụ COUNT, VALUE hoặc ACTIVE_TASKS.
+- A DoubleSupplier: a function returning a numeric value when read.
+- A Statistic: the meaning of the value, such as COUNT, VALUE, or ACTIVE_TASKS.
 
-Statistic giúp registry và exporter hiểu giá trị đang mô tả loại thống kê nào. Một số giá trị thường gặp:
+Statistic helps the registry and exporter understand what kind of statistic the value describes. Common values include:
 
-| Statistic | Ý nghĩa | Ví dụ |
+| Statistic | Meaning | Example |
 | --- | --- | --- |
-| COUNT | Số lượng sự kiện hoặc phần tử được đếm | Tổng số job đã hoàn tất |
-| TOTAL | Tổng giá trị tích lũy | Tổng số byte đã xử lý |
-| TOTAL_TIME | Tổng thời gian tích lũy | Tổng thời gian xử lý |
-| MAX | Giá trị lớn nhất theo semantics của meter | Thời gian xử lý lớn nhất trong cửa sổ |
-| VALUE | Một giá trị hiện tại hoặc giá trị tổng hợp | Số job đang chờ |
-| ACTIVE_TASKS | Số tác vụ đang hoạt động | Số worker đang bận |
-| DURATION | Thời lượng được đo | Thời gian tác vụ đang chạy |
-| UNKNOWN | Chưa xác định được loại thống kê | Giá trị không có semantics chuyên biệt |
+| COUNT | Number of counted events or elements | Total completed jobs |
+| TOTAL | Cumulative total value | Total bytes processed |
+| TOTAL_TIME | Cumulative total time | Total processing time |
+| MAX | Maximum value according to meter semantics | Maximum processing time in window |
+| VALUE | A current or aggregated value | Number of pending jobs |
+| ACTIVE_TASKS | Number of currently active tasks | Number of busy workers |
+| DURATION | Measured duration | Running time of active tasks |
+| UNKNOWN | Statistic type not determined | Value without specialized semantics |
 
-Chỉ dùng Statistic phù hợp với ý nghĩa thực tế. Không gắn COUNT cho một giá trị trạng thái hiện tại, cũng không gắn MAX cho giới hạn cấu hình chỉ vì đó là số lớn nhất mà ứng dụng cho phép.
+Only use a Statistic that matches the actual semantics. Do not assign COUNT to a current state value, and do not assign MAX to a configuration limit merely because it is the maximum number the application allows.
 
-Ví dụ, số job đang chờ là VALUE; tổng job hoàn tất là COUNT; số worker đang thực thi là ACTIVE_TASKS. Đây là các đại lượng khác nhau dù đều có kiểu số.
+For example, pending jobs is VALUE; total completed jobs is COUNT; executing workers is ACTIVE_TASKS. These are distinct quantities even though all are numbers.
 
-### DoubleSupplier được đọc khi nào?
+### When is DoubleSupplier read?
 
-Supplier được gọi khi registry hoặc exporter cần lấy số đo. Nó không phải callback được gọi ngay khi ứng dụng thay đổi trạng thái. Vì vậy:
+The supplier is called when the registry or exporter needs to collect measurements. It is not a callback invoked immediately when the application changes state. Therefore:
 
-- Supplier phải đọc trạng thái hiện tại một cách nhanh chóng.
-- Không thực hiện I/O, truy vấn database hoặc tính toán nặng trong supplier.
-- Không thay đổi trạng thái hay tăng counter bên trong supplier.
-- Kết quả cần an toàn khi được gọi từ thread thu thập metrics.
-- Nếu nguồn dữ liệu không còn hợp lệ, hãy có cách biểu diễn trạng thái phù hợp thay vì ném exception khi scrape.
+- The supplier must read the current state quickly.
+- Do not perform I/O, database queries, or heavy computation inside the supplier.
+- Do not mutate state or increment counters inside the supplier.
+- The result must be safe when called from metrics collection threads.
+- If the data source is no longer valid, provide an appropriate state representation instead of throwing an exception during scraping.
 
-Không lưu kết quả supplier vào một biến bất biến lúc khởi tạo meter nếu mục tiêu là đọc trạng thái mới. Supplier cần tham chiếu đến nguồn trạng thái đang được cập nhật.
+Do not capture the supplier result into an immutable variable when initializing the meter if the goal is to read fresh state. The supplier must reference the state source being updated.
 
-## 3. Xác định Meter.Id
+## 3. Defining Meter.Id
 
-Meter.Id mô tả meter bằng các metadata:
+Meter.Id describes the meter using metadata:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| name | Tên metric ổn định, mô tả đại lượng |
-| tags | Các chiều phân loại có cardinality được kiểm soát |
-| baseUnit | Đơn vị cơ sở của giá trị nếu có |
-| description | Mô tả để người dùng hiểu metric |
-| type | Loại meter, với custom meter thường dùng OTHER |
+| name | Stable metric name describing the quantity |
+| tags | Classification dimensions with controlled cardinality |
+| baseUnit | Base unit of the value, if any |
+| description | Description helping users understand the metric |
+| type | Meter type; custom meters typically use OTHER |
 
-Ví dụ một ID cho trạng thái worker pool:
+Example of an ID for worker pool state:
 
 ~~~java
 Meter.Id id = new Meter.Id(
     "jobs.pool.state",
     Tags.of("pool", "default"),
     null,
-    "Trạng thái hiện tại của worker pool",
+    "Current state of the worker pool",
     Meter.Type.OTHER
 );
 ~~~
 
-Tên và tags cần ổn định giữa các lần khởi động. Không đưa job ID, request ID, user ID hoặc mã giao dịch vào tags vì mỗi giá trị mới có thể tạo thêm một chuỗi thời gian. Base unit và description nên phản ánh đúng dữ liệu mà meter cung cấp.
+Names and tags should remain stable across restarts. Do not put job IDs, request IDs, user IDs, or transaction IDs into tags because each new value can create another time series. Base unit and description should accurately reflect the data the meter provides.
 
-Một registry thường không cho phép hai meter khác nhau có cùng định danh tên và tags. Nếu đăng ký một custom Meter trùng định danh với meter đã tồn tại, kết quả có thể là meter đã được đăng ký được dùng lại hoặc xung đột theo loại meter/implementation. Vì vậy, hãy dành tên riêng cho custom meter và tránh trùng với meter chuẩn hoặc meter do binder tích hợp tạo ra.
+A registry generally does not allow two distinct meters to share the same name and tags identity. If you register a custom Meter whose identity collides with an existing meter, the result may be that the already-registered meter is reused or a conflict occurs depending on the meter type/implementation. Therefore, reserve dedicated names for custom meters and avoid colliding with standard meters or meters created by built-in binders.
 
-## 4. Ví dụ: custom Meter cho trạng thái worker pool
+## 4. Example: custom Meter for worker pool state
 
-Giả sử ứng dụng cần xuất ba đại lượng từ một worker pool:
+Suppose an application needs to export three quantities from a worker pool:
 
-- Số job đang chờ.
-- Số worker đang thực thi.
-- Tổng số job đã hoàn tất.
+- Number of pending jobs.
+- Number of executing workers.
+- Total number of completed jobs.
 
-Các đại lượng này được lưu trong AtomicLong để hỗ trợ cập nhật từ nhiều thread. Custom Meter chỉ đọc các giá trị đó thông qua Measurement.
+These quantities are stored in AtomicLongs to support multi-threaded updates. The custom Meter simply reads those values via Measurements.
 
 ~~~java
 import io.micrometer.core.instrument.Measurement;
@@ -129,7 +129,7 @@ public final class WorkerPoolMeter implements Meter {
             "jobs.pool.state",
             Tags.of("pool", poolName),
             null,
-            "Trạng thái của worker pool",
+            "State of the worker pool",
             Type.OTHER
         );
 
@@ -161,19 +161,19 @@ public final class WorkerPoolMeter implements Meter {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Meter.Id có tên jobs.pool.state và tag pool.
-- Measurement thứ nhất đọc số job đang chờ với Statistic.VALUE.
-- Measurement thứ hai đọc số worker đang hoạt động với Statistic.ACTIVE_TASKS.
-- Measurement thứ ba đọc tổng job hoàn tất với Statistic.COUNT.
-- Các supplier đọc AtomicLong tại thời điểm thu thập, vì vậy không đóng băng giá trị ở thời điểm đăng ký.
+- Meter.Id has the name jobs.pool.state and tag pool.
+- The first Measurement reads pending jobs with Statistic.VALUE.
+- The second Measurement reads active workers with Statistic.ACTIVE_TASKS.
+- The third Measurement reads total completed jobs with Statistic.COUNT.
+- The suppliers read the AtomicLongs at collection time, so values are not frozen at registration time.
 
-Các Measurement được tạo một lần trong constructor và tái sử dụng trong measure(). Mỗi supplier vẫn đọc giá trị mới từ AtomicLong. Cách này tránh tạo lại danh sách measurement ở mỗi lần scrape.
+The Measurements are created once in the constructor and reused in measure(). Each supplier still reads fresh values from the AtomicLong. This avoids recreating the measurement list on every scrape.
 
-## 5. Đăng ký custom Meter vào MeterRegistry
+## 5. Registering a custom Meter with MeterRegistry
 
-Sau khi triển khai Meter, đăng ký nó vào registry đang được ứng dụng sử dụng:
+After implementing the Meter, register it with the registry used by the application:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -215,72 +215,72 @@ public class WorkerPoolMetrics {
 }
 ~~~
 
-Ví dụ minh họa nơi cập nhật trạng thái; trong hệ thống thực tế, các phương thức này cần được gọi tại đúng điểm chuyển trạng thái của worker pool. Chỉ giảm pendingJobs khi job thực sự rời queue, và chỉ giảm activeWorkers một lần khi job kết thúc hoặc bị hủy sau khi đã bắt đầu.
+The example illustrates where state updates occur; in a real system, these methods must be called at the exact state transitions of the worker pool. Decrement pendingJobs only when a job actually leaves the queue, and decrement activeWorkers only once when the job finishes or is cancelled after starting.
 
-Nếu việc submit bị từ chối trước khi job được xếp hàng, không tăng pendingJobs. Nếu job bị hủy khi còn nằm trong queue, cần có nhánh giảm pendingJobs tương ứng. Hãy giữ logic cập nhật trạng thái tại thành phần sở hữu queue/worker để tránh các service khác nhau cập nhật cùng bộ đếm theo quy tắc không thống nhất.
+If a submission is rejected before the job is queued, do not increment pendingJobs. If a job is cancelled while still in the queue, there must be a corresponding branch decrementing pendingJobs. Keep state update logic in the component that owns the queue/workers so different services do not update the same counters under inconsistent rules.
 
-## 6. Custom Meter và các meter chuẩn
+## 6. Custom Meter vs. standard meters
 
-Custom Meter không phải lựa chọn mặc định. Trước khi triển khai, hãy kiểm tra liệu các đại lượng có thể được biểu diễn rõ ràng bằng meter chuẩn:
+A custom Meter is not the default choice. Before implementing one, check whether the quantities can be expressed clearly with standard meters:
 
-| Nhu cầu | Meter chuẩn phù hợp |
+| Need | Appropriate standard meter |
 | --- | --- |
-| Đếm số job hoàn tất | Counter |
-| Đọc số job đang chờ | Gauge |
-| Đo thời gian xử lý job | Timer |
-| Theo dõi job đang chạy lâu | LongTaskTimer |
-| Đo kích thước payload | DistributionSummary |
-| Đọc số liệu tích lũy từ một object khác | FunctionCounter hoặc FunctionTimer |
+| Count completed jobs | Counter |
+| Read pending job count | Gauge |
+| Measure job processing time | Timer |
+| Track long-running active jobs | LongTaskTimer |
+| Measure payload size | DistributionSummary |
+| Read cumulative stats from another object | FunctionCounter or FunctionTimer |
 
-Một custom Meter có thể gom nhiều Measurement dưới cùng Meter.Id. Điều đó hữu ích khi một thành phần có một hợp đồng trạng thái riêng. Tuy nhiên, nếu mỗi đại lượng cần truy vấn, cảnh báo, histogram hoặc percentile theo cách khác nhau, meter chuẩn riêng biệt thường dễ hiểu và tương thích exporter hơn.
+A custom Meter can group multiple Measurements under the same Meter.Id. That is useful when a component has a dedicated state contract. However, if each quantity needs to be queried, alerted on, or have histograms or percentiles handled differently, separate standard meters are usually easier to understand and more compatible with exporters.
 
-Không tạo custom Meter chỉ để giảm số dòng code hoặc gom mọi metric của ứng dụng vào một đối tượng. Tên metric, tags và statistic vẫn cần đủ rõ để người vận hành hiểu và truy vấn độc lập.
+Do not create a custom Meter merely to reduce lines of code or bundle all application metrics into a single object. Metric names, tags, and statistics still need to be clear enough for operators to understand and query independently.
 
-## 7. Statistic và cách backend biểu diễn dữ liệu
+## 7. Statistic and how backends represent data
 
-Measurement cung cấp Statistic để registry/exporter diễn giải giá trị. Cách chuyển statistic thành tên series, suffix hoặc loại metric phụ thuộc implementation của registry và quy ước backend.
+Measurement provides Statistic so the registry/exporter can interpret the value. How a statistic is translated into a series name, suffix, or metric type depends on the registry implementation and backend conventions.
 
-Ví dụ, backend có thể biểu diễn COUNT hoặc TOTAL_TIME theo dạng series riêng, hoặc áp dụng naming convention của chính nó. Không nên giả định mọi registry sẽ xuất custom Meter giống hệt Prometheus, Atlas, Datadog hay một hệ thống khác.
+For example, a backend may represent COUNT or TOTAL_TIME as separate series, or apply its own naming convention. Do not assume every registry will export a custom Meter identically across Prometheus, Atlas, Datadog, or another system.
 
-Khi chọn Statistic:
+When choosing a Statistic:
 
-1. Xác định chính xác đại lượng mà supplier trả về.
-2. Chọn statistic có semantics tương ứng.
-3. Kiểm tra registry đích có hỗ trợ cách biểu diễn đó không.
-4. Kiểm tra exposition hoặc dữ liệu sau export để xác nhận tên và đơn vị.
-5. Viết truy vấn dựa trên dữ liệu thực tế mà backend nhận được.
+1. Identify the exact quantity the supplier returns.
+2. Choose the statistic with matching semantics.
+3. Verify whether the target registry supports that representation.
+4. Inspect the exposition or exported data to confirm names and units.
+5. Write queries based on the actual data received by the backend.
 
-Nếu exporter không hiểu statistic hoặc loại meter tùy chỉnh, số đo có thể bị bỏ qua, được ánh xạ khác dự kiến hoặc khó truy vấn. Với hệ thống cần khả năng chuyển đổi backend, ưu tiên meter chuẩn và chỉ dùng custom Meter khi có nhu cầu cụ thể.
+If an exporter does not understand a statistic or custom meter type, measurements may be dropped, mapped differently than expected, or become hard to query. For systems that need backend portability, prefer standard meters and use custom Meters only when there is a specific requirement.
 
-## 8. Thread safety và tính nhất quán của Measurement
+## 8. Thread safety and consistency of Measurement
 
-Registry có thể thu thập metrics trong lúc ứng dụng đang xử lý request hoặc job. Do đó, nguồn trạng thái phải hỗ trợ truy cập đồng thời.
+The registry may collect metrics while the application is processing requests or jobs. Therefore, the state source must support concurrent access.
 
-- Dùng AtomicLong hoặc LongAdder cho các bộ đếm được cập nhật đồng thời.
-- Dùng API đọc trạng thái chính thức của queue hoặc pool thay vì sao chép trạng thái bằng biến không đồng bộ.
-- Không trả về collection có thể bị sửa đồng thời trong lúc registry đang duyệt.
-- Giữ các supplier đơn giản, nhanh và không có side effect.
-- Không giữ lock lâu trong measure() vì việc scrape có thể chặn các luồng thu thập khác.
+- Use AtomicLong or LongAdder for concurrently updated counters.
+- Use the official state-reading API of the queue or pool instead of copying state into unsynchronized variables.
+- Do not return a collection that can be concurrently modified while the registry iterates over it.
+- Keep suppliers simple, fast, and side-effect-free.
+- Do not hold locks for long inside measure() because scraping could block other collection threads.
 
-Trong ví dụ worker pool, từng AtomicLong được đọc độc lập. Nếu ba giá trị phải tạo thành một snapshot nhất quán tuyệt đối, cần lấy snapshot đồng bộ từ thành phần sở hữu trạng thái, ví dụ tạo immutable snapshot dưới một lock ngắn rồi cho supplier đọc snapshot đó. Nếu chỉ cần số đo gần thời điểm hiện tại, sai khác nhỏ do các lần đọc diễn ra ở những thời điểm khác nhau thường có thể chấp nhận.
+In the worker pool example, each AtomicLong is read independently. If the three values must form a strictly consistent snapshot, take a synchronized snapshot from the state-owning component, such as creating an immutable snapshot under a short lock and having suppliers read from that snapshot. If near-real-time measurements are sufficient, minor discrepancies from reads occurring at slightly different instants are usually acceptable.
 
-Measurement dùng DoubleSupplier nên giá trị được biểu diễn dưới dạng double. Số nguyên lớn hơn 2^53 không còn được biểu diễn chính xác từng đơn vị bằng double. Với bộ đếm có thể vượt ngưỡng này và yêu cầu độ chính xác tuyệt đối, hãy xem xét giới hạn của pipeline metrics hoặc dùng hệ thống lưu trữ giao dịch phù hợp cho số liệu chính xác.
+Measurement uses DoubleSupplier, so values are represented as double. Integers larger than 2^53 can no longer be represented with single-unit precision by a double. For counters that may exceed this threshold and require exact precision, consider the limits of the metrics pipeline or use a transactional data store suitable for exact figures.
 
-## 9. Tags và cardinality của custom Meter
+## 9. Tags and cardinality of custom Meters
 
-Custom Meter vẫn chịu quy tắc cardinality như meter chuẩn. Mỗi tổ hợp tên và tags có thể tạo một chuỗi thời gian riêng. Vì vậy:
+Custom Meters are still subject to the same cardinality rules as standard meters. Each combination of name and tags can create a separate time series. Therefore:
 
-- Chỉ dùng tags có tập giá trị hữu hạn như pool=default, pool=priority.
-- Không dùng jobId, userId, requestId hoặc sessionId làm tags.
-- Không tạo Meter mới cho mỗi job hoặc mỗi request.
-- Giữ tên và tập key tags ổn định giữa các phiên bản ứng dụng.
-- Nếu cần phân loại theo outcome, dùng một tập giá trị nhỏ như success, failure, timeout.
+- Only use tags with a finite set of values such as pool=default, pool=priority.
+- Do not use jobId, userId, requestId, or sessionId as tags.
+- Do not create a new Meter per job or per request.
+- Keep metric names and the set of tag keys stable across application releases.
+- If classifying by outcome, use a small set of values such as success, failure, timeout.
 
-Nếu ứng dụng có nhiều worker pool động, hãy giới hạn số pool được instrument hoặc gom theo nhóm có ý nghĩa vận hành. Không tạo một meter riêng cho mỗi khách hàng nếu số lượng khách hàng không được kiểm soát.
+If the application has many dynamic worker pools, limit which pools are instrumented or group them into operationally meaningful categories. Do not create a separate meter per customer if the number of customers is unbounded.
 
-## 10. Kiểm thử custom Meter
+## 10. Testing custom Meters
 
-Có thể dùng SimpleMeterRegistry để xác nhận custom Meter được đăng ký và các Measurement trả về giá trị mới:
+You can use SimpleMeterRegistry to verify that the custom Meter is registered and its Measurements return updated values:
 
 ~~~java
 import io.micrometer.core.instrument.Measurement;
@@ -346,44 +346,44 @@ class WorkerPoolMeterTest {
 }
 ~~~
 
-Kiểm thử này xác nhận supplier đọc trạng thái mới sau khi AtomicLong thay đổi. Nó không chứng minh exporter bên ngoài sẽ biểu diễn các Statistic theo cùng cách.
+This test verifies that the suppliers read updated state after the AtomicLong values change. It does not prove an external exporter will represent those Statistics the same way.
 
-Các kiểm tra bổ sung nên bao gồm:
+Additional checks should include:
 
-- Meter.Id có tên và tags ổn định.
-- Mỗi Measurement dùng Statistic đúng nghĩa.
-- Không có hai Measurement cùng statistic trong một Meter nếu exporter không thể phân biệt chúng.
-- Supplier không ném exception, không thực hiện I/O và không thay đổi trạng thái.
-- Giá trị được cập nhật an toàn khi nhiều thread cùng thao tác.
-- Registry chỉ đăng ký một meter cho một identity dự kiến.
-- Endpoint export có các series và đơn vị như mong đợi.
+- Meter.Id has stable name and tags.
+- Each Measurement uses a semantically accurate Statistic.
+- No two Measurements share the same statistic in one Meter if the exporter cannot distinguish them.
+- Suppliers do not throw exceptions, perform I/O, or mutate state.
+- Values are updated safely when multiple threads operate concurrently.
+- The registry registers only one meter for an expected identity.
+- The export endpoint contains the expected series and units.
 
-## 11. Lỗi thường gặp khi triển khai Meter tùy chỉnh
+## 11. Common mistakes when implementing custom Meters
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Supplier trả về giá trị đã chụp tại constructor | Metrics không thay đổi theo trạng thái thực | Đọc nguồn trạng thái trong supplier |
-| Dùng Statistic không đúng semantics | Dashboard hoặc exporter diễn giải sai | Chọn Statistic theo ý nghĩa đại lượng |
-| Supplier truy vấn database mỗi lần scrape | Tăng tải và làm chậm endpoint metrics | Duy trì trạng thái trong bộ nhớ hoặc dùng binder |
-| Dùng biến thường trong môi trường nhiều thread | Số đo có thể mất cập nhật | Dùng atomic hoặc snapshot đồng bộ |
-| Trùng tên và tags với meter khác | Xung đột hoặc dùng nhầm meter đã tồn tại | Đặt identity riêng và kiểm tra registry |
-| Đưa ID động vào tags | Cardinality tăng không giới hạn | Chuẩn hóa tags về tập hữu hạn |
-| Giả định exporter nào cũng xử lý statistic giống nhau | Dữ liệu xuất khác kỳ vọng | Kiểm tra exposition của registry đích |
-| Dùng custom Meter thay cho Timer/Counter/Gauge có sẵn | Mất semantics và tính năng chuẩn | Ưu tiên meter chuẩn khi phù hợp |
+| Supplier returns a value captured in the constructor | Metrics do not change with real state | Read the state source inside the supplier |
+| Using a Statistic with wrong semantics | Dashboards or exporters misinterpret the data | Choose Statistic matching the quantity's meaning |
+| Supplier queries the database on every scrape | Increases load and slows down the metrics endpoint | Maintain state in memory or use a binder |
+| Using plain variables in a multi-threaded environment | Measurements may lose updates | Use atomics or a synchronized snapshot |
+| Colliding name and tags with another meter | Conflict or accidentally reusing an existing meter | Use a distinct identity and check the registry |
+| Putting dynamic IDs into tags | Unbounded cardinality growth | Normalize tags to a finite set |
+| Assuming every exporter handles statistics identically | Exported data differs from expectations | Inspect the target registry's exposition |
+| Using a custom Meter instead of built-in Timer/Counter/Gauge | Loses standard semantics and features | Prefer standard meters when appropriate |
 
-## 12. Quy trình thiết kế custom Meter
+## 12. Custom Meter design workflow
 
-Khi cần tích hợp một nguồn dữ liệu riêng:
+When integrating a specialized data source:
 
-1. Xác định đại lượng cần xuất và câu hỏi vận hành mà nó trả lời.
-2. Kiểm tra Counter, Gauge, Timer, DistributionSummary, LongTaskTimer hoặc binder có sẵn đã đáp ứng chưa.
-3. Chọn tên, tags, base unit, description và Meter.Type.
-4. Chọn Statistic chính xác cho từng Measurement.
-5. Tạo DoubleSupplier đọc trạng thái hiện tại một cách an toàn và nhanh.
-6. Triển khai Meter với getId() ổn định và measure() trả về các Measurement.
-7. Đăng ký custom Meter vào MeterRegistry dùng chung.
-8. Kiểm thử giá trị, tags, concurrency và identity trong SimpleMeterRegistry.
-9. Kiểm tra cách exporter/backend biểu diễn từng Statistic.
-10. Xem lại cardinality và chi phí thu thập trước khi triển khai rộng.
+1. Identify the quantity to export and the operational question it answers.
+2. Check whether Counter, Gauge, Timer, DistributionSummary, LongTaskTimer, or a built-in binder already suffices.
+3. Choose the name, tags, base unit, description, and Meter.Type.
+4. Select the exact Statistic for each Measurement.
+5. Create a DoubleSupplier that reads current state safely and quickly.
+6. Implement Meter with a stable getId() and measure() returning the Measurements.
+7. Register the custom Meter with the shared MeterRegistry.
+8. Test values, tags, concurrency, and identity in SimpleMeterRegistry.
+9. Inspect how the exporter/backend represents each Statistic.
+10. Review cardinality and collection cost before broad rollout.
 
-Measurement và Statistic là hợp đồng để custom Meter trình bày các đại lượng của ứng dụng với Micrometer. Khi Meter.Id ổn định, supplier an toàn và Statistic phản ánh đúng ý nghĩa, registry có thể thu thập các giá trị theo cùng pipeline metrics. Chỉ nên dùng cơ chế này khi meter chuẩn không biểu diễn được mô hình dữ liệu cần quan sát; với các phép đo phổ biến, meter chuẩn vẫn mang lại semantics rõ ràng và khả năng tương thích tốt hơn.
+Measurement and Statistic form the contract for a custom Meter to expose application quantities to Micrometer. When Meter.Id is stable, suppliers are safe, and Statistics accurately reflect meaning, the registry can collect those values through the same metrics pipeline. Use this mechanism only when standard meters cannot represent the data model to observe; for common measurements, standard meters still provide clearer semantics and better compatibility.

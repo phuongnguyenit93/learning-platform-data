@@ -1,16 +1,16 @@
-# MultiGauge cho tập Gauge có thành viên thay đổi
+# MultiGauge for Gauge Sets with Changing Members
 
-Trong nhiều hệ thống, một đại lượng cần theo dõi được chia thành các nhóm có thể xuất hiện hoặc biến mất theo thời gian. Ví dụ, số đơn hàng theo trạng thái, số message theo loại, số tác vụ theo hàng đợi hoặc số kết nối theo pool. Tập nhóm này không phải lúc nào cũng cố định khi ứng dụng khởi động.
+In many systems, a quantity being tracked is divided into groups that can appear or disappear over time. For example, order counts by status, message counts by type, task counts by queue, or connection counts by pool. This set of groups is not always fixed when the application starts.
 
-Nếu đăng ký một Gauge riêng cho từng nhóm bằng code thủ công, ứng dụng phải tự quản lý việc thêm, cập nhật và gỡ meter khi nhóm thay đổi. **MultiGauge** của Micrometer giải quyết bài toán này bằng cách quản lý một tập Gauge có cùng tên và tag chung; mỗi hàng (row) tạo ra một Gauge với các tag riêng. Khi dữ liệu nguồn thay đổi, ứng dụng đăng ký snapshot mới để cập nhật tập row.
+If you register a separate Gauge for each group manually in code, the application must manage adding, updating, and removing meters whenever groups change. Micrometer's **MultiGauge** solves this problem by managing a set of Gauges with the same name and common tags; each row creates a Gauge with its own tags. When the source data changes, the application registers a new snapshot to update the set of rows.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, MultiGauge là một meter nâng cao hữu ích khi cần theo dõi một tập tiêu chí nhỏ, có giới hạn và thay đổi vừa phải. Bài này trình bày cách thiết kế row, cập nhật snapshot, xử lý row không còn tồn tại, quản lý vòng đời MultiGauge và kiểm soát cardinality.
+In the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, MultiGauge is a useful advanced meter when you need to track a small, bounded, and moderately changing set of criteria. This article covers how to design rows, update snapshots, handle rows that no longer exist, manage the MultiGauge lifecycle, and control cardinality.
 
-## 1. Khi nào nên dùng MultiGauge?
+## 1. When should you use MultiGauge?
 
-Giả sử một dịch vụ xử lý đơn hàng có các trạng thái NEW, PAID, SHIPPED và CANCELLED. Tập trạng thái có thể thay đổi theo quy trình nghiệp vụ hoặc cấu hình. Người vận hành muốn biết hiện có bao nhiêu đơn hàng ở mỗi trạng thái.
+Suppose an order processing service has the statuses NEW, PAID, SHIPPED, and CANCELLED. The set of statuses may change based on business workflows or configuration. Operators want to know how many orders are currently in each status.
 
-Có thể biểu diễn mỗi trạng thái thành một Gauge riêng:
+Each status can be represented as its own Gauge:
 
 ~~~text
 orders.by.status{status="NEW"} 12
@@ -18,31 +18,31 @@ orders.by.status{status="PAID"} 35
 orders.by.status{status="SHIPPED"} 21
 ~~~
 
-Khi không còn đơn hàng ở trạng thái NEW, row tương ứng nên được gỡ khỏi tập metrics hiện tại. Khi xuất hiện trạng thái mới đã được hệ thống cho phép, một row mới có thể được đăng ký.
+When there are no longer any orders in the NEW status, the corresponding row should be removed from the current metrics set. When a new system-allowed status appears, a new row can be registered.
 
-MultiGauge phù hợp khi:
+MultiGauge is suitable when:
 
-- Tập nhóm có số lượng nhỏ hoặc được giới hạn bởi danh mục nghiệp vụ.
-- Nhóm có thể xuất hiện hoặc biến mất theo kết quả truy vấn.
-- Mỗi nhóm cần một Gauge có cùng tên metric và khác nhau bằng tag.
-- Ứng dụng có thể định kỳ lấy snapshot dữ liệu và đăng ký lại tập row.
+- The set of groups is small or bounded by a business catalog.
+- Groups can appear or disappear depending on query results.
+- Each group needs a Gauge with the same metric name distinguished by tags.
+- The application can periodically take a data snapshot and re-register the set of rows.
 
-Ví dụ điển hình là truy vấn SQL GROUP BY status, GROUP BY queue_name với danh mục queue đã được kiểm soát, hoặc số lượng tác vụ theo một tập trạng thái hữu hạn.
+Typical examples are SQL queries with GROUP BY status, GROUP BY queue_name with a controlled queue catalog, or task counts across a finite set of states.
 
-MultiGauge không phải giải pháp để xuất mọi bản ghi hoặc mọi người dùng thành một Gauge. Nếu mỗi row tương ứng với userId, orderId, requestId hoặc một giá trị gần như duy nhất, cardinality sẽ tăng nhanh. Những dữ liệu chi tiết theo từng thực thể nên được xử lý bằng log, trace hoặc truy vấn dữ liệu nghiệp vụ phù hợp.
+MultiGauge is not a solution for exporting every record or every user as a Gauge. If each row corresponds to a userId, orderId, requestId, or a nearly unique value, cardinality will grow rapidly. Detailed per-entity data should be handled via logs, traces, or appropriate business data queries.
 
-## 2. MultiGauge quản lý nhiều Gauge dưới cùng một tên
+## 2. MultiGauge manages multiple Gauges under one name
 
-MultiGauge là một đối tượng quản lý (virtual meter), không phải một chuỗi thời gian đơn lẻ. Nó tạo và gỡ các Gauge thực tế trong MeterRegistry.
+MultiGauge is a managing object (virtual meter), not a single time series. It creates and removes actual Gauges in the MeterRegistry.
 
-Mỗi Gauge do MultiGauge quản lý có:
+Each Gauge managed by MultiGauge has:
 
-- Tên chung do builder chỉ định.
-- Các tag chung được cấu hình trên builder hoặc registry.
-- Các tag riêng của row để phân biệt từng nhóm.
-- Một giá trị được đọc từ Number hoặc từ object và hàm lấy giá trị.
+- A common name specified by the builder.
+- Common tags configured on the builder or registry.
+- Row-specific tags to distinguish each group.
+- A value read from a Number or from an object and a value-reading function.
 
-Ví dụ, tạo MultiGauge theo trạng thái đơn hàng:
+For example, creating a MultiGauge by order status:
 
 ~~~java
 import io.micrometer.core.instrument.MultiGauge;
@@ -60,15 +60,15 @@ public class OrderStatusMetrics {
 }
 ~~~
 
-Ở đây ordersByStatus quản lý các Gauge có tên orders.by.status. Các row sẽ thêm tag status như NEW, PAID hoặc SHIPPED. Nếu registry đã có common tags như service, environment và region, những tag đó cũng được áp dụng theo cấu hình registry.
+Here ordersByStatus manages Gauges named orders.by.status. Rows will add the status tag such as NEW, PAID, or SHIPPED. If the registry already has common tags like service, environment, and region, those tags are also applied according to the registry configuration.
 
-Cần giữ tham chiếu đến đối tượng MultiGauge trong một field có vòng đời đủ dài, chẳng hạn field của Spring singleton. Không tạo MultiGauge trong một biến cục bộ rồi bỏ tham chiếu sau khi đăng ký row. Các row không được bảo đảm tiếp tục được báo cáo nếu chính MultiGauge đã bị garbage collector thu gom, ngay cả khi object nguồn của row vẫn còn sống.
+Keep a reference to the MultiGauge object in a field with a sufficiently long lifecycle, such as a field of a Spring singleton. Do not create a MultiGauge in a local variable and drop the reference after registering rows. Rows are not guaranteed to continue being reported if the MultiGauge itself has been garbage-collected, even if the source objects of the rows are still alive.
 
-## 3. Tạo row bằng tag và giá trị snapshot
+## 3. Creating rows with tags and snapshot values
 
-Cách đơn giản nhất là dùng MultiGauge.Row.of(Tags, Number). Giá trị Number được dùng làm giá trị Gauge cho snapshot hiện tại.
+The simplest approach is using MultiGauge.Row.of(Tags, Number). The Number value is used as the Gauge value for the current snapshot.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.core.instrument.MultiGauge;
@@ -83,37 +83,37 @@ List<MultiGauge.Row<?>> rows = Arrays.asList(
 ordersByStatus.register(rows, true);
 ~~~
 
-Mỗi row tạo một Gauge có tên orders.by.status và tag riêng status. Các giá trị 12, 35 và 21 là snapshot tại thời điểm đăng ký. Khi truy vấn nguồn dữ liệu lần tiếp theo, ứng dụng tạo danh sách row mới và đăng ký lại để cập nhật số lượng.
+Each row creates a Gauge named orders.by.status with the row-specific status tag. The values 12, 35, and 21 are the snapshot at registration time. On the next data source query, the application builds a new list of rows and registers it again to update the counts.
 
-Dùng Tags.of(...) để tạo tập tag của row. Những tag này cần xác định duy nhất một row trong MultiGauge. Ví dụ, với metric đơn hàng theo trạng thái, tag status là đủ nếu mỗi trạng thái chỉ có một kết quả.
+Use Tags.of(...) to construct a row's tag set. These tags should uniquely identify a row within the MultiGauge. For instance, for the orders-by-status metric, the status tag is sufficient if each status produces only one result.
 
-Nếu cần thêm một chiều phân loại như kênh bán hàng, row có thể dùng hai tag status và channel. Tuy nhiên, cần cân nhắc số tổ hợp trước khi thêm tag.
+If you need an additional classification dimension such as sales channel, a row can use two tags status and channel. However, evaluate the number of combinations before adding tags.
 
-## 4. Cập nhật snapshot và xử lý row không còn tồn tại
+## 4. Updating snapshots and handling rows that no longer exist
 
-MultiGauge được thiết kế để đăng ký lại tập row mỗi khi ứng dụng lấy được snapshot mới. Khi gọi register(rows, true):
+MultiGauge is designed to re-register the set of rows whenever the application obtains a new snapshot. Calling register(rows, true):
 
-- Row mới được thêm vào registry.
-- Row đã có cùng tag được cập nhật để sử dụng giá trị mới.
-- Row cũ không còn xuất hiện trong danh sách mới sẽ được gỡ khỏi registry.
-- Nếu nhiều row trong cùng snapshot có cùng meter ID, row cuối cùng trong thứ tự lặp sẽ được ưu tiên.
+- Adds new rows to the registry.
+- Updates existing rows with the same tags to use the new value.
+- Removes old rows that no longer appear in the new list from the registry.
+- If multiple rows in the same snapshot share the same meter ID, the last row in iteration order wins.
 
-Tham số overwrite quyết định cách xử lý row có cùng tag:
+The overwrite parameter determines how rows with the same tags are handled:
 
-| Cách gọi | Row có tag đã tồn tại | Row mới | Row không còn trong snapshot |
+| Call | Row with existing tags | New row | Row no longer in snapshot |
 |---|---|---|---|
-| register(rows, true) | Cập nhật theo row mới | Được thêm | Được gỡ |
-| register(rows, false) | Giữ định nghĩa/giá trị đã đăng ký trước | Được thêm | Được gỡ |
+| register(rows, true) | Updated according to the new row | Added | Removed |
+| register(rows, false) | Keeps previously registered definition/value | Added | Removed |
 
-Khi mỗi lần đăng ký đại diện cho một snapshot mới từ database hoặc API, thường nên dùng overwrite=true. Nếu dùng false, một row đã tồn tại sẽ không nhận giá trị mới dù dữ liệu nguồn đã thay đổi.
+When each registration represents a fresh snapshot from a database or API, overwrite=true is typically preferred. If false is used, an existing row will not receive the new value even if the source data changed.
 
-Ví dụ, snapshot đầu tiên có NEW=12, PAID=35; snapshot sau có NEW=8, SHIPPED=21. Với overwrite=true, giá trị NEW được cập nhật thành 8, row PAID được gỡ và row SHIPPED được thêm.
+For example, the first snapshot has NEW=12, PAID=35; the next snapshot has NEW=8, SHIPPED=21. With overwrite=true, the NEW value is updated to 8, the PAID row is removed, and the SHIPPED row is added.
 
-Nếu danh sách mới rỗng, các row đã được MultiGauge quản lý sẽ bị gỡ. Vì vậy, chỉ đăng ký danh sách rỗng khi đó thực sự là snapshot hợp lệ có nghĩa không còn nhóm nào. Nếu truy vấn database thất bại hoặc dữ liệu nguồn tạm thời không truy cập được, không nên coi lỗi đó như danh sách rỗng và xóa toàn bộ row đang có. Hãy xử lý lỗi riêng và giữ snapshot hợp lệ gần nhất cho đến khi có dữ liệu mới.
+If the new list is empty, rows already managed by MultiGauge will be removed. Therefore, register an empty list only when it is genuinely a valid snapshot meaning no groups remain. If a database query fails or the data source is temporarily unreachable, do not treat that failure as an empty list and wipe out all existing rows. Handle the error separately and keep the most recent valid snapshot until fresh data arrives.
 
-## 5. Ví dụ Spring Boot lấy số lượng theo trạng thái
+## 5. Spring Boot example fetching counts by status
 
-Một ứng dụng có thể truy vấn số đơn hàng theo trạng thái từ repository. Repository trả về projection gồm tên trạng thái và số lượng:
+An application can query order counts by status from a repository. The repository returns a projection containing the status name and count:
 
 ~~~sql
 SELECT status, COUNT(*) AS order_count
@@ -121,7 +121,7 @@ FROM orders
 GROUP BY status
 ~~~
 
-Component giữ MultiGauge trong field và cập nhật row sau mỗi lần lấy snapshot:
+The component holds the MultiGauge in a field and updates rows after each snapshot fetch:
 
 ~~~java
 import java.util.List;
@@ -163,30 +163,30 @@ public class OrderStatusMetrics {
 }
 ~~~
 
-Trong ví dụ, countByStatus() trả về danh sách projection hoặc DTO có getStatus() và getCount(). Cần bật scheduling trong ứng dụng nếu sử dụng @Scheduled. Khoảng refresh 30 giây chỉ là giá trị minh họa; chọn chu kỳ phù hợp với tốc độ thay đổi dữ liệu và chi phí truy vấn.
+In the example, countByStatus() returns a list of projections or DTOs with getStatus() and getCount(). Scheduling must be enabled in the application if using @Scheduled. The 30-second refresh interval is illustrative; choose an interval suited to how fast data changes and query cost.
 
-Mỗi lần refresh, ứng dụng thực hiện các bước:
+On each refresh, the application performs these steps:
 
-1. Lấy snapshot số lượng theo trạng thái.
-2. Chuyển từng kết quả thành MultiGauge.Row.
-3. Đăng ký toàn bộ row bằng overwrite=true.
-4. MultiGauge cập nhật row hiện có, thêm row mới và gỡ row đã biến mất khỏi snapshot.
+1. Fetch a snapshot of counts by status.
+2. Convert each result into a MultiGauge.Row.
+3. Register all rows with overwrite=true.
+4. MultiGauge updates existing rows, adds new rows, and removes rows that disappeared from the snapshot.
 
-Không tạo một MultiGauge mới trong mỗi lần refresh. Nếu tạo mới, đối tượng cũ vẫn có thể giữ các row đã đăng ký và việc quản lý vòng đời trở nên khó kiểm soát. Tạo một MultiGauge cho một tập metrics logic rồi tái sử dụng nó.
+Do not create a new MultiGauge on every refresh. If a new one is created, the old object may still retain previously registered rows and lifecycle management becomes hard to control. Create one MultiGauge for a logical set of metrics and reuse it.
 
-## 6. Row có thể đọc snapshot hoặc object đang thay đổi
+## 6. Rows can read snapshots or changing objects
 
-MultiGauge hỗ trợ các kiểu row khác nhau.
+MultiGauge supports different row types.
 
-**Row từ Number** phù hợp với kết quả truy vấn snapshot:
+**Row from Number** suits snapshot query results:
 
 ~~~java
 MultiGauge.Row.of(Tags.of("status", "PAID"), 35)
 ~~~
 
-Giá trị 35 đại diện cho kết quả tại lần đăng ký. Khi số lượng thay đổi, ứng dụng lấy snapshot mới và gọi register(..., true) để cập nhật row.
+The value 35 represents the result at registration time. When the count changes, the application fetches a new snapshot and calls register(..., true) to update the row.
 
-**Row từ object và hàm lấy giá trị** phù hợp khi muốn Gauge đọc trạng thái từ object:
+**Row from an object and value-reading function** suits cases where the Gauge should read state from an object:
 
 ~~~java
 AtomicInteger activeWorkers = new AtomicInteger(4);
@@ -198,9 +198,9 @@ MultiGauge.Row.of(
 )
 ~~~
 
-Hàm lấy giá trị được gọi khi registry đọc Gauge. Object cần được quản lý vòng đời rõ ràng và giá trị phải có thể đọc an toàn khi nhiều thread cùng hoạt động. MultiGauge giữ các row đã đăng ký; bản thân MultiGauge cũng phải được giữ sống trong suốt thời gian cần báo cáo.
+The value function is invoked when the registry reads the Gauge. The object must have a clearly managed lifecycle and the value must be safe to read when multiple threads operate concurrently. MultiGauge retains the registered rows; the MultiGauge itself must also be kept alive for as long as reporting is needed.
 
-**Row từ Supplier** có thể dùng khi nguồn giá trị là một hàm cung cấp Number:
+**Row from Supplier** can be used when the value source is a function supplying a Number:
 
 ~~~java
 MultiGauge.Row.of(
@@ -209,39 +209,39 @@ MultiGauge.Row.of(
 )
 ~~~
 
-Chọn kiểu row theo ý nghĩa dữ liệu. Nếu nguồn là kết quả GROUP BY vừa truy vấn, Number snapshot thường dễ hiểu và ổn định. Nếu muốn đọc một trạng thái đang thay đổi liên tục từ object, dùng row có object và value function hoặc supplier.
+Choose the row type based on the data's semantics. If the source is a freshly queried GROUP BY result, a Number snapshot is usually straightforward and stable. If you want to read continuously changing state from an object, use a row with an object and value function or a supplier.
 
-Không nên gọi truy vấn database bên trong value function của từng Gauge. Một lần scrape có thể đọc nhiều row; nếu mỗi row lại chạy một truy vấn riêng, hệ thống giám sát có thể tạo ra tải database không mong muốn. Hãy lấy snapshot một lần, sau đó đăng ký các row từ kết quả đó.
+Do not execute database queries inside each Gauge's value function. A single scrape may read many rows; if each row runs its own query, the monitoring system can generate unintended database load. Fetch the snapshot once, then register rows from that result.
 
-## 7. Chọn tag riêng của row và kiểm soát cardinality
+## 7. Choosing row-specific tags and controlling cardinality
 
-Tag của row xác định danh tính chuỗi thời gian. Một MultiGauge với tag status có thể tạo một series cho mỗi trạng thái. Nếu thêm region, channel và payment_method, số tổ hợp có thể tăng theo tích của số giá trị từng tag.
+Row tags define time series identity. A MultiGauge with the status tag can produce one series per status. If region, channel, and payment_method are added, the number of combinations can grow as the product of each tag's value count.
 
-Ví dụ, 6 trạng thái, 4 vùng và 3 kênh bán hàng có thể tạo đến 6 × 4 × 3 = 72 row cho cùng một metric. Nếu thêm userId hoặc orderId, số row có thể tăng theo số người dùng hoặc đơn hàng và vượt khỏi giới hạn vận hành.
+For example, 6 statuses, 4 regions, and 3 sales channels can create up to 6 × 4 × 3 = 72 rows for the same metric. If userId or orderId is added, the number of rows can grow with the number of users or orders and exceed operational limits.
 
-Các tag phù hợp thường có tập giá trị được kiểm soát:
+Suitable tags typically have a controlled set of values:
 
 - status: new, paid, shipped, cancelled.
-- queue: tên queue đã được khai báo trong cấu hình.
-- pool: tên connection pool hoặc worker pool.
-- region: vùng triển khai trong danh mục được quản lý.
+- queue: queue names declared in configuration.
+- pool: connection pool or worker pool names.
+- region: deployment regions in a managed catalog.
 - outcome: success, failure.
 
-Không dùng các giá trị gần như duy nhất như userId, orderId, requestId, email hoặc URL chứa ID làm tag. MultiGauge hỗ trợ tập row thay đổi, nhưng không có nghĩa nên biến mọi thực thể nghiệp vụ thành một series riêng.
+Do not use nearly unique values such as userId, orderId, requestId, email, or URLs containing IDs as tags. MultiGauge supports a changing set of rows, but that does not mean turning every business entity into a separate series.
 
-Nên giới hạn rõ nguồn tạo row, chuẩn hóa chữ hoa/chữ thường và loại bỏ các giá trị không thuộc danh mục được phép. Nếu một hệ thống cho phép trạng thái tùy biến không giới hạn, hãy nhóm chúng thành các nhóm có ý nghĩa hoặc dùng log/trace để điều tra chi tiết.
+Explicitly constrain the source generating rows, normalize letter casing, and exclude values outside the allowed catalog. If a system allows arbitrary custom statuses, group them into meaningful categories or use logs/traces for detailed investigation.
 
-## 8. Tránh row trùng tag và xung đột sau MeterFilter
+## 8. Avoiding duplicate row tags and collisions after MeterFilter
 
-Trong một lần đăng ký, mỗi row nên có một tổ hợp tag riêng. Nếu hai kết quả cùng có status="PAID", chúng cùng ánh xạ đến một meter ID. Với overwrite=true, row cuối cùng trong thứ tự lặp sẽ được ưu tiên; với overwrite=false, row đầu tiên được ưu tiên.
+Within a single registration, each row should have a distinct combination of tags. If two results both have status="PAID", they map to the same meter ID. With overwrite=true, the last row in iteration order takes precedence; with overwrite=false, the first row takes precedence.
 
-Tốt nhất là bảo đảm truy vấn nguồn trả đúng một dòng cho mỗi tổ hợp tag. Ví dụ, truy vấn GROUP BY status tự nhiên tạo một dòng cho mỗi trạng thái. Nếu dữ liệu đến từ nhiều nguồn, hãy gộp hoặc chuẩn hóa trước khi tạo row.
+It is best to ensure the source query returns exactly one row per tag combination. For example, a GROUP BY status query naturally produces one row per status. If data comes from multiple sources, aggregate or normalize before building rows.
 
-Cũng cần chú ý MeterFilter. Filter có thể đổi tên meter, xóa tag hoặc chuẩn hóa tag. Nếu sau khi áp dụng filter, hai row khác nhau ban đầu trở thành cùng một meter ID, chúng sẽ cạnh tranh để đăng ký cùng một Gauge. Hãy kiểm tra cấu hình filter và giữ tổ hợp tag sau biến đổi vẫn duy nhất.
+Also pay attention to MeterFilter. Filters can rename meters, remove tags, or normalize tags. If, after applying filters, two initially distinct rows collapse into the same meter ID, they will compete to register the same Gauge. Check filter configuration and ensure post-transformation tag combinations remain unique.
 
-## 9. Kiểm thử MultiGauge
+## 9. Testing MultiGauge
 
-Có thể dùng SimpleMeterRegistry để kiểm tra thêm row, cập nhật giá trị và gỡ row không còn trong snapshot:
+You can use SimpleMeterRegistry to test adding rows, updating values, and removing rows no longer in the snapshot:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -287,43 +287,43 @@ class OrderStatusMetricsTest {
 }
 ~~~
 
-Kiểm thử này xác nhận:
+This test verifies:
 
-- Row NEW được cập nhật từ 12 thành 8.
-- Row SHIPPED được thêm với giá trị 21.
-- Row PAID bị gỡ vì không còn trong snapshot mới.
+- The NEW row is updated from 12 to 8.
+- The SHIPPED row is added with value 21.
+- The PAID row is removed because it is no longer in the new snapshot.
 
-Có thể bổ sung các tình huống:
+Additional test cases can include:
 
-- Đăng ký danh sách rỗng hợp lệ và xác nhận các row cũ được gỡ.
-- Đăng ký cùng tag với overwrite=false và xác nhận giá trị cũ không bị thay.
-- Đăng ký cùng tag với overwrite=true và xác nhận giá trị mới được sử dụng.
-- Xác nhận không có row trùng tag trong một snapshot.
-- Kiểm tra số lượng row vẫn trong giới hạn cardinality dự kiến.
+- Registering a valid empty list and verifying old rows are removed.
+- Registering the same tag with overwrite=false and verifying the old value is not replaced.
+- Registering the same tag with overwrite=true and verifying the new value is used.
+- Verifying there are no duplicate tag rows within a snapshot.
+- Checking that the row count stays within the expected cardinality limit.
 
-Để kiểm tra hành vi cập nhật thật từ database, cần có integration test cho repository và lịch refresh. SimpleMeterRegistry chỉ xác minh việc MultiGauge quản lý các row trong bộ nhớ; nó không chứng minh backend Prometheus hoặc OTLP đã nhận và lưu metrics.
+To test actual update behavior from the database, integration tests for the repository and refresh schedule are needed. SimpleMeterRegistry only verifies in-memory row management by MultiGauge; it does not prove that a Prometheus or OTLP backend has received and stored the metrics.
 
-## 10. Vận hành chu kỳ refresh an toàn
+## 10. Operating the refresh cycle safely
 
-MultiGauge thường được cập nhật từ một snapshot lấy theo lịch hoặc sau một sự kiện làm thay đổi dữ liệu. Chu kỳ refresh cần cân bằng giữa độ mới của số liệu và tải nguồn dữ liệu.
+MultiGauge is typically updated from a scheduled snapshot or after a data-changing event. The refresh interval needs to balance data freshness against data source load.
 
-Một số nguyên tắc:
+Some principles:
 
-- Không truy vấn database ở mỗi lần Prometheus scrape; hãy cập nhật MultiGauge theo lịch phù hợp.
-- Dùng một lần truy vấn tổng hợp cho cả tập row thay vì truy vấn riêng từng tag.
-- Chỉ gọi register sau khi đã lấy được snapshot hoàn chỉnh.
-- Phân biệt snapshot hợp lệ rỗng với lỗi truy vấn hoặc lỗi kết nối.
-- Giữ một MultiGauge ổn định trong component sống lâu.
-- Tránh hai lần refresh chạy đồng thời nếu nguồn dữ liệu và chính sách cập nhật không hỗ trợ điều đó.
-- Theo dõi thời điểm refresh thành công và lỗi refresh bằng metrics hoặc log riêng.
+- Do not query the database on every Prometheus scrape; update MultiGauge on an appropriate schedule.
+- Use a single aggregated query for the entire row set rather than querying per tag separately.
+- Call register only after a complete snapshot has been obtained.
+- Distinguish a valid empty snapshot from a query error or connection failure.
+- Keep a stable MultiGauge in a long-lived component.
+- Avoid two concurrent refreshes if the data source and update policy do not support it.
+- Track successful refresh timestamps and refresh errors with separate metrics or logs.
 
-Nếu truy vấn lỗi, không nên đăng ký một danh sách rỗng chỉ để tránh giữ số liệu cũ. Danh sách rỗng có nghĩa là tập row hiện tại thực sự không có phần tử và sẽ gỡ các row đã đăng ký. Khi nguồn dữ liệu không sẵn sàng, hãy ghi nhận lỗi refresh, giữ snapshot trước đó hoặc áp dụng chính sách stale-data đã được xác định rõ.
+If a query fails, do not register an empty list just to avoid keeping stale numbers. An empty list means the current row set actually has no elements and will remove registered rows. When the data source is unavailable, record a refresh failure, keep the previous snapshot, or apply a well-defined stale-data policy.
 
-## 11. MultiGauge trong pipeline metrics
+## 11. MultiGauge in the metrics pipeline
 
-MultiGauge hoạt động ở phía instrumentation của ứng dụng. Nó tạo các Gauge riêng lẻ trong MeterRegistry; registry sau đó xuất chúng qua định dạng hoặc giao thức đã cấu hình.
+MultiGauge operates on the application instrumentation side. It creates individual Gauges in the MeterRegistry; the registry then exports them using the configured format or protocol.
 
-Ví dụ với Prometheus, các row có thể xuất hiện như các series cùng tên và khác tag:
+For example, with Prometheus, rows may appear as series with the same name and different tags:
 
 ~~~text
 # TYPE orders_by_status gauge
@@ -331,35 +331,35 @@ orders_by_status{status="NEW"} 8
 orders_by_status{status="SHIPPED"} 21
 ~~~
 
-Prometheus scrape endpoint của ứng dụng và lưu các mẫu theo thời gian. Grafana truy vấn Prometheus để hiển thị số lượng đơn hàng theo trạng thái. MultiGauge không truy vấn dashboard và cũng không phải nơi lưu lịch sử metrics.
+Prometheus scrapes the application endpoint and stores samples over time. Grafana queries Prometheus to display order counts by status. MultiGauge does not query dashboards and is not a store for metric history.
 
-Có thể truy vấn tổng số đơn hàng theo các trạng thái được xuất:
+You can query the total number of orders across exported statuses:
 
 ~~~promql
 sum(orders_by_status)
 ~~~
 
-Hoặc xem một trạng thái cụ thể:
+Or view a specific status:
 
 ~~~promql
 orders_by_status{status="PAID"}
 ~~~
 
-Nếu một row bị gỡ khỏi registry do không còn trong snapshot, series đó sẽ ngừng được xuất ở những lần scrape tiếp theo. Backend có thể vẫn giữ lịch sử của series theo chính sách retention riêng. Việc row không còn hiện tại không có nghĩa dữ liệu lịch sử lập tức bị xóa khỏi backend.
+If a row is removed from the registry because it is no longer in the snapshot, that series will stop being exported on subsequent scrapes. The backend may still retain the series' history according to its own retention policy. A row no longer being current does not mean historical data is immediately deleted from the backend.
 
-## 12. Checklist thiết kế MultiGauge
+## 12. MultiGauge design checklist
 
-Trước khi đưa MultiGauge vào production, hãy xác nhận:
+Before deploying MultiGauge to production, confirm:
 
-- Tập row có giới hạn và mỗi row đại diện cho một nhóm có ý nghĩa vận hành.
-- Mỗi row có tổ hợp tag duy nhất sau khi áp dụng MeterFilter.
-- MultiGauge được giữ trong field của component có vòng đời phù hợp.
-- Snapshot được lấy một lần và chuyển thành danh sách row hoàn chỉnh.
-- Dùng overwrite=true khi cần cập nhật giá trị của các row đã tồn tại.
-- Row không còn trong snapshot được gỡ theo đúng ý nghĩa dữ liệu.
-- Snapshot rỗng hợp lệ được phân biệt với lỗi nguồn dữ liệu.
-- Không dùng ID duy nhất hoặc dữ liệu nhạy cảm làm tag.
-- Có kiểm thử thêm, cập nhật và gỡ row.
-- Đã xác minh metrics được xuất đến registry/backend thực tế.
+- The row set is bounded and each row represents an operationally meaningful group.
+- Each row has a unique tag combination after applying MeterFilter.
+- MultiGauge is held in a field of a component with an appropriate lifecycle.
+- The snapshot is fetched once and converted into a complete list of rows.
+- overwrite=true is used when values of existing rows need to be updated.
+- Rows no longer in the snapshot are removed in accordance with the data semantics.
+- A valid empty snapshot is distinguished from a data source error.
+- Unique IDs or sensitive data are not used as tags.
+- Tests cover adding, updating, and removing rows.
+- Metrics have been verified as exported to the actual registry/backend.
 
-MultiGauge giúp quản lý một tập Gauge có thành viên thay đổi mà vẫn giữ tên metric và quy ước tag nhất quán. Khi mỗi row có danh tính rõ ràng, snapshot được cập nhật đúng lúc, đối tượng MultiGauge có vòng đời ổn định và cardinality được giới hạn, số liệu theo nhóm sẽ phản ánh trạng thái hiện tại mà không để lại các row cũ hoặc tạo quá nhiều chuỗi thời gian.
+MultiGauge helps manage a set of Gauges with changing members while keeping metric names and tag conventions consistent. When each row has a clear identity, snapshots are updated at the right time, the MultiGauge object has a stable lifecycle, and cardinality is bounded, grouped metrics accurately reflect the current state without leaving stale rows behind or creating excessive time series.

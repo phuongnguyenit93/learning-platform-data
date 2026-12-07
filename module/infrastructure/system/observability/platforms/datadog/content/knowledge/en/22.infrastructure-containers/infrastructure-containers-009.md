@@ -1,136 +1,136 @@
-# Phân biệt tài nguyên host, container và ứng dụng
+# Distinguishing Host, Container, and Application Resources
 
-Một ứng dụng chậm không nhất thiết vì host hết CPU. Một container gần chạm memory limit không nhất thiết có heap leak. Một host còn nhiều RAM cũng không bảo đảm container được phép dùng thêm bộ nhớ.
+A slow application does not necessarily mean the host ran out of CPU. A container nearing its memory limit does not necessarily have a heap leak. Plenty of RAM on a host also does not guarantee a container is allowed to use more memory.
 
-Để đọc đúng dữ liệu trong Datadog, cần xác định mỗi phép đo thuộc đối tượng nào, ranh giới tài nguyên nào, đơn vị nào và khoảng thời gian nào. Bài học dùng các ví dụ Linux và Kubernetes để giải thích ba lớp host, container và ứng dụng; các nguyên tắc đối chiếu cũng áp dụng khi triển khai theo mô hình khác.
+To read Datadog data accurately, you must identify which object each measurement belongs to, which resource boundary, which unit, and which time window. This lesson uses Linux and Kubernetes examples to explain the three layers—host, container, and application; the comparison principles apply to other deployment models as well.
 
-## 1. Ba lớp trả lời ba nhóm câu hỏi
+## 1. Three layers answer three sets of questions
 
-| Lớp | Đối tượng được quan sát | Câu hỏi chính |
+| Layer | Observed object | Primary question |
 |---|---|---|
-| Host hoặc node | Máy vật lý hoặc máy ảo và hệ điều hành | Toàn máy có áp lực tài nguyên không? |
-| Container | Nhóm tiến trình trong ranh giới runtime/cgroup | Workload được cấp gì, đang dùng gì, có bị giới hạn không? |
-| Ứng dụng | Runtime, mã nghiệp vụ và hành vi dịch vụ | Công việc nào tiêu tốn tài nguyên hoặc gây chậm/lỗi? |
+| Host or node | Physical or virtual machine and OS | Is the entire machine under resource pressure? |
+| Container | Process group within runtime/cgroup boundaries | What was allocated, what is used, and is it throttled/limited? |
+| Application | Runtime, business code, and service behavior | Which work consumes resources or causes slowness/errors? |
 
-Ba lớp liên quan với nhau nhưng không đồng nghĩa.
+The three layers are related, not synonymous.
 
-Ví dụ một node có 8 CPU logic và 32 GiB RAM. Nó chạy nhiều pod checkout, một proxy, log forwarder, kubelet và Agent. Một pod checkout có container app và sidecar. App chạy JVM với heap, threads, connection pools và code nghiệp vụ.
+For example, a node has 8 logical CPUs and 32 GiB RAM. It runs multiple checkout pods, a proxy, a log forwarder, kubelet, and the Agent. A checkout pod has an app container and a sidecar. The app runs a JVM with heap, threads, connection pools, and business code.
 
 ```mermaid
 flowchart TD
-    H[Host hoặc node] --> C1[Container app]
-    H --> C2[Container sidecar]
-    H --> C3[Container workload khác]
-    H --> O[Tiến trình hệ thống và Agent]
-    C1 --> P[Process ứng dụng]
+    H[Host or node] --> C1[App container]
+    H --> C2[Sidecar container]
+    H --> C3[Other workload containers]
+    H --> O[System processes and Agent]
+    C1 --> P[Application process]
     P --> R[Runtime: heap, GC, threads]
-    P --> B[Nghiệp vụ: requests, jobs, queues]
+    P --> B[Business logic: requests, jobs, queues]
 ```
 
-Sơ đồ mô tả một trường hợp triển khai, không phải quan hệ một-một bắt buộc. Một container có thể chạy nhiều process; một service có thể trải trên nhiều container và host; nhiều service có thể cùng nằm trên một host.
+The diagram illustrates one deployment case, not a mandatory one-to-one mapping. One container can run multiple processes; one service can span multiple containers and hosts; multiple services can share one host.
 
-### Một thói quen đọc số liệu
+### A habit for reading figures
 
-Trước khi nói “CPU là 90%”, hãy hoàn thành câu:
+Before saying "CPU is 90%", complete the sentence:
 
-> CPU của đối tượng nào, 90% so với mẫu số nào, trong khoảng thời gian nào, được tổng hợp từ những chuỗi nào?
+> Whose CPU, 90% relative to which denominator, over which time window, aggregated from which series?
 
-Câu hỏi tương tự áp dụng cho memory, disk, network và mọi metric tài nguyên khác.
+The same question applies to memory, disk, network, and every other resource metric.
 
-## 2. Tài nguyên host là năng lực dùng chung
+## 2. Host resources are shared capacity
 
-Host metrics bao quát hoạt động hệ điều hành: CPU, memory, disk, I/O, network, swap và các trạng thái liên quan.
+Host metrics cover OS activity: CPU, memory, disk, I/O, network, swap, and related states.
 
-Datadog System Check cung cấp những metric như `system.cpu.user`, `system.cpu.system`, `system.cpu.idle`, `system.cpu.num_cores` và các metric memory. Trên Linux, `system.mem.usable` sử dụng MemAvailable khi có. [Datadog System Check](https://docs.datadoghq.com/integrations/system/).
+The Datadog System Check provides metrics such as `system.cpu.user`, `system.cpu.system`, `system.cpu.idle`, `system.cpu.num_cores`, and memory metrics. On Linux, `system.mem.usable` uses `MemAvailable` when available. [Datadog System Check](https://docs.datadoghq.com/integrations/system/).
 
-| Nhóm | Ý nghĩa khi điều tra | Điều chưa biết chỉ từ metric host |
+| Group | Meaning in investigations | What cannot be known from host metrics alone |
 |---|---|---|
-| CPU | Mức bận và các loại thời gian CPU | Container/hàm nào đóng góp |
-| Memory | RAM dùng, khả dụng, cache, swap | Heap hoặc native allocation của app |
-| Disk/I/O | Dung lượng, hàng đợi, độ trễ thiết bị | Request nào tạo I/O |
-| Network | Lưu lượng, lỗi theo phạm vi thu thập | Dependency nào làm request chậm |
-| Load/pressure | Công việc chờ hoặc áp lực tương ứng | Nguyên nhân mã nguồn cụ thể |
+| CPU | Busyness and types of CPU time | Which container/function contributed |
+| Memory | Used, available, cache, swap RAM | App heap or native allocations |
+| Disk/I/O | Capacity, queues, device latency | Which request generated the I/O |
+| Network | Traffic, errors within collection scope | Which dependency slowed requests |
+| Load/pressure | Waiting work or corresponding pressure | Exact source code cause |
 
-### Host CPU không chỉ là tổng app chính
+### Host CPU is not just the main app's sum
 
-Ngoài container ứng dụng, host còn thực hiện công việc của kernel, runtime, network, filesystem và các daemon. Vì vậy:
+Beyond application containers, the host executes kernel, runtime, network, filesystem, and daemon work. Thus:
 
 ```text
-Host CPU bận
-  có thể đến từ ứng dụng
-  hoặc workload khác
-  hoặc công việc hệ thống
-  hoặc sự kết hợp của chúng.
+Busy host CPU
+  may come from the application
+  or other workloads
+  or system work
+  or a combination of them.
 ```
 
-Nếu checkout chậm trên một node, hãy xem cả các workload khác trên node đó. Một tác vụ backup có thể gây cạnh tranh mà dashboard chỉ lọc service checkout không thể hiện.
+If checkout slows down on one node, inspect other workloads on that node too. A backup task can create contention that a dashboard filtered solely to the checkout service will not show.
 
-### “Free memory thấp” cần được giải thích
+### "Low free memory" needs explanation
 
-Hệ điều hành có thể dùng RAM cho cache. Free thấp chưa đủ kết luận host thiếu bộ nhớ; cần xem available/usable và dấu hiệu áp lực phù hợp.
+The operating system can use RAM for caches. Low free memory alone is not enough to conclude the host is running out of memory; check available/usable memory and appropriate pressure signals.
 
-Ngược lại, available nhìn có vẻ đủ tại một thời điểm chưa chứng minh không có spike ngắn hoặc sự cố trước đó. Đọc đồ thị theo thời gian, không chỉ giá trị cuối.
+Conversely, available memory looking sufficient at one instant does not prove there was no brief spike or earlier incident. Read charts over time rather than only the latest point.
 
-## 3. Container là ranh giới cấp phát và kiểm soát
+## 3. Containers are allocation and control boundaries
 
-Container metrics thường đến từ runtime, cgroups hoặc các nguồn Kubernetes. Chúng mô tả tài nguyên trong phạm vi container, không phải toàn host.
+Container metrics typically come from the runtime, cgroups, or Kubernetes sources. They describe resources within the container scope, not the entire host.
 
-Trên Linux, cgroups tổ chức tiến trình theo cây và cho phép accounting/điều khiển tài nguyên. Một số thống kê của cgroup bao gồm cả nhóm con; phạm vi đó phải được tính khi tổng hợp. [Linux cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
+On Linux, cgroups organize processes in a tree and enable resource accounting/control. Certain cgroup statistics include child groups; that scope must be accounted for when aggregating. [Linux cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).
 
-Một container có thể:
+A container can:
 
-- Được giới hạn CPU thấp hơn năng lực host.
-- Có memory limit riêng.
-- Chạy nhiều process hoặc threads.
-- Dùng filesystem, volume và network theo cấu hình runtime.
-- Restart và tạo một vòng đời mới.
-- Chia sẻ một số tài nguyên với container khác theo mô hình triển khai.
+- Be capped to less CPU than the host's capacity.
+- Have its own memory limit.
+- Run multiple processes or threads.
+- Use filesystems, volumes, and networks per runtime configuration.
+- Restart and start a new lifecycle.
+- Share certain resources with other containers per deployment model.
 
-Do đó, “host còn tài nguyên” và “container còn headroom” là hai câu cần kiểm tra riêng.
+Therefore, "the host has free resources" and "the container has headroom" are two separate questions to check individually.
 
-### Pod không tự đồng nghĩa với container app
+### Pod is not automatically equal to the app container
 
-Pod có thể gồm app, proxy và helper. Tổng tài nguyên pod có thể tăng vì sidecar trong khi runtime app gần như không đổi.
+A Pod can contain app, proxy, and helper containers. Total pod resources can rise because of a sidecar while the app runtime barely changes.
 
-Khi xem một số tổng, xác định nó thuộc:
+When reading a total number, identify whether it belongs to:
 
-1. Container app.
-2. Một sidecar.
-3. Toàn pod.
-4. Toàn workload qua nhiều pod.
-5. Node đang chạy workload.
+1. The app container.
+2. A sidecar.
+3. The whole pod.
+4. The whole workload across pods.
+5. The node running the workload.
 
-Không dùng số toàn pod để kết luận app process đã tăng cùng lượng đó nếu chưa xem từng container.
+Do not use pod-wide numbers to conclude the app process grew by the same amount without inspecting individual containers.
 
-## 4. Ứng dụng có nhiều tài nguyên bên trong runtime
+## 4. Applications have internal runtime resources
 
-Ứng dụng vừa tiêu thụ tài nguyên hệ điều hành, vừa quản lý các pool và giới hạn riêng.
+An application both consumes OS resources and manages its own pools and limits.
 
-| Thành phần ứng dụng | Ví dụ dấu hiệu | Tín hiệu cần thêm |
+| Application component | Example symptom | Additional signals needed |
 |---|---|---|
-| Heap | Bộ nhớ object tăng, GC thay đổi | Runtime metrics, allocation/heap analysis |
-| Threads hoặc concurrency | Thread pool đầy, nhiều công việc chờ | Threads, queue, profile |
-| Connection pool | Chờ lấy connection | Pool metrics, traces, logs |
-| Event loop | Tác vụ bị trễ | Event-loop/runtime metrics phù hợp |
-| Cache | Hit ratio và kích thước thay đổi | Cache metrics cùng footprint |
-| Hàng đợi nghiệp vụ | Backlog tăng | Queue depth, throughput, age |
-| Mã nghiệp vụ | Một thao tác tốn CPU | Profile hoặc custom instrumentation |
+| Heap | Object memory rises, GC changes | Runtime metrics, allocation/heap analysis |
+| Threads or concurrency | Thread pool saturated, queued work | Threads, queues, profiles |
+| Connection pool | Waiting to acquire connections | Pool metrics, traces, logs |
+| Event loop | Tasks delayed | Appropriate event-loop/runtime metrics |
+| Cache | Hit ratio and size shift | Cache metrics alongside footprint |
+| Business queues | Backlog grows | Queue depth, throughput, age |
+| Business code | One CPU-heavy operation | Profiles or custom instrumentation |
 
-Datadog runtime metrics cung cấp dữ liệu về memory, GC và parallelization tùy ngôn ngữ/cấu hình. Với Java, `jvm.heap_memory` là heap used, khác heap committed hoặc heap max. [Runtime metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
+Datadog runtime metrics provide data on memory, GC, and concurrency depending on language/configuration. In Java, `jvm.heap_memory` is heap used, distinct from heap committed or heap max. [Runtime metrics](https://docs.datadoghq.com/tracing/metrics/runtime_metrics/).
 
-### Giới hạn ứng dụng có thể thấp hơn giới hạn container
+### Application limits can be tighter than container limits
 
-Một API có connection pool tối đa 20 trong khi container còn CPU và RAM. Khi các request giữ connection lâu, request mới có thể chờ dù tài nguyên hạ tầng không cao.
+An API might have a max connection pool of 20 while the container still has spare CPU and RAM. When requests hold connections long, new requests can queue even when infrastructure resources are not high.
 
-Tăng CPU không trực tiếp giải quyết điều kiện chờ pool nếu nguyên nhân là truy vấn lâu hoặc connection không được trả về.
+Adding CPU will not directly solve pool waiting if the cause is slow queries or unreturned connections.
 
-Tương tự, một luồng xử lý đơn có thể bận hết một CPU trong khi host nhiều lõi còn rảnh. Muốn hiểu giới hạn đó cần xem mô hình concurrency và profile, không chỉ host utilization.
+Similarly, a single-threaded processing loop can saturate one CPU while other cores on a multi-core host sit idle. Understanding that bottleneck requires checking concurrency models and profiles, not just host utilization.
 
-## 5. Đọc requests và limits trong Kubernetes
+## 5. Reading requests and limits in Kubernetes
 
-Trong Kubernetes, requests tham gia quyết định scheduling; usage có thể vượt request khi điều kiện cho phép. Limits là ranh giới khác: CPU thường được thực thi bằng throttling, còn memory có thể dẫn đến OOM kill khi có áp lực và vượt giới hạn. [Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+In Kubernetes, requests participate in scheduling decisions; usage can exceed request when conditions permit. Limits are a different boundary: CPU is typically enforced via throttling, whereas memory can lead to OOM kills under pressure when exceeding limits. [Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Ví dụ cấu hình một container:
+Example container configuration:
 
 ```yaml
 resources:
@@ -142,495 +142,495 @@ resources:
     memory: "1Gi"
 ```
 
-Ví dụ này minh họa ngữ nghĩa, không phải mức cấp phát khuyến nghị.
+This example illustrates semantics, not recommended allocation levels.
 
-| Giá trị | Cách hiểu |
+| Value | How to interpret |
 |---|---|
-| CPU request 500m | Request tương đương 0,5 CPU |
-| CPU limit 1 | Giới hạn tương đương 1 CPU theo cấu hình |
-| Memory request 512Mi | Giá trị dùng trong quyết định cấp chỗ/scheduling |
-| Memory limit 1Gi | Ranh giới bộ nhớ cần đối chiếu ở runtime |
+| CPU request 500m | Request equivalent to 0.5 CPU |
+| CPU limit 1 | Configured limit equivalent to 1 CPU |
+| Memory request 512Mi | Value used in placement/scheduling decisions |
+| Memory limit 1Gi | Memory boundary to verify at runtime |
 
-Usage vượt request không tự là lỗi. Container sử dụng 700m CPU với request 500m và limit 1 CPU có thể hoàn toàn hợp lệ.
+Usage exceeding request is not automatically an error. A container using 700m CPU with a 500m request and 1 CPU limit can be completely valid.
 
-Không xem request là mức tiêu thụ thực tế hoặc một máy đo tài nguyên đã được dùng. Không xem limit là lượng tài nguyên mà workload luôn nhận được tức thì.
+Do not treat `request` as actual consumption or a meter of resources already used. Do not treat `limit` as an amount the workload is guaranteed to receive instantaneously.
 
-### Capacity, allocatable và requests khác nhau
+### Capacity, allocatable, and requests differ
 
-Node capacity mô tả năng lực máy. Allocatable là phần có thể cấp cho pod sau các phần dành cho hệ thống theo cấu hình. Requests là nhu cầu khai báo của workload.
+Node capacity describes machine capability. Allocatable is what can be scheduled to pods after configured system reservations. Requests are the declared demand of workloads.
 
-Một pod có thể Pending do không đủ chỗ theo requests dù biểu đồ usage hiện tại còn thấp. Đây là quyết định scheduling, không mâu thuẫn với số đo sử dụng tức thời.
+A pod can stay `Pending` due to insufficient room under requests even when current usage charts look low. That is a scheduling decision, not a contradiction with instantaneous usage measurements.
 
-Khi cluster có pod-level resource configuration hoặc cơ chế cấp phát mới, đối chiếu phiên bản và cấu hình thực tế. Không luôn lấy tổng limits của các container rồi coi đó là mọi ranh giới có hiệu lực.
+When a cluster uses pod-level resource configuration or newer allocation features, check actual version and configuration. Do not always sum container limits and assume that is the only effective boundary.
 
-## 6. CPU: một lượng dùng, nhiều tỷ lệ đúng
+## 6. CPU: one usage amount, multiple valid ratios
 
-Giả sử một container checkout có:
+Suppose a checkout container has:
 
 ```text
-Host: 8 CPU logic
-CPU request: 0,5 CPU
+Host: 8 logical CPUs
+CPU request: 0.5 CPU
 CPU limit: 1 CPU
-CPU usage quan sát: 0,9 CPU
+Observed CPU usage: 0.9 CPU
 ```
 
-Cùng lượng 0,9 CPU tạo ra ba tỷ lệ:
+The same 0.9 CPU produces three ratios:
 
-| Mẫu số | Phép tính | Kết quả | Ý nghĩa |
+| Denominator | Calculation | Result | Meaning |
 |---|---:|---:|---|
-| Toàn host | 0,9 / 8 × 100 | 11,25% | Đóng góp tương đối so với 8 CPU |
-| Request | 0,9 / 0,5 × 100 | 180% | Usage so với nhu cầu khai báo |
-| Limit | 0,9 / 1 × 100 | 90% | Usage so với giới hạn container |
+| Whole host | 0.9 / 8 × 100 | 11.25% | Relative share of 8 CPUs |
+| Request | 0.9 / 0.5 × 100 | 180% | Usage relative to declared demand |
+| Limit | 0.9 / 1 × 100 | 90% | Usage relative to container limit |
 
-Ba tỷ lệ đều có thể đúng. Chúng trả lời những câu hỏi khác nhau.
+All three ratios can be accurate. They answer different questions.
 
-180% request không có nghĩa container đã vi phạm CPU limit. 11,25% host cũng không có nghĩa container còn được phép dùng gần 7 CPU nữa.
+180% of request does not mean the container violated its CPU limit. 11.25% of host does not mean the container is permitted to use nearly 7 more CPUs.
 
-### Chuyển đơn vị trước khi chia
+### Convert units before dividing
 
-Datadog có các metric CPU dùng đơn vị khác nhau. Ví dụ `container.cpu.usage` và `container.cpu.limit` được mô tả bằng nanocore; `kubernetes.cpu.limits` dùng core, còn `kubernetes.cpu.usage.total` dùng nanocore. [Container metrics](https://docs.datadoghq.com/integrations/container/), [Kubernetes data collected](https://docs.datadoghq.com/containers/kubernetes/data_collected/).
+Datadog CPU metrics use different units. For instance, `container.cpu.usage` and `container.cpu.limit` are expressed in nanocores; `kubernetes.cpu.limits` uses cores, while `kubernetes.cpu.usage.total` uses nanocores. [Container metrics](https://docs.datadoghq.com/integrations/container/), [Kubernetes data collected](https://docs.datadoghq.com/containers/kubernetes/data_collected/).
 
 ```text
-1 core = 1.000 millicore = 1.000.000.000 nanocore
-900.000.000 nanocore = 900 millicore = 0,9 core
+1 core = 1,000 millicores = 1,000,000,000 nanocores
+900,000,000 nanocores = 900 millicores = 0.9 core
 ```
 
-Không chia 900.000.000 nanocore cho limit 1 core rồi gắn ký hiệu phần trăm. Phải đưa về cùng đơn vị.
+Do not divide 900,000,000 nanocores by a 1-core limit and slap a percent sign on it. Convert to the same unit first.
 
-Tên có chữ `total` không chứng minh đó là counter tích lũy cần lấy rate. Đọc metric type và mô tả trong Metrics Catalog/tài liệu của nguồn.
+A name containing `total` does not prove it is a cumulative counter requiring rate. Read metric type and description in Metrics Catalog or source documentation.
 
-### Ví dụ công thức trong dashboard
+### Example formula in a dashboard
 
-Nếu hai metric có cùng container identity và cùng đơn vị:
+When two metrics share container identity and unit:
 
 ```text
 a = avg:container.cpu.usage{env:staging,service:checkout} by {container_id}
 b = avg:container.cpu.limit{env:staging,service:checkout} by {container_id}
 
-CPU usage theo core: a / 1000000000
-CPU usage so với limit (%): 100 * a / b
+CPU usage in cores: a / 1000000000
+CPU usage vs limit (%): 100 * a / b
 ```
 
-Đây là mẫu minh họa query và formula. Chỉ dùng tags/grouping thực tế tồn tại trên cả hai nguồn, và xác nhận mỗi group tương ứng đúng container.
+This is an illustrative query and formula pattern. Only use tags/grouping that actually exist on both sources, and confirm each group corresponds to the right container.
 
-Nếu limit thiếu, bằng 0, biểu diễn không giới hạn hoặc không có ý nghĩa theo runtime, tỷ lệ phải được xử lý là không xác định theo chính sách dashboard. Không tự coi đó là 0% sử dụng.
+If limit is missing, zero, represents unbounded, or is meaningless per the runtime, the ratio must be treated as undefined per dashboard policy. Do not treat it as 0% usage.
 
-## 7. CPU throttling và host contention là hai cơ chế khác nhau
+## 7. CPU throttling and host contention are two distinct mechanisms
 
-### Container bị giới hạn
+### Container hitting its limit
 
-Host có thể còn CPU nhưng container đã dùng hết quota trong một số khoảng. Nhiều threads chạy song song có thể tiêu ngân sách nhanh, sau đó phải chờ.
+The host may have spare CPU while the container exhausts its quota during certain intervals. Multiple threads running in parallel can burn through the budget quickly and then wait.
 
-Usage trung bình theo một cửa sổ dài có thể thấp hơn limit nhưng vẫn có throttling ở các khoảng ngắn. Vì vậy xem cả limit, usage, dữ liệu throttling và latency.
+Average usage over a long window can be below the limit while still experiencing throttling during short bursts. Therefore, inspect limit, usage, throttling data, and latency together.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Tải đến theo burst.
-Container có limit 1 CPU.
-Một số khoảng ngắn dùng hết quota.
-Sau burst có khoảng nghỉ.
-Trung bình một phút chỉ là 0,6 CPU.
+Load arrives in bursts.
+Container has a 1 CPU limit.
+Several brief intervals exhaust quota.
+Quiet intervals follow each burst.
+One-minute average is only 0.6 CPU.
 ```
 
-Không thể dùng trung bình 0,6 để kết luận chưa từng chạm ranh giới.
+You cannot use the 0.6 average to conclude the boundary was never hit.
 
-### Host chịu cạnh tranh
+### Host under contention
 
-Một container không chạm quota vẫn có thể chậm khi host có nhiều công việc cạnh tranh CPU hoặc có áp lực khác.
+A container that never hits its quota can still slow down when the host has heavy competing CPU work or other pressure.
 
-| Dấu hiệu | Hướng kiểm chứng |
+| Symptom | Direction to verify |
 |---|---|
-| Throttling tăng, host tương đối rảnh | Giới hạn container và burst |
-| Nhiều container cùng chậm trên một node | Áp lực dùng chung của node |
-| Chỉ một process tăng CPU | Hành vi workload hoặc mã cụ thể |
-| Một CPU bận, toàn host chưa cao | Giới hạn song song hoặc luồng nóng |
-| CPU thấp nhưng request chậm | Chờ I/O, lock, pool hoặc dependency |
+| Throttling rises, host relatively idle | Container limits and bursts |
+| Multiple containers slow together on one node | Shared node pressure |
+| Only one process spikes CPU | Specific workload or code behavior |
+| One CPU busy, host total not high | Concurrency limits or hot thread |
+| Low CPU yet slow requests | Waiting on I/O, locks, pools, or dependencies |
 
-Mỗi dòng là một giả thuyết cần đối chiếu, không phải chẩn đoán chắc chắn.
+Each row is a hypothesis to verify, not a guaranteed diagnosis.
 
-### Vì sao hai họ metric CPU không khớp hoàn toàn?
+### Why don't two CPU metric families match exactly?
 
-Datadog giải thích `kubernetes.cpu.*` và `container.cpu.*` có thể khác vì nguồn và timestamp tính toán khác nhau. Trước khi kết luận Agent sai, đối chiếu source, interval, tags và aggregation. [Discrepancies in Kubernetes CPU usage metrics](https://docs.datadoghq.com/containers/faq/cpu-usage-metrics/).
+Datadog explains that `kubernetes.cpu.*` and `container.cpu.*` can differ due to different underlying sources and calculation timestamps. Before concluding the Agent is wrong, compare sources, intervals, tags, and aggregations. [Discrepancies in Kubernetes CPU usage metrics](https://docs.datadoghq.com/containers/faq/cpu-usage-metrics/).
 
-Không cộng hai họ metric nếu chúng đang mô tả cùng mức sử dụng của cùng container. Đó có thể là hai phép quan sát của một đối tượng, không phải hai lượng CPU độc lập.
+Do not sum two metric families if they describe the same usage of the same container. They may be two observations of one entity, not two independent CPU quantities.
 
-## 8. Memory: các lớp lồng nhau không được cộng tùy ý
+## 8. Memory: nested layers must not be summed arbitrarily
 
-Ví dụ một thời điểm quan sát:
+Example observation at one instant:
 
 ```text
 Host: 32 GiB RAM, usable 10 GiB
-Container app: usage 900 MiB, limit 1.024 MiB
-Process app: RSS 780 MiB
+App container: usage 900 MiB, limit 1,024 MiB
+App process: RSS 780 MiB
 JVM: heap used 420 MiB, heap max 768 MiB
 ```
 
-Không cộng 900 + 780 + 420 để nói ứng dụng dùng 2.100 MiB. Đây là các đại lượng có phạm vi chồng lấn.
+Do not add 900 + 780 + 420 to claim the application uses 2,100 MiB. These quantities have overlapping scopes.
 
-| Đại lượng | Vai trò |
+| Quantity | Role |
 |---|---|
-| Host usable | Bối cảnh bộ nhớ toàn máy |
-| Container usage | Accounting trong phạm vi container/cgroup |
-| Process RSS | Phần resident theo cách hệ điều hành đo |
-| Heap used | Object heap đang được runtime sử dụng |
-| Heap max | Giới hạn heap theo cấu hình/runtime |
-| Memory limit | Giới hạn ranh giới container có hiệu lực |
+| Host usable | Machine-wide memory context |
+| Container usage | Accounting within container/cgroup scope |
+| Process RSS | Resident portion as measured by the OS |
+| Heap used | Object heap currently used by the runtime |
+| Heap max | Heap limit per config/runtime |
+| Memory limit | Effective container boundary limit |
 
-### Heap chưa đầy, container vẫn có thể thiếu bộ nhớ
+### Heap is not full, yet container can still run out of memory
 
-Ngoài heap, process còn có threads/stack, code, vùng native, direct buffers và thành phần khác. Accounting container còn có thể bao gồm các khoản như page cache hoặc tài nguyên kernel theo hệ điều hành/cgroup.
+Beyond heap, a process holds threads/stacks, code, native regions, direct buffers, and other components. Container accounting can also include page cache or kernel structures depending on OS/cgroup.
 
-Tài liệu cgroup v2 mô tả memory accounting cho user memory, page cache, cấu trúc kernel và socket buffers. Vì vậy container memory không phải tên khác của heap. [cgroup v2 memory accounting](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html#memory).
+Cgroup v2 documentation describes memory accounting for user memory, page cache, kernel structures, and socket buffers. Thus container memory is not another name for heap. [cgroup v2 memory accounting](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html#memory).
 
-Nếu heap max gần bằng memory limit, phần ngoài heap có thể thiếu headroom. Nhưng cũng không dùng một tỷ lệ heap/limit cố định cho mọi runtime và workload. Cần đo footprint cùng tải, startup, concurrency và các hành vi quan trọng.
+If heap max sits close to memory limit, off-heap portions may lack headroom. Yet do not rely on a fixed heap-to-limit ratio for all runtimes and workloads either. Measure footprint across load, startup, concurrency, and key behaviors.
 
-### RSS, usage và working set
+### RSS, usage, and working set
 
-Datadog có các trường riêng như `container.memory.usage`, `container.memory.rss`, `container.memory.working_set` và `container.memory.cache`. Chúng không thể thay thế nhau chỉ vì cùng đơn vị byte. [Container memory metrics](https://docs.datadoghq.com/integrations/container/).
+Datadog has separate fields such as `container.memory.usage`, `container.memory.rss`, `container.memory.working_set`, and `container.memory.cache`. They are not interchangeable merely because all use bytes. [Container memory metrics](https://docs.datadoghq.com/integrations/container/).
 
-Working set không tự chứng minh “tất cả đều là bộ nhớ không thể thu hồi”; cache không tự chứng minh “bỏ được ngay không ảnh hưởng”. Đọc định nghĩa theo nguồn đo và đối chiếu áp lực thực tế.
+Working set does not automatically prove "all of it is non-reclaimable memory"; cache does not automatically prove "evictable immediately with zero impact". Read definitions per measurement source and compare against actual pressure.
 
-Đừng lấy RSS trừ heap used rồi gọi phần chênh lệch là số native memory chính xác. Hai phép đo có semantics và thời điểm khác nhau; dùng runtime/native memory tooling phù hợp để phân tích sâu.
+Do not subtract heap used from RSS and call the remainder exact native memory. The two measurements have different semantics and timestamps; use appropriate runtime/native memory tooling for deep analysis.
 
-## 9. OOM, runtime exception và eviction cần phân biệt
+## 9. OOM, runtime exceptions, and eviction must be separated
 
-Ba hiện tượng có thể tạo triệu chứng “ứng dụng dừng” nhưng thuộc các lớp khác nhau:
+Three events can produce the symptom "application stopped" yet belong to different layers:
 
-| Hiện tượng | Lớp cần điều tra | Bằng chứng nên tìm |
+| Event | Layer to investigate | Evidence to look for |
 |---|---|---|
-| Runtime hết heap hoặc vùng được quản lý | Ứng dụng/runtime | Exception, GC, heap và cấu hình |
-| Container/process bị OOM kill | Hệ điều hành/cgroup | Termination reason, memory events, usage/limit |
-| Pod bị eviction do node pressure | Node/Kubernetes | Pod events, node conditions, áp lực tài nguyên |
+| Runtime out of heap or managed region | Application/runtime | Exceptions, GC, heap, and config |
+| Container/process OOM killed | OS/cgroup | Termination reason, memory events, usage/limit |
+| Pod evicted due to node pressure | Node/Kubernetes | Pod events, node conditions, resource pressure |
 
-Kubelet có thể thực hiện node-pressure eviction khi tài nguyên như memory, disk hoặc inode chịu áp lực. Đây không đồng nghĩa mọi trường hợp đều do container vượt memory limit riêng. [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
+Kubelet can perform node-pressure eviction when resources such as memory, disk, or inodes come under pressure. This does not mean every case is caused by a container exceeding its individual memory limit. [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/).
 
-Trong ví dụ container limit 1 GiB, host còn 10 GiB usable không loại trừ OOM trong ranh giới container. Ngược lại, container chưa chạm limit vẫn có thể chịu ảnh hưởng khi node thiếu tài nguyên.
+In a 1 GiB container limit example, 10 GiB usable on the host does not rule out an OOM inside the container boundary. Conversely, a container below its limit can still be affected when the node runs short on resources.
 
-### Đọc dữ liệu trước vòng đời mới
+### Read data prior to the new lifecycle
 
-Sau restart, process có thể dùng rất ít RAM và heap trông bình thường. Xem khoảng trước restart và vòng đời cũ.
+After a restart, a process may use very little RAM and heap may look normal. Inspect the window before the restart and the prior lifecycle.
 
-Ghi lại container identity, start time, restart count và version. Đừng ghép dữ liệu của process cũ với process mới rồi coi là một chuỗi liên tục.
+Record container identity, start time, restart count, and version. Do not stitch data from the old process onto the new process and treat it as one continuous time series.
 
-Một mã thoát đơn lẻ chưa đủ để chốt nguyên nhân. Kết hợp trạng thái, events, logs và metric liên quan.
+A single exit code is insufficient to finalize root cause. Combine state, events, logs, and relevant metrics.
 
-## 10. Disk và network cũng có nhiều phạm vi
+## 10. Disk and network also have multiple scopes
 
 ### Disk
 
-Cần phân biệt:
+Distinguish:
 
-- Dung lượng filesystem trên host.
-- Writable layer của container.
-- Ephemeral storage của pod/workload.
-- Persistent volume hoặc volume từ hệ thống lưu trữ khác.
-- I/O do process hoặc container tạo.
-- Latency của thiết bị hoặc dịch vụ lưu trữ.
+- Filesystem capacity on the host.
+- Container writable layer.
+- Pod/workload ephemeral storage.
+- Persistent volumes or volumes from external storage systems.
+- I/O generated by processes or containers.
+- Latency of the device or storage service.
 
-Một container ghi file có thể làm đầy filesystem dùng chung, ảnh hưởng workload khác. Một volume có dung lượng trống vẫn có thể có I/O latency cao.
+A container writing files can fill a shared filesystem, impacting other workloads. A volume with plenty of free capacity can still suffer high I/O latency.
 
-Không cộng metric usage ở các mount trùng cùng thiết bị rồi kết luận tổng đĩa đã dùng gấp đôi. Đối chiếu mount, device, volume và scope.
+Do not sum usage metrics across overlapping mounts on the same device and conclude total disk used doubled. Reconcile mounts, devices, volumes, and scope.
 
 ### Network
 
-Một request ứng dụng có thể đi qua process app, sidecar/proxy, network stack và thiết bị của host. Traffic quan sát ở các lớp có thể chồng lấn.
+An application request can pass through the app process, sidecar/proxy, network stack, and host device. Traffic observed at different layers can overlap.
 
-Tổng byte gửi ở host không trực tiếp cho biết số byte của một API endpoint. Độ trễ network thấp cũng chưa chứng minh dependency xử lý nhanh.
+Total bytes sent on the host do not directly tell you bytes for a single API endpoint. Low network latency does not prove a dependency processes work quickly.
 
-| Câu hỏi | Tín hiệu ưu tiên |
+| Question | Priority signal |
 |---|---|
-| Host có quá tải thiết bị hoặc đường truyền không? | Host/network metrics |
-| Container nào tạo traffic? | Container/network attribution |
-| Dependency nào làm request chậm? | Trace và network telemetry phù hợp |
-| Ứng dụng đang chờ pool hay I/O? | Runtime/pool metrics và traces |
-| File/volume nào đầy? | Filesystem/volume metrics cùng workload metadata |
+| Is the host overloading a device or link? | Host/network metrics |
+| Which container generates traffic? | Container/network attribution |
+| Which dependency slows requests? | Relevant traces and network telemetry |
+| Is the app waiting on pools or I/O? | Runtime/pool metrics and traces |
+| Which file/volume is full? | Filesystem/volume metrics with workload metadata |
 
-Cùng cách đọc CPU và memory, trước hết xác định đối tượng, đơn vị và nguồn thu thập.
+As with CPU and memory, first determine object, unit, and collection source.
 
-## 11. Tags nối các lớp, nhưng không tự đồng nhất phạm vi
+## 11. Tags connect layers, yet do not automatically align scope
 
-Datadog Unified Service Tagging dùng `env`, `service` và `version` để liên kết telemetry. Các tags này giúp lọc và so sánh dữ liệu giữa metrics, logs và traces. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+Datadog Unified Service Tagging uses `env`, `service`, and `version` to correlate telemetry. These tags help filter and compare data across metrics, logs, and traces. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Bộ định danh điều tra có thể gồm:
+An investigative identifier set may include:
 
-| Mục đích | Metadata phù hợp |
+| Purpose | Suitable metadata |
 |---|---|
-| Dịch vụ logic | env, service, version |
-| Vị trí workload | cluster, namespace, node |
-| Instance triển khai | pod/container identity |
-| Vòng đời process | PID đi cùng host/container và start time |
-| Request cụ thể | trace ID/span ID khi có |
-| Tài nguyên lưu trữ | device, mount, volume |
+| Logical service | env, service, version |
+| Workload location | cluster, namespace, node |
+| Deployment instance | pod/container identity |
+| Process lifecycle | PID paired with host/container and start time |
+| Specific request | trace ID/span ID when available |
+| Storage resource | device, mount, volume |
 
-Có tag `service:checkout` trên một metric không tự chứng minh metric đó chỉ đo CPU của request checkout. Nó còn phụ thuộc nguồn và cách gắn tag.
+Having `service:checkout` on a metric does not prove that metric measures only checkout request CPU. It still depends on source and how tags were attached.
 
-Ví dụ một host chạy nhiều service. Nếu toàn host metrics được gắn service theo một cấu hình chung, query service có thể trả số host tổng. Phải đọc metric scope trước khi dùng tag để quy trách nhiệm.
+For instance, a host runs multiple services. If all host metrics receive a service tag from a broad config, a service query may return host totals. Read metric scope before using tags to assign blame.
 
-### Kiểm tra join giữa usage và limit
+### Checking joins between usage and limits
 
-Để tính tỷ lệ theo container, usage và limit phải ghép cùng đối tượng. Nếu usage group theo container nhưng limit group theo deployment, formula có thể chia một instance cho tổng limits của cả nhóm.
+To compute per-container ratios, usage and limit must join on the same entity. If usage groups by container while limit groups by deployment, a formula could divide one instance by the sum of limits across the entire group.
 
-Chuẩn hóa grouping và xác nhận số group trước khi đặt monitor.
+Standardize grouping and confirm group counts before creating monitors.
 
-Không mặc định hostname của VM, Kubernetes node name và tên hiển thị trên một công cụ khác luôn giống hệt nhau. Dùng metadata mapping thực tế để tránh liên kết nhầm.
+Do not assume VM hostnames, Kubernetes node names, and display names in another tool are always identical. Use actual metadata mapping to avoid mismatched links.
 
-## 12. Aggregation có thể che hoặc tạo ra vấn đề
+## 12. Aggregations can hide or invent problems
 
-### Tổng và trung bình trả lời khác nhau
+### Sum and average answer different questions
 
-Giả sử trước scale-out có 4 replicas, mỗi replica dùng 0,5 CPU. Sau scale-out có 8 replicas, mỗi replica vẫn dùng 0,5 CPU.
+Suppose before scale-out there are 4 replicas, each using 0.5 CPU. After scale-out there are 8 replicas, each still using 0.5 CPU.
 
-| Thời điểm | Replicas | CPU mỗi replica | Tổng CPU |
+| Time | Replicas | CPU per replica | Total CPU |
 |---|---:|---:|---:|
-| Trước | 4 | 0,5 | 2 CPU |
-| Sau | 8 | 0,5 | 4 CPU |
+| Before | 4 | 0.5 | 2 CPU |
+| After | 8 | 0.5 | 4 CPU |
 
-Tổng tăng gấp đôi không chứng minh mỗi instance kém hiệu quả. Cần so thêm throughput, latency và công việc mỗi instance thực hiện.
+Total doubling does not prove each instance became less efficient. Also compare throughput, latency, and work performed per instance.
 
-Ngược lại, trung bình thấp có thể che một container nóng. Xem phân bố hoặc từng instance khi mục tiêu là tìm outlier.
+Conversely, a low average can hide one hot container. Look at distributions or individual instances when hunting outliers.
 
-### Tỷ lệ toàn nhóm và tỷ lệ từng container
+### Group ratio versus per-container ratio
 
-Hai container có:
+Two containers have:
 
 | Container | Usage | Limit | Usage/limit |
 |---|---:|---:|---:|
-| A | 0,9 CPU | 1 CPU | 90% |
-| B | 0,1 CPU | 3 CPU | 3,33% |
+| A | 0.9 CPU | 1 CPU | 90% |
+| B | 0.1 CPU | 3 CPU | 3.33% |
 
 ```text
-Tỷ lệ tổng usage / tổng limit
+Ratio of total usage / total limit
   = 1 / 4 = 25%
 
-Trung bình hai tỷ lệ
-  = (90% + 3,33%) / 2
-  ≈ 46,67%
+Average of the two ratios
+  = (90% + 3.33%) / 2
+  ≈ 46.67%
 ```
 
-Hai số có ý nghĩa khác nhau. Cả hai đều có thể che việc A gần limit nếu chỉ nhìn một giá trị chung.
+The two numbers mean different things. Both can hide A sitting near its limit if you look at just one aggregate figure.
 
-### Không cộng các phần chồng lấn
+### Do not sum overlapping parts
 
-Các lỗi tổng hợp thường gặp:
+Common aggregation mistakes:
 
-- Cộng host memory với container memory trên cùng host.
-- Cộng container memory với RSS của process bên trong.
-- Cộng hai họ metric CPU đo cùng container.
-- Cộng metrics ở cgroup cha và cgroup con có tính bao hàm.
-- Trộn dữ liệu workload cũ và mới trong rollout mà không xét số lượng.
+- Summing host memory with container memory on the same host.
+- Summing container memory with RSS of processes inside it.
+- Summing two CPU metric families measuring the same container.
+- Summing metrics on parent and child cgroups where one includes the other.
+- Mixing old and new workload data during a rollout without accounting for count.
 
-Trước khi sum, xác nhận các chuỗi là những phần độc lập của tổng cần đo.
+Before summing, confirm the series represent independent parts of the total you want to measure.
 
-## 13. Độ phân giải và dữ liệu thiếu ảnh hưởng kết luận
+## 13. Resolution and missing data affect conclusions
 
-Một lần restart do spike bộ nhớ có thể xảy ra giữa hai lần lấy mẫu. Biểu đồ không hiển thị đúng đỉnh không có nghĩa đỉnh chưa từng tồn tại.
+A restart from a memory spike can happen between two polling samples. A chart not showing the exact peak does not mean the peak never happened.
 
-Một metric không có dữ liệu cũng không có nghĩa tài nguyên bằng 0. Các nguyên nhân cần phân biệt:
+A metric with no data does not mean the resource is 0 either. Causes to distinguish:
 
-| Khả năng | Cách kiểm tra |
+| Possibility | How to check |
 |---|---|
-| Workload kết thúc hoặc restart | Vòng đời và events |
-| Collector/Agent lỗi | Status, check health, lỗi gửi |
-| Filter loại dữ liệu | Chính sách collection hiệu lực |
-| Metric không hỗ trợ trên môi trường | OS, runtime và phiên bản |
-| Tag đổi sau rollout | Grouping và metadata mới |
-| Khoảng thời gian không đúng | Timestamp và múi giờ |
-| Độ trễ pipeline | Dữ liệu mới sau khoảng chờ hợp lý |
+| Workload exited or restarted | Lifecycle and events |
+| Collector/Agent error | Status, check health, submission errors |
+| Filter excluded data | Active collection policy |
+| Metric unsupported in environment | OS, runtime, and version |
+| Tags changed after rollout | New grouping and metadata |
+| Wrong time range | Timestamp and timezone |
+| Pipeline latency | Fresh data after reasonable wait |
 
-Khi so hai lớp, giữ cùng cửa sổ thời gian và hiểu rollup. Một đỉnh CPU 2 giây không thể so như cùng phép đo với trung bình 5 phút.
+When comparing two layers, keep the same time window and understand rollups. A 2-second CPU peak cannot be compared as the same measurement against a 5-minute average.
 
-Nếu cần xác định xu hướng sau deploy, dùng khoảng đủ đại diện cho warm-up và tải thực tế. Nếu cần điều tra spike ngắn, ưu tiên bằng chứng có độ phân giải và vòng đời phù hợp.
+If establishing post-deploy trends, use a window long enough to cover warm-up and realistic load. If investigating short spikes, prioritize evidence with matching resolution and lifecycle data.
 
-## 14. Kết nối tài nguyên với trải nghiệm dịch vụ
+## 14. Connecting resources to service experience
 
-Tài nguyên là đầu vào và giới hạn vận hành. Sức khỏe ứng dụng còn cần đo bằng công việc thực hiện và kết quả.
+Resources are operational inputs and constraints. Application health must also be measured by work performed and outcomes.
 
-| Tín hiệu tài nguyên | Cần đối chiếu với |
+| Resource signal | Compare against |
 |---|---|
-| CPU tăng | Throughput, latency, queue, errors |
-| Memory tăng | Tải, concurrency, process age, GC, restart |
-| I/O tăng | Batch, truy vấn, latency lưu trữ |
-| Network tăng | Request volume, payload size, dependency |
-| Threads tăng | Workload, pool, thời gian chờ |
-| Replica count tăng | Throughput mỗi replica và tổng footprint |
+| CPU rises | Throughput, latency, queues, errors |
+| Memory rises | Load, concurrency, process age, GC, restarts |
+| I/O rises | Batches, queries, storage latency |
+| Network rises | Request volume, payload size, dependencies |
+| Threads rise | Workload, pools, wait times |
+| Replica count rises | Throughput per replica and total footprint |
 
-Một worker CPU cao có thể đang hoàn thành batch hiệu quả. Một API CPU thấp có thể đang chờ database rất lâu.
+A high-CPU worker may be completing batches efficiently. A low-CPU API may be waiting on a database for a long time.
 
-Trace View cho phép xem đường đi và thời gian của request, cùng ngữ cảnh liên quan khi có dữ liệu. Độ dài span phản ánh thời gian thao tác trong trace; nó không phải trực tiếp là CPU time của process. [Datadog Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
+Trace View lets you inspect request paths and durations along with related context when available. Span duration reflects operation wall time in the trace; it is not directly process CPU time. [Datadog Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/).
 
-Ví dụ request mất 2 giây có thể dành phần lớn để chờ I/O. Không suy “2 giây latency” thành “2 CPU-giây”.
+For example, a request taking 2 seconds may spend most of it waiting on I/O. Do not infer "2 seconds latency" equals "2 CPU-seconds".
 
-### Dùng ba loại bằng chứng
+### Use three types of evidence
 
-1. Triệu chứng dịch vụ: điều gì chậm hoặc lỗi?
-2. Ranh giới tài nguyên: chỗ nào bị giới hạn hoặc áp lực?
-3. Cơ chế ứng dụng: công việc hoặc chờ đợi nào giải thích triệu chứng?
+1. Service symptom: what is slow or failing?
+2. Resource boundary: where is a constraint or pressure?
+3. Application mechanism: what work or wait explains the symptom?
 
-Có đủ ba lớp sẽ giúp chọn hành động tốt hơn so với chỉ thấy một đường vượt ngưỡng.
+Having all three layers leads to better actions than merely seeing one line cross a threshold.
 
-## 15. Quy trình điều tra theo cùng workload
+## 15. Investigation workflow across the same workload
 
-### Bước 1: cố định đối tượng và thời gian
+### Step 1: fix entity and time window
 
-Ghi service, environment, version, pod/container, node và khoảng sự cố. Xác định workload có scale hoặc restart trong khoảng không.
+Record service, environment, version, pod/container, node, and incident window. Determine whether the workload scaled or restarted during the window.
 
-### Bước 2: đọc sức khỏe ứng dụng
+### Step 2: read application health
 
-Xem latency, errors, throughput và queue. Chọn request hoặc tác vụ tiêu biểu để điều tra.
+Check latency, errors, throughput, and queues. Pick representative requests or tasks to investigate.
 
-### Bước 3: kiểm tra container
+### Step 3: check container
 
-So usage với giới hạn hiệu lực, xem throttling, memory, restart và sidecar. Tách app container khỏi tổng pod khi cần.
+Compare usage with effective limits; inspect throttling, memory, restarts, and sidecars. Separate the app container from pod totals when needed.
 
-### Bước 4: kiểm tra host
+### Step 4: check host
 
-Xem các workload lân cận, CPU/memory pressure, disk và network. Xác định sự cố là cục bộ một node hay rộng hơn.
+Inspect neighboring workloads, CPU/memory pressure, disk, and network. Determine whether the incident is local to one node or broader.
 
-### Bước 5: kiểm tra runtime/mã
+### Step 5: check runtime/code
 
-Dùng process metrics, runtime metrics, traces, logs hoặc profiles để hiểu đoạn công việc và chờ đợi.
+Use process metrics, runtime metrics, traces, logs, or profiles to understand processing steps and waits.
 
-### Bước 6: đề xuất thay đổi có phép đo lại
+### Step 6: propose changes with re-measurement
 
-Ví dụ:
+Examples:
 
-| Giả thuyết | Phép kiểm chứng |
+| Hypothesis | Verification check |
 |---|---|
-| CPU limit quá thấp so với burst | So throttling/latency khi thử cấu hình có kiểm soát |
-| Một hàm tốn CPU | Profile dưới tải đại diện |
-| Native memory tăng | Đối chiếu RSS, heap và công cụ native phù hợp |
-| Sidecar gây áp lực | Tách usage từng container và hành vi sidecar |
-| Node có cạnh tranh | So node bị ảnh hưởng với node đối chứng |
-| Connection pool đầy | Pool wait, traces và số công việc đồng thời |
+| CPU limit too low for bursts | Compare throttling/latency in a controlled config test |
+| A function consumes high CPU | Profile under representative load |
+| Native memory growing | Compare RSS, heap, and proper native memory tools |
+| Sidecar causing pressure | Separate per-container usage and sidecar behavior |
+| Node contention | Compare affected node with a control node |
+| Connection pool saturated | Pool waits, traces, and concurrent work count |
 
-Không thay đồng thời replica count, heap, CPU limit và thread pool rồi cố suy ra yếu tố nào giải quyết sự cố.
+Do not simultaneously change replica count, heap, CPU limit, and thread pool and then guess which change solved the incident.
 
-## 16. Case study: host rảnh nhưng checkout tăng latency
+## 16. Case study: host idle yet checkout latency increases
 
-Dữ liệu bài tập:
+Exercise data:
 
 ```text
-Host: 8 CPU
-Container checkout:
-  request = 0,5 CPU
+Host: 8 CPUs
+Checkout container:
+  request = 0.5 CPU
   limit = 1 CPU
-  usage = 0,9 CPU trung bình trong khoảng quan sát
+  observed usage = 0.9 CPU average in observation window
 
 Host utilization:
-  chưa cao
+  not high
 
-Ứng dụng:
-  p95 tăng lúc tải đến theo burst
-  throttling tăng trong cùng khoảng
-  heap và RSS tương đối ổn định
+Application:
+  p95 rises when load arrives in bursts
+  throttling increases in the same window
+  heap and RSS relatively stable
 ```
 
-### Cách đọc đúng
+### Correct reading
 
-Usage checkout chỉ tương đương 11,25% năng lực 8 CPU của host, nhưng đã bằng 90% CPU limit của container. Host rảnh không loại trừ việc container bị ràng buộc bởi quota.
+Checkout usage is only 11.25% of the host's 8-CPU capacity, yet already 90% of the container's CPU limit. An idle host does not rule out a container constrained by its quota.
 
-Đây là giả thuyết phù hợp với dữ liệu, chưa đủ để chốt rằng chỉ tăng limit là giải pháp cuối cùng.
+This is a hypothesis consistent with the data, not yet enough to conclude that merely raising the limit is the final fix.
 
-### Kiểm chứng tiếp
+### Next verification steps
 
-- Xem profile có công việc CPU ngoài dự kiến không.
-- Kiểm tra workload có burst và concurrency như giả định không.
-- Thử một thay đổi cấu hình ở canary, giữ tải đối chiếu.
-- Đo p95, throttling, throughput và tổng CPU sau thay đổi.
-- Đánh giá năng lực node trước khi mở rộng cấu hình cho mọi replica.
+- Check profiles for unexpected CPU work.
+- Verify whether workload bursts and concurrency match assumptions.
+- Test a config change in canary while keeping load comparable.
+- Measure p95, throttling, throughput, and total CPU after the change.
+- Assess node capacity before rolling the configuration out to all replicas.
 
-Nếu latency cải thiện mà tổng CPU/throughput phù hợp, giả thuyết được củng cố. Nếu throttling giảm nhưng latency vẫn cao, tiếp tục xem dependency hoặc giới hạn trong ứng dụng.
+If latency improves while total CPU/throughput align, the hypothesis is strengthened. If throttling drops yet latency stays high, continue checking dependencies or in-app limits.
 
-### Một hành động thiếu căn cứ
+### An ungrounded action
 
-Tăng số threads chỉ vì host còn CPU có thể làm container tiêu quota nhanh hơn và chờ nhiều hơn. Quyết định cần dựa trên ranh giới thực sự của workload.
+Increasing thread count just because the host has spare CPU can make the container burn through quota faster and wait even more. Decisions must be based on the workload's actual boundaries.
 
-## 17. Case study: heap còn trống nhưng container restart
+## 17. Case study: heap has room yet container restarts
 
-Dữ liệu bài tập:
+Exercise data:
 
 ```text
 Container memory limit: 1 GiB
 Heap max: 768 MiB
-Heap used gần thời điểm sự cố: khoảng 420 MiB
-Process RSS và container memory tăng theo tải
-Có termination reason cần đối chiếu với OOM
-Host còn nhiều memory usable
+Heap used near incident time: ~420 MiB
+Process RSS and container memory rise with load
+Termination reason needs verification against OOM
+Host still has plenty of usable memory
 ```
 
-### Cách đặt câu hỏi
+### Questions to ask
 
-- Bộ nhớ ngoài heap có tăng không?
-- Số threads, buffers hoặc công việc đồng thời có thay đổi?
-- Có memory-backed volume hoặc cache liên quan không?
-- Số liệu cuối trước restart có bỏ lỡ spike không?
-- Giới hạn hiệu lực có đúng với manifest dự kiến không?
-- Sự cố thuộc container limit hay node pressure?
+- Is off-heap memory growing?
+- Did thread count, buffers, or concurrent work change?
+- Is a memory-backed volume or cache involved?
+- Did the last metric sample before restart miss a spike?
+- Does the effective limit match the intended manifest?
+- Was the event caused by container limit or node pressure?
 
-Không kết luận “heap chưa đầy nên không thể OOM”. Cũng không kết luận “RSS trừ heap chính là leak native”.
+Do not conclude "heap is not full so OOM is impossible". Nor conclude "RSS minus heap is exact native leak".
 
-### Đánh giá phương án
+### Evaluating options
 
-Tăng memory limit có thể giảm nguy cơ trước mắt nếu nguyên nhân phù hợp, nhưng cần đánh giá node headroom và tổng số replicas. Giảm heap có thể tạo thêm khoảng cho phần khác nhưng cũng tăng áp lực GC. Sửa nguồn tăng allocation hoặc concurrency có thể là phương án dài hạn.
+Raising the memory limit may reduce immediate risk if the cause fits, yet requires assessing node headroom and total replicas. Lowering heap can free room for other regions while increasing GC pressure. Fixing the source of rising allocation or concurrency can be the long-term solution.
 
-Mỗi lựa chọn cần kịch bản thử, dữ liệu đối chiếu và điều kiện rollback.
+Each option needs a test scenario, comparison baseline, and rollback criteria.
 
-## 18. Thiết kế dashboard phân biệt ba lớp
+## 18. Designing a dashboard distinguishing three layers
 
-Một dashboard điều tra nên có filter chung nhưng giữ nhãn scope rõ:
+An investigation dashboard should share filters while keeping scope labels explicit:
 
-| Vùng | Nội dung gợi ý |
+| Area | Suggested content |
 |---|---|
-| Dịch vụ | Throughput, errors, latency, queue |
+| Service | Throughput, errors, latency, queues |
 | Runtime/process | Heap, GC, threads, process CPU/RSS |
-| Container | CPU usage/limit, throttling, memory usage/limit, restart |
-| Pod/workload | Replicas, rollout, phân bố instance |
-| Host/node | CPU, memory usable, I/O, network, pressure |
-| Thay đổi | Deploy, restart, scale và cấu hình liên quan |
+| Container | CPU usage/limit, throttling, memory usage/limit, restarts |
+| Pod/workload | Replicas, rollouts, instance distribution |
+| Host/node | CPU, usable memory, I/O, network, pressure |
+| Changes | Deploys, restarts, scaling, and relevant config changes |
 
-Đặt tiêu đề nói rõ đơn vị và mẫu số:
+Title charts with explicit units and denominators:
 
 ```text
-Container CPU — core
-Container CPU — % limit
+Container CPU — cores
+Container CPU — % of limit
 Container memory — MiB
 JVM heap used/max — MiB
 Host usable memory — GiB
 Checkout p95 latency — ms
 ```
 
-Tránh tiêu đề chỉ là “CPU %” hoặc “Memory” nếu dashboard trộn nhiều lớp.
+Avoid titles like just "CPU %" or "Memory" if the dashboard mixes multiple layers.
 
-Dùng cùng time range khi so sánh, nhưng không ép mọi đồ thị dùng cùng aggregation nếu điều đó làm mất ý nghĩa. Ghi chú phép tổng hợp quan trọng và cách xử lý missing data.
+Use the same time range when comparing, yet do not force every graph to use the same aggregation if doing so destroys meaning. Document key aggregations and how missing data is handled.
 
-Không cần đưa mọi container ID lên metric dài hạn nếu mục tiêu chỉ là theo dõi xu hướng service. Giữ dimensions phù hợp câu hỏi để quản lý cardinality, đồng thời có đường drill-down khi cần điều tra instance.
+You do not need every container ID on long-term metrics if the goal is tracking service trends. Keep dimensions aligned with the question to manage cardinality, while offering drill-down paths when instance investigation is needed.
 
-## 19. Bài tập vận dụng
+## 19. Applied exercise
 
-Bạn nhận cảnh báo checkout tăng độ trễ. Dashboard có:
+You receive an alert that checkout latency increased. The dashboard shows:
 
 - Host CPU 25%.
-- Container app CPU 800 triệu nanocore.
-- Container CPU limit 1 tỷ nanocore.
+- App container CPU 800 million nanocores.
+- Container CPU limit 1 billion nanocores.
 - CPU request 400m.
 - Container memory 850 MiB, limit 1 GiB.
 - Heap used 350 MiB, heap max 700 MiB.
-- Proxy sidecar có CPU tăng.
-- Không có thông tin vòng đời container trong ảnh chụp.
+- Proxy sidecar shows rising CPU.
+- No container lifecycle info in the screenshot.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Đổi CPU usage sang core và millicore.
-2. Tính usage so với request và limit.
-3. Giải thích vì sao host CPU 25% chưa đủ kết luận app còn headroom.
-4. Nêu vì sao không cộng container memory với heap used.
-5. Chọn dữ liệu cần để phân biệt app, proxy và node contention.
-6. Chọn dữ liệu cần để kiểm tra OOM, restart và spike bị bỏ lỡ.
-7. Thiết kế ba giả thuyết cùng phép kiểm chứng.
-8. Đề xuất một thay đổi canary và tiêu chí đánh giá.
-9. Thiết kế một dashboard có nhãn scope, đơn vị và grouping rõ.
+1. Convert CPU usage to cores and millicores.
+2. Calculate usage relative to request and limit.
+3. Explain why 25% host CPU is not enough to conclude the app still has headroom.
+4. State why container memory must not be summed with heap used.
+5. Select data needed to separate app, proxy, and node contention.
+6. Select data needed to check for OOM, restarts, and missed spikes.
+7. Formulate three hypotheses with verification checks.
+8. Propose one canary change and evaluation criteria.
+9. Design a dashboard with clear scope labels, units, and grouping.
 
-Kết quả tính CPU là 0,8 core, tương đương 800m, bằng 200% request và 80% limit. Các tỷ lệ này cần được gắn đúng ý nghĩa, không dùng thay thế nhau.
+The CPU calculation yields 0.8 core, equal to 800m, which is 200% of request and 80% of limit. Each ratio must carry its exact meaning rather than being used interchangeably.
 
-Một kết luận vận hành tốt nêu rõ tài nguyên ở lớp nào đang chịu áp lực, workload nào bị ảnh hưởng, bằng chứng ứng dụng nào giải thích ảnh hưởng và phần nào vẫn cần kiểm chứng.
+A strong operational conclusion clearly states which layer's resource is under pressure, which workload is impacted, which application evidence explains the impact, and what still needs verification.

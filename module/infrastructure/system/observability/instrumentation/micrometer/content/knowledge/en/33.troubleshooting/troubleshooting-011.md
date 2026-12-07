@@ -1,27 +1,27 @@
-# Observation không sinh dữ liệu do thiếu handler, predicate hoặc cấu hình tương ứng
+# Observation produces no data due to missing handler, predicate, or matching configuration
 
-Micrometer Observation cung cấp một vòng đời chung để mô tả thao tác: bắt đầu, mở scope, phát event, ghi nhận lỗi và kết thúc. Bản thân việc tạo một Observation chưa đồng nghĩa với việc metrics hoặc trace sẽ xuất hiện. Các tín hiệu chỉ được tạo khi có ObservationHandler phù hợp đăng ký trong đúng ObservationRegistry, handler chấp nhận loại context đó và cấu hình cho phép Observation chạy.
+Micrometer Observation provides a unified lifecycle for describing operations: starting, opening scope, emitting events, recording errors, and stopping. Simply creating an Observation does not automatically mean metrics or traces will appear. Signals are only produced when a matching ObservationHandler is registered in the right ObservationRegistry, the handler accepts that context type, and configuration allows the Observation to run.
 
-Khi Observation không sinh dữ liệu, cần tách ba tầng để chẩn đoán: **instrumentation có tạo Observation không**, **handler có xử lý Observation đó không**, và **registry/exporter có đưa meter ra hệ thống giám sát không**. Một Observation có thể chạy bình thường nhưng không có handler tạo Timer; một Timer có thể đã được ghi trong MeterRegistry nhưng endpoint export không được bật; hoặc predicate có thể biến Observation thành no-op trước khi handler nhận được lifecycle.
+When an Observation produces no data, separate three layers for diagnosis: **whether instrumentation creates the Observation**, **whether a handler processes that Observation**, and **whether the registry/exporter sends meters to the monitoring system**. An Observation can run normally without a handler creating a Timer; a Timer may be recorded in MeterRegistry while the export endpoint is disabled; or a predicate may turn an Observation into a no-op before handlers ever receive lifecycle callbacks.
 
-Bài này thuộc module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, tập trung vào các nguyên nhân thường gặp khiến Observation không sinh metrics hoặc tracing: thiếu handler, đăng ký sai registry, supportsContext không khớp, ObservationPredicate từ chối, thiếu MeterRegistry/exporter, cấu hình Spring Boot không được áp dụng và instrumentation bằng annotation không có AOP aspect.
+This lesson belongs to the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module and focuses on common reasons Observations fail to emit metrics or tracing: missing handlers, registering into the wrong registry, mismatched `supportsContext`, `ObservationPredicate` rejection, missing MeterRegistry/exporters, unapplied Spring Boot configuration, and annotation instrumentation lacking an AOP aspect.
 
-## 1. Phân biệt Observation với dữ liệu được xuất
+## 1. Distinguishing an Observation from exported data
 
-Observation là abstraction mô tả một thao tác. ObservationRegistry điều phối vòng đời; ObservationHandler nhận các callback và chuyển thông tin thành tín hiệu cụ thể.
+Observation is an abstraction describing an operation. `ObservationRegistry` coordinates the lifecycle; `ObservationHandler` receives callbacks and turns information into concrete signals.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Instrumentation | Tạo và điều khiển Observation | Observation API, @Observed, HTTP client instrumentation |
-| ObservationRegistry | Giữ cấu hình và danh sách handler | Registry được inject vào service |
-| ObservationPredicate | Quyết định Observation có được tạo đầy đủ hay trở thành no-op | Bỏ qua một nhóm Observation |
-| ObservationConvention | Đặt tên và tạo low/high-cardinality key-value | Tên checkout.authorize |
-| ObservationFilter | Chỉnh context trước khi handler xử lý stop | Thêm deployment.environment |
-| ObservationHandler | Tạo tín hiệu từ lifecycle | Timer, Counter event, span |
-| MeterRegistry | Lưu và xuất meter | SimpleMeterRegistry, PrometheusMeterRegistry |
-| Exporter/endpoint | Đưa dữ liệu đến nơi thu thập | /actuator/prometheus, OTLP exporter |
+| Instrumentation | Creates and drives the Observation | Observation API, `@Observed`, HTTP client instrumentation |
+| ObservationRegistry | Holds configuration and handler list | Registry injected into services |
+| ObservationPredicate | Decides whether Observation is fully created or becomes a no-op | Skipping a group of Observations |
+| ObservationConvention | Names and builds low/high-cardinality key-values | Name `checkout.authorize` |
+| ObservationFilter | Modifies context before handlers process stop | Adding `deployment.environment` |
+| ObservationHandler | Creates signals from lifecycle | Timer, Counter event, span |
+| MeterRegistry | Stores and exports meters | `SimpleMeterRegistry`, `PrometheusMeterRegistry` |
+| Exporter/endpoint | Delivers data to collection | `/actuator/prometheus`, OTLP exporter |
 
-Luồng metrics điển hình:
+Typical metrics flow:
 
 ~~~text
 Instrumentation
@@ -31,12 +31,12 @@ ObservationRegistry
       |
       +--> ObservationPredicate
       |       |
-      |       +--> reject: Observation no-op
+      |       +--> reject: no-op Observation
       |
       v
 Observation lifecycle
       |
-      +--> ObservationFilter trước stop
+      +--> ObservationFilter before stop
       |
       v
 ObservationHandler
@@ -51,11 +51,11 @@ Registry exporter / Actuator endpoint
 Prometheus / monitoring backend
 ~~~
 
-Nếu bất kỳ tầng nào thiếu hoặc không được cấu hình đúng, dữ liệu có thể không xuất hiện ở nơi bạn đang kiểm tra. Không nên kết luận rằng Observation không chạy chỉ vì Prometheus chưa hiển thị metric.
+If any layer is missing or misconfigured, data may fail to appear where you are checking. Do not conclude an Observation is not running just because Prometheus does not show the metric yet.
 
-## 2. ObservationRegistry không tự tạo metrics
+## 2. ObservationRegistry does not create metrics by itself
 
-Đoạn code sau tạo một registry nhưng chưa đăng ký handler tạo meter:
+The code below creates a registry without registering a handler that produces meters:
 
 ~~~java
 ObservationRegistry observationRegistry =
@@ -67,9 +67,9 @@ Observation.createNotStarted(
 ).observe(() -> gateway.authorize());
 ~~~
 
-Observation lifecycle vẫn được gọi, nhưng registry không có handler chuyển nó thành Timer hoặc Counter. Vì vậy, không có metrics tương ứng được ghi vào MeterRegistry.
+The Observation lifecycle still executes, yet the registry has no handler turning it into a Timer or Counter. Hence, no corresponding metrics are recorded into MeterRegistry.
 
-Với Micrometer 1.18, có thể đăng ký DefaultMeterObservationHandler như sau:
+With Micrometer 1.18, you can register `DefaultMeterObservationHandler` as follows:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -84,15 +84,15 @@ observationRegistry.observationConfig()
         );
 ~~~
 
-Trong các phiên bản Micrometer cũ hơn, API đăng ký có thể dùng constructor thay cho builder. Hãy kiểm tra Javadoc của phiên bản thực tế được dependency management resolve; không sao chép builder hoặc constructor từ một phiên bản khác mà chưa compile.
+In older Micrometer versions, registration APIs may use constructors instead of builders. Check the Javadoc for the exact version resolved by dependency management; do not copy builders or constructors from a different version without compiling.
 
-Handler phải được đăng ký trên đúng registry mà instrumentation sử dụng. Tạo một registry riêng trong service, trong khi handler lại được gắn vào registry do Spring Boot quản lý, sẽ khiến Observation đi qua registry không có handler.
+The handler must be registered on the exact registry used by instrumentation. Creating a standalone registry in a service while handlers are attached to the Spring Boot-managed registry sends Observations through a registry with no handlers.
 
-## 3. Kiểm tra instrumentation đang dùng registry nào
+## 3. Checking which registry instrumentation uses
 
-Một ứng dụng Spring Boot thường có ObservationRegistry được auto-configure. Nếu code tự gọi ObservationRegistry.create() ở một nơi khác, nó tạo một registry độc lập và không tự kế thừa handler từ registry của Spring.
+A Spring Boot application typically has an auto-configured `ObservationRegistry`. Calling `ObservationRegistry.create()` elsewhere creates an independent registry that does not automatically inherit handlers from Spring's registry.
 
-Ví dụ dễ mắc lỗi:
+Error-prone example:
 
 ~~~java
 @Service
@@ -108,9 +108,9 @@ public class CheckoutService {
 }
 ~~~
 
-Trong trường hợp này, service tự tạo registry và không dùng bean mà Spring Boot đã cấu hình. Nếu handler metrics được gắn vào bean registry của Spring, Observation trong service sẽ không đi qua handler đó.
+In this case, the service creates its own registry instead of using the Spring Boot-configured bean. If metrics handlers are attached to Spring's registry bean, Observations in the service will not pass through that handler.
 
-Hãy inject registry:
+Inject the registry:
 
 ~~~java
 @Service
@@ -133,19 +133,19 @@ public class CheckoutService {
 }
 ~~~
 
-Trong test Spring context, kiểm tra bean thực tế được inject thay vì tự tạo registry phụ. Nếu ứng dụng có nhiều registry do nhiều context hoặc module tạo ra, xác nhận rõ registry nào đang nhận Observation và registry nào đang được exporter sử dụng.
+In Spring context tests, inspect the actual injected bean rather than creating extra registries. If an application has multiple registries created by multiple contexts or modules, confirm which registry receives Observations and which one the exporter uses.
 
-## 4. Kiểm tra ObservationHandler đã được đăng ký
+## 4. Checking whether ObservationHandler is registered
 
-Một registry có thể có nhiều handler. Handler metrics và handler tracing đảm nhiệm các đầu ra khác nhau:
+A registry can have multiple handlers. Metrics handlers and tracing handlers produce different outputs:
 
-- DefaultMeterObservationHandler chuyển Observation thành Timer và event Counter.
-- Tracing handler chuyển Observation thành span hoặc event trên span.
-- Handler tùy chỉnh có thể ghi audit, log hoặc cập nhật hệ thống riêng.
+- `DefaultMeterObservationHandler` converts Observations into Timers and event Counters.
+- Tracing handlers convert Observations into spans or span events.
+- Custom handlers can record audits, logs, or update custom systems.
 
-Có handler tracing không đồng nghĩa đã có handler metrics. Tương tự, có MeterRegistry không có nghĩa Observation tự động được nối vào registry đó.
+Having a tracing handler does not mean a metrics handler is registered. Similarly, having a MeterRegistry does not mean Observations are automatically wired to that registry.
 
-Với Micrometer 1.18, có thể kiểm tra cấu hình trong một test bằng cách tự tạo registry và gắn meter handler:
+With Micrometer 1.18, you can test configuration by creating a registry and attaching a meter handler:
 
 ~~~java
 SimpleMeterRegistry meters = new SimpleMeterRegistry();
@@ -157,15 +157,15 @@ observations.observationConfig()
         );
 ~~~
 
-Sau đó chạy một Observation và xác nhận Timer xuất hiện trong SimpleMeterRegistry. Cách này cô lập được việc mapping từ Observation sang meter mà không phụ thuộc exporter hoặc ứng dụng Spring Boot.
+Then run an Observation and verify the Timer appears in `SimpleMeterRegistry`. This isolates Observation-to-meter mapping without depending on exporters or a Spring Boot application.
 
-Trong production, tránh đăng ký thêm một DefaultMeterObservationHandler nếu Spring Boot đã tự cấu hình handler tương ứng. Đăng ký trùng có thể khiến callback được xử lý nhiều lần hoặc tạo số đo bị nhân đôi tùy loại handler.
+In production, avoid registering an extra `DefaultMeterObservationHandler` if Spring Boot already auto-configures the corresponding handler. Duplicate registration can cause callbacks to execute multiple times or duplicate measurements depending on handler type.
 
-## 5. supportsContext không khớp khiến handler bỏ qua Observation
+## 5. Mismatched supportsContext causes handlers to skip the Observation
 
-Mỗi ObservationHandler có thể giới hạn loại context mà nó hỗ trợ. Registry hỏi handler thông qua supportsContext(context); nếu handler trả về false, handler đó không nhận lifecycle của Observation.
+Each `ObservationHandler` can restrict which context types it supports. The registry queries handlers via `supportsContext(context)`; if a handler returns `false`, that handler does not receive the Observation lifecycle.
 
-Ví dụ handler chỉ hỗ trợ PaymentContext:
+Example handler supporting only `PaymentContext`:
 
 ~~~java
 public class PaymentMetricsHandler
@@ -178,33 +178,33 @@ public class PaymentMetricsHandler
 
     @Override
     public void onStart(PaymentContext context) {
-        // Bắt đầu theo dõi thao tác thanh toán.
+        // Start tracking the payment operation.
     }
 
     @Override
     public void onStop(PaymentContext context) {
-        // Kết thúc phép đo.
+        // End measurement.
     }
 }
 ~~~
 
-Nếu instrumentation tạo Observation.Context mặc định thay vì PaymentContext, handler trên không được gọi. Handler vẫn đã đăng ký; vấn đề nằm ở loại context không tương thích.
+If instrumentation creates a default `Observation.Context` instead of `PaymentContext`, the handler above is not invoked. The handler is still registered; the problem is an incompatible context type.
 
-Khi dùng custom context:
+When using custom contexts:
 
-- Đảm bảo instrumentation tạo đúng subclass.
-- Đảm bảo supportsContext kiểm tra đúng loại context.
-- Không trả true cho mọi context nếu handler giả định các field riêng đã tồn tại.
-- Kiểm tra handler nhận được onStart và onStop bằng test.
-- Nếu dùng composite handler, xác nhận handler cụ thể nằm trong composite đang được registry sử dụng.
+- Ensure instrumentation creates the right subclass.
+- Ensure `supportsContext` checks the right context type.
+- Do not return `true` for all contexts if the handler assumes specific fields exist.
+- Verify the handler receives `onStart` and `onStop` via tests.
+- If using a composite handler, confirm the specific handler is inside the composite used by the registry.
 
-Không nhầm việc supportsContext trả false với ObservationPredicate từ chối Observation. Predicate quyết định Observation có chạy hay không; supportsContext quyết định handler nào được tham gia.
+Do not confuse `supportsContext` returning `false` with `ObservationPredicate` rejecting an Observation. Predicates decide whether the Observation runs; `supportsContext` decides which handlers participate.
 
-## 6. ObservationPredicate có thể biến Observation thành no-op
+## 6. ObservationPredicate can turn an Observation into a no-op
 
-ObservationPredicate được gọi khi Observation được tạo. Nếu predicate trả false, Observation tương ứng trở thành no-op và các handler không nhận lifecycle như một Observation bình thường.
+`ObservationPredicate` is invoked when an Observation is created. If the predicate returns `false`, that Observation becomes a no-op and handlers do not receive lifecycle callbacks as a normal Observation.
 
-Ví dụ:
+Example:
 
 ~~~java
 observationRegistry.observationConfig()
@@ -213,25 +213,25 @@ observationRegistry.observationConfig()
         );
 ~~~
 
-Cấu hình này bỏ qua mọi Observation có tên bắt đầu bằng internal. Nếu tên metric thực tế được tạo từ convention hoặc instrumentation khác với tên bạn dự kiến, predicate có thể vô tình từ chối một nhóm Observation quan trọng.
+This configuration skips every Observation whose name begins with `internal.`. If the actual metric name produced by a convention or instrumentation differs from what you expected, a predicate may accidentally reject an important group of Observations.
 
-Khi điều tra:
+When investigating:
 
-1. Ghi nhận tên Observation thực tế tại điểm tạo.
-2. Kiểm tra tất cả predicate đã đăng ký.
-3. Tạm thời loại predicate trong test cô lập.
-4. Xác nhận predicate trả true cho tên/context cần đo.
-5. Kiểm tra cấu hình theo tên hoặc pattern có bị quá rộng không.
+1. Record the actual Observation name at creation time.
+2. Inspect all registered predicates.
+3. Temporarily remove predicates in an isolated test.
+4. Confirm the predicate returns `true` for the name/context to be measured.
+5. Check whether name or pattern rules are overly broad.
 
-Predicate không phải MeterFilter. Predicate có thể ngăn Observation được thực thi; MeterFilter tác động đến việc đăng ký meter trong MeterRegistry. Nếu predicate trả false, sửa MeterFilter sẽ không làm Observation hoạt động trở lại.
+A predicate is not a `MeterFilter`. Predicates can stop Observations from executing; `MeterFilter` affects meter registration inside `MeterRegistry`. If a predicate returns `false`, editing `MeterFilter` will not make the Observation work again.
 
-Không dùng predicate để loại bỏ tất cả request lỗi hoặc request chậm nhằm làm dashboard đẹp hơn. Việc lọc như vậy có thể che mất tín hiệu cần phát hiện.
+Do not use predicates to discard all error requests or slow requests just to make dashboards look cleaner. Such filtering hides signals you need to detect.
 
-## 7. ObservationFilter không thay thế ObservationHandler
+## 7. ObservationFilter does not replace ObservationHandler
 
-ObservationFilter chỉnh sửa Observation.Context trước khi handler nhận callback onStop. Filter thường được dùng để bổ sung hoặc chuẩn hóa key-value.
+`ObservationFilter` modifies `Observation.Context` before handlers receive the `onStop` callback. Filters are typically used to add or normalize key-values.
 
-Ví dụ:
+Example:
 
 ~~~java
 observationRegistry.observationConfig()
@@ -242,15 +242,15 @@ observationRegistry.observationConfig()
         );
 ~~~
 
-Filter không tự tạo Timer, Counter hoặc span. Nếu registry không có handler phù hợp, việc thêm key-value qua filter vẫn không tạo metrics.
+Filters do not create Timers, Counters, or spans themselves. If the registry lacks an appropriate handler, adding key-values via a filter still creates no metrics.
 
-Filter cũng chạy ở giai đoạn stop, vì vậy nó không thể thay đổi tag của event Counter đã được ghi trước đó hoặc meter active được tạo tại thời điểm start. Nếu một tag cần có trên mọi meter, hãy thêm nó qua convention hoặc tại thời điểm tạo Observation.
+Filters also run at the stop stage, so they cannot alter tags on previously recorded event Counters or active meters created at start time. If a tag must be present on all meters, add it via a convention or at Observation creation time.
 
-## 8. Kiểm tra Observation có thực sự được stop
+## 8. Checking whether the Observation is actually stopped
 
-DefaultMeterObservationHandler thường ghi Timer khi Observation kết thúc. Nếu code chỉ gọi start() nhưng không gọi stop(), Timer hoàn tất sẽ không được ghi.
+`DefaultMeterObservationHandler` typically records Timers when an Observation ends. If code only calls `start()` without calling `stop()`, the completed Timer will not be recorded.
 
-Đoạn code thiếu stop:
+Code missing `stop()`:
 
 ~~~java
 Observation observation =
@@ -259,17 +259,17 @@ Observation observation =
 try (Observation.Scope scope = observation.openScope()) {
     gateway.authorize(payment);
 }
-// Không có observation.stop()
+// Missing observation.stop()
 ~~~
 
-Cách an toàn cho thao tác đồng bộ:
+Safe approach for synchronous operations:
 
 ~~~java
 Observation.createNotStarted("checkout.authorize", registry)
         .observe(() -> gateway.authorize(payment));
 ~~~
 
-Hoặc điều khiển lifecycle rõ ràng:
+Or explicit lifecycle control:
 
 ~~~java
 Observation observation =
@@ -287,40 +287,40 @@ finally {
 }
 ~~~
 
-Timer được ghi khi stop. Trong lúc Observation đang chạy, LongTaskTimer có thể giúp quan sát thao tác đang hoạt động nếu handler và phiên bản được cấu hình hỗ trợ nó. Hành vi LongTaskTimer đã thay đổi giữa các phiên bản Micrometer; kiểm tra cấu hình đúng version trước khi dùng sự vắng mặt của active meter để kết luận.
+The Timer is recorded on `stop`. While the Observation is running, `LongTaskTimer` can help observe active operations if the handler and version are configured to support it. `LongTaskTimer` behavior has changed across Micrometer versions; check version-specific configuration before using the absence of an active meter to draw conclusions.
 
-Với CompletableFuture hoặc CompletionStage, đảm bảo Observation được giữ đến completion nếu mục tiêu là đo toàn bộ tác vụ. Nếu stop ngay sau submit, Timer chỉ đo thời gian tạo và submit tác vụ.
+With `CompletableFuture` or `CompletionStage`, ensure the Observation stays alive until completion if the goal is measuring the entire task. Stopping immediately after submit makes the Timer measure only task creation and submission time.
 
-## 9. Event, error và Timer có thời điểm xuất hiện khác nhau
+## 9. Events, errors, and Timers appear at different times
 
-Không phải mọi tín hiệu đều xuất hiện tại cùng một thời điểm:
+Not every signal appears at the exact same moment:
 
-| Tín hiệu | Thời điểm thường được ghi |
+| Signal | Typical recording time |
 |---|---|
-| Timer của Observation | Khi Observation stop |
-| Counter từ Observation event | Khi event được phát, nếu handler hỗ trợ mapping |
-| LongTaskTimer active | Khi Observation start, nếu được bật |
-| Span tracing | Theo lifecycle và cấu hình tracing handler |
-| Custom audit/log | Theo callback mà handler triển khai |
+| Observation Timer | When Observation stops |
+| Counter from Observation event | When the event is signaled, if the handler supports event mapping |
+| Active LongTaskTimer | When Observation starts, if enabled |
+| Tracing span | Per tracing handler lifecycle and configuration |
+| Custom audit/log | Per callbacks implemented by the handler |
 
-Nếu dashboard chỉ tìm Timer ngay sau start, có thể chưa có Timer vì Observation chưa kết thúc. Nếu event Counter không xuất hiện, kiểm tra handler có mapping event và event có thực sự được phát hay không.
+If a dashboard checks for the Timer right after start, no Timer may exist yet because the Observation has not stopped. If an event Counter does not appear, verify the handler maps events and the event was actually signaled.
 
-Gọi error(exception) đánh dấu lỗi trong context nhưng không tự tạo một error Counter riêng trong DefaultMeterObservationHandler. Thông thường lỗi được biểu diễn qua tag error của Timer khi Observation stop. Nếu cần Counter riêng cho một loại lỗi nghiệp vụ, tạo meter rõ ràng hoặc phát event với tên ổn định.
+Calling `error(exception)` marks the error in the context, but does not automatically create a separate error Counter in `DefaultMeterObservationHandler`. Errors are typically represented via the `error` tag on the Timer when the Observation stops. If a separate Counter is needed for a business error category, create an explicit meter or signal an event with a stable name.
 
-## 10. Kiểm tra MeterRegistry có tồn tại và đúng loại
+## 10. Checking whether MeterRegistry exists and has the right type
 
-Observation handler tạo metrics cần một MeterRegistry hoạt động. Trong test, có thể dùng SimpleMeterRegistry. Trong production, Spring Boot thường cấu hình registry dựa trên dependency exporter có mặt.
+Observation handlers producing metrics require an active `MeterRegistry`. In tests, `SimpleMeterRegistry` can be used. In production, Spring Boot usually configures registries based on present exporter dependencies.
 
-Các vấn đề thường gặp:
+Common issues:
 
-- Không có dependency registry/exporter tương ứng.
-- MeterRegistry được tạo nhưng không phải registry mà handler đang sử dụng.
-- Ứng dụng có nhiều registry và kiểm tra nhầm registry.
-- MeterFilter từ chối meter hoặc đổi tên/tag.
-- Registry đã bị đóng trong test hoặc lifecycle ứng dụng.
-- Exporter bị disable bởi cấu hình.
+- Missing corresponding registry/exporter dependency.
+- A `MeterRegistry` is created, but it is not the registry used by the handler.
+- The application has multiple registries and checks the wrong one.
+- A `MeterFilter` denies the meter or alters names/tags.
+- The registry was closed in tests or application lifecycle.
+- The exporter is disabled by configuration.
 
-Để tách lỗi mapping khỏi lỗi export, kiểm tra trực tiếp MeterRegistry trước:
+To separate mapping issues from export issues, check `MeterRegistry` directly first:
 
 ~~~java
 Timer timer = meters.find("checkout.authorize")
@@ -331,13 +331,13 @@ assertThat(timer).isNotNull();
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-Nếu Timer tồn tại trong SimpleMeterRegistry nhưng không xuất hiện ở endpoint, vấn đề nằm ở exporter, endpoint exposure, security hoặc scrape configuration, không còn ở ObservationHandler.
+If the Timer exists in `SimpleMeterRegistry` yet does not appear at endpoints, the issue is in the exporter, endpoint exposure, security, or scrape configuration—not in `ObservationHandler`.
 
-## 11. MeterFilter có thể từ chối hoặc biến đổi meter
+## 11. MeterFilter can deny or transform meters
 
-MeterFilter được áp dụng trong MeterRegistry khi meter được đăng ký. Một filter có thể deny meter, đổi tên, đổi tag hoặc cấu hình distribution.
+`MeterFilter` applies inside `MeterRegistry` when meters are registered. A filter can deny a meter, rename it, change tags, or configure distribution.
 
-Ví dụ filter từ chối tên meter:
+Example filter denying meter names:
 
 ~~~java
 registry.config().meterFilter(
@@ -345,35 +345,35 @@ registry.config().meterFilter(
 );
 ~~~
 
-Nếu có filter như vậy, Observation có thể chạy và handler có thể cố tạo Timer nhưng registry không lưu meter mong muốn.
+With such a filter, Observations can execute and handlers can try to create Timers, yet the registry does not store the desired meter.
 
-Kiểm tra:
+Check:
 
-- Có denyNameStartsWith hoặc deny() nào đang áp dụng không?
-- Có maximumAllowableMetrics hoặc maximumAllowableTags đã chạm giới hạn không?
-- Có filter đổi tên meter khiến dashboard tìm sai tên không?
-- Có filter loại tag khiến truy vấn dùng tag cũ không còn match?
-- Filter được đăng ký trước khi meter được tạo chưa?
+- Are any `denyNameStartsWith` or `deny()` filters active?
+- Have `maximumAllowableMetrics` or `maximumAllowableTags` hit their limits?
+- Does a filter rename meters so dashboards query the wrong name?
+- Does a filter drop tags so queries using the old tag no longer match?
+- Was the filter registered before meters were created?
 
-MeterFilter là lớp bảo vệ registry, nhưng một filter deny quá rộng có thể làm mất metrics quan trọng. Test nên xác nhận cả meter được chấp nhận và meter bị từ chối theo chủ đích.
+`MeterFilter` protects the registry, but an overly broad deny filter can drop critical metrics. Tests should verify both intentionally accepted and intentionally denied meters.
 
-## 12. Spring Boot auto-configuration và registry tự tạo
+## 12. Spring Boot auto-configuration and manually created registries
 
-Trong Spring Boot, Actuator cùng registry dependency phù hợp thường cung cấp MeterRegistry, ObservationRegistry và các handler cần thiết thông qua auto-configuration. Tuy nhiên, điều này phụ thuộc dependency, phiên bản và điều kiện cấu hình.
+In Spring Boot, Actuator together with the appropriate registry dependency usually provides `MeterRegistry`, `ObservationRegistry`, and required handlers via auto-configuration. However, this depends on dependencies, versions, and configuration conditions.
 
-Các nguyên nhân khiến auto-configuration không tạo dữ liệu:
+Reasons auto-configuration may fail to produce data:
 
-- Không có Spring Boot Actuator hoặc dependency cần thiết.
-- Không có registry implementation cho backend mong muốn.
-- Tự khai báo ObservationRegistry khiến cấu hình mặc định lùi lại hoặc code dùng nhầm registry.
-- Custom ObservationHandler không được thêm vào registry chính.
-- Exporter bị disable hoặc endpoint chưa được expose.
-- Các điều kiện profile/property khiến bean không được tạo.
-- Dùng registry khác trong test so với registry ở runtime.
+- Missing Spring Boot Actuator or required dependencies.
+- Missing registry implementation for the desired backend.
+- Declaring a custom `ObservationRegistry` causes default configuration to back off, or code uses the wrong registry.
+- A custom `ObservationHandler` is not added to the main registry.
+- The exporter is disabled or endpoints are not exposed.
+- Profile/property conditions prevent beans from being created.
+- Tests use a different registry from runtime.
 
-Trong ứng dụng Spring Boot, ưu tiên inject ObservationRegistry và MeterRegistry từ application context. Không tạo registry thủ công trong mỗi service.
+In Spring Boot applications, prefer injecting `ObservationRegistry` and `MeterRegistry` from the application context. Do not manually instantiate registries inside every service.
 
-Với ứng dụng Maven, dependency thường cần có gồm Spring Boot Actuator và registry implementation tương ứng với backend. Ví dụ khi xuất Prometheus:
+For Maven applications, required dependencies typically include Spring Boot Actuator and the backend's registry implementation. Example for exporting to Prometheus:
 
 ~~~xml
 <dependency>
@@ -386,25 +386,25 @@ Với ứng dụng Maven, dependency thường cần có gồm Spring Boot Actua
 </dependency>
 ~~~
 
-Phiên bản Micrometer nên được quản lý bởi Spring Boot dependency management/BOM tương thích. Tránh ép một phiên bản Micrometer riêng lẻ nếu chưa kiểm tra compatibility matrix.
+Micrometer versions should be managed by compatible Spring Boot dependency management/BOM. Avoid forcing an isolated Micrometer version without checking the compatibility matrix.
 
-Nếu cần custom handler, hãy bổ sung vào registry đang được Boot quản lý theo cơ chế cấu hình của phiên bản Spring Boot đang dùng. Trước khi thêm DefaultMeterObservationHandler, kiểm tra xem Boot đã đăng ký handler đó chưa để tránh duplicate instrumentation.
+If a custom handler is needed, attach it to the Boot-managed registry using the configuration mechanism for your Spring Boot version. Before adding `DefaultMeterObservationHandler`, check whether Boot already registers it to avoid duplicate instrumentation.
 
-## 13. Annotation không chạy nếu thiếu AOP aspect
+## 13. Annotations do not run without an AOP aspect
 
-Nếu Observation được tạo bằng annotation @Observed nhưng không có Observation, kiểm tra AOP riêng biệt. Annotation không tự tạo handler và cũng không tự kích hoạt proxy.
+If Observations are created via `@Observed` yet no Observations appear, check AOP separately. Annotations do not create handlers or activate proxies on their own.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Thiếu dependency Spring AOP.
-- ObservedAspect chưa được đăng ký.
-- Annotation scanning chưa được bật theo cấu hình của phiên bản Spring Boot.
-- Object không do Spring quản lý.
-- Method được gọi nội bộ trong cùng object (self-invocation), bỏ qua proxy.
-- Proxy không intercept được method theo visibility/final constraints.
-- Code đang dùng một instance khác với bean đã được proxy.
+- Missing Spring AOP dependency.
+- `ObservedAspect` is not registered.
+- Annotation scanning is not enabled per your Spring Boot version's configuration.
+- Object is not managed by Spring.
+- Method is called internally within the same object (self-invocation), bypassing the proxy.
+- Proxy cannot intercept the method due to visibility/final constraints.
+- Code calls a different instance rather than the proxied bean.
 
-Ví dụ cấu hình aspect tường minh:
+Example explicit aspect configuration:
 
 ~~~java
 @Configuration
@@ -417,24 +417,24 @@ class ObservationAspectConfiguration {
 }
 ~~~
 
-Đây là cấu hình theo API Micrometer; nếu Spring Boot đã auto-configure annotation scanning hoặc aspect, không đăng ký trùng. Kiểm tra tài liệu phiên bản Spring Boot đang dùng để chọn một cơ chế cấu hình phù hợp.
+This configuration uses Micrometer's API; if Spring Boot already auto-configures annotation scanning or the aspect, do not register a duplicate. Check the documentation for your Spring Boot version to select one appropriate configuration mechanism.
 
-Với instrumentation programmatic bằng Observation API, không cần AOP. Vì vậy, hãy thử một test programmatic trước để tách lỗi registry/handler khỏi lỗi proxy annotation.
+Programmatic instrumentation with the Observation API does not require AOP. Therefore, test programmatically first to separate registry/handler errors from annotation proxy errors.
 
-## 14. Meter có thể tồn tại nhưng endpoint không xuất dữ liệu
+## 14. Meters may exist while endpoints fail to output data
 
-Nếu SimpleMeterRegistry có Timer nhưng Prometheus không thấy, kiểm tra chuỗi export:
+If `SimpleMeterRegistry` contains the Timer yet Prometheus does not see it, check the export chain:
 
-1. Có Prometheus registry dependency phù hợp không?
-2. Registry có được Spring Boot auto-configure không?
-3. Endpoint prometheus có được expose không?
-4. Security chain có cho phép scraper truy cập không?
-5. Scrape target có đúng host, port và path không?
-6. Scrape có lỗi timeout hoặc authentication không?
-7. Tên meter có được chuẩn hóa sang Prometheus naming convention không?
-8. Tag có bị filter hoặc đổi tên không?
+1. Is the right Prometheus registry dependency present?
+2. Is the registry auto-configured by Spring Boot?
+3. Is the `prometheus` endpoint exposed?
+4. Does the security chain allow the scraper to access it?
+5. Does the scrape target use the right host, port, and path?
+6. Are scrapes encountering timeouts or authentication errors?
+7. Was the meter name normalized to Prometheus naming conventions?
+8. Were tags filtered or renamed?
 
-Ví dụ expose endpoint:
+Example exposing the endpoint:
 
 ~~~yaml
 management:
@@ -444,15 +444,15 @@ management:
         include: health,prometheus
 ~~~
 
-Exposure không tự mở quyền truy cập. Endpoint vẫn cần security và network policy phù hợp. Nếu endpoint bị bảo vệ đúng cách, hãy xác nhận Prometheus scraper có credential hoặc network route cần thiết.
+Exposure alone does not open access permissions. Endpoints still need proper security and network policies. If endpoints are properly secured, verify the Prometheus scraper has the required credentials or network route.
 
-Không dùng việc curl endpoint thất bại từ máy cá nhân để kết luận registry không tạo meter. Có thể endpoint đang chặn truy cập từ nguồn không được phép.
+Do not conclude the registry is not creating meters simply because curling the endpoint from your personal machine fails. The endpoint may be blocking access from unauthorized sources.
 
-## 15. Convention có thể làm thay đổi tên và key-value
+## 15. Conventions can change names and key-values
 
-ObservationConvention có thể đặt tên Observation và tạo low/high-cardinality key-value. Nếu dashboard tìm tên mặc định nhưng convention thay đổi tên, dữ liệu có thể đã tồn tại dưới một tên khác.
+`ObservationConvention` can name Observations and produce low/high-cardinality key-values. If dashboards look up default names while a convention changed the name, data may already exist under another name.
 
-Ví dụ convention:
+Example convention:
 
 ~~~java
 class CheckoutObservationConvention
@@ -478,36 +478,36 @@ class CheckoutObservationConvention
 }
 ~~~
 
-Nếu tên thực tế là checkout.payment, tìm checkout.authorize sẽ không có kết quả. Tương tự, convention có thể đổi tag key hoặc value khiến query dashboard không match.
+If the actual name is `checkout.payment`, looking up `checkout.authorize` yields no results. Likewise, conventions can alter tag keys or values so dashboard queries do not match.
 
-Khi chẩn đoán, xem meter names và tags thực tế trong registry hoặc endpoint export. Không chỉ dựa vào tên dự kiến trong code gọi Observation.
+When diagnosing, inspect actual meter names and tags in the registry or export endpoint. Do not rely solely on the expected name at the Observation call site.
 
-## 16. Phân biệt lỗi metrics và lỗi tracing
+## 16. Separating metrics errors from tracing errors
 
-Một Observation có thể được xử lý bởi nhiều handler độc lập:
+A single Observation can be processed by multiple independent handlers:
 
-- Metrics handler tạo Timer và Counter.
-- Tracing handler tạo span và event.
-- Logging handler hoặc handler tùy chỉnh tạo log/audit.
+- Metrics handlers produce Timers and Counters.
+- Tracing handlers produce spans and events.
+- Logging handlers or custom handlers produce logs/audits.
 
-Nếu không thấy trace, chưa chắc metrics cũng bị mất. Tracing có thể có sampling hoặc exporter riêng; metrics có registry và pipeline export riêng. Ngược lại, có Timer không chứng minh tracing đã hoạt động.
+Not seeing traces does not mean metrics are missing too. Tracing may have its own sampling or exporter; metrics have their own registry and export pipeline. Conversely, having a Timer does not prove tracing is working.
 
-Dùng bảng sau để khoanh vùng:
+Use this table to isolate:
 
-| Quan sát | Khu vực cần kiểm tra đầu tiên |
+| Observation | Area to inspect first |
 |---|---|
-| Không có Timer, không có span | Instrumentation, registry, predicate, handler registration |
-| Có span, không có Timer | Meter handler, MeterRegistry, MeterFilter |
-| Có Timer, không có span | Tracing handler, tracer, sampling, span exporter |
-| Có Timer trong registry, không có ở backend | Exporter, endpoint, scrape/push, naming |
-| Có event span, không có event Counter | Meter handler mapping event và phiên bản |
-| Có metric nhưng tag khác dự kiến | Convention, filter, key-value timing |
+| No Timer, no span | Instrumentation, registry, predicate, handler registration |
+| Span exists, no Timer | Meter handler, MeterRegistry, MeterFilter |
+| Timer exists, no span | Tracing handler, tracer, sampling, span exporter |
+| Timer in registry, missing in backend | Exporter, endpoint, scrape/push, naming |
+| Span event exists, no event Counter | Event-mapping meter handler and version |
+| Metric exists with unexpected tags | Convention, filter, key-value timing |
 
-Không dùng trạng thái của một backend để suy luận trạng thái của backend còn lại.
+Do not use the status of one backend to infer the status of another backend.
 
-## 17. Kiểm thử tối thiểu: handler tạo Timer
+## 17. Minimal test: handler creates a Timer
 
-Dùng SimpleMeterRegistry để xác nhận Observation được chuyển thành Timer. Ví dụ dùng builder API của Micrometer 1.18:
+Use `SimpleMeterRegistry` to confirm Observations are converted into Timers. Example using Micrometer 1.18 builder API:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -536,7 +536,7 @@ class ObservationHandlerTest {
             )
             .lowCardinalityKeyValue("payment.method", "card")
             .observe(() -> {
-                // Thao tác nghiệp vụ được thực hiện trong Observation.
+                // Business operation executed inside the Observation.
             });
 
             Timer timer = meters.find("checkout.authorize")
@@ -553,13 +553,13 @@ class ObservationHandlerTest {
 }
 ~~~
 
-Test này xác nhận ba điều: registry có handler, Observation được chạy và stop, MeterRegistry nhận Timer. Nó không kiểm tra exporter hoặc endpoint.
+This test confirms three things: the registry has a handler, the Observation runs and stops, and `MeterRegistry` receives the Timer. It does not test exporters or endpoints.
 
-Với Micrometer phiên bản cũ hơn, thay builder bằng API constructor tương ứng trong Javadoc của version đó. Không để ví dụ test trôi theo version mà không kiểm tra dependency thực tế.
+For older Micrometer versions, replace the builder with the corresponding constructor API from that version's Javadoc. Do not let test examples drift across versions without checking actual dependencies.
 
-## 18. Kiểm thử khi thiếu handler và khi predicate từ chối
+## 18. Testing missing handler and predicate rejection
 
-Test không có handler giúp xác nhận Observation lifecycle không tự sinh meter:
+A test without a handler confirms the Observation lifecycle does not generate meters on its own:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -580,7 +580,7 @@ void doesNotCreateMetersWithoutMeterHandler() {
         Observation.createNotStarted(
                 "checkout.authorize", observations
         ).observe(() -> {
-            // Observation chạy nhưng không có meter handler.
+            // Observation runs without a meter handler.
         });
 
         assertThat(meters.getMeters()).isEmpty();
@@ -592,9 +592,9 @@ void doesNotCreateMetersWithoutMeterHandler() {
 }
 ~~~
 
-Trong test trên, MeterRegistry chưa được nối với ObservationRegistry. Đây là cách mô phỏng lỗi thiếu handler.
+In the test above, `MeterRegistry` is not wired to `ObservationRegistry`. This simulates the missing-handler error.
 
-Test predicate:
+Testing predicates:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -624,7 +624,7 @@ void predicateCanRejectObservation() {
         Observation.createNotStarted(
                 "checkout.authorize", observations
         ).observe(() -> {
-            // Predicate từ chối Observation này.
+            // Predicate rejects this Observation.
         });
 
         assertThat(meters.find("checkout.authorize").timer()).isNull();
@@ -636,11 +636,11 @@ void predicateCanRejectObservation() {
 }
 ~~~
 
-Hai test tách biệt hai nguyên nhân: thiếu meter handler và predicate loại Observation. Khi điều tra production, có thể dùng cách cô lập tương tự trong test để xác nhận hành vi cấu hình.
+These two tests separate two causes: missing meter handler and predicate rejecting the Observation. When investigating production issues, you can use similar isolation in tests to verify configuration behavior.
 
-## 19. Kiểm thử custom handler và supportsContext
+## 19. Testing custom handlers and supportsContext
 
-Với handler tùy chỉnh, test trực tiếp context mà handler hỗ trợ:
+For custom handlers, directly test the contexts the handler supports:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -681,67 +681,67 @@ class CheckoutHandler implements ObservationHandler<CheckoutContext> {
 }
 ~~~
 
-Để kiểm tra dispatch, dùng factory/instrumentation tạo Observation với CheckoutContext và đăng ký CheckoutHandler vào cùng registry. Xác nhận starts/stops bằng 1; sau đó tạo Observation.Context mặc định và xác nhận handler không được gọi. Cách tạo Observation với custom context phụ thuộc API convention/factory của phiên bản Micrometer đang dùng, vì vậy nên kiểm tra signature trong Javadoc tương ứng thay vì ép context bằng cast.
+To test dispatch, use the factory/instrumentation to create an Observation with `CheckoutContext` and register `CheckoutHandler` into the same registry. Verify `starts`/`stops` equal 1; then create a default `Observation.Context` and verify the handler is not invoked. Creating an Observation with a custom context depends on the convention/factory API of the Micrometer version in use, so check signatures in the corresponding Javadoc rather than forcing contexts via casts.
 
-Nếu handler không nhận callback, kiểm tra context type và supportsContext trước khi điều tra exporter. Với composite handler, kiểm tra cả handler con và cách composite lựa chọn handler: first-matching chỉ chọn handler phù hợp đầu tiên, trong khi all-matching có thể gọi tất cả handler phù hợp.
+If the handler receives no callbacks, check context type and `supportsContext` before investigating the exporter. With composite handlers, check both child handlers and how the composite selects handlers: first-matching picks only the first matching handler, whereas all-matching can invoke all matching handlers.
 
-## 20. Bảng chẩn đoán nhanh
+## 20. Quick diagnostic table
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 |---|---|---|
-| Observation chạy nhưng không có Timer | Thiếu DefaultMeterObservationHandler | Đăng ký handler vào đúng registry |
-| Handler có đăng ký nhưng không được gọi | supportsContext trả false | Sửa context type hoặc điều kiện hỗ trợ |
-| Không có callback nào | Predicate từ chối hoặc dùng no-op registry | Kiểm tra predicate và registry thực tế |
-| Timer chỉ xuất hiện sau khi method kết thúc | Hành vi bình thường của Timer | Kiểm tra sau stop; dùng LongTaskTimer nếu cần active state |
-| Không có Timer dù tác vụ đã chạy | Không gọi stop hoặc lifecycle async chưa hoàn tất | Bảo đảm stop ở completion/error/cancel |
-| Có Timer trong SimpleMeterRegistry nhưng không có trên Prometheus | Exporter/endpoint/scrape sai | Kiểm tra registry, exposure, security và scrape |
-| Metrics có tên khác | ObservationConvention hoặc MeterFilter đổi tên | Xem tên meter thực tế |
-| @Observed không tạo Observation | Thiếu aspect/AOP hoặc self-invocation | Kiểm tra proxy và ObservedAspect |
-| Có span nhưng không có metrics | Thiếu meter handler hoặc MeterFilter deny | Kiểm tra metrics handler |
-| Có metrics nhưng không có span | Tracing handler/exporter/sampling | Kiểm tra tracing pipeline |
-| Event không có Counter | Handler không map event hoặc event chưa được phát | Kiểm tra event handler/version |
-| Error không có Counter riêng | Default handler gắn error vào Timer tag | Tạo Counter/event riêng nếu cần |
+| Observation runs, yet no Timer | Missing `DefaultMeterObservationHandler` | Register handler into the right registry |
+| Handler registered, yet not called | `supportsContext` returns `false` | Fix context type or support condition |
+| No callbacks at all | Predicate rejects or no-op registry used | Check predicates and actual registry |
+| Timer appears only after method ends | Normal Timer behavior | Inspect after stop; use `LongTaskTimer` if active state is needed |
+| No Timer even though task ran | `stop` not called or async lifecycle incomplete | Guarantee stop on completion/error/cancel |
+| Timer in `SimpleMeterRegistry`, missing in Prometheus | Wrong exporter/endpoint/scrape | Check registry, exposure, security, and scrape |
+| Metrics have different names | `ObservationConvention` or `MeterFilter` renamed them | Check actual meter names |
+| `@Observed` creates no Observation | Missing aspect/AOP or self-invocation | Check proxy and `ObservedAspect` |
+| Span exists, no metrics | Missing meter handler or `MeterFilter` deny | Check metrics handler |
+| Metrics exist, no span | Tracing handler/exporter/sampling | Check tracing pipeline |
+| Event has no Counter | Handler does not map events or event not signaled | Check event handler/version |
+| Errors have no separate Counter | Default handler attaches error to Timer tag | Create a separate Counter/event if needed |
 
-## 21. Quy trình chẩn đoán theo thứ tự
+## 21. Ordered diagnostic workflow
 
-Khi Observation không sinh dữ liệu, thực hiện theo thứ tự sau để thu hẹp phạm vi:
+When an Observation produces no data, follow these steps in order to narrow the scope:
 
-1. Xác nhận instrumentation thực sự được gọi; nếu dùng annotation, xác nhận AOP proxy intercept method.
-2. Ghi lại Observation name và context type tại thời điểm tạo.
-3. Xác nhận registry được inject là registry đang được cấu hình.
-4. Kiểm tra ObservationPredicate có trả true không.
-5. Kiểm tra handler phù hợp đã đăng ký trong registry.
-6. Kiểm tra supportsContext của từng handler.
-7. Xác nhận Observation đi qua start và stop; với async, chờ completion đúng lifecycle.
-8. Kiểm tra MeterRegistry có Timer/Counter trực tiếp bằng SimpleMeterRegistry hoặc registry test.
-9. Kiểm tra MeterFilter có deny hoặc đổi tên/tag không.
-10. Nếu meter đã tồn tại, kiểm tra exporter, endpoint exposure, security và scrape/push.
-11. Nếu tracing thiếu nhưng metrics có, điều tra tracing handler/exporter riêng.
-12. Thêm test hồi quy cho đúng nguyên nhân đã tìm thấy.
+1. Confirm instrumentation is actually called; if using annotations, confirm the AOP proxy intercepts the method.
+2. Record the Observation name and context type at creation time.
+3. Confirm the injected registry is the registry being configured.
+4. Check whether `ObservationPredicate` returns `true`.
+5. Check whether the appropriate handlers are registered in the registry.
+6. Check `supportsContext` of each handler.
+7. Confirm the Observation goes through `start` and `stop`; for async, wait for completion per lifecycle.
+8. Check `MeterRegistry` directly for Timers/Counters using `SimpleMeterRegistry` or a test registry.
+9. Check whether `MeterFilter` denies or renames meters/tags.
+10. If meters exist, check exporter, endpoint exposure, security, and scrape/push.
+11. If tracing is missing while metrics are present, investigate tracing handlers/exporters separately.
+12. Add a regression test for the exact root cause found.
 
-Không thay đổi nhiều lớp cùng lúc. Nếu đồng thời thêm handler, bỏ predicate và đổi exporter, sẽ khó xác định nguyên nhân thực sự và có thể tạo duplicate metrics.
+Do not change multiple layers at once. Adding a handler, removing predicates, and changing exporters simultaneously makes it hard to identify the real root cause and can produce duplicate metrics.
 
-## 22. Checklist cấu hình trước production
+## 22. Pre-production configuration checklist
 
-- Instrumentation sử dụng đúng ObservationRegistry do ứng dụng quản lý.
-- ObservationRegistry có handler metrics và/hoặc tracing phù hợp với mục tiêu.
-- Handler supportsContext chấp nhận loại context thực tế.
-- ObservationPredicate không vô tình từ chối Observation cần đo.
-- ObservationFilter chỉ bổ sung/chuẩn hóa dữ liệu, không được kỳ vọng tạo meter.
-- Observation luôn stop ở success, error và async completion.
-- MeterRegistry được kết nối với handler metrics.
-- MeterFilter không deny meter cần thiết.
-- Convention và filter không làm thay đổi tên/tag ngoài dự kiến.
-- Spring Boot Actuator và registry exporter được cấu hình theo version.
-- Endpoint metrics được expose và bảo vệ đúng mô hình truy cập.
-- Annotation instrumentation có AOP/aspect nếu cần.
-- Không đăng ký handler trùng với auto-configuration.
-- Test xác nhận Timer, event Counter, error tag và predicate behavior.
-- Integration test xác nhận endpoint export có sample mong đợi.
+- Instrumentation uses the exact `ObservationRegistry` managed by the application.
+- `ObservationRegistry` has metrics and/or tracing handlers suited to the goal.
+- Handler `supportsContext` accepts the actual context type.
+- `ObservationPredicate` does not accidentally reject Observations that must be measured.
+- `ObservationFilter` only enriches/normalizes data and is not expected to create meters.
+- Observations always stop on success, error, and async completion.
+- `MeterRegistry` is wired to the metrics handler.
+- `MeterFilter` does not deny required meters.
+- Conventions and filters do not alter names/tags unexpectedly.
+- Spring Boot Actuator and registry exporters are configured per version.
+- Metrics endpoints are exposed and secured under the right access model.
+- Annotation instrumentation has AOP/aspects if required.
+- No duplicate handlers registered alongside auto-configuration.
+- Tests verify Timers, event Counters, error tags, and predicate behavior.
+- Integration tests confirm export endpoints contain expected samples.
 
-Observation không sinh dữ liệu thường là lỗi ở một mắt xích giữa instrumentation, registry, predicate, handler và exporter. Hãy xác nhận Observation có được tạo, handler có nhận đúng context và MeterRegistry có ghi meter trước khi điều tra backend. Khi kiểm tra từng tầng độc lập và có test tái hiện cho thiếu handler, predicate từ chối, context không khớp và export bị tắt, nguyên nhân sẽ rõ ràng và dễ ngăn tái diễn.
+Observations producing no data usually stem from a broken link between instrumentation, registry, predicate, handler, and exporter. Confirm the Observation is created, handlers accept the context, and `MeterRegistry` records the meter before investigating backends. Testing each layer independently with reproductions for missing handlers, rejected predicates, mismatched contexts, and disabled exports makes root causes clear and prevents regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer - Observation](https://docs.micrometer.io/micrometer/reference/observation.html)
 - [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)

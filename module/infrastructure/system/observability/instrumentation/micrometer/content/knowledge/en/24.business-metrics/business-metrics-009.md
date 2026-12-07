@@ -1,111 +1,111 @@
-# Đối chiếu phép đo với tải thử nghiệm hoặc dữ liệu nghiệp vụ có kiểm soát
+# Reconciling Measurements Against Test Loads or Controlled Business Data
 
-## Vì sao cần đối chiếu metrics với nguồn sự thật?
+## Why reconcile metrics with a source of truth?
 
-Một metric xuất hiện trong registry hoặc backend chưa chứng minh rằng nó đo đúng nghiệp vụ. Counter có thể tăng hai lần cho một đơn hàng do retry; Timer có thể đo thời gian submit thay vì thời gian xử lý; Gauge có thể đọc một collection không được cập nhật đồng bộ; histogram có thể thiếu bucket vì cấu hình export. Những sai lệch này vẫn tạo ra biểu đồ hợp lệ về mặt kỹ thuật nhưng dẫn đến quyết định vận hành sai.
+A metric appearing in the registry or backend does not prove it measures the business accurately. A Counter can increment twice for one order due to retries; a Timer can measure submission time instead of processing time; a Gauge can read a collection not updated synchronously; a histogram can miss buckets due to export configuration. These discrepancies still produce technically valid charts while leading to wrong operational decisions.
 
-Đối chiếu metrics là quá trình so sánh số liệu Micrometer với một nguồn sự thật độc lập và có kiểm soát. Nguồn này có thể là tải thử nghiệm biết trước số request, một tập dữ liệu nghiệp vụ xác định, bảng giao dịch, event ledger, hoặc kết quả từ một hệ thống kiểm thử có khả năng đếm chính xác.
+Metric reconciliation is the process of comparing Micrometer figures against an independent, controlled source of truth. That source may be a test load with a known request count, a defined business dataset, a transaction table, an event ledger, or counts from a test system capable of accurate accounting.
 
-Trong module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, ứng dụng sử dụng Counter, Gauge, Timer, DistributionSummary và tag để đo lường, tích hợp Spring Boot và xuất metrics đến hệ giám sát. Đối chiếu giúp xác nhận instrumentation đang đo đúng sự kiện, đúng ranh giới thời gian, đúng đơn vị và đúng phạm vi tổng hợp.
+In module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, applications use Counter, Gauge, Timer, DistributionSummary, and tags for instrumentation, integrate with Spring Boot, and export metrics to monitoring systems. Reconciliation verifies that instrumentation measures the right events, time boundaries, units, and aggregation scopes.
 
-Cần trả lời ba câu hỏi:
+Three questions must be answered:
 
-1. **Đo cái gì?** Metric đại diện cho request được nhận, nghiệp vụ thành công, lần thử xử lý hay trạng thái hiện tại?
-2. **Đếm ở đâu?** Sự kiện được ghi trước transaction, sau commit, khi message được nhận hay khi tác vụ hoàn tất?
-3. **So với nguồn nào?** Dữ liệu kiểm thử, database, event ledger hay số liệu độc lập từ load generator?
+1. **What is measured?** Does the metric represent received requests, business successes, processing attempts, or current state?
+2. **Where is it counted?** Is the event recorded before the transaction, after commit, when a message is received, or when a task completes?
+3. **What is it compared against?** Test data, database, event ledger, or independent counts from a load generator?
 
-Nếu chưa xác định được ba điều này, so sánh hai con số có thể không có ý nghĩa dù chúng cùng mang tên count.
+Without clarifying these three points, comparing two numbers can be meaningless even when both are called counts.
 
-## Xác định hợp đồng đo lường trước khi chạy thử
+## Define the measurement contract before running tests
 
-### Mô tả ranh giới của từng metric
+### Describe each metric's boundary
 
-Trước khi đối chiếu, hãy viết rõ hợp đồng cho từng meter:
+Before reconciling, write out the contract for each meter:
 
-| Thành phần | Cần xác định | Ví dụ |
+| Component | Must specify | Example |
 |---|---|---|
-| Tên meter | Tên ổn định và có ý nghĩa | orders.completed |
-| Loại meter | Counter, Gauge, Timer, DistributionSummary | Counter |
-| Đơn vị | requests, orders, seconds, bytes | orders |
-| Sự kiện ghi nhận | Điều kiện chính xác làm meter thay đổi | Đơn hàng được commit thành công |
-| Ranh giới thời gian | Bắt đầu và kết thúc đo ở đâu | Từ lúc bắt đầu xử lý đến khi commit |
-| Tag | Các chiều phân loại có tập giá trị hữu hạn | outcome, channel |
-| Phạm vi | Một instance, một service hay toàn hệ thống | Toàn bộ checkout service |
-| Nguồn đối chiếu | Dữ liệu độc lập dùng làm ground truth | Bảng orders đã commit |
-| Quy tắc retry | Đếm attempt hay business operation | Một order chỉ đếm một lần hoàn tất |
-| Độ trễ dữ liệu | Khi nào số liệu được xem là ổn định | Sau khi queue đã drain |
+| Meter name | Stable, meaningful name | orders.completed |
+| Meter type | Counter, Gauge, Timer, DistributionSummary | Counter |
+| Unit | requests, orders, seconds, bytes | orders |
+| Recording event | Exact condition changing the meter | Order committed successfully |
+| Time boundary | Where measurement starts and ends | From processing start to commit |
+| Tags | Classification dimensions with bounded value sets | outcome, channel |
+| Scope | One instance, one service, or whole system | Entire checkout service |
+| Reconciliation source | Independent data used as ground truth | Committed orders table |
+| Retry rule | Count attempts or business operations | One order counted once as completed |
+| Data latency | When numbers are considered settled | After queues have drained |
 
-Ví dụ, tên **orders.completed** phải có một định nghĩa duy nhất. Nếu meter tăng khi nhận request nhưng database chỉ ghi đơn hàng sau commit, nó thực chất đo số lần tiếp nhận chứ không phải số đơn hàng hoàn tất. Có thể giữ cả hai meter, nhưng cần đặt tên khác nhau như orders.accepted và orders.completed.
+For example, the name **orders.completed** must have one unambiguous definition. If the meter increments when receiving a request while the database persists the order only after commit, it actually measures accepted requests rather than completed orders. You can keep both meters, but name them differently such as orders.accepted and orders.completed.
 
-### Phân biệt attempt, request và business outcome
+### Distinguish attempts, requests, and business outcomes
 
-Một request có thể được thử nhiều lần do retry. Một message có thể được nhận nhiều lần do redelivery. Một đơn hàng có thể đi qua nhiều bước xử lý trước khi hoàn tất.
+One request can be tried multiple times due to retries. One message can be received multiple times due to redelivery. One order can pass through multiple processing steps before completion.
 
-Các đại lượng sau không nhất thiết bằng nhau:
+The following counts are not necessarily equal:
 
-- Số request client gửi.
-- Số request server nhận.
-- Số lần handler được gọi.
-- Số lần xử lý thành công.
-- Số giao dịch được commit.
-- Số bản ghi nghiệp vụ duy nhất.
-- Số message được acknowledge.
+- Requests sent by the client.
+- Requests received by the server.
+- Handler invocations.
+- Successful processing runs.
+- Committed transactions.
+- Unique business records.
+- Acknowledged messages.
 
-Nếu retry được bật, số attempt có thể lớn hơn số business operation. Nếu client timeout sau khi server đã commit, client có thể gửi lại request và tạo thêm attempt dù đơn hàng chỉ được tạo một lần nhờ idempotency key.
+When retries are enabled, attempt counts can exceed business operation counts. If a client times out after the server commits, the client may resend the request and generate extra attempts even though the order was created only once via an idempotency key.
 
-Hãy quyết định meter cần phản ánh từng lần thử hay kết quả nghiệp vụ duy nhất. Không ép các số liệu khác ngữ nghĩa phải bằng nhau.
+Decide whether a meter should reflect individual attempts or unique business outcomes. Do not force metrics with different semantics to be equal.
 
-## Đối chiếu bằng tải thử nghiệm có kiểm soát
+## Reconcile using a controlled test load
 
-### Chuẩn bị môi trường thử nghiệm
+### Prepare the test environment
 
-Một bài load test có giá trị đối chiếu cần kiểm soát các yếu tố có thể làm thay đổi kết quả:
+A load test suitable for reconciliation must control factors that can skew results:
 
-- Dùng môi trường cô lập hoặc namespace dữ liệu riêng.
-- Xác định phiên bản ứng dụng, cấu hình Micrometer và registry.
-- Ghi lại số instance, số worker và cấu hình retry.
-- Dùng dataset có ID riêng để truy vấn lại sau thử nghiệm.
-- Tắt hoặc cô lập traffic ngoài kịch bản nếu có thể.
-- Xác định thời điểm bắt đầu, kết thúc và thời gian chờ hệ thống ổn định.
-- Đảm bảo dashboard hoặc exporter đang đọc đúng service và môi trường.
-- Làm rõ metric cumulative, step hay windowed trước khi lấy số.
+- Use an isolated environment or a dedicated data namespace.
+- Identify the application version, Micrometer configuration, and registry.
+- Record the number of instances, workers, and retry configuration.
+- Use a dataset with dedicated IDs so it can be queried after the test.
+- Disable or isolate non-scenario traffic if possible.
+- Record start time, end time, and settling wait duration.
+- Ensure dashboards or exporters point to the right service and environment.
+- Clarify whether metrics are cumulative, step, or windowed before reading values.
 
-Không nên chạy thử nghiệm trên môi trường có traffic không kiểm soát rồi so tổng counter với số request do load generator gửi. Metrics có thể bao gồm traffic khác, health check, retry hoặc background job.
+Do not run tests in an environment with uncontrolled traffic and compare counter totals against the load generator's sent requests. Metrics may include other traffic, health checks, retries, or background jobs.
 
-### Thiết kế workload có ground truth
+### Design a workload with ground truth
 
-Một kịch bản đơn giản có thể gửi 1.000 request với kết quả dự kiến:
+A simple scenario might send 1,000 requests with known expected results:
 
-| Kịch bản | Số request | Kết quả dự kiến |
+| Scenario | Request count | Expected outcome |
 |---|---:|---|
-| Đặt hàng thành công | 700 | 700 đơn hàng commit |
-| Bị từ chối do validation | 150 | 150 request rejected, không có đơn hàng |
-| Lỗi nghiệp vụ hoặc dependency | 100 | 100 lần xử lý failure |
-| Timeout phía client | 50 | Cần kiểm tra server có tiếp tục xử lý hay không |
-| Tổng | 1.000 | 1.000 request được phát từ test |
+| Successful order placement | 700 | 700 committed orders |
+| Rejected by validation | 150 | 150 rejected requests, no orders |
+| Business or dependency error | 100 | 100 failed processing runs |
+| Client-side timeout | 50 | Must verify whether server continued processing |
+| Total | 1,000 | 1,000 requests issued by test |
 
-Các con số trong bảng là dữ liệu kịch bản, không phải kỳ vọng rằng mọi metric đều bằng 1.000. Nếu meter orders.completed chỉ tăng sau commit, kết quả dự kiến là 700. Nếu meter http.server.requests đo mọi request được server xử lý, số count có thể khác 1.000 do client timeout, retry, request không tới server hoặc instrumentation nằm ở ranh giới khác.
+The numbers in the table are scenario inputs, not an expectation that every metric equals 1,000. If meter orders.completed increments only after commit, the expected count is 700. If meter http.server.requests measures every request handled by the server, its count may differ from 1,000 due to client timeouts, retries, requests never reaching the server, or instrumentation sitting at a different boundary.
 
-Với timeout, phải kiểm tra kết quả phía server. Client timeout không chứng minh server đã dừng xử lý. Một số request có thể hoàn tất sau khi client ngừng chờ.
+For timeouts, inspect the server-side outcome. A client timeout does not prove the server stopped processing. Some requests may complete after the client stopped waiting.
 
-### Chia workload thành các pha
+### Divide the workload into phases
 
-Một bài thử nghiệm dễ phân tích nên chia thành các pha:
+An easy-to-analyze test run should be split into phases:
 
-1. **Baseline:** khởi động ứng dụng, chờ binder và exporter ổn định, ghi lại số đo ban đầu.
-2. **Warm-up:** gửi một lượng request nhỏ để khởi tạo connection pool, JIT và cache; không gộp pha này vào kết quả chính nếu không chủ đích.
-3. **Load:** phát workload có số lượng và phân bố outcome đã biết.
-4. **Drain:** ngừng phát request và chờ các tác vụ bất đồng bộ, queue và transaction hoàn tất.
-5. **Snapshot:** lấy metrics, dữ liệu database và event ledger trong cùng phạm vi.
-6. **Compare:** tính chênh lệch và xác định nguyên nhân nếu số liệu không khớp.
+1. **Baseline:** start the application, wait for binders and exporters to stabilize, and record initial measurements.
+2. **Warm-up:** send a small batch of requests to initialize connection pools, JIT, and caches; exclude this phase from primary results unless intentional.
+3. **Load:** issue the workload with known count and outcome distribution.
+4. **Drain:** stop sending requests and wait for async tasks, queues, and transactions to finish.
+5. **Snapshot:** capture metrics, database records, and event ledger within the same scope.
+6. **Compare:** compute differences and investigate root causes if numbers do not match.
 
-Nếu dùng registry step-based, cần chờ step chứa dữ liệu cuối cùng được publish. Nếu dùng Prometheus pull, cần chờ ít nhất một lần scrape sau khi workload kết thúc. Với OTLP push, cần chờ registry export và Collector xử lý xong dữ liệu.
+If using a step-based registry, wait for the step containing the final data to publish. If using Prometheus pull, wait for at least one scrape after the workload finishes. With OTLP push, wait for the registry export and Collector processing to complete.
 
-## Đối chiếu Counter với số sự kiện dự kiến
+## Reconcile Counters against expected event counts
 
-### Kiểm tra count trong một lần chạy xác định
+### Verify counts in a deterministic run
 
-Giả sử mỗi đơn hàng chỉ tăng Counter sau khi transaction commit:
+Suppose each order increments the Counter only after the transaction commits:
 
 ~~~java
 @Service
@@ -115,7 +115,7 @@ public class OrderMetrics {
 
     public OrderMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("orders.completed")
-            .description("So don hang da commit thanh cong")
+            .description("Number of orders committed successfully")
             .baseUnit("orders")
             .register(registry);
     }
@@ -126,13 +126,13 @@ public class OrderMetrics {
 }
 ~~~
 
-Điểm gọi recordCompleted phải tương ứng với sự kiện commit thành công. Nếu gọi trước commit rồi transaction rollback, metric sẽ tăng dù không có đơn hàng trong nguồn dữ liệu nghiệp vụ.
+The call site of recordCompleted must match the successful commit event. If called before commit and the transaction rolls back, the metric increments even though no order exists in the business data source.
 
-Trong hệ thống dùng transaction event, có thể ghi nhận sau commit bằng transaction synchronization hoặc sự kiện được phát sau khi commit. Cần chọn cơ chế phù hợp với framework và tránh ghi meter trước khi biết kết quả cuối cùng.
+In systems using transaction events, record after commit via transaction synchronization or events published after commit. Choose a mechanism suited to the framework and avoid recording meters before knowing the final outcome.
 
-### So sánh với nguồn dữ liệu nghiệp vụ
+### Compare against the business data source
 
-Sau khi workload drain, truy vấn nguồn dữ liệu độc lập:
+After the workload drains, query the independent data source:
 
 ~~~sql
 SELECT COUNT(*)
@@ -141,55 +141,55 @@ WHERE test_run_id = :run_id
   AND status = 'COMPLETED';
 ~~~
 
-Nếu metric có tag outcome=success và chỉ đếm đơn hàng đã commit, giá trị Counter trong phạm vi test cần tương ứng với số bản ghi hoàn tất của run đó, sau khi đã xử lý đúng instance, tag và thời gian.
+If the metric carries tag outcome=success and counts only committed orders, the Counter value within the test scope should match the completed record count for that run, after accounting for instances, tags, and timing.
 
-Không thể truy vấn Counter Micrometer theo test_run_id nếu tag này không được thiết kế và kiểm soát. Không nên thêm run ID duy nhất vào metric tag chỉ để tiện đối chiếu vì mỗi lần chạy sẽ tạo series mới. Có thể dùng dataset riêng trong database, log correlation hoặc một test registry cô lập để phân biệt run.
+You cannot query a Micrometer Counter by test_run_id unless that tag was designed and controlled. Do not add a unique run ID to metric tags just for reconciliation convenience because each run would create new series. Use a dedicated dataset in the database, log correlation, or an isolated test registry to separate runs.
 
-### Retry và idempotency
+### Retries and idempotency
 
-Giả sử một order được xử lý ba attempt nhưng chỉ commit một lần. Nếu Counter đo handler invocation, giá trị có thể tăng ba. Nếu Counter đo order completion duy nhất, giá trị phải tăng một.
+Suppose an order goes through three processing attempts yet commits only once. If a Counter measures handler invocations, its value may increase by three. If a Counter measures unique order completions, its value must increase by one.
 
-Nên có meter riêng khi cả hai số đều có giá trị:
+Maintain separate meters when both figures are valuable:
 
-- orders.processing.attempts: số lần handler bắt đầu xử lý.
-- orders.completed: số đơn hàng hoàn tất duy nhất.
-- orders.processing.failures: số attempt thất bại.
+- orders.processing.attempts: number of times the handler started processing.
+- orders.completed: number of unique completed orders.
+- orders.processing.failures: number of failed attempts.
 
-Đừng dùng cùng một tên meter cho hai semantics. Khi đối chiếu, xác định dữ liệu ledger có lưu attempt hay chỉ lưu trạng thái cuối của business operation.
+Do not share the same meter name for two semantics. When reconciling, determine whether the ledger stores attempts or only the final state of the business operation.
 
-## Đối chiếu Timer với thời lượng thực tế
+## Reconcile Timers against actual durations
 
-### Count của Timer và số operation đã đo
+### Timer count and measured operations
 
-Timer ghi nhận một observation cho mỗi lần record hoặc mỗi sample được stop. Nếu một method chỉ được đo một lần cho mỗi operation hoàn tất, Timer count cần khớp số operation trong cùng phạm vi.
+Timer records one observation per record call or per stopped sample. If a method is measured once per completed operation, Timer count should match the operation count in the same scope.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer processing = Timer.builder("orders.processing")
-    .description("Thoi gian xu ly mot don hang")
+    .description("Duration to process an order")
     .register(registry);
 
 processing.record(() -> orderProcessor.process(command));
 ~~~
 
-Nếu method ném exception, Timer.record vẫn ghi thời lượng của lần thực thi. Vì vậy, count của Timer có thể bao gồm cả success và failure. Nếu chỉ muốn đo số lần thành công, cần một Timer riêng hoặc tag outcome được chọn theo kết quả cuối cùng.
+If the method throws an exception, Timer.record still records the duration of that execution. Therefore, Timer count may include both successes and failures. If you only want successful counts, use a separate Timer or an outcome tag chosen from the final result.
 
-Không giả định Timer count luôn bằng Counter orders.completed. Chúng chỉ bằng nhau khi cùng đo một tập operation và cùng quy tắc kết thúc.
+Do not assume Timer count always equals Counter orders.completed. They match only when measuring the exact same set of operations with the same completion rules.
 
-### So sánh tổng thời gian và mean
+### Compare total time and mean
 
-Timer cung cấp count và total time. Với một tập operation xác định:
+Timer exposes count and total time. For a given set of operations:
 
 ~~~text
 mean duration = total time / count
 ~~~
 
-Có thể đối chiếu total time với bộ đo độc lập trong test harness, nhưng hai phép đo không nhất thiết trùng tuyệt đối. Test harness có thể tính cả network, serialization hoặc thời gian chờ client; Timer trong service có thể chỉ đo phần xử lý bên trong method.
+You can compare total time against an independent timer in a test harness, though the two measurements need not match identically. The test harness may include network, serialization, or client wait time; the service Timer may measure only processing inside the method.
 
-Hãy xác định cùng một ranh giới bắt đầu/kết thúc trước khi so sánh. Với độ trễ thực tế, dùng tolerance thay vì yêu cầu bằng tuyệt đối vì scheduler, clock, JIT và overhead instrumentation có thể tạo sai khác nhỏ.
+Align start/end boundaries before comparing. For real latency, use tolerances rather than exact equality because schedulers, clocks, JIT, and instrumentation overhead introduce small variations.
 
-Ví dụ test với thời lượng được ghi xác định:
+Example test with deterministic recorded durations:
 
 ~~~java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -203,20 +203,20 @@ assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
     .isCloseTo(200.0, within(0.001));
 ~~~
 
-Đây là kiểm thử API ghi nhận và chuyển đổi đơn vị. Nó không thay thế load test đo thời gian thực của ứng dụng.
+This tests the recording API and unit conversion. It does not replace a load test measuring real application timings.
 
-### Kiểm tra histogram bucket và SLO
+### Check histogram buckets and SLOs
 
-Nếu Timer xuất histogram, bucket là số quan sát tích lũy không vượt quá từng ngưỡng. Với các bucket 100 ms, 300 ms và +Inf:
+If a Timer exports histograms, buckets are cumulative counts of observations not exceeding each threshold. For buckets 100 ms, 300 ms, and +Inf:
 
-- Bucket 100 ms phải không lớn hơn bucket 300 ms.
-- Bucket 300 ms phải không lớn hơn bucket +Inf.
-- Bucket +Inf phải tương ứng tổng count của histogram.
-- Các bucket cần cùng đơn vị và ranh giới giữa các instance.
+- The 100 ms bucket must be less than or equal to the 300 ms bucket.
+- The 300 ms bucket must be less than or equal to the +Inf bucket.
+- The +Inf bucket must match the total histogram count.
+- Buckets must share the same units and boundaries across instances.
 
-Nếu kịch bản tạo 700 thao tác và tất cả đều hoàn tất, tổng count trong histogram phải phản ánh 700 observation nếu Timer đo đúng tập operation đó. Số lượng trong bucket theo SLO giúp đối chiếu tỷ lệ thao tác hoàn tất dưới ngưỡng.
+If a scenario produces 700 operations and all complete, the total count in the histogram must reflect 700 observations if the Timer measures that exact operation set. Counts in SLO buckets help verify the ratio of operations finishing under threshold.
 
-Ví dụ tỷ lệ hoàn tất không quá 300 ms:
+Example rate of completion within 300 ms:
 
 ~~~promql
 sum(rate(orders_processing_seconds_bucket{le="0.3"}[5m]))
@@ -224,13 +224,13 @@ sum(rate(orders_processing_seconds_bucket{le="0.3"}[5m]))
 sum(rate(orders_processing_seconds_count[5m]))
 ~~~
 
-Truy vấn cần điều chỉnh theo tên metric và label thực tế của exporter. Nếu không có observation trong cửa sổ, phép chia không có mẫu để diễn giải; không coi kết quả thiếu là latency bằng 0.
+Adjust the query for the exporter's actual metric names and labels. If there are no observations in the window, the division has no samples to interpret; do not treat missing results as zero latency.
 
-## Đối chiếu Gauge với snapshot trạng thái
+## Reconcile Gauges against state snapshots
 
-Gauge mô tả giá trị hiện tại, chẳng hạn số job đang chờ, số connection đang active hoặc số worker đang bận. Gauge không phải bộ đếm sự kiện.
+Gauge describes a current value, such as waiting jobs, active connections, or busy workers. A Gauge is not an event counter.
 
-Để kiểm tra Gauge, cần chụp trạng thái nguồn và đọc Gauge gần cùng thời điểm. Ví dụ:
+To verify a Gauge, snapshot the underlying source and read the Gauge at nearly the same instant. Example:
 
 ~~~java
 AtomicInteger queueDepth = new AtomicInteger();
@@ -239,17 +239,17 @@ Gauge.builder("jobs.queue.depth", queueDepth, AtomicInteger::get)
     .register(registry);
 ~~~
 
-Trong test, có thể đặt queueDepth thành 7 và xác minh Gauge trả về 7. Với queue thực tế, cần xác định size() có thread-safe và có phản ánh đúng trạng thái tại thời điểm đọc không.
+In a test, you can set queueDepth to 7 and verify the Gauge returns 7. With a real queue, check whether size() is thread-safe and reflects true state at read time.
 
-Không cộng các giá trị Gauge qua nhiều lần scrape để suy ra tổng số job. Nếu queue depth dao động 10, 4, 12, đây là ba snapshot của trạng thái; tổng 26 không có ý nghĩa nghiệp vụ.
+Do not sum Gauge values across multiple scrapes to infer total jobs. If queue depth fluctuates 10, 4, 12, those are three state snapshots; their sum of 26 has no business meaning.
 
-Với nhiều instance, queue depth toàn hệ thống có thể là tổng độ sâu các queue nếu mỗi job chỉ nằm trong một queue. Nhưng max queue depth có thể hữu ích hơn để phát hiện một instance bị nghẽn. Chọn phép tổng hợp theo câu hỏi vận hành.
+Across multiple instances, system-wide queue depth can be the sum of queue depths if each job resides in only one queue. However, max queue depth can be more useful for detecting a bottlenecked instance. Choose the aggregation based on the operational question.
 
-## Đối chiếu DistributionSummary
+## Reconcile DistributionSummary
 
-DistributionSummary phù hợp với giá trị số như kích thước payload, số bản ghi mỗi batch hoặc dung lượng file. Mỗi lần record tạo một observation.
+DistributionSummary fits numeric values such as payload size, records per batch, or file size. Each record call creates one observation.
 
-Với một dataset có các kích thước đã biết 100, 200 và 500 bytes:
+With a dataset of known sizes 100, 200, and 500 bytes:
 
 ~~~java
 DistributionSummary payloadSize =
@@ -262,66 +262,66 @@ payloadSize.record(200);
 payloadSize.record(500);
 ~~~
 
-Kỳ vọng trong registry cumulative:
+Expectations in a cumulative registry:
 
-- Count bằng 3.
-- Total amount bằng 800 bytes.
-- Mean bằng khoảng 266,67 bytes.
-- Max trong cửa sổ còn chứa mẫu bằng 500 bytes.
+- Count equals 3.
+- Total amount equals 800 bytes.
+- Mean equals approximately 266.67 bytes.
+- Max in a window still holding the samples equals 500 bytes.
 
-Max và percentile có thể chịu expiry/buffer window; count và total amount phụ thuộc temporality của registry. Khi đối chiếu cần xác định registry cumulative hay step và thống kê nào đang được so sánh.
+Max and percentiles can be affected by expiry/buffer windows; count and total amount depend on registry temporality. When reconciling, specify whether the registry is cumulative or step and which statistics are being compared.
 
-Không so sánh tổng payload bytes với tổng số request nếu metric ghi nhận kích thước nhiều lần cho mỗi request hoặc chỉ ghi nhận sau khi request được xử lý thành công.
+Do not compare total payload bytes with total request count if the metric records sizes multiple times per request or records only after successful request processing.
 
-## Đối chiếu với database hoặc event ledger
+## Reconcile against a database or event ledger
 
-### Chọn nguồn sự thật độc lập
+### Choose an independent source of truth
 
-Nguồn đối chiếu nên độc lập với chính code đang cập nhật metric. Nếu Counter và bảng summary cùng được tăng trong một nhánh code sai, chúng có thể cùng sai nhưng vẫn khớp nhau.
+The reconciliation source should be independent of the exact code updating the metric. If a Counter and a summary table are incremented inside the same buggy branch, they can both be wrong yet still match each other.
 
-Nguồn tốt có thể là:
+Good sources include:
 
-- Bảng giao dịch được commit.
-- Event ledger bất biến.
-- Bảng audit do transaction ghi nhận.
-- Dataset do test harness tạo và kiểm tra sau chạy.
-- Message broker offset hoặc số message đã acknowledge, nếu đó là đại lượng cần đo.
+- Committed transaction tables.
+- Immutable event ledgers.
+- Audit tables written by transactions.
+- Datasets created and verified post-run by the test harness.
+- Message broker offsets or acknowledged message counts, if that is the measured quantity.
 
-Nguồn dữ liệu phải trả lời cùng câu hỏi với metric. Nếu metric đếm order đã hoàn tất, bảng nguồn cần lọc đúng trạng thái hoàn tất và phạm vi thời gian tương ứng.
+The data source must answer the same question as the metric. If the metric counts completed orders, the source table must filter by the matching completed status and time range.
 
-### Đồng bộ phạm vi thời gian
+### Align time ranges
 
-Một lỗi phổ biến là so metric theo thời gian scrape với database theo thời điểm tạo bản ghi. Hai hệ thống có thể dùng timestamp khác nhau:
+A common mistake is comparing metrics by scrape time against database rows by record creation time. Two systems can use different timestamps:
 
-- Event time: thời điểm sự kiện nghiệp vụ thực sự xảy ra.
-- Processing time: thời điểm ứng dụng xử lý sự kiện.
-- Commit time: thời điểm transaction được commit.
-- Ingestion time: thời điểm dữ liệu được đưa vào hệ thống phân tích.
-- Scrape/export time: thời điểm metric được thu thập hoặc gửi đi.
+- Event time: when the business event actually occurred.
+- Processing time: when the application processed the event.
+- Commit time: when the transaction committed.
+- Ingestion time: when data entered the analytics system.
+- Scrape/export time: when the metric was collected or shipped.
 
-Với xử lý bất đồng bộ, event có thể xảy ra trước nhưng chỉ được commit sau. Nếu query database theo created_at trong khi metric tăng lúc completed, các cửa sổ có thể lệch nhau.
+With asynchronous processing, an event can occur earlier and commit later. If you query the database by created_at while the metric increments at completed, windows can shift apart.
 
-Nên dùng khoảng thời gian nửa mở [from, to) và một timezone thống nhất. Ghi lại timestamp bắt đầu/kết thúc của test run, đồng thời chờ queue drain hoặc độ trễ xử lý ổn định trước khi chốt kết quả.
+Use half-open time intervals [from, to) and one consistent timezone. Record test run start/end timestamps, and wait for queues to drain or processing lag to settle before finalizing results.
 
-### Eventual consistency và dữ liệu đến muộn
+### Eventual consistency and late-arriving data
 
-Một số hệ thống cập nhật database, search index hoặc data warehouse bất đồng bộ. Metrics có thể tăng ngay sau khi xử lý xong, trong khi dữ liệu phân tích xuất hiện trễ vài phút.
+Some systems update databases, search indexes, or data warehouses asynchronously. Metrics can increment right after processing completes, while analytical records appear several minutes later.
 
-Nếu đối chiếu quá sớm, sẽ thấy metrics lớn hơn database. Đây có thể là độ trễ đồng bộ chứ không phải instrumentation sai.
+If you reconcile too early, metrics will look higher than the database. This may be synchronization lag rather than faulty instrumentation.
 
-Hãy xác định SLA cập nhật dữ liệu của nguồn đối chiếu. Có thể thực hiện polling có giới hạn đến khi dataset đạt trạng thái ổn định, hoặc dùng event ledger đồng bộ hơn. Ghi rõ thời điểm snapshot và độ trễ chấp nhận được.
+Determine the data freshness SLA of the reconciliation source. You can perform bounded polling until the dataset stabilizes, or use a more synchronous event ledger. Record the snapshot timestamp and acceptable lag.
 
-### Transaction rollback và ghi metric
+### Transaction rollback and metric recording
 
-Nếu metric được tăng trước commit, rollback có thể khiến Counter lớn hơn số bản ghi cuối cùng. Nếu chỉ tăng sau commit, có thể tránh đếm giao dịch thất bại, nhưng cần xử lý trường hợp tiến trình dừng ngay sau commit trước khi metric được cập nhật.
+If a metric increments before commit, a rollback can leave the Counter higher than final database rows. Recording only after commit avoids counting failed transactions, though you must account for the process crashing right after commit before updating the metric.
 
-Metrics trong bộ nhớ không phải hệ thống lưu trữ giao dịch bền vững. Nếu cần đối soát chính xác tuyệt đối, nguồn sự thật phải là database/event ledger; metric là tín hiệu vận hành. Transactional outbox hoặc sự kiện sau commit có thể giúp đồng bộ sự kiện, nhưng vẫn cần thiết kế idempotency và xử lý retry.
+In-memory metrics are not a durable transaction storage system. When absolute accounting accuracy is required, the source of truth must be the database/event ledger; metrics are operational signals. A transactional outbox or post-commit events help synchronize events, while still requiring idempotency and retry handling.
 
-## Xử lý nhiều instance và counter reset
+## Handle multiple instances and counter resets
 
-Khi chạy nhiều instance, mỗi instance có thể có một meter cùng tên và tag nhưng series riêng theo resource hoặc instance label. Ground truth toàn service cần so với tổng của các instance trong cùng cửa sổ.
+When running multiple instances, each instance can have a meter with the same name and tags yet distinct series per resource or instance label. Service-wide ground truth must be compared against the sum across instances over the same window.
 
-Với cumulative counter, nên tính rate hoặc increase trên từng series trước rồi mới tổng hợp để Prometheus xử lý reset riêng của từng instance:
+For cumulative counters, compute rate or increase on each series first before aggregating so Prometheus handles per-instance resets individually:
 
 ~~~promql
 sum by (service) (
@@ -329,17 +329,17 @@ sum by (service) (
 )
 ~~~
 
-Không sum raw counter trước rồi mới tính rate nếu cần nhận diện reset từng instance. Nếu instance restart trong test, counter trong process mới có thể bắt đầu lại.
+Do not sum raw counters before taking rate if per-instance resets must be detected. If an instance restarts during a test, the counter in the new process starts over.
 
-Với step/delta registry, cần cộng các delta thuộc cùng khoảng và xác nhận các instance dùng step tương thích. Không áp dụng query dành cho cumulative counter lên dữ liệu delta nếu backend không chuyển đổi temporality.
+For step/delta registries, sum deltas belonging to the same interval and verify instances use compatible step intervals. Do not apply cumulative-counter queries to delta data unless the backend converts temporality.
 
-Nếu cùng một event được xử lý ở hai instance do retry hoặc redelivery, metrics attempt có thể tăng hai lần trong khi business ledger chỉ có một kết quả. Đây là khác biệt cần giải thích bằng semantics, không phải tự động xem là lỗi.
+If the same event is processed on two instances due to retry or redelivery, attempt metrics may increment twice while the business ledger holds only one outcome. That is a semantic difference to explain, not automatically a bug.
 
-## Định lượng sai lệch và đặt tolerance
+## Quantify discrepancies and set tolerances
 
-### Sai lệch tuyệt đối và tương đối
+### Absolute and relative differences
 
-Khi so sánh metric với ground truth, có thể tính:
+When comparing a metric against ground truth, compute:
 
 ~~~text
 absolute_difference = observed - expected
@@ -348,34 +348,34 @@ relative_difference =
     (observed - expected) / expected * 100%
 ~~~
 
-Nếu expected bằng 0, không tính relative difference theo công thức trên; hãy dùng sai lệch tuyệt đối hoặc quy tắc riêng.
+If expected equals 0, do not calculate relative difference with the formula above; use absolute difference or a custom rule.
 
-Ví dụ expected là 700 đơn hàng và metric quan sát 698:
+For example, expected is 700 orders and the observed metric is 698:
 
-- Sai lệch tuyệt đối: -2.
-- Sai lệch tương đối: khoảng -0,286%.
+- Absolute difference: -2.
+- Relative difference: approximately -0.286%.
 
-Không nên tự đặt tolerance giống nhau cho mọi meter. Count của một test xác định sau khi đã drain thường cần khớp chính xác nếu semantics giống nhau. Timer duration có thể cần tolerance. Gauge snapshot cần thời điểm đọc được đồng bộ. Rate từ backend là ước lượng theo scrape interval và cửa sổ truy vấn.
+Do not apply the same tolerance across all meters. Counts in a deterministic test after drain generally need to match exactly if semantics match. Timer durations may need tolerance. Gauge snapshots need synchronized read times. Backend rates are estimates based on scrape intervals and query windows.
 
-### Tolerance phải xuất phát từ hệ thống
+### Tolerances must derive from system behavior
 
-Có thể định nghĩa các loại chấp nhận:
+You can define acceptance categories:
 
-| Loại kiểm tra | Kỳ vọng | Tolerance hợp lý |
+| Check type | Expectation | Reasonable tolerance |
 |---|---|---|
-| Counter nghiệp vụ trong test xác định | Số event commit duy nhất | Thường bằng chính xác sau drain |
-| Timer count | Số observation được đo | Chính xác nếu cùng ranh giới |
-| Timer total time | Tổng duration của cùng đoạn mã | Sai số nhỏ theo clock và overhead |
-| Gauge | Snapshot trạng thái hiện tại | Đồng bộ thời điểm hoặc chấp nhận sai số do concurrent update |
-| Rate | Throughput trong cửa sổ | Sai số do scrape interval, sampling và nội suy |
-| Histogram percentile | Phân vị ước lượng từ bucket | Phụ thuộc độ rộng bucket và lượng mẫu |
-| Dữ liệu warehouse | Tổng hợp nghiệp vụ đến muộn | Theo SLA đồng bộ của nguồn |
+| Business Counter in deterministic test | Unique committed events | Typically exact match after drain |
+| Timer count | Measured observations | Exact if boundaries match |
+| Timer total time | Sum of durations of same code path | Small error from clock and overhead |
+| Gauge | Snapshot of current state | Synchronized timing or bounded error from concurrent updates |
+| Rate | Throughput over window | Error from scrape interval, sampling, and interpolation |
+| Histogram percentile | Quantile estimated from buckets | Depends on bucket width and sample size |
+| Warehouse data | Late business aggregations | Per source synchronization SLA |
 
-Ghi rõ tolerance trong test report. Nếu nới tolerance để test pass mà không giải thích nguồn sai lệch, test sẽ che giấu lỗi instrumentation.
+Document tolerances in test reports. Loosening tolerances just to make tests pass without explaining the source of discrepancy hides instrumentation bugs.
 
-## Ví dụ kiểm thử đối chiếu trong Spring Boot
+## Example reconciliation test in Spring Boot
 
-Có thể viết integration test chạy một tập lệnh xác định, sau đó so registry với kết quả nghiệp vụ. Ví dụ dưới đây minh họa cách kiểm tra count và total time; fixture nghiệp vụ cần cung cấp số kết quả đã commit:
+You can write an integration test that runs a deterministic set of commands and then compares the registry with business results. The example below illustrates checking count and total time; the business fixture must supply the committed result count:
 
 ~~~java
 @SpringBootTest
@@ -410,13 +410,13 @@ class OrderMetricsReconciliationTest {
 }
 ~~~
 
-Đây là khung kiểm thử; tên repository, trạng thái và test fixture phải khớp ứng dụng thực tế. Cần bảo đảm registry được làm sạch hoặc test dùng meter name/tag riêng có kiểm soát để dữ liệu từ test trước không làm sai count. Không dùng test run ID duy nhất làm tag production chỉ để cô lập test.
+This is a test skeleton; repository names, statuses, and test fixtures must match the actual application. Ensure the registry is cleared or tests use controlled dedicated meter names/tags so data from prior tests does not skew counts. Do not use unique test run IDs as production tags solely to isolate tests.
 
-Nếu Counter được ghi sau commit, test cần gọi service qua transaction boundary thực tế và chờ transaction hoàn tất trước khi đọc meter. Nếu event được xử lý bất đồng bộ, cần chờ consumer drain hoặc điều kiện hoàn tất thay vì sleep tùy ý.
+If the Counter is recorded after commit, the test must invoke the service across a real transaction boundary and wait for the transaction to finish before reading the meter. If events are processed asynchronously, wait for consumer drain or completion conditions instead of arbitrary sleeps.
 
-### Kiểm tra Timer count và duration
+### Check Timer count and duration
 
-Có thể mở rộng test để xác minh Timer đo đúng số operation:
+You can extend the test to verify the Timer measures the right number of operations:
 
 ~~~java
 Timer timer = registry.find("orders.processing")
@@ -429,99 +429,99 @@ assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
     .isGreaterThan(0.0);
 ~~~
 
-Count có thể so chính xác nếu mỗi order success tạo đúng một observation. Total time nên được so với một giới hạn hoặc phép đo tham chiếu có cùng ranh giới, không so bằng tuyệt đối với tổng thời gian wall-clock của cả test.
+Count can be asserted exactly when each successful order creates exactly one observation. Total time should be compared against a bound or reference measurement sharing the same boundary, not strictly equated to the wall-clock duration of the whole test.
 
-## Quy trình đối chiếu đầy đủ
+## Full reconciliation workflow
 
-Một quy trình có thể lặp lại cho mỗi lần thay đổi instrumentation:
+A repeatable workflow for any instrumentation change:
 
-1. **Đọc định nghĩa meter:** xác nhận tên, loại, đơn vị, tag và sự kiện được đo.
-2. **Xác định ground truth:** chọn dataset, bảng giao dịch hoặc event ledger độc lập.
-3. **Tạo run ID ở dữ liệu thử nghiệm:** dùng để lọc database/log; không đưa ID duy nhất vào metric tag.
-4. **Khởi tạo registry và ghi baseline:** bảo đảm không trộn số liệu từ test trước.
-5. **Chạy workload có kiểm soát:** biết số request, outcome, retry và concurrency dự kiến.
-6. **Chờ hoàn tất:** drain queue, chờ commit và chờ exporter/scrape/step công bố.
-7. **Chụp metrics:** lấy đúng service, instance, label và cửa sổ thời gian.
-8. **Chụp nguồn nghiệp vụ:** truy vấn cùng run và cùng quy tắc thời gian.
-9. **So sánh theo semantics:** count với count, duration với cùng ranh giới, Gauge với snapshot, bucket với ngưỡng.
-10. **Tính sai lệch:** áp dụng tolerance đã định nghĩa trước.
-11. **Điều tra chênh lệch:** kiểm tra retry, rollback, duplicate, sampling, reset, late event và cardinality.
-12. **Lưu kết quả kiểm thử:** ghi phiên bản ứng dụng, registry, cấu hình và kết luận.
+1. **Read meter definition:** confirm name, type, unit, tags, and measured event.
+2. **Identify ground truth:** choose an independent dataset, transaction table, or event ledger.
+3. **Create a run ID in test data:** use it to filter database/logs; never put unique IDs into metric tags.
+4. **Initialize registry and capture baseline:** ensure counts from prior tests are not mixed in.
+5. **Run controlled workload:** know expected request count, outcomes, retries, and concurrency.
+6. **Wait for completion:** drain queues, wait for commits, and wait for exporter/scrape/step publication.
+7. **Snapshot metrics:** pull the exact service, instances, labels, and time window.
+8. **Snapshot business source:** query the same run and same time rules.
+9. **Compare by semantics:** count against count, duration against same boundary, Gauge against snapshot, buckets against thresholds.
+10. **Compute discrepancies:** apply pre-defined tolerances.
+11. **Investigate differences:** check retries, rollbacks, duplicates, sampling, resets, late events, and cardinality.
+12. **Record test results:** log application version, registry, configuration, and conclusions.
 
-## Khi metrics không khớp ground truth
+## When metrics do not match ground truth
 
-Không sửa Counter hoặc thêm một increment bù chỉ để dashboard khớp database. Trước hết tìm nguyên nhân ở ranh giới sự kiện và lifecycle.
+Do not patch a Counter or add a compensating increment just to make dashboards match the database. First find the cause in event boundaries and lifecycles.
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| Counter lớn hơn số bản ghi | Retry, duplicate delivery, metric tăng trước commit | So attempt log, idempotency key và transaction outcome |
-| Counter nhỏ hơn số bản ghi | Bỏ sót nhánh success, event listener không chạy, meter bị filter | Kiểm tra code path và registry |
-| Timer count lớn hơn business completion | Timer ghi cả failure hoặc retry attempt | Kiểm tra ranh giới record và tag outcome |
-| Timer count nhỏ hơn request count | Chỉ đo một số route hoặc method, async chưa stop | Kiểm tra proxy, callback và instrumentation |
-| Timer sum khác test harness | Khác ranh giới đo hoặc đơn vị | So start/stop point và unit conversion |
-| Gauge dao động không hợp lý | Nguồn không thread-safe hoặc object bị thay thế | Kiểm tra lifecycle và concurrency |
-| Histogram bucket không khớp count | Cấu hình bucket, label hoặc export khác nhau | Kiểm tra exposition và bucket +Inf |
-| Backend thấp hơn registry | Export lỗi, scrape thiếu, step chưa publish | Kiểm tra exporter, Collector và thời điểm scrape |
-| Database thấp hơn metrics ngay sau test | Eventual consistency hoặc transaction chưa hoàn tất | Chờ drain và SLA đồng bộ |
-| Số tổng nhiều instance bị lệch | Counter reset, instance trùng hoặc query sai | Kiểm tra từng series trước aggregation |
+| Counter higher than record count | Retries, duplicate delivery, metric incremented before commit | Compare attempt logs, idempotency keys, and transaction outcomes |
+| Counter lower than record count | Missed success branch, event listener skipped, meter filtered | Inspect code paths and registry |
+| Timer count higher than business completions | Timer records failures or retry attempts too | Check recording boundary and outcome tag |
+| Timer count lower than request count | Only some routes/methods measured, async not stopped | Check proxies, callbacks, and instrumentation |
+| Timer sum differs from test harness | Different measurement boundaries or units | Compare start/stop points and unit conversions |
+| Gauge fluctuates erratically | Non-thread-safe source or replaced object | Check lifecycle and concurrency |
+| Histogram buckets do not match count | Different bucket config, labels, or export | Check exposition and +Inf bucket |
+| Backend lower than registry | Export failure, missed scrapes, unpublished step | Check exporter, Collector, and scrape times |
+| Database lower than metrics right after test | Eventual consistency or incomplete transactions | Wait for drain and sync SLA |
+| Multi-instance totals off | Counter resets, duplicate instances, or wrong query | Inspect individual series before aggregation |
 
-## Cardinality trong thử nghiệm đối chiếu
+## Cardinality in reconciliation tests
 
-Test có thể cần phân biệt các kịch bản, nhưng không nên tạo tag có giá trị duy nhất cho mỗi request hoặc mỗi lần chạy. Một test tạo 10.000 request ID và đưa tất cả vào tag có thể làm registry phát sinh 10.000 meter chỉ trong một lượt.
+Tests may need to separate scenarios, but should not generate a unique tag value per request or per run. A test creating 10,000 request IDs and putting all of them into tags can make the registry allocate 10,000 meters in a single run.
 
-Dùng tag có tập giá trị hữu hạn như:
+Use tags with bounded value sets such as:
 
 - scenario: success, validation_failure, dependency_timeout.
 - outcome: success, failure, timeout.
 - operation: create_order, cancel_order, refund.
-- region: các vùng triển khai đã định nghĩa.
+- region: defined deployment regions.
 
-Dùng run ID trong database, log hoặc test report để lọc dữ liệu. Nếu cần kiểm thử meter theo từng kịch bản trong một registry cô lập, có thể dùng tên/tag test riêng ở môi trường test, nhưng không mang quy ước đó sang production.
+Use run IDs in the database, logs, or test reports to filter data. If you need to test meters per scenario in an isolated registry, you can use test-only names/tags in test environments, but do not carry that convention to production.
 
-## Những sai lầm thường gặp
+## Common pitfalls
 
-**So mọi Counter với số request load generator gửi.** Request có thể không đến server, bị retry hoặc kết thúc trước/sau ranh giới đo. Chọn nguồn sự thật cùng semantics.
+**Comparing every Counter to requests sent by the load generator.** Requests may never reach the server, be retried, or end before/after the measurement boundary. Pick a source of truth with matching semantics.
 
-**Đối chiếu quá sớm.** Queue, transaction và exporter có thể chưa hoàn tất. Chờ điều kiện drain và publish rõ ràng.
+**Reconciling too early.** Queues, transactions, and exporters may not have finished. Wait for clear drain and publish conditions.
 
-**Đếm attempt như business completion.** Retry có thể tạo nhiều lần gọi nhưng chỉ một kết quả nghiệp vụ. Tách meter theo ý nghĩa.
+**Counting attempts as business completions.** Retries can create multiple calls for one business result. Separate meters by meaning.
 
-**Tăng Counter trước commit rồi so với bản ghi đã commit.** Rollback tạo chênh lệch. Chọn điểm ghi phù hợp với outcome cần đo.
+**Incrementing Counter before commit and comparing with committed records.** Rollbacks create discrepancies. Pick a recording point aligned with the desired outcome.
 
-**Đòi Timer sum bằng wall-clock của toàn test.** Timer có thể đo từng operation, còn test harness đo cả network, queue và thời gian chờ. So cùng ranh giới.
+**Expecting Timer sum to equal total test wall-clock.** Timers may measure individual operations, while test harnesses include network, queues, and wait times. Compare across identical boundaries.
 
-**Cộng các Gauge qua thời gian.** Gauge là snapshot trạng thái, không phải event count.
+**Summing Gauges over time.** Gauges are state snapshots, not event counts.
 
-**So max hoặc percentile mà không xét cửa sổ.** Expiry, buffer length và histogram configuration ảnh hưởng kết quả.
+**Comparing max or percentiles without considering windows.** Expiry, buffer length, and histogram settings affect results.
 
-**Dùng run ID làm metric tag.** Cardinality tăng theo từng lần chạy. Giữ ID trong nguồn dữ liệu kiểm thử và log.
+**Using run ID as a metric tag.** Cardinality grows with every run. Keep IDs in test data sources and logs.
 
-**Dùng một registry tích lũy qua nhiều test mà không có baseline.** Count cũ làm kết quả test sai. Cô lập registry hoặc tính delta đúng cách.
+**Reusing one accumulating registry across tests without baselines.** Stale counts corrupt test results. Isolate registries or compute deltas properly.
 
-**Chỉ xác minh meter trong bộ nhớ.** Exporter, Collector, scrape interval và backend có thể làm dữ liệu đến trễ hoặc bị mất. Kiểm tra cả pipeline khi mục tiêu là xác nhận vận hành.
+**Verifying meters only in memory.** Exporters, Collectors, scrape intervals, and backends can delay or drop data. Verify the entire pipeline when validating operations.
 
-## Checklist đối chiếu metrics
+## Metric reconciliation checklist
 
-Trước khi kết luận instrumentation đúng, hãy xác minh:
+Before concluding instrumentation is accurate, verify:
 
-1. Metric có định nghĩa sự kiện và ranh giới ghi nhận rõ ràng không?
-2. Nguồn ground truth có độc lập với code cập nhật metric không?
-3. Workload có số lượng, outcome, retry và concurrency biết trước không?
-4. Baseline và dữ liệu từ test run trước đã được cô lập chưa?
-5. Counter đang đếm attempt, request hay business outcome?
-6. Timer đo đúng khoảng thời gian và có count tương ứng không?
-7. Gauge được so với snapshot gần cùng thời điểm không?
-8. DistributionSummary dùng cùng đơn vị và cùng dataset không?
-9. Histogram bucket có đơn điệu và +Inf khớp count không?
-10. Transaction, async queue và eventual consistency đã ổn định chưa?
-11. Metrics cumulative, step hay windowed; scrape/export đã hoàn tất chưa?
-12. Nhiều instance và counter reset đã được xử lý đúng chưa?
-13. Tolerance được định nghĩa trước và có lý do kỹ thuật không?
-14. Tag có cardinality thấp và không chứa ID duy nhất không?
-15. Kết quả đối chiếu có lưu kèm phiên bản, cấu hình và nguồn dữ liệu không?
+1. Does the metric have a clear event definition and recording boundary?
+2. Is the ground truth source independent of the metric-updating code?
+3. Does the workload have known counts, outcomes, retries, and concurrency?
+4. Have baselines and data from prior test runs been isolated?
+5. Is the Counter counting attempts, requests, or business outcomes?
+6. Does the Timer measure the right interval and have the matching count?
+7. Is the Gauge compared against a near-simultaneous state snapshot?
+8. Does DistributionSummary use the same unit and dataset?
+9. Are histogram buckets monotonic and does +Inf match count?
+10. Have transactions, async queues, and eventual consistency settled?
+11. Are metrics cumulative, step, or windowed; have scrapes/exports completed?
+12. Have multiple instances and counter resets been handled properly?
+13. Are tolerances defined upfront with technical justification?
+14. Are tags low-cardinality and free of unique IDs?
+15. Are reconciliation results saved with version, configuration, and data sources?
 
-## Kết luận
+## Conclusion
 
-Đối chiếu metrics với tải thử nghiệm hoặc dữ liệu nghiệp vụ có kiểm soát xác nhận rằng meter phản ánh đúng sự kiện và đúng ranh giới đo. Hãy định nghĩa semantics trước, tạo workload có ground truth, chờ transaction/queue/export hoàn tất và so sánh từng loại meter với nguồn độc lập tương ứng.
+Reconciling metrics against test loads or controlled business data confirms that meters reflect the right events and measurement boundaries. Define semantics first, build a workload with ground truth, wait for transactions/queues/exports to finish, and compare each meter type against its matching independent source.
 
-Counter cần được đối chiếu với đúng loại sự kiện; Timer cần cùng tập operation và ranh giới thời gian; Gauge cần snapshot trạng thái; DistributionSummary và histogram cần cùng đơn vị cùng phạm vi mẫu. Khi số liệu lệch, kiểm tra retry, rollback, eventual consistency, reset, step, scrape và exporter trước khi thay đổi instrumentation. Một quy trình đối chiếu lặp lại được giúp phát hiện lỗi đo lường sớm và tạo niềm tin vào dashboard, SLO và cảnh báo vận hành.
+Counters must be reconciled against matching event types; Timers need the same operation set and time boundaries; Gauges need state snapshots; DistributionSummaries and histograms need matching units and sample scopes. When numbers diverge, inspect retries, rollbacks, eventual consistency, resets, steps, scrapes, and exporters before altering instrumentation. A repeatable reconciliation workflow catches measurement bugs early and builds confidence in dashboards, SLOs, and operational alerts.

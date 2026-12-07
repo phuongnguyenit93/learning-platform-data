@@ -1,75 +1,75 @@
-# Kiểm thử chuyển cửa sổ của step registry hoặc thống kê phân phối
+# Testing Step Registry Rollovers and Distribution Statistics Windows
 
-Các phép đo trong Micrometer không phải lúc nào cũng giữ số liệu theo cùng một khoảng thời gian. Registry dạng step như StepMeterRegistry trả số liệu của step đã hoàn tất gần nhất, còn max và percentile của Timer hoặc DistributionSummary thường dùng cửa sổ thống kê có thời hạn riêng. Nếu kiểm thử chỉ ghi vài mẫu rồi đọc ngay, kết quả có thể đúng với implementation nhưng sai với kỳ vọng của người viết test.
+Measurements in Micrometer do not always retain values over the same time span. Step-based registries such as `StepMeterRegistry` return values from the most recently completed step, whereas `max` and percentiles on `Timer` or `DistributionSummary` typically use their own time-bounded statistics window. If a test merely records a few samples and reads immediately, the result may match the implementation yet surprise the test author.
 
-Cách kiểm thử ổn định là điều khiển Clock thay vì chờ thời gian thực. MockClock cho phép tiến đồng hồ đến trước hoặc sau ranh giới step, kiểm tra số liệu của từng cửa sổ và xác nhận dữ liệu cũ hết hạn. Bài này tập trung vào hai nhóm kiểm thử: rollover của StepMeterRegistry và thời hạn của thống kê phân phối.
+A reliable testing approach is to control the `Clock` instead of waiting in real time. `MockClock` lets you advance the clock before or after a step boundary, inspect each window's measurements, and verify that stale data expires. This article focuses on two areas of testing: `StepMeterRegistry` rollover and distribution statistics expiration.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module. This module guides you in instrumenting Java applications with Micrometer using counters, gauges, timers, distribution summaries, and controlled tags; integrating with Spring Boot; exporting metrics to monitoring systems; controlling cardinality; testing instrumentation; and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích step window và dữ liệu được công bố sau khi một step hoàn tất.
-- Phân biệt giá trị của step registry với số liệu tích lũy suốt vòng đời process.
-- Dùng MockClock để kiểm thử rollover mà không cần Thread.sleep().
-- Tạo StepMeterRegistry nhỏ phục vụ test và kiểm soát chu kỳ step.
-- Kiểm tra count, total time và việc chuyển sang step tiếp theo.
-- Phân biệt step window với time window của max và percentile.
-- Cấu hình expiry và buffer length để kiểm thử thống kê phân phối xác định.
-- Phân biệt client-side percentile với percentile histogram.
-- Tránh test phụ thuộc scheduler, network exporter hoặc thời gian chạy thực.
+- Explain step windows and the data published after a step completes.
+- Distinguish step registry values from process-lifetime cumulative metrics.
+- Use `MockClock` to test rollovers without `Thread.sleep()`.
+- Create a small `StepMeterRegistry` for tests and control the step interval.
+- Verify count, total time, and transitioning into the next step.
+- Distinguish step windows from the time window used for max and percentiles.
+- Configure expiry and buffer length for deterministic distribution statistics tests.
+- Distinguish client-side percentiles from percentile histograms.
+- Avoid tests that depend on schedulers, network exporters, or real wall-clock execution time.
 
-## 1. Hai loại cửa sổ thời gian
+## 1. Two Types of Time Windows
 
-Micrometer có thể lưu hoặc công bố thống kê theo các cách khác nhau tùy registry và loại meter.
+Micrometer can store or publish statistics in different ways depending on the registry and meter type.
 
-**Step window** là khoảng thời gian báo cáo được cấu hình cho một registry push. Khi sang step mới, StepCounter, StepTimer và StepDistributionSummary chuyển dữ liệu của step vừa hoàn tất thành giá trị có thể công bố. Getter của các meter step trả dữ liệu thuộc step hoàn tất gần nhất, không phải tổng tích lũy từ lúc process khởi động.
+**Step window** is the configured reporting interval for a push registry. When crossing into a new step, `StepCounter`, `StepTimer`, and `StepDistributionSummary` transition the just-completed step's data into publishable state. Getters on step meters return data from the most recently completed step, not the cumulative total since process startup.
 
-**Distribution time window** là cửa sổ mà các thống kê như max hoặc percentile (khi được bật) giữ lại mẫu. Cửa sổ này được điều khiển bởi expiry và buffer length trong DistributionStatisticConfig. Nó có thể dài hơn hoặc ngắn hơn một step.
+**Distribution time window** is the window during which statistics such as max or percentiles (when enabled) retain samples. This window is controlled by `expiry` and `bufferLength` in `DistributionStatisticConfig`. It can be longer or shorter than a single step.
 
-| Thuộc tính | Step window | Distribution time window |
+| Property | Step window | Distribution time window |
 | --- | --- | --- |
-| Mục đích | Chốt số liệu cho một chu kỳ báo cáo | Giữ mẫu phục vụ max và percentile gần đây |
-| Cấu hình chính | StepRegistryConfig.step() | DistributionStatisticConfig.expiry và bufferLength |
-| Thành phần thường gặp | StepCounter, StepTimer, StepDistributionSummary | TimeWindowMax, TimeWindowPercentileHistogram |
-| Khi sang cửa sổ | Số liệu của step trước được chuyển sang trạng thái đã hoàn tất | Bucket cũ được xoay vòng hoặc hết hạn |
-| Ví dụ giá trị | Count và total time của 10 giây vừa qua | Max trong một cửa sổ thống kê gần đây |
+| Purpose | Finalize measurements for a reporting period | Retain samples for recent max and percentiles |
+| Main configuration | `StepRegistryConfig.step()` | `DistributionStatisticConfig.expiry` and `bufferLength` |
+| Common components | `StepCounter`, `StepTimer`, `StepDistributionSummary` | `TimeWindowMax`, `TimeWindowPercentileHistogram` |
+| On window transition | Prior step data moves to completed state | Old buckets rotate or expire |
+| Example values | Count and total time over the last 10 seconds | Max within a recent statistics window |
 
-Một StepTimer có thể dùng cả hai cơ chế. Count và total time được chia theo step, trong khi max và percentile được tính trên time window. Vì vậy, không nên giả định tất cả trường trong một HistogramSnapshot có cùng ranh giới thời gian.
+A `StepTimer` can use both mechanisms. Count and total time are split by step, whereas max and percentiles are calculated over a time window. Therefore, do not assume all fields in a `HistogramSnapshot` share the same time boundaries.
 
-## 2. Rollover của StepMeterRegistry
+## 2. StepMeterRegistry Rollover
 
-StepMeterRegistry là lớp cơ sở cho registry push có dữ liệu được chuẩn hóa theo step. Một số registry implementation dùng mô hình này để gom dữ liệu trước khi gửi đến backend.
+`StepMeterRegistry` is the base class for push registries whose data is normalized per step. Several registry implementations use this model to aggregate data before sending it to a backend.
 
-Với step 10 giây, các khoảng báo cáo có thể được hình dung như sau:
+With a 10-second step, reporting intervals can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["00–10s<br/>Ghi nhận A"] --> B["10s<br/>Rollover"]
-    B --> C["10–20s<br/>Ghi nhận B"]
+    A["00–10s<br/>Record A"] --> B["10s<br/>Rollover"]
+    B --> C["10–20s<br/>Record B"]
     C --> D["20s<br/>Rollover"]
-    D --> E["20–30s<br/>Không có mẫu"]
+    D --> E["20–30s<br/>No samples"]
     E --> F["30s<br/>Rollover"]
-    B --> G["Công bố step 00–10s"]
-    D --> H["Công bố step 10–20s"]
-    F --> I["Công bố step 20–30s"]
+    B --> G["Publish step 00–10s"]
+    D --> H["Publish step 10–20s"]
+    F --> I["Publish step 20–30s"]
 ```
 
-Ví dụ:
+For example:
 
-- Trong step đầu, Timer ghi nhận hai lần.
-- Khi đồng hồ vượt ranh giới 10 giây, step đầu được hoàn tất.
-- Giá trị count và total time lúc này phản ánh step vừa kết thúc.
-- Các lần ghi tiếp theo thuộc step kế tiếp.
-- Khi step kế tiếp hoàn tất, giá trị đã đọc sẽ chuyển sang dữ liệu của step đó.
-- Một step không có mẫu có thể trả count và total time bằng 0.
+- In the first step, the Timer records twice.
+- When the clock crosses the 10-second boundary, the first step completes.
+- `count` and `totalTime` now reflect the just-finished step.
+- Subsequent recordings belong to the next step.
+- When the next step completes, read values switch to that step's data.
+- A step with no samples returns 0 for count and total time.
 
-Điều này khác với SimpleMeterRegistry hoặc PrometheusMeterRegistry tích lũy count và total time theo vòng đời của meter. Khi viết test, phải biết registry đang dùng thuộc nhóm nào trước khi quyết định expected value.
+This differs from `SimpleMeterRegistry` or `PrometheusMeterRegistry`, which accumulate count and total time over the meter's lifetime. When writing tests, you must know which category the registry belongs to before deciding expected values.
 
-### Không dùng Thread.sleep() để chờ step
+### Do Not Use Thread.sleep() to Wait for a Step
 
-Test kiểu sau không ổn định:
+Tests like this are unstable:
 
 ```java
 timer.record(Duration.ofMillis(100));
@@ -77,9 +77,9 @@ Thread.sleep(10_000);
 assertThat(timer.count()).isEqualTo(1);
 ```
 
-Test phải chờ thật, làm chậm suite và có thể chạy sai do scheduler, tải máy hoặc độ trễ của CI. Nếu test chạy lệch khỏi ranh giới step, kết quả cũng khó tái hiện.
+The test has to wait in real time, slowing down the suite and risking errors due to the scheduler, machine load, or CI latency. If the test drifts across a step boundary, results also become hard to reproduce.
 
-MockClock cho phép tiến thời gian có chủ đích:
+`MockClock` lets you advance time intentionally:
 
 ```java
 MockClock clock = new MockClock();
@@ -87,11 +87,11 @@ MockClock clock = new MockClock();
 clock.add(Duration.ofSeconds(10));
 ```
 
-MockClock điều khiển cả wall time và monotonic time. Step registry sử dụng wall time để xác định ranh giới step; Timer sử dụng monotonic time để đo duration. Không cần đợi đồng hồ hệ thống chạy.
+`MockClock` controls both wall time and monotonic time. Step registries use wall time to determine step boundaries; Timers use monotonic time to measure duration. There is no need to wait for the system clock.
 
-## 3. Tạo StepMeterRegistry dùng trong test
+## 3. Creating a StepMeterRegistry for Tests
 
-StepMeterRegistry là lớp abstract vì mỗi registry cụ thể phải định nghĩa cách publish dữ liệu và base time unit. Có thể tạo một registry nhỏ chỉ dùng trong test:
+`StepMeterRegistry` is an abstract class because each concrete registry must define how to publish data and its base time unit. You can create a small registry strictly for testing:
 
 ```java
 package io.micrometer.core.instrument.step;
@@ -132,7 +132,7 @@ final class TestStepMeterRegistry extends StepMeterRegistry {
 
     @Override
     protected void publish() {
-        // Test không gửi dữ liệu ra network.
+        // Test does not send data over the network.
     }
 
     @Override
@@ -142,21 +142,21 @@ final class TestStepMeterRegistry extends StepMeterRegistry {
 }
 ```
 
-Một số điểm trong registry test:
+Several points about this test registry:
 
-- Step được cố định ở 10 giây để test dễ đọc.
-- Clock được truyền từ test, không dùng Clock.SYSTEM.
-- enabled=false ngăn registry khởi động scheduler push tự động.
-- publish() rỗng vì test chỉ kiểm tra semantics của meter, không kiểm tra network exporter.
-- Base time unit là giây; khi đọc totalTime có thể yêu cầu đơn vị milliseconds.
+- The step is fixed at 10 seconds to keep tests easy to read.
+- The clock is passed from the test, rather than using `Clock.SYSTEM`.
+- `enabled=false` prevents the registry from starting an automatic push scheduler.
+- `publish()` is empty because the test only verifies meter semantics, not a network exporter.
+- Base time unit is seconds; when reading `totalTime`, you can request milliseconds.
 
-Đặt class test trong package test cùng package `io.micrometer.core.instrument.step` để có thể truy cập các thành phần package-private cần thiết nếu test muốn gọi polling hook. Không đưa registry test này vào mã production.
+Place the test class in the test source tree under package `io.micrometer.core.instrument.step` so it can access package-private members if the test wants to invoke polling hooks. Do not put this test registry into production code.
 
-Nếu chỉ cần kiểm tra hành vi của StepTimer, không cần gọi start() trên registry. Việc đọc count hoặc totalTime sau khi MockClock tiến qua ranh giới step sẽ kích hoạt quá trình lấy giá trị của step hoàn tất. Trong test cần xác minh lịch poll hoặc publish riêng, hãy kiểm thử scheduler bằng một lớp kiểm soát được; không trộn kiểm thử scheduler với kiểm thử dữ liệu của Timer.
+If you only need to test `StepTimer` behavior, there is no need to call `start()` on the registry. Reading `count` or `totalTime` after `MockClock` advances past a step boundary triggers retrieval of the completed step's value. In tests that need to verify polling or publish schedules separately, test the scheduler via a controllable layer; do not mix scheduler testing with Timer data testing.
 
-## 4. Kiểm thử Timer chuyển sang step tiếp theo
+## 4. Testing Timer Rollover to the Next Step
 
-Ví dụ JUnit 5 và AssertJ:
+JUnit 5 and AssertJ example:
 
 ```java
 package io.micrometer.core.instrument.step;
@@ -184,21 +184,21 @@ class StepTimerRolloverTest {
             timer.record(Duration.ofMillis(120));
             timer.record(Duration.ofMillis(180));
 
-            // Step đầu chưa hoàn tất.
+            // First step has not completed yet.
             assertThat(timer.count()).isZero();
             assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isZero();
 
-            // Chuyển đồng hồ đến ranh giới step 10 giây.
+            // Advance the clock to the 10-second step boundary.
             clock.add(Duration.ofSeconds(10));
 
             assertThat(timer.count()).isEqualTo(2L);
             assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
                     .isEqualTo(300.0);
 
-            // Mẫu mới thuộc step thứ hai.
+            // New sample belongs to the second step.
             timer.record(Duration.ofMillis(250));
 
-            // Giá trị công bố vẫn là step đầu cho đến khi step hai kết thúc.
+            // Published value remains the first step until the second step finishes.
             assertThat(timer.count()).isEqualTo(2L);
             assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
                     .isEqualTo(300.0);
@@ -209,7 +209,7 @@ class StepTimerRolloverTest {
             assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
                     .isEqualTo(250.0);
 
-            // Step thứ ba không có mẫu.
+            // Third step has no samples.
             clock.add(Duration.ofSeconds(10));
 
             assertThat(timer.count()).isZero();
@@ -219,17 +219,17 @@ class StepTimerRolloverTest {
 }
 ```
 
-Test này xác minh ba step liên tiếp:
+This test verifies three consecutive steps:
 
-| Step | Mẫu được ghi | Giá trị sau rollover |
+| Step | Recorded samples | Value after rollover |
 | --- | --- | --- |
-| 0–10 giây | 120 ms, 180 ms | count=2, total=300 ms |
-| 10–20 giây | 250 ms | count=1, total=250 ms |
-| 20–30 giây | Không có mẫu | count=0, total=0 ms |
+| 0–10 seconds | 120 ms, 180 ms | count=2, total=300 ms |
+| 10–20 seconds | 250 ms | count=1, total=250 ms |
+| 20–30 seconds | No samples | count=0, total=0 ms |
 
-Các assertion trước rollover xác nhận dữ liệu mới chưa được xem là dữ liệu của step đã hoàn tất. Các assertion sau rollover xác nhận meter chuyển sang step mới và không cộng dồn toàn bộ lịch sử.
+Assertions before rollover confirm new data is not yet treated as completed-step data. Assertions after rollover confirm the meter moves to the new step rather than accumulating the entire history.
 
-Nếu muốn kiểm tra Counter, có thể dùng cùng registry:
+If you want to test a Counter, you can use the same registry:
 
 ```java
 Counter requests = registry.counter("job.requests");
@@ -241,11 +241,11 @@ clock.add(Duration.ofSeconds(10));
 assertThat(requests.count()).isEqualTo(3.0);
 ```
 
-Counter của step registry biểu diễn sự kiện thuộc step hoàn tất gần nhất. Với một registry cumulative, cùng phép ghi nhận sẽ tiếp tục được cộng dồn qua các lần đọc.
+A step registry Counter represents events belonging to the most recently completed step. With a cumulative registry, the same recording continues to accumulate across reads.
 
-## 5. Kiểm tra step rỗng và bước nhảy nhiều step
+## 5. Testing Empty Steps and Multi-Step Jumps
 
-Một test quan trọng là không có dữ liệu trong step kế tiếp. Giá trị của step vừa hoàn tất phải về 0:
+An important test case is having no data in the next step. The value of the newly completed step must return to 0:
 
 ```java
 timer.record(Duration.ofMillis(90));
@@ -257,7 +257,7 @@ clock.add(Duration.ofSeconds(10));
 assertThat(timer.count()).isZero();
 ```
 
-Cũng cần kiểm tra khi đồng hồ nhảy qua nhiều step:
+Also test when the clock jumps across multiple steps:
 
 ```java
 timer.record(Duration.ofMillis(90));
@@ -267,36 +267,36 @@ clock.add(Duration.ofSeconds(30));
 assertThat(timer.count()).isZero();
 ```
 
-Khi bỏ qua nhiều step, dữ liệu cũ có thể không còn là giá trị của step hoàn tất gần nhất. Test nên phản ánh chính sách rollover của implementation thay vì giả định dữ liệu cũ được giữ lại vô thời hạn.
+When skipping multiple steps, old data is no longer the value of the most recently completed step. Tests should reflect the implementation's rollover policy instead of assuming old data is kept indefinitely.
 
-Không dùng một lần advance lớn để thay thế toàn bộ test boundary. Hãy có ít nhất một test tiến từng step và một test nhảy qua nhiều step nếu ứng dụng có khả năng pause lâu hoặc máy bị suspend.
+Do not use one large advance to replace all boundary tests. Include at least one test advancing step-by-step and one test jumping across multiple steps if the application can pause for long periods or be suspended.
 
-## 6. Thống kê phân phối có cửa sổ riêng
+## 6. Distribution Statistics Have Their Own Window
 
-Timer và DistributionSummary có thể công bố max, percentile hoặc histogram. Các thống kê này không nhất thiết có cùng thời hạn với count và total time.
+Timer and DistributionSummary can publish max, percentiles, or histograms. These statistics do not necessarily share the same lifetime as count and total time.
 
-Với các implementation cơ bản, max được quản lý bởi TimeWindowMax. Percentile histogram, khi được bật, được quản lý bởi TimeWindowPercentileHistogram. Các cấu trúc này dùng cấu hình expiry và buffer length.
+In standard implementations, max is managed by `TimeWindowMax`. Percentile histograms, when enabled, are managed by `TimeWindowPercentileHistogram`. These structures use `expiry` and `bufferLength` settings.
 
-Thời gian giữ dữ liệu xấp xỉ:
+Approximate data retention duration:
 
 `window retention = expiry × bufferLength`
 
-Ví dụ:
+For example:
 
-| expiry | bufferLength | Khoảng giữ tối đa xấp xỉ |
+| expiry | bufferLength | Approximate max retention |
 | --- | ---: | ---: |
-| 10 giây | 1 | 10 giây |
-| 10 giây | 2 | 20 giây |
-| 10 giây | 3 | 30 giây |
-| 1 phút | 3 | 3 phút |
+| 10 seconds | 1 | 10 seconds |
+| 10 seconds | 2 | 20 seconds |
+| 10 seconds | 3 | 30 seconds |
+| 1 minute | 3 | 3 minutes |
 
-Với StepMeterRegistry, expiry mặc định của histogram thường được đặt bằng step size; bufferLength mặc định là 3. Do đó, max có thể còn xuất hiện sau khi count và total time đã chuyển sang step tiếp theo.
+In `StepMeterRegistry`, the default histogram expiry is typically set to the step size; the default `bufferLength` is 3. Consequently, `max` can still appear after `count` and `totalTime` have rolled over to the next step.
 
-Đây là lý do test không nên khẳng định rằng max luôn reset ngay tại ranh giới step. Hãy kiểm thử riêng từng loại thống kê với cấu hình thực tế.
+This is why tests should not assert that `max` always resets immediately at a step boundary. Test each statistic type separately with explicit configuration.
 
-## 7. Kiểm thử thời hạn của Timer.max
+## 7. Testing Timer.max Expiration
 
-Có thể dùng SimpleMeterRegistry cùng MockClock để cô lập thống kê phân phối khỏi step registry:
+You can use `SimpleMeterRegistry` with `MockClock` to isolate distribution statistics from a step registry:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -336,10 +336,10 @@ class TimerDistributionWindowTest {
 
             clock.add(Duration.ofSeconds(11));
 
-            // Max đã hết hạn theo time window.
+            // Max has expired per the time window.
             assertThat(timer.max(TimeUnit.MILLISECONDS)).isZero();
 
-            // SimpleMeterRegistry vẫn giữ count và total tích lũy.
+            // SimpleMeterRegistry still retains cumulative count and total.
             assertThat(timer.count()).isEqualTo(2L);
             assertThat(timer.totalTime(TimeUnit.MILLISECONDS))
                     .isEqualTo(400.0);
@@ -348,15 +348,15 @@ class TimerDistributionWindowTest {
 }
 ```
 
-Test dùng bufferLength=1 để cửa sổ dễ quan sát. Sau khi đồng hồ tiến hơn expiry, lần đọc max kích hoạt rotation và giá trị cũ bị loại bỏ.
+The test uses `bufferLength=1` so the window is easy to observe. After the clock advances past expiry, reading `max` triggers rotation and discards the old value.
 
-Nếu dùng bufferLength mặc định là 3, max có thể còn tồn tại lâu hơn một expiry. Khi viết test, hãy đặt rõ expiry và bufferLength thay vì dựa vào default không được nêu trong test.
+If using the default `bufferLength` of 3, `max` can survive longer than one expiry. When writing tests, explicitly set `expiry` and `bufferLength` rather than relying on defaults not stated in the test.
 
-Count và total time của SimpleMeterRegistry là cumulative. Vì vậy, max có thể về 0 trong khi count và total time vẫn giữ nguyên. Đây là hành vi đúng, không phải mất dữ liệu.
+`count` and `totalTime` in `SimpleMeterRegistry` are cumulative. Thus, `max` can drop to 0 while `count` and `totalTime` stay unchanged. This is expected behavior, not data loss.
 
-## 8. Kiểm thử DistributionSummary theo cùng nguyên tắc
+## 8. Testing DistributionSummary Using the Same Principle
 
-DistributionSummary lưu phân phối của các giá trị không phải thời lượng, chẳng hạn kích thước payload, số phần tử trong batch hoặc số byte được xử lý.
+`DistributionSummary` records the distribution of non-duration values, such as payload size, batch item count, or bytes processed.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -401,22 +401,22 @@ class DistributionSummaryWindowTest {
 }
 ```
 
-Timer và DistributionSummary dùng cùng nguyên tắc quản lý time-window statistics, nhưng ý nghĩa đơn vị khác nhau. Timer tự chuẩn hóa đơn vị thời gian theo registry; DistributionSummary giữ nguyên đại lượng được ghi nhận và có thể dùng scale nếu nghiệp vụ cần.
+Timer and DistributionSummary follow the same time-window statistics principles, though unit semantics differ. Timer normalizes time units according to the registry; DistributionSummary preserves the recorded quantity and can apply a scale if business logic requires.
 
-## 9. Phân biệt percentile và percentile histogram
+## 9. Distinguishing Percentiles from Percentile Histograms
 
-Micrometer hỗ trợ hai cách phổ biến để xuất percentile:
+Micrometer supports two common ways to export percentiles:
 
-| Cách | Cấu hình | Nơi tính percentile | Có thể gộp qua tag? |
+| Approach | Configuration | Where percentiles are computed | Aggregable across tags? |
 | --- | --- | --- | --- |
-| Client-side percentile | publishPercentiles(0.5, 0.95) | Trong ứng dụng | Không |
-| Percentile histogram | publishPercentileHistogram() | Backend tính từ bucket | Có, nếu backend hỗ trợ |
+| Client-side percentile | `publishPercentiles(0.5, 0.95)` | Inside the application | No |
+| Percentile histogram | `publishPercentileHistogram()` | Backend computes from buckets | Yes, if supported by backend |
 
-Client-side percentile tạo giá trị xấp xỉ cho từng Meter.Id. Nếu có các tag region hoặc endpoint, percentile của từng meter không thể cộng hoặc gộp để tạo percentile toàn service một cách đúng đắn.
+Client-side percentiles produce approximate values per `Meter.Id`. If there are `region` or `endpoint` tags, per-meter percentiles cannot be summed or averaged to produce a valid service-wide percentile.
 
-Percentile histogram gửi bucket để backend tính percentile. Với Prometheus, có thể dùng histogram_quantile() trên các bucket đã được cộng theo chiều cần phân tích.
+Percentile histograms send buckets so the backend can compute percentiles. With Prometheus, you can use `histogram_quantile()` over buckets summed along the desired dimensions.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 Timer timer = Timer.builder("http.request.duration")
@@ -431,55 +431,55 @@ Timer timer = Timer.builder("http.request.duration")
         .register(registry);
 ```
 
-SLO boundaries thêm bucket tại các ngưỡng nghiệp vụ cần theo dõi. Chọn khoảng giá trị phù hợp giúp giới hạn số bucket và bộ nhớ histogram.
+SLO boundaries add buckets at business thresholds you want to monitor. Choosing an appropriate value range limits the number of buckets and histogram memory usage.
 
-Không bật cả client-side percentile và percentile histogram theo thói quen. Với backend hỗ trợ histogram có thể gộp, histogram thường linh hoạt hơn. Một số backend hoặc client có giới hạn riêng về kiểu dữ liệu xuất dưới cùng một metric name.
+Do not enable both client-side percentiles and percentile histograms out of habit. For backends supporting aggregable histograms, histograms are usually more flexible. Some backends or clients have specific constraints on exporting both data types under the same metric name.
 
-## 10. Step rollover và histogram có thể cho kết quả khác thời điểm
+## 10. Step Rollover and Histograms Can Reflect Different Timings
 
-Một StepTimer có thể cho thấy:
+A `StepTimer` can show:
 
-- count đã chuyển sang step mới.
-- total time đã chuyển sang step mới.
-- max vẫn giữ giá trị lớn nhất của cửa sổ thống kê đang còn hiệu lực.
-- percentile vẫn phản ánh mẫu trong ring buffer của histogram.
+- `count` has moved to the new step.
+- `totalTime` has moved to the new step.
+- `max` still retains the peak value from the active statistics window.
+- Percentiles still reflect samples inside the histogram's ring buffer.
 
-Ví dụ với step=10 giây, expiry=10 giây và bufferLength=3:
+Example with `step=10s`, `expiry=10s`, and `bufferLength=3`:
 
-| Thời điểm | Count/total của step | Max/percentile |
+| Time | Step count/total | Max/percentile |
 | --- | --- | --- |
-| 0–10 giây | Đang ghi step 1 | Có mẫu mới |
-| 10 giây | Step 1 hoàn tất, bắt đầu step 2 | Mẫu step 1 vẫn nằm trong time window |
-| 20 giây | Step 2 hoàn tất | Mẫu cũ vẫn có thể còn trong ring buffer |
-| 30 giây | Step 3 hoàn tất | Các bucket cũ bắt đầu hết hạn theo vòng quay |
-| Sau khi đủ thời gian retention | Step tiếp tục chuyển bình thường | Max/percentile của mẫu cũ không còn |
+| 0–10 seconds | Recording step 1 | Has new samples |
+| 10 seconds | Step 1 completes, step 2 starts | Step 1 samples remain inside time window |
+| 20 seconds | Step 2 completes | Old samples may still remain in ring buffer |
+| 30 seconds | Step 3 completes | Old buckets begin expiring upon rotation |
+| After full retention time | Steps continue rolling over normally | Old sample max/percentiles are gone |
 
-Thời điểm chính xác phụ thuộc cách clock được lấy mẫu và lần gọi poll. Không viết test dựa vào giả định max sẽ về 0 đúng tại một ranh giới step khi bufferLength lớn hơn 1.
+Exact timing depends on how the clock is sampled and when polls occur. Do not write tests assuming `max` will drop to 0 right at a single step boundary when `bufferLength` is greater than 1.
 
-Nếu cần xác nhận expiry, hãy tạo test riêng với expiry và bufferLength được đặt rõ ràng. Nếu cần xác nhận step rollover, hãy tập trung vào count và total time của step.
+If you need to verify expiry, write a dedicated test with explicit `expiry` and `bufferLength`. If you need to verify step rollover, focus on step `count` and `totalTime`.
 
-## 11. Phân biệt StepMeterRegistry với Prometheus cumulative registry
+## 11. Distinguishing StepMeterRegistry from Prometheus Cumulative Registry
 
-Không phải mọi registry đều dùng step semantics.
+Not all registries use step semantics.
 
-StepMeterRegistry phù hợp với các exporter push cần tổng hợp dữ liệu theo chu kỳ. PrometheusMeterRegistry hoạt động theo mô hình pull và các counter/histogram thông thường được xuất dưới dạng cumulative.
+`StepMeterRegistry` fits push exporters that need periodic aggregation. `PrometheusMeterRegistry` operates on a pull model, and standard counters/histograms are exported cumulatively.
 
-| Đặc điểm | Step registry | Prometheus registry |
+| Characteristic | Step registry | Prometheus registry |
 | --- | --- | --- |
-| Mô hình | Push theo chu kỳ | Prometheus scrape |
-| Count của Counter/Timer | Step vừa hoàn tất | Tích lũy theo vòng đời meter |
-| Rollover | Có | Không reset count/sum/histogram cumulative |
-| Max | Time-window statistic | Time-window max của Timer |
-| Histogram bucket | Phụ thuộc registry và export semantics | Cumulative bucket |
-| Kiểm thử | MockClock và ranh giới step | Kiểm tra exposition và cumulative progression |
+| Model | Periodic push | Prometheus scrape |
+| Counter/Timer count | Most recently completed step | Cumulative over meter lifetime |
+| Rollover | Yes | Does not reset cumulative count/sum/histograms |
+| Max | Time-window statistic | Timer's time-window max |
+| Histogram buckets | Depends on registry and export semantics | Cumulative buckets |
+| Testing | MockClock and step boundaries | Inspect exposition and cumulative progression |
 
-Một test rollover trên StepMeterRegistry không chứng minh Prometheus counter sẽ reset. Nếu test ứng dụng dùng Prometheus, hãy kiểm tra exposition sau nhiều lần record và xác nhận count/sum tăng tích lũy.
+A rollover test on `StepMeterRegistry` does not prove a Prometheus counter resets. When testing an application using Prometheus, inspect the exposition after multiple recordings and verify `count`/`sum` increase cumulatively.
 
-Với Prometheus histogram, bucket là counter cumulative. Có thể dùng rate() để tính tốc độ tăng trong một khoảng truy vấn; không cần chờ registry reset bucket.
+With Prometheus histograms, buckets are cumulative counters. `rate()` can compute the rate of increase over a query range; there is no need to wait for the registry to reset buckets.
 
-## 12. Kiểm tra snapshot và các trường phân phối
+## 12. Inspecting Snapshots and Distribution Fields
 
-Timer và DistributionSummary cung cấp takeSnapshot() để lấy dữ liệu phân phối tại thời điểm kiểm tra:
+Timer and DistributionSummary provide `takeSnapshot()` to retrieve distribution data at test time:
 
 ```java
 HistogramSnapshot snapshot = timer.takeSnapshot();
@@ -492,34 +492,34 @@ ValueAtPercentile[] percentiles = snapshot.percentileValues();
 CountAtBucket[] buckets = snapshot.histogramCounts();
 ```
 
-Các trường cần xem:
+Fields to inspect:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| count | Số mẫu trong snapshot theo semantics của implementation |
-| total | Tổng thời lượng hoặc tổng đại lượng |
-| max | Giá trị lớn nhất theo time window |
-| percentileValues | Các giá trị percentile được cấu hình |
-| histogramCounts | Số mẫu trong từng bucket |
+| `count` | Sample count in snapshot per implementation semantics |
+| `total` | Total duration or total amount |
+| `max` | Peak value per time window |
+| `percentileValues` | Configured percentile values |
+| `histogramCounts` | Sample counts per bucket |
 
-Không giả định mọi registry đều hỗ trợ tất cả trường. Nếu chưa bật percentile hoặc histogram, snapshot có thể không chứa dữ liệu tương ứng. Một số backend chuyển đổi hoặc xuất dữ liệu theo định dạng riêng.
+Do not assume every registry supports all fields. If percentiles or histograms are not enabled, the snapshot may omit corresponding data. Some backends convert or export data in custom formats.
 
-Test nên kiểm tra đúng năng lực đã cấu hình. Ví dụ, nếu chỉ cấu hình SLO buckets, hãy kiểm tra bucket boundaries và counts thay vì chờ client-side percentile values xuất hiện.
+Tests should check the exact capabilities configured. For example, if only SLO buckets are configured, check bucket boundaries and counts instead of expecting client-side percentile values to appear.
 
-## 13. Test boundary và race condition
+## 13. Boundary and Race Condition Tests
 
-Rollover thường xảy ra đồng thời với ghi nhận meter trong ứng dụng thật. Test đơn luồng với MockClock xác minh semantics cơ bản, nhưng không chứng minh mọi tình huống concurrent.
+Rollover often happens concurrently with meter recording in real applications. Single-threaded tests with `MockClock` verify basic semantics, but do not prove all concurrent scenarios.
 
-Nên chia test thành các lớp:
+Divide tests into layers:
 
-1. **Deterministic unit test:** một thread ghi mẫu và tiến MockClock qua ranh giới step.
-2. **Boundary test:** ghi ngay trước, đúng tại và ngay sau ranh giới.
-3. **Idle test:** không ghi mẫu trong một hoặc nhiều step.
-4. **Long-gap test:** clock nhảy qua nhiều step.
-5. **Concurrency test:** nhiều thread ghi cùng meter trong lúc step rollover.
-6. **Exporter integration test:** xác nhận payload thực tế được tạo và gửi đúng chu kỳ.
+1. **Deterministic unit test:** one thread records samples and advances `MockClock` across step boundaries.
+2. **Boundary test:** record immediately before, exactly at, and immediately after a boundary.
+3. **Idle test:** record no samples across one or more steps.
+4. **Long-gap test:** clock jumps across multiple steps.
+5. **Concurrency test:** multiple threads record to the same meter during step rollover.
+6. **Exporter integration test:** confirm actual payloads are constructed and sent at the right cadence.
 
-Với boundary test, dùng khoảng thời gian cụ thể:
+For boundary tests, use specific intervals:
 
 ```java
 timer.record(Duration.ofMillis(100));
@@ -531,15 +531,15 @@ clock.add(Duration.ofMillis(1));
 assertThat(timer.count()).isEqualTo(1L);
 ```
 
-Cách kiểm tra này làm rõ chính sách tại đúng ranh giới 10 giây. Tuy nhiên, nếu implementation poll theo lịch có độ trễ riêng, hãy xác minh hợp đồng của registry và test đúng phương thức rollover được hỗ trợ.
+This verification clarifies behavior right at the 10-second boundary. However, if an implementation polls on a schedule with its own delay, verify the registry's contract and test the supported rollover mechanism.
 
-Không gọi nhiều thread cùng thao tác trên MockClock trong test đơn giản. Nếu cần concurrency test, giữ clock cố định trong lúc các worker ghi, sau đó tiến clock sau khi các worker đã đồng bộ hoàn tất. Điều này giúp phân biệt lỗi rollover với lỗi điều phối test.
+Do not have multiple threads mutate `MockClock` simultaneously in simple tests. If concurrency testing is needed, hold the clock fixed while workers record, then advance the clock after workers synchronize completion. This separates rollover bugs from test coordination bugs.
 
-## 14. Kiểm tra exporter mà không nhầm với rollover
+## 14. Testing the Exporter Without Confusing It with Rollover
 
-Unit test StepTimer xác nhận cách meter trả số liệu. Nó chưa xác nhận exporter gửi payload đúng.
+`StepTimer` unit tests verify how meters return measurements. They do not verify that an exporter sends the right payload.
 
-Với custom registry, có thể ghi lại dữ liệu trong phương thức publish():
+With a custom registry, you can capture data inside `publish()`:
 
 ```java
 @Override
@@ -553,64 +553,64 @@ protected void publish() {
 }
 ```
 
-Đây là ý tưởng cho test registry có sink trong bộ nhớ. Các field publishedCount và publishedTotal cần được khai báo trong registry test. Sau khi tiến clock và gọi cơ chế publish test, có thể kiểm tra payload snapshot đã ghi nhận.
+This illustrates a test registry with an in-memory sink. The `publishedCount` and `publishedTotal` fields need to be declared on the test registry. After advancing the clock and invoking the test publish hook, you can assert the captured payload snapshot.
 
-Với registry implementation có exporter cụ thể, ưu tiên dùng mock HTTP server hoặc fake sender do implementation hỗ trợ. Kiểm tra:
+For registry implementations with concrete exporters, prefer a mock HTTP server or fake sender supported by the implementation. Check:
 
-- Endpoint và HTTP method.
-- Payload chứa đúng tên metric và tag.
-- Giá trị count/sum tương ứng step đã hoàn tất.
-- Một step không bị publish lặp ngoài chính sách.
-- Lỗi gửi không làm mất dữ liệu theo cách ngoài dự kiến.
-- Close() và shutdown không làm rơi phần dữ liệu cuối cùng cần flush.
+- Endpoint and HTTP method.
+- Payload contains the right metric names and tags.
+- Count/sum values correspond to the completed step.
+- A single step is not published repeatedly outside policy.
+- Send failures do not drop data unexpectedly.
+- `close()` and shutdown do not drop final data needing flushing.
 
-Không dùng unit test của StepTimer để kết luận HTTP exporter đã gửi thành công. Hai lớp cần test riêng.
+Do not use a `StepTimer` unit test to conclude the HTTP exporter succeeded. The two layers require separate tests.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng Thread.sleep() chờ rollover | Test chậm và flaky | Dùng MockClock |
-| Nghĩ StepTimer.count() là tổng vòng đời | Assertion sai sau nhiều step | So sánh với step hoàn tất gần nhất |
-| Nghĩ Prometheus cũng reset theo step | Hiểu sai cumulative counter/histogram | Kiểm thử theo semantics của Prometheus registry |
-| Giả định max reset đúng lúc step kết thúc | Test thất bại khi bufferLength lớn hơn 1 | Kiểm tra expiry × bufferLength |
-| Dùng expiry mặc định trong test | Kết quả phụ thuộc default registry | Đặt expiry và bufferLength rõ ràng |
-| Chỉ kiểm tra count | Bỏ sót total, max và percentile | Test riêng từng statistic |
-| Bật publishPercentiles rồi cộng percentile theo tag | Kết quả tổng hợp không đúng | Dùng percentile histogram nếu backend hỗ trợ |
-| Không kiểm tra step rỗng | Giá trị cũ có thể bị hiểu nhầm là dữ liệu mới | Thêm test idle step |
-| Tiến clock qua nhiều step nhưng mong dữ liệu cũ giữ lại | Expected value sai | Kiểm tra chính sách khi bỏ lỡ nhiều step |
-| Test rollover nhưng không test exporter | Chưa phát hiện lỗi payload/network | Viết integration test riêng |
-| Dùng Clock.SYSTEM trong test | Phụ thuộc thời gian thật | Inject MockClock |
-| Dùng concurrency và thay clock cùng lúc | Khó xác định nguyên nhân sai | Đồng bộ writer trước khi tiến clock |
+| Using `Thread.sleep()` to wait for rollover | Slow and flaky tests | Use `MockClock` |
+| Thinking `StepTimer.count()` is lifetime total | Wrong assertions after multiple steps | Compare against most recently completed step |
+| Thinking Prometheus also resets per step | Misunderstands cumulative counters/histograms | Test per Prometheus registry semantics |
+| Assuming `max` resets right when step ends | Test fails when `bufferLength` > 1 | Check `expiry × bufferLength` |
+| Relying on default expiry in tests | Results depend on registry defaults | Set `expiry` and `bufferLength` explicitly |
+| Checking only `count` | Misses `total`, `max`, and percentiles | Test each statistic individually |
+| Enabling `publishPercentiles` then summing across tags | Aggregated result is invalid | Use percentile histograms if backend supports them |
+| Failing to test empty steps | Stale values may be mistaken for new data | Add idle-step tests |
+| Advancing clock across many steps expecting old data to remain | Wrong expected value | Check policy when multiple steps are missed |
+| Testing rollover without testing exporter | Misses payload/network bugs | Write separate integration tests |
+| Using `Clock.SYSTEM` in tests | Depends on real time | Inject `MockClock` |
+| Running concurrent writers and advancing clock at the same time | Hard to diagnose failure cause | Synchronize writers before advancing clock |
 
-## 16. Checklist kiểm thử
+## 16. Testing Checklist
 
-Trước khi hoàn tất test cho step registry hoặc thống kê phân phối, hãy xác nhận:
+Before finalizing tests for a step registry or distribution statistics, confirm:
 
-1. Registry đang dùng là step-based hay cumulative?
-2. Step duration có được cấu hình rõ ràng không?
-3. Test có inject MockClock thay vì Clock.SYSTEM không?
-4. Count và total time có được kiểm tra trước và sau rollover không?
-5. Có test cho step rỗng và bước nhảy nhiều step không?
-6. Expiry và bufferLength có được đặt rõ ràng khi test max/percentile không?
-7. Test có phân biệt count/sum với max/percentile không?
-8. Histogram buckets có đúng kiểu backend hỗ trợ không?
-9. Có test riêng cho cumulative semantics của Prometheus không?
-10. Exporter có test payload và lỗi gửi riêng không?
-11. Test có tránh Thread.sleep() và scheduler phụ thuộc thời gian thực không?
-12. Test concurrency có đồng bộ việc ghi và tiến clock không?
+1. Is the registry step-based or cumulative?
+2. Is the step duration configured explicitly?
+3. Does the test inject `MockClock` instead of `Clock.SYSTEM`?
+4. Are `count` and `totalTime` checked before and after rollover?
+5. Are there tests for empty steps and multi-step jumps?
+6. Are `expiry` and `bufferLength` set explicitly when testing `max`/percentiles?
+7. Does the test distinguish `count`/`sum` from `max`/percentiles?
+8. Do histogram buckets match what the backend supports?
+9. Is there a separate test for Prometheus cumulative semantics?
+10. Does the exporter have separate payload and send-failure tests?
+11. Does the test avoid `Thread.sleep()` and real-time-dependent schedulers?
+12. Do concurrency tests synchronize writes and clock advances?
 
-## Kết luận
+## Conclusion
 
-Step registry và thống kê phân phối dùng các cửa sổ thời gian khác nhau. StepTimer công bố count và total time của step đã hoàn tất gần nhất; max và percentile thường được giữ trong time window điều khiển bởi expiry và bufferLength. Một meter có thể vì thế hiển thị count của step mới nhưng max vẫn còn giá trị từ cửa sổ trước.
+Step registries and distribution statistics use different time windows. `StepTimer` publishes the `count` and `totalTime` of the most recently completed step; `max` and percentiles are usually kept in a time window governed by `expiry` and `bufferLength`. A meter can therefore show the count of the new step while `max` still reflects a value from an earlier window.
 
-Hãy dùng MockClock để kiểm thử rollover xác định, đặt rõ expiry và bufferLength khi kiểm tra thống kê phân phối, đồng thời tách test meter semantics khỏi test exporter. Không dùng Thread.sleep() để chờ step và không áp dụng kỳ vọng reset của StepMeterRegistry cho Prometheus cumulative registry. Cách kiểm thử theo từng lớp giúp phát hiện sai lệch thời gian, dữ liệu cũ và cách diễn giải metric trước khi đưa dashboard vào vận hành.
+Use `MockClock` for deterministic rollover testing, set `expiry` and `bufferLength` explicitly when testing distribution statistics, and separate meter-semantics tests from exporter tests. Never use `Thread.sleep()` to wait for steps, and do not apply `StepMeterRegistry` reset expectations to a Prometheus cumulative registry. Layer-by-layer testing helps catch timing mismatches, stale data, and metric interpretation errors before putting dashboards into operation.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — Timer, StepTimer, TimeWindowMax và percentile window.
-- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — client-side percentile, percentile histogram và SLO buckets.
-- [StepMeterRegistry Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/step/StepMeterRegistry.html) — registry push theo step.
-- [StepTimer Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/step/StepTimer.html) — count, total time, max và rollover.
-- [MockClock Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MockClock.html) — điều khiển wall time và monotonic time trong test.
-- [Micrometer Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html) — cumulative histogram và series của Timer trong Prometheus.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — Timer, StepTimer, TimeWindowMax, and percentile windows.
+- [Micrometer Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — client-side percentiles, percentile histograms, and SLO buckets.
+- [StepMeterRegistry Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/step/StepMeterRegistry.html) — step-based push registry.
+- [StepTimer Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/step/StepTimer.html) — count, total time, max, and rollover.
+- [MockClock Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MockClock.html) — controlling wall time and monotonic time in tests.
+- [Micrometer Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html) — cumulative histograms and Timer series in Prometheus.

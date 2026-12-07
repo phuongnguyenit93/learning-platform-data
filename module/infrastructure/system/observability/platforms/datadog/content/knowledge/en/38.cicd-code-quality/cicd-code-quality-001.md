@@ -1,42 +1,42 @@
-# CI/CD Optimization và quan hệ với CI Visibility, Test Optimization
+# CI/CD Optimization and Its Relationship with CI Visibility and Test Optimization
 
-Một pipeline chậm có thể do thiếu runner, tải dependency, một job trên critical path hoặc vài test lặp lại nhiều lần. Một pipeline đỏ cũng có thể do checkout mã, lỗi môi trường, build thất bại hoặc lỗi kiểm thử. Cần nhìn đúng lớp dữ liệu trước khi chọn cách tối ưu.
+A slow pipeline can be caused by a shortage of runners, downloading dependencies, a job on the critical path, or a few repeatedly executed tests. A red pipeline can likewise be caused by code checkout, environment errors, build failures, or test failures. You need to look at the right data layer before choosing how to optimize.
 
-Bài học thuộc chương **CI/CD và chất lượng mã**, giải thích vị trí của Datadog CI/CD Optimization, quan hệ với CI Visibility và Test Optimization, cùng cách nối dữ liệu để điều tra. Các pipeline, repository, thời lượng và test bên dưới đều tự dựng cho lab. Bài viết không kết nối tài khoản, chỉnh workflow, chạy test hoặc bật cơ chế bỏ qua test thật.
+This lesson belongs to the **CI/CD and Code Quality** chapter, explaining the role of Datadog CI/CD Optimization, its relationship with CI Visibility and Test Optimization, and how to connect data for investigation. The pipelines, repositories, durations, and tests below are all fabricated for the lab. This lesson does not connect accounts, edit workflows, run tests, or enable test skipping on real systems.
 
-## 1. CI/CD Optimization là trải nghiệm hợp nhất
+## 1. CI/CD Optimization Is a Unified Experience
 
-Theo tài liệu hiện hành, CI/CD Optimization hợp nhất trải nghiệm CI Visibility và Test Optimization trong một giao diện, từ pipeline execution tới từng test run. Các khả năng cốt lõi của hai phần vẫn được giữ trong trải nghiệm chung. [Tài liệu CI/CD Optimization](https://docs.datadoghq.com/cicd/)
+According to current documentation, CI/CD Optimization unifies the CI Visibility and Test Optimization experiences into a single interface, from pipeline execution down to individual test runs. The core capabilities of both parts remain within this shared experience. [CI/CD Optimization Documentation](https://docs.datadoghq.com/cicd/)
 
-Có thể hiểu mối quan hệ theo câu hỏi:
+The relationship can be understood by the questions each addresses:
 
-| Phần | Góc nhìn chính | Câu hỏi tiêu biểu |
+| Part | Primary Perspective | Typical Questions |
 |---|---|---|
-| CI/CD Optimization | Kết nối việc quan sát và cải thiện CI/CD | Vấn đề phản hồi nằm ở pipeline, job hay test? |
-| CI Visibility | Execution của pipeline và các thành phần | Job nào lỗi, chờ hoặc kéo dài đường hoàn tất? |
-| Test Optimization | Kết quả và hành vi kiểm thử | Test nào lỗi, chậm, flaky hoặc cần được chọn chạy? |
+| CI/CD Optimization | Connects observing and improving CI/CD | Is the feedback issue at the pipeline, job, or test level? |
+| CI Visibility | Execution of the pipeline and its components | Which job is failing, queuing, or extending the completion path? |
+| Test Optimization | Test results and behavior | Which test is failing, slow, flaky, or eligible for selection? |
 
-Bảng là cách tổ chức tư duy của bài học. Giao diện chung không làm mọi dữ liệu tự xuất hiện và không biến các khả năng thành một công tắc duy nhất.
+This table is how the lesson organizes the mental model. A shared interface does not make all data appear automatically and does not turn all capabilities into a single toggle.
 
-Trong tài liệu hoặc giao diện cũ, người học có thể vẫn gặp tên CI Visibility, CI Pipeline Visibility hoặc Test Optimization. Cần đối chiếu với khả năng đang cấu hình thay vì mặc định đó là ba hệ thống không liên quan.
+In older documentation or UI, learners may still encounter the names CI Visibility, CI Pipeline Visibility, or Test Optimization. Cross-reference with the capability being configured instead of assuming they are three unrelated systems.
 
-Tên “Optimization” cũng không có nghĩa Datadog tự viết lại toàn bộ pipeline. Nhiều cải thiện bắt đầu từ bằng chứng, sau đó nhóm thay cách tổ chức job, runner, cache, test hoặc quy trình theo chính sách của mình.
+The name "Optimization" also does not mean Datadog rewrites the entire pipeline for you. Many improvements start from evidence, after which the team adjusts how jobs, runners, caches, tests, or processes are organized according to their own policies.
 
-## 2. CI Visibility quan sát cách pipeline thực thi
+## 2. CI Visibility Observes How Pipelines Execute
 
-CI Visibility đưa kết quả, hiệu năng, xu hướng và độ tin cậy của pipeline về một nơi. Dữ liệu có thể được dùng trong explorer, dashboard, notebook và monitor để điều tra CI. [Tài liệu Continuous Integration Visibility](https://docs.datadoghq.com/continuous_integration/)
+CI Visibility brings pipeline results, performance, trends, and reliability into one place. The data can be used in explorers, dashboards, notebooks, and monitors to investigate CI. [Continuous Integration Visibility Documentation](https://docs.datadoghq.com/continuous_integration/)
 
-Ví dụ câu hỏi ở lớp pipeline:
+Example questions at the pipeline layer:
 
-- Pipeline nào hay thất bại trên nhánh chính?
-- Phần thời gian chờ runner có tăng không?
-- Build, kiểm thử hay đóng gói đang kéo dài thời gian phản hồi?
-- Một job thất bại vì lệnh ứng dụng hay vì môi trường chạy?
-- Tập execution sau thay đổi có cùng cấu hình với trước không?
+- Which pipeline frequently fails on the main branch?
+- Is the runner queue time increasing?
+- Is building, testing, or packaging extending feedback time?
+- Did a job fail because of an application command or because of the execution environment?
+- Does the set of executions after a change have the same configuration as before?
 
-Một pipeline execution có thể được biểu diễn như trace với stage/job tương ứng. Không nên nhầm trace CI với trace một request người dùng trong production; chúng mô tả hai quá trình thực thi khác nhau. [Tài liệu pipeline executions và traces](https://docs.datadoghq.com/continuous_integration/explorer/#pipeline-executions-details-and-traces)
+A pipeline execution can be represented as a trace with corresponding stages/jobs. Do not confuse a CI trace with a trace of a user request in production; they describe two different execution processes. [Pipeline Executions and Traces Documentation](https://docs.datadoghq.com/continuous_integration/explorer/#pipeline-executions-details-and-traces)
 
-Ví dụ tự dựng:
+Fabricated example:
 
 ```text
 Pipeline: checkout-pr
@@ -49,38 +49,38 @@ Commit: COMMIT-LAB-A
   └─ package
 ```
 
-Tên và mã ở đây không phải resource thật. Một job `integration-tests` đỏ mới cho biết tầng job thất bại; để biết test case, assertion và lịch sử lỗi, cần dữ liệu ở lớp test hoặc nguồn bằng chứng tương ứng.
+The names and IDs here are not real resources. A red `integration-tests` job only tells you that the job layer failed; to know the test case, assertion, and error history, you need data at the test layer or the corresponding evidence source.
 
-Không phải mọi provider đều báo cùng mức chi tiết. Cần xem ma trận hỗ trợ cho log, queue time, approval wait, step hoặc correlation hạ tầng trước khi kỳ vọng mọi cột giống nhau. [Tài liệu các khả năng theo CI provider](https://docs.datadoghq.com/continuous_integration/#supported-features)
+Not all providers report the same level of detail. Check the support matrix for logs, queue time, approval wait, steps, or infrastructure correlation before expecting all columns to look the same. [Supported Features by CI Provider Documentation](https://docs.datadoghq.com/continuous_integration/#supported-features)
 
-## 3. Test Optimization quan sát nội dung của giai đoạn kiểm thử
+## 3. Test Optimization Observes the Contents of the Testing Stage
 
-Test Optimization cung cấp góc nhìn theo test: kết quả, thời lượng, lỗi, flakiness và ngữ cảnh mã. Nhóm có thể đi từ một pipeline thất bại tới các test liên quan, thay vì chỉ thấy một khối job đỏ. [Tài liệu Getting Started with Test Optimization](https://docs.datadoghq.com/getting_started/test_optimization/)
+Test Optimization provides a test-level perspective: results, durations, failures, flakiness, and code context. Teams can navigate from a failed pipeline down to the related tests instead of seeing only a red job block. [Getting Started with Test Optimization Documentation](https://docs.datadoghq.com/getting_started/test_optimization/)
 
-Ví dụ câu hỏi:
+Example questions:
 
-- Test nào thất bại trong commit đang kiểm tra?
-- Nó chỉ lỗi trên một runtime hoặc hệ điều hành nào?
-- Thời lượng tăng do một test hay cả suite?
-- Lần chạy lại có che một kết quả không ổn định không?
-- Có thể chọn test theo tác động thay đổi trong điều kiện được hỗ trợ không?
+- Which test failed in the commit under test?
+- Does it only fail on a specific runtime or operating system?
+- Did duration increase because of one test or the entire suite?
+- Is a retry masking an unstable result?
+- Can tests be selected based on change impact under supported conditions?
 
-Test Optimization không thay framework kiểm thử của dự án bằng một framework mới chỉ vì đã bật quan sát. Cần thiết lập cách báo dữ liệu phù hợp với ngôn ngữ, framework và môi trường.
+Test Optimization does not replace a project's test framework with a new framework just because observability is enabled. You need to set up data reporting suited to the language, framework, and environment.
 
-Tài liệu có hướng thiết lập theo ngôn ngữ, JUnit XML và Bazel ở các trường hợp hỗ trợ. Không mặc định các cách báo này có cùng khả năng tự động hóa. [Tài liệu Language Setup](https://docs.datadoghq.com/tests/setup/)
+The documentation covers setup by language, JUnit XML, and Bazel for supported cases. Do not assume these reporting methods all have the same level of automation. [Language Setup Documentation](https://docs.datadoghq.com/tests/setup/)
 
-Một report tổng “120 passed, 2 failed” hữu ích cho tổng quan nhưng có thể chưa đủ để liên kết từng test, configuration hoặc lần retry. Chọn cách thu thập theo câu hỏi cần trả lời, rồi kiểm chứng dữ liệu nhận được.
+A summary report like "120 passed, 2 failed" is useful for an overview, but may not be enough to link individual tests, configurations, or retry attempts. Choose a collection method based on the questions you need to answer, then verify the received data.
 
-## 4. Hai hệ phân cấp bổ sung cho nhau
+## 4. Two Complementary Hierarchies
 
-Trong explorer hợp nhất, Datadog cho phép chuyển giữa dữ liệu pipelines và tests. Các mức pipeline có Pipeline, Stage, Job, Step, Command; các mức test có Session, Module, Suite, Test. [Tài liệu Unified explorer](https://docs.datadoghq.com/cicd/#unified-explorer)
+In the unified explorer, Datadog lets you switch between pipelines and tests data. Pipeline levels include Pipeline, Stage, Job, Step, and Command; test levels include Session, Module, Suite, and Test. [Unified Explorer Documentation](https://docs.datadoghq.com/cicd/#unified-explorer)
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
     R["Repository + commit"] --> P["Pipeline execution"]
-    P --> J["Job kiểm thử"]
+    P --> J["Test job"]
     J --> S["Test session"]
     S --> M["Module"]
     M --> U["Suite"]
@@ -89,500 +89,502 @@ flowchart LR
     T --> E["Assertion / error / test history"]
 ```
 
-Sơ đồ minh họa điều muốn liên kết khi có đủ dữ liệu. Nó không quy định mọi framework có module/suite giống nhau hoặc mọi job luôn tương ứng đúng một session.
+The diagram illustrates what we want to link when sufficient data is available. It does not mandate that every framework has identical modules/suites or that every job always corresponds to exactly one session.
 
-Một pipeline có thể chạy nhiều test session qua matrix, shard hoặc job khác nhau. Một commit cũng có thể kích hoạt nhiều pipeline và nhiều lần retry. Vì vậy commit SHA là ngữ cảnh quan trọng nhưng không phải định danh duy nhất cho mọi execution.
+One pipeline can run multiple test sessions across matrices, shards, or different jobs. One commit can also trigger multiple pipelines and multiple retries. Therefore, the commit SHA is important context, but not a unique identifier for every execution.
 
-Cần giữ cả mức tổng và chi tiết:
+Keep both the aggregate and detailed views clear:
 
-| Mức xem | Phù hợp để hỏi | Cần tránh |
+| View Level | Suitable for Asking | What to Avoid |
 |---|---|---|
-| Pipeline | Thời gian hoàn tất, status và xu hướng | Gọi mọi failure là test failure |
-| Job | Đoạn nào trong luồng bị chậm hoặc lỗi | Cộng thời gian job song song thành thời gian chờ thực |
-| Session/suite | Giai đoạn kiểm thử và phân bố thời lượng | Suy ra mọi test đều đã chạy |
-| Test run | Kết quả từng lần, configuration và lỗi | Gộp retry hoặc các runtime thành một kết quả đơn giản |
+| Pipeline | Completion time, status, and trends | Calling every failure a test failure |
+| Job | Which part of the flow is slow or failing | Summing parallel job durations as actual wait time |
+| Session/suite | Testing phase and duration distribution | Inferring that every test has run |
+| Test run | Per-run results, configuration, and errors | Merging retries or different runtimes into a single result |
 
-Chọn đúng mức trước khi đếm hoặc so sánh. Một biểu đồ trộn pipeline-level và job-level có thể tăng số execution mà không có thêm pipeline nào.
+Choose the right level before counting or comparing. A chart mixing pipeline-level and job-level events can inflate execution counts without any additional pipelines having run.
 
-## 5. Metadata là điều kiện để nối hai góc nhìn
+## 5. Metadata Is the Condition for Connecting the Two Perspectives
 
-Để một điều tra đi từ pipeline tới test, các nguồn cần mang ngữ cảnh nhất quán. Không nên chỉ dựa vào tên hiển thị giống nhau.
+For an investigation to move from pipeline to test, the sources must carry consistent context. Do not rely solely on matching display names.
 
-Một contract dữ liệu lab:
+A lab data contract:
 
 ```text
 Repository: checkout-lab
 Commit: COMMIT-LAB-A
 Branch: feature/example
-CI provider: nhà cung cấp đã chọn trong môi trường lab
+CI provider: provider selected in the lab environment
 Pipeline execution: RUN-LAB-104
 Job: integration-tests / shard-2
-Test service hoặc tập test: checkout-integration
-Configuration: runtime, OS và các chiều cần phân biệt
-Kết quả và thời điểm: theo đúng lần thực thi
+Test service or test group: checkout-integration
+Configuration: runtime, OS, and dimensions to distinguish
+Result and timestamp: matching the exact execution
 ```
 
-Đây là mẫu mô tả, không phải schema API hoặc tên tag bắt buộc. Dùng field thực tế do integration và instrumentation hỗ trợ.
+This is a descriptive template, not an API schema or mandatory tag names. Use the actual fields supported by the integration and instrumentation.
 
-Các tình huống dễ liên kết nhầm:
+Situations prone to mislinking:
 
-- Report chứa SHA khác với checkout thực sự được kiểm tra.
-- Một lần rerun giữ commit nhưng đổi run ID hoặc cấu hình.
-- Nhiều repository cùng có job tên `test`.
-- Matrix chạy cùng test trên nhiều runtime.
-- Shard hoặc test service đặt tên thay đổi giữa các lần chạy.
-- Dữ liệu test được upload trễ hoặc thiếu một phần.
+- A report contains a different SHA from the checkout actually tested.
+- A rerun keeps the commit but changes the run ID or configuration.
+- Multiple repositories share a job named `test`.
+- A matrix runs the same tests across multiple runtimes.
+- Shard or test service naming changes between runs.
+- Test data is uploaded late or partially missing.
 
-Trong Test Optimization, các configuration khác nhau được theo dõi riêng; một test trên nhiều runtime không nên bị hiểu như một lần chạy duy nhất. [Tài liệu test configurations](https://docs.datadoghq.com/tests/#default-configurations)
+In Test Optimization, different configurations are tracked separately; a test across multiple runtimes should not be treated as a single run. [Test Configurations Documentation](https://docs.datadoghq.com/tests/#default-configurations)
 
-Đọc lại một execution đã biết và một test đã biết trước khi tin vào biểu đồ toàn repository. Nếu dữ liệu không nối đúng ở mẫu nhỏ, tổng quan lớn có thể đưa nhóm tới quyết định sai.
+Inspect one known execution and one known test before trusting repository-wide charts. If the data does not connect properly on a small sample, broad summaries can lead the team to wrong decisions.
 
-## 6. Thiết lập pipeline và test là hai phần cần xác minh
+## 6. Pipeline and Test Setup Are Two Parts to Verify
 
-Luồng setup hợp nhất dẫn từ kết nối CI provider tới thiết lập test suite, nhưng mỗi phần vẫn cần cấu hình phù hợp. [Tài liệu Continuous setup flow](https://docs.datadoghq.com/cicd/#continuous-setup-flow)
+The unified setup flow guides from connecting a CI provider to setting up test suites, yet each part still needs proper configuration. [Continuous Setup Flow Documentation](https://docs.datadoghq.com/cicd/#continuous-setup-flow)
 
-Ví dụ lộ trình đọc và chuẩn bị:
+Example reading and preparation roadmap:
 
-1. Chọn repository và pipeline pilot có người phụ trách.
-2. Xác định CI provider, runner và ngôn ngữ/framework kiểm thử.
-3. Chọn integration pipeline tương ứng.
-4. Chọn cách báo test theo khả năng hỗ trợ.
-5. Xác minh metadata và liên kết giữa một execution với test.
-6. Sau khi baseline đáng tin cậy, mới đánh giá các tính năng thay đổi cách chạy.
+1. Select a pilot repository and pipeline with clear ownership.
+2. Identify the CI provider, runners, and test language/framework.
+3. Choose the corresponding pipeline integration.
+4. Choose the test reporting method based on supported capabilities.
+5. Verify metadata and the link between an execution and its tests.
+6. Only after a reliable baseline is established, evaluate features that alter execution behavior.
 
-Không cần bắt đầu bằng mọi repository hoặc bật mọi automation. Một pilot rõ phạm vi giúp phát hiện dữ liệu thiếu và đánh giá tác động trước khi mở rộng.
+You do not need to start with every repository or turn on every automation. A well-scoped pilot helps spot missing data and evaluate impact before scaling out.
 
-Test Optimization có thể làm việc với CI provider ngoài danh sách integration pipeline của CI Visibility; hỗ trợ test không bị giới hạn hoàn toàn bởi cùng một danh sách provider. [Tài liệu thiết lập Test Optimization](https://docs.datadoghq.com/getting_started/test_optimization/#set-up-a-test-service)
+Test Optimization can work with CI providers outside CI Visibility's pipeline integration list; test support is not strictly limited by the exact same provider list. [Test Optimization Setup Documentation](https://docs.datadoghq.com/getting_started/test_optimization/#set-up-a-test-service)
 
-Cũng không mặc định phải cài Agent trong mọi tình huống hoặc chỉ có đường agentless. Cách báo dữ liệu và mức hỗ trợ phụ thuộc ngôn ngữ, integration và môi trường; kiểm tra tài liệu tương ứng. [Tài liệu khả năng báo dữ liệu của Test Optimization](https://docs.datadoghq.com/tests/#supported-features)
+Also, do not assume the Agent must be installed in every scenario or that only an agentless path exists. Data reporting methods and support levels depend on language, integration, and environment; check the corresponding documentation. [Test Optimization Reporting Capabilities Documentation](https://docs.datadoghq.com/tests/#supported-features)
 
-Bài học này tập trung vào quan hệ sản phẩm và cách đọc dữ liệu. Việc thiết lập thật cần dùng hướng dẫn hiện hành của provider/framework và quyền truy cập phù hợp, không chép một lệnh chung cho mọi CI.
-## 7. Tối ưu pipeline cần xem critical path
+This lesson focuses on product relationships and how to read data. Real setup requires following current provider/framework guides and appropriate permissions, rather than copying a single generic command for all CI systems.
 
-Giảm thời lượng một job không phải lúc nào cũng giảm cùng lượng thời gian hoàn tất pipeline. Các job có thể chạy song song và phụ thuộc nhau.
+## 7. Pipeline Optimization Requires Looking at the Critical Path
 
-Datadog có khả năng xác định critical path và exclusive time của job để hỗ trợ chọn nơi cải thiện. Các facet liên quan dùng ở mức job, gồm `@ci.on_critical_path` và `@ci.critical_path.exclusive_time`. [Tài liệu Identify CI Jobs on the Critical Path](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/)
+Reducing one job's duration does not always reduce pipeline completion time by the same amount. Jobs can run in parallel and depend on each other.
 
-Ví dụ tự dựng, giả sử không có queue, retry hoặc approval:
+Datadog can identify the critical path and job exclusive time to help select where to improve. Related facets used at the job level include `@ci.on_critical_path` and `@ci.critical_path.exclusive_time`. [Identify CI Jobs on the Critical Path Documentation](https://docs.datadoghq.com/continuous_integration/guides/identify_highest_impact_jobs_with_critical_path/)
+
+Fabricated example, assuming no queue, retry, or approval wait:
 
 ```mermaid
 flowchart LR
-    C["Checkout: 4 phút"] --> A["Tests A: 10 phút"]
-    C --> B["Tests B: 7 phút"]
-    A --> P["Package: 3 phút"]
+    C["Checkout: 4 min"] --> A["Tests A: 10 min"]
+    C --> B["Tests B: 7 min"]
+    A --> P["Package: 3 min"]
     B --> P
 ```
 
-Thời gian hoàn tất là:
+Completion time is:
 
 ```text
-4 + max(10, 7) + 3 = 17 phút
+4 + max(10, 7) + 3 = 17 min
 ```
 
-Tổng thời gian các job là 4 + 10 + 7 + 3 = 24 job-phút. Hai con số trả lời hai câu hỏi khác nhau.
+Total job duration is 4 + 10 + 7 + 3 = 24 job-minutes. The two numbers answer two different questions.
 
-Nếu giảm Tests A từ 10 xuống 6 phút, pipeline thành:
+If Tests A is reduced from 10 to 6 minutes, the pipeline becomes:
 
 ```text
-4 + max(6, 7) + 3 = 14 phút
+4 + max(6, 7) + 3 = 14 min
 ```
 
-Job A giảm 4 phút nhưng pipeline chỉ giảm 3 phút vì B trở thành nhánh dài hơn. Nếu chỉ giảm B từ 7 xuống 3 trong cấu hình ban đầu, pipeline vẫn 17 phút.
+Job A decreased by 4 minutes, but the pipeline only decreased by 3 minutes because B became the longer branch. If only B were reduced from 7 to 3 in the initial configuration, the pipeline would remain 17 minutes.
 
-Thêm 5 phút chờ trước khi job đầu chạy sẽ làm thời gian phản hồi của ví dụ dài thêm, dù các lệnh không đổi. Vì vậy cần phân biệt thời gian chờ tài nguyên, thời gian thực thi và thời gian chờ phê duyệt khi có dữ liệu.
+Adding 5 minutes of queue wait before the first job starts will lengthen feedback time in the example, even if commands do not change. Therefore, distinguish resource wait time, execution time, and approval wait time when data is available.
 
-Không coi 24 job-phút là 24 CPU-phút hoặc số tiền hóa đơn. Nhiều job có loại runner, tài nguyên và quy tắc tính phí khác nhau.
+Do not equate 24 job-minutes with 24 CPU-minutes or a billing figure. Different jobs have different runner types, resources, and billing rules.
 
-## 8. Job chạy test chậm chưa nói test case chậm
+## 8. A Slow Test Job Does Not Automatically Mean Slow Test Cases
 
-Một job kiểm thử có thể bao gồm chuẩn bị môi trường, tải dependency, compile, khởi động dịch vụ, chạy test và upload kết quả. Chỉ nhìn duration của job chưa tách được các phần này.
+A test job may include environment setup, downloading dependencies, compiling, starting services, running tests, and uploading results. Looking solely at job duration does not separate these parts.
 
-Ví dụ lab:
+Lab example:
 
-| Thành phần | Thời gian tự dựng |
+| Component | Fabricated Duration |
 |---|---:|
-| Chuẩn bị môi trường | 3 phút |
-| Tải dependency | 4 phút |
-| Thực thi các test | 5 phút |
-| Thu thập/upload report | 1 phút |
-| Tổng job nối tiếp | 13 phút |
+| Environment preparation | 3 min |
+| Dependency download | 4 min |
+| Test execution | 5 min |
+| Report collection/upload | 1 min |
+| Sequential job total | 13 min |
 
-Nếu giảm execution của test 20%, phần thực thi giảm 1 phút. Toàn job trong ví dụ thành 12 phút, không phải giảm 20% của 13 phút.
+If test execution is reduced by 20%, the execution part drops by 1 minute. The whole job in the example becomes 12 minutes, not a 20% reduction of 13 minutes.
 
-CI Visibility giúp định vị job và đoạn pipeline; Test Optimization giúp đi sâu vào các lần test. Cần nguồn phù hợp để biết phần 7 phút chuẩn bị/tải dependency có thể cải thiện bằng cache hoặc môi trường hay không.
+CI Visibility helps locate the job and pipeline segment; Test Optimization helps drill into test runs. You need appropriate sources to know whether the 7 minutes of setup/dependency download can be improved via caching or environment changes.
 
-Một test rất chậm cũng có thể chạy ở nhánh không quyết định thời gian phản hồi. Ngược lại, vài test vừa phải nhưng chạy lặp nhiều lần trên critical path có thể là nơi đáng ưu tiên.
+A very slow test might also run on a branch that does not determine feedback time. Conversely, several moderately slow tests running repeatedly on the critical path may be worth prioritizing.
 
-Ghi rõ mục tiêu: giảm wall time, giảm tổng công việc, giảm chờ runner hay giảm thời gian điều tra failure. Cùng một thay đổi không nhất thiết cải thiện cả bốn.
+State the goal clearly: reducing wall time, reducing total work, reducing runner wait, or reducing failure investigation time. The same change does not necessarily improve all four.
 
-## 9. Phân biệt failure, flakiness và kết quả sau retry
+## 9. Distinguish Failure, Flakiness, and Post-Retry Results
 
-Một test lỗi trong một lần chạy chưa đủ để gọi nó flaky. Cần xem lịch sử và điều kiện chạy để biết có kết quả không ổn định hay không.
+A test failing in one run is not enough to call it flaky. You need to examine run history and conditions to determine whether the result is unstable.
 
-Trong bài học:
+In this lesson:
 
-- **Failure quan sát:** lần chạy cụ thể không đạt.
-- **Flakiness cần điều tra:** kết quả pass/fail không ổn định khi code và điều kiện kiểm thử được coi là tương đương.
-- **Retry:** chạy lại; nó tạo thêm bằng chứng nhưng không tự sửa nguyên nhân.
-- **Final pass:** kết quả cuối theo cách tổng hợp, chưa thể hiện đầy đủ các attempt trước.
+- **Observed failure:** a specific run did not pass.
+- **Flakiness to investigate:** unstable pass/fail results when code and test conditions are considered equivalent.
+- **Retry:** rerunning; it generates additional evidence but does not fix the root cause by itself.
+- **Final pass:** the final result according to an aggregation method, which does not fully reflect prior attempts.
 
-Các định nghĩa trên hỗ trợ phân tích, không thay thuật toán phân loại của từng tính năng Datadog hoặc framework.
+These definitions aid analysis and do not replace the classification algorithms of individual Datadog features or frameworks.
 
-Ví dụ 100 execution gốc tự dựng:
+Fabricated example of 100 initial executions:
 
 ```text
-90 execution đạt ngay lần đầu.
-10 execution cần xử lý sau failure đầu.
-7 trong số 10 đạt sau retry.
-3 vẫn thất bại.
+90 executions pass on the first attempt.
+10 executions require handling after the first failure.
+7 out of 10 pass after retry.
+3 remain failed.
 
-Tỷ lệ đạt ngay lần đầu: 90/100 = 90%.
-Tỷ lệ kết thúc đạt: 97/100 = 97%.
+First-attempt pass rate: 90/100 = 90%.
+Final pass rate: 97/100 = 97%.
 ```
 
-Nếu chỉ báo 97%, nhóm có thể bỏ qua thời gian và công việc do bảy lần retry. Nếu chỉ báo failure đầu mà không phân tích, cũng có thể bỏ lỡ khác biệt giữa lỗi sản phẩm và lỗi môi trường kiểm thử.
+If you only report 97%, the team may overlook the time and work spent on seven retries. If you only report the first failure without analysis, you may also miss the difference between a product bug and a test environment error.
 
-Datadog có Flaky Management để theo dõi và xử lý các test không ổn định. Quarantine giữ test chạy nhưng failure không làm hỏng trạng thái CI; Disabled bỏ chạy test. Hai trạng thái có ảnh hưởng khác tới bằng chứng được thu thập. [Tài liệu Flaky Management](https://docs.datadoghq.com/tests/flaky_management/)
+Datadog provides Flaky Management to track and handle unstable tests. Quarantine keeps the test running without failures breaking the CI status; Disabled skips running the test. The two states have different impacts on the collected evidence. [Flaky Management Documentation](https://docs.datadoghq.com/tests/flaky_management/)
 
-Quarantine hoặc disable có thể giảm việc pipeline bị chặn, nhưng không chứng minh code đã đúng. Cần owner, lý do và điều kiện xem lại; tránh để một workaround trở thành mất kiểm tra lâu dài.
+Quarantining or disabling can reduce blocked pipelines, but does not prove the code is correct. Require an owner, a reason, and review conditions; avoid letting a workaround turn into long-term loss of test coverage.
 
-Các khả năng như Early Flake Detection, Auto Test Retries hoặc Failed Test Replay phụ thuộc hỗ trợ và cấu hình. Không suy ra mọi cách upload report đều có cùng tính năng. [Tài liệu ma trận tính năng Test Optimization](https://docs.datadoghq.com/tests/#supported-features)
+Capabilities such as Early Flake Detection, Auto Test Retries, or Failed Test Replay depend on support and configuration. Do not assume every report upload method has the same features. [Test Optimization Feature Matrix Documentation](https://docs.datadoghq.com/tests/#supported-features)
 
-## 10. Test Impact Analysis là khả năng lựa chọn test
+## 10. Test Impact Analysis Is a Test Selection Capability
 
-Test Impact Analysis dùng thông tin coverage và thay đổi mã để chọn test liên quan, bỏ qua phần được đánh giá không bị tác động. Tên cũ là Intelligent Test Runner, nên một số tag hoặc tài liệu còn có `itr`. [Tài liệu Test Impact Analysis](https://docs.datadoghq.com/tests/test_impact_analysis/)
+Test Impact Analysis uses coverage information and code changes to select relevant tests, skipping those evaluated as unaffected. Its former name was Intelligent Test Runner, so some tags or documentation still contain `itr`. [Test Impact Analysis Documentation](https://docs.datadoghq.com/tests/test_impact_analysis/)
 
-Đây là khả năng thuộc lớp tối ưu kiểm thử, không phải việc bật giao diện CI/CD Optimization sẽ tự bỏ test. Cần thiết lập và đánh giá tương thích theo dự án.
+This is a capability in the test optimization layer; enabling the CI/CD Optimization UI does not automatically skip tests. Setup and compatibility evaluation per project are required.
 
-Phân biệt ba việc:
+Distinguish three activities:
 
-| Việc | Ý nghĩa |
+| Activity | Meaning |
 |---|---|
-| Thu thập kết quả test | Biết điều đã chạy và kết quả |
-| Chọn test theo tác động | Thay đổi tập test sẽ thực thi |
-| Sửa test hoặc code lỗi | Thay đổi nguyên nhân thất bại |
+| Collecting test results | Knowing what ran and the outcomes |
+| Impact-based test selection | Changing the set of tests to execute |
+| Fixing failing tests or code | Changing the root cause of failure |
 
-Một test bị skip không phải một test đã pass. Trong báo cáo, giữ rõ số đã chạy, đã bỏ qua theo cơ chế nào và phần không có dữ liệu.
+A skipped test is not a passed test. In reporting, keep clear counts of what ran, what was skipped by which mechanism, and where data is missing.
 
-Tài liệu nêu các giới hạn mặc định với thay đổi dependency, compiler options, external services và data files. Có cơ chế tracked files, unskippable tests hoặc chạy đầy đủ trong các trường hợp phù hợp; cần thiết kế theo dự án. [Tài liệu giới hạn cấu hình mặc định](https://docs.datadoghq.com/tests/test_impact_analysis/#out-of-the-box-configuration-limitations)
+The documentation notes out-of-the-box limitations with changes to dependencies, compiler options, external services, and data files. Mechanisms exist for tracked files, unskippable tests, or running the full suite in appropriate cases; design according to the project. [Out-of-the-Box Configuration Limitations Documentation](https://docs.datadoghq.com/tests/test_impact_analysis/#out-of-the-box-configuration-limitations)
 
-Ví dụ lab: một test phụ thuộc file dữ liệu hoặc dịch vụ bên ngoài có thể cần quy tắc luôn chạy hay theo dõi thay đổi liên quan. Không lấy tỷ lệ skip cao nhất làm mục tiêu duy nhất nếu việc đó làm mất tín hiệu quan trọng.
+Lab example: a test depending on a data file or external service may need a rule to always run or track related changes. Do not make the highest skip rate the sole objective if doing so loses critical signal.
 
-Một pilot nên so sánh cả thời gian, số test thực thi, lỗi được phát hiện, phạm vi thay đổi và cơ chế chạy đầy đủ theo chính sách. Không kết luận “không có bug lọt” chỉ từ vài execution nhanh hơn.
+A pilot should compare duration, number of executed tests, bugs detected, scope of changes, and full-run policies. Do not conclude "no bugs escaped" merely from a few faster executions.
 
-## 11. Điều tra trong explorer: đi từ tổng tới đúng execution
+## 11. Investigating in the Explorer: From Overview to the Right Execution
 
-Datadog CI/CD Overview cung cấp tổng quan, còn explorer hỗ trợ đi sâu vào pipeline và test. Có thể chuyển lớp dữ liệu rồi lọc theo phạm vi điều tra. [Tài liệu CI/CD Optimization](https://docs.datadoghq.com/cicd/)
+Datadog CI/CD Overview provides a high-level view, while the explorer supports drilling down into pipelines and tests. You can switch data layers and filter by investigation scope. [CI/CD Optimization Documentation](https://docs.datadoghq.com/cicd/)
 
-Trình tự đề xuất cho lab:
+Recommended sequence for the lab:
 
-1. Chọn repository, branch, khoảng thời gian và pipeline đang có vấn đề.
-2. Xem một execution đã biết, xác minh commit và loại trigger.
-3. Định vị queue, job lỗi hoặc nhánh kéo dài đường hoàn tất.
-4. Nếu nằm ở job test, tìm dữ liệu session/suite/test liên quan.
-5. So sánh lỗi, thời lượng, configuration và các attempt.
-6. Quay về pipeline để xem phát hiện ở test giải thích bao nhiêu thời gian hoặc failure.
-7. Ghi điều đã xác nhận, giả thuyết và hành động cần kiểm tra.
+1. Select the repository, branch, time range, and pipeline experiencing issues.
+2. Inspect a known execution, verifying the commit and trigger type.
+3. Locate the queue, failing job, or branch extending the completion path.
+4. If it is in a test job, look up the related session/suite/test data.
+5. Compare errors, durations, configurations, and attempts.
+6. Return to the pipeline to see how much time or failure the test findings explain.
+7. Record what is confirmed, hypotheses, and actions to verify.
 
-Đừng bắt đầu bằng cách gộp mọi repository và mọi branch. Release pipeline có approval khác PR pipeline; scheduled run có tải khác một commit nhỏ; Windows runner có thể khác Linux runner.
+Do not start by lumping all repositories and branches together. A release pipeline with approvals differs from a PR pipeline; a scheduled run has different load than a small commit; a Windows runner can differ from a Linux runner.
 
-CI Visibility Explorer có các facet về status, provider, pipeline, queue time, partial retry và nhiều thuộc tính execution. Chọn field hiện có để scope điều tra; đừng tự gán một schema chung cho tất cả nguồn. [Tài liệu CI Visibility Explorer](https://docs.datadoghq.com/continuous_integration/explorer/)
+The CI Visibility Explorer has facets for status, provider, pipeline, queue time, partial retry, and many execution attributes. Select available fields to scope the investigation; do not assume a single universal schema across all sources. [CI Visibility Explorer Documentation](https://docs.datadoghq.com/continuous_integration/explorer/)
 
-Không thấy test liên quan có thể do thiếu instrumentation, report chưa tới, metadata không khớp, filter sai hoặc quyền xem. Nó chưa chứng minh job không chạy test.
+Not seeing related tests may be due to missing instrumentation, reports not arriving yet, mismatched metadata, wrong filters, or viewing permissions. It does not prove the job did not run tests.
 
-## 12. Đặt baseline theo câu hỏi và mẫu số
+## 12. Set a Baseline by Question and Denominator
 
-Để biết tối ưu có hiệu quả, nhóm cần một baseline đủ rõ. Một execution nhanh hơn có thể chỉ là commit nhỏ hơn, cache ấm hoặc runner khác.
+To know whether an optimization works, the team needs a clear baseline. A faster execution might simply be a smaller commit, a warm cache, or a different runner.
 
-Mẫu baseline lab:
+Lab baseline template:
 
-| Nhóm chỉ số | Câu hỏi |
+| Metric Group | Question |
 |---|---|
-| Thời gian phản hồi | Một thay đổi mất bao lâu để có kết quả CI cần dùng? |
-| Duration phân bố | Median và đuôi chậm thay đổi thế nào trong cùng loại execution? |
-| Reliability | Bao nhiêu execution hoàn tất đạt, thất bại hoặc bị hủy theo định nghĩa? |
-| Retry | Bao nhiêu lần cần chạy lại và mất thêm công việc nào? |
-| Test health | Test nào chậm, lỗi hoặc không ổn định trong configuration nào? |
-| Coverage dữ liệu | Bao nhiêu execution/test kỳ vọng có dữ liệu liên quan? |
-| Tài nguyên | Tổng công việc runner và nhu cầu đồng thời thay đổi ra sao? |
+| Feedback time | How long does a change take to get the needed CI result? |
+| Duration distribution | How do the median and slow tail change within the same execution type? |
+| Reliability | How many executions complete as passed, failed, or canceled by definition? |
+| Retry | How many runs require reruns and how much extra work is added? |
+| Test health | Which tests are slow, failing, or unstable in which configuration? |
+| Data coverage | How many expected executions/tests have associated data? |
+| Resources | How do total runner work and concurrency demand change? |
 
-Bảng là cách thiết kế phép đo, không phải khẳng định mọi chỉ số có sẵn với cùng tên trong sản phẩm.
+This table is a measurement design, not a claim that every metric exists under the exact same name in the product.
 
-Ghi rõ:
+Specify clearly:
 
 ```text
-Đối tượng: PR pipeline của checkout-lab
-Khoảng so sánh: hai cửa sổ đủ mẫu theo kế hoạch lab
-Loại trigger / branch / runner: giữ tương đương hoặc phân nhóm rõ
-Đơn vị đếm: pipeline execution gốc, attempt, job hay test run
-Cách xử lý retry/canceled/skipped: nêu rõ
-Cơ cấu thay đổi và điều kiện cache: ghi nhận
-Automation mới bật: có/không, phạm vi và thời điểm
+Target: checkout-lab PR pipeline
+Comparison period: two windows with sufficient samples per lab plan
+Trigger type / branch / runner: kept equivalent or clearly grouped
+Counting unit: initial pipeline execution, attempt, job, or test run
+Handling of retry/canceled/skipped: explicitly stated
+Change composition and cache conditions: recorded
+Newly enabled automation: yes/no, scope, and timing
 ```
 
-Một mean giảm có thể che đuôi chậm tăng hoặc tập dữ liệu bị mất các execution lỗi. Xem phân bố cùng số mẫu và phần thiếu dữ liệu.
+A lower mean can hide a growing slow tail or a dataset missing failed executions. Inspect the distribution alongside sample size and missing data.
 
-Nếu sau tối ưu pipeline xanh hơn do quarantine, nêu rõ thay đổi chính sách. Không so sánh như thể cùng điều kiện pass/fail vẫn được giữ nguyên.
+If a pipeline appears greener after optimization due to quarantine, explicitly state that policy change. Do not compare as if the same pass/fail criteria remained unchanged.
 
-## 13. Chi phí CI và chi phí Datadog cần đọc riêng
+## 13. Read CI Costs and Datadog Costs Separately
 
-Thời gian chờ của người phát triển, tổng thời gian runner, dung lượng telemetry và hóa đơn sản phẩm là các đại lượng khác nhau. Một thay đổi có thể giảm wall time bằng cách tăng mức song song, trong khi tổng tài nguyên tăng.
+Developer wait time, total runner time, telemetry volume, and product billing are different quantities. A change can reduce wall time by increasing parallelism while increasing total resource usage.
 
-Ví dụ: chia một job 12 phút thành ba shard không tự bảo đảm wall time còn 4 phút. Có thể phát sinh chuẩn bị lặp, shard mất cân bằng hoặc chờ runner. Cần đo thay vì suy từ số shard.
+Example: splitting a 12-minute job into three shards does not guarantee a 4-minute wall time. Repeated setup, unbalanced shards, or runner queue wait may arise. Measure rather than inferring from the shard count.
 
-Tài liệu billing CI/CD Optimization có cách tính committer và test spans. Các retry do một số tính năng Test Optimization sinh ra được xử lý khác với retry do framework; test skip cũng có quy tắc riêng theo nguồn. Không suy hóa đơn chỉ từ một con số “số test”. [Tài liệu CI/CD Optimization Billing](https://docs.datadoghq.com/account_management/billing/ci_visibility/)
+CI/CD Optimization billing documentation specifies how committers and test spans are counted. Retries generated by certain Test Optimization features are handled differently from framework retries; skipped tests also have source-specific rules. Do not infer a bill from a single "number of tests" figure. [CI/CD Optimization Billing Documentation](https://docs.datadoghq.com/account_management/billing/ci_visibility/)
 
-Khi đánh giá, giữ riêng:
+When evaluating, keep separate:
 
-- Thời gian phản hồi và công việc bị trì hoãn.
-- Tài nguyên runner và giới hạn đồng thời của CI provider.
-- Dữ liệu pipeline, test và logs được thu thập.
-- Usage và điều khoản thực tế của sản phẩm đang dùng.
+- Feedback time and blocked work.
+- Runner resources and CI provider concurrency limits.
+- Collected pipeline, test, and log data.
+- Actual usage and terms of the product in use.
 
-Không lấy một tỷ lệ tiết kiệm thời gian từ ví dụ làm cam kết giảm tiền tương ứng. Kiểm tra usage của tổ chức, quyền xem billing và điều khoản áp dụng trước khi kết luận tác động tài chính.
+Do not treat a time-savings percentage from an example as a guarantee of proportional cost savings. Check your organization's usage, billing permissions, and applicable terms before concluding financial impact.
 
-Thu thập có mục tiêu giúp cân bằng khả năng điều tra với chi phí và thông tin nhạy cảm. Chọn repository pilot, trường dữ liệu và log cần thiết; tránh upload secret hoặc dữ liệu người dùng từ test fixture vào log CI.
-## 14. Phân biệt các khả năng liên quan trong Software Delivery
+Targeted collection helps balance investigability with cost and sensitive information. Choose pilot repositories, required fields, and needed logs; avoid uploading secrets or user data from test fixtures into CI logs.
 
-CI/CD Optimization nằm trong bối cảnh giao phần mềm rộng hơn. Để chọn đúng dữ liệu và cách thiết lập, cần phân biệt các mục tiêu sau:
+## 14. Distinguish Related Capabilities in Software Delivery
 
-| Khả năng | Mục tiêu chính trong tình huống này |
+CI/CD Optimization sits within a broader software delivery context. To choose the right data and setup, distinguish the following goals:
+
+| Capability | Primary Goal in This Context |
 |---|---|
-| CI Visibility | Quan sát pipeline execution và các đoạn thực thi |
-| Test Optimization | Quan sát và cải thiện quá trình kiểm thử mã |
-| Continuous Testing | Chạy các Datadog Synthetic tests trong luồng CI/CD phù hợp |
-| CD Visibility | Quan sát deployment |
-| Code Security | Phân tích vấn đề bảo mật/chất lượng ở code, dependency hoặc cấu hình theo khả năng được thiết lập |
-| APM/Logs/Infrastructure | Quan sát ứng dụng và hạ tầng khi chạy trong môi trường tương ứng |
+| CI Visibility | Observing pipeline execution and execution segments |
+| Test Optimization | Observing and improving the code testing process |
+| Continuous Testing | Running Datadog Synthetic tests within appropriate CI/CD flows |
+| CD Visibility | Observing deployments |
+| Code Security | Analyzing security/quality issues in code, dependencies, or configurations as set up |
+| APM/Logs/Infrastructure | Observing applications and infrastructure running in corresponding environments |
 
-Continuous Testing có thể tái sử dụng Synthetic tests và chạy theo yêu cầu trong pipeline. Câu hỏi này khác với việc đưa telemetry của pipeline và test framework đang có về Datadog. [Tài liệu Continuous Testing and CI/CD](https://docs.datadoghq.com/continuous_testing/cicd_integrations/)
+Continuous Testing can reuse Synthetic tests and run them on demand in pipelines. That goal differs from sending telemetry from existing pipelines and test frameworks to Datadog. [Continuous Testing and CI/CD Documentation](https://docs.datadoghq.com/continuous_testing/cicd_integrations/)
 
-CD Visibility tập trung vào deployment và cần cấu hình tương ứng; tài liệu hiện hành ghi sản phẩm ở Preview với truy cập giới hạn cho tổ chức đã tham gia. Không suy ra mọi organization có CI/CD Optimization đều có dữ liệu deployment đầy đủ. [Tài liệu Continuous Delivery Visibility](https://docs.datadoghq.com/continuous_delivery/)
+CD Visibility focuses on deployments and requires corresponding configuration; current documentation lists the product in Preview with limited access for participating organizations. Do not assume every organization with CI/CD Optimization has full deployment data. [Continuous Delivery Visibility Documentation](https://docs.datadoghq.com/continuous_delivery/)
 
-Code Security gồm các khả năng như Static Code Analysis và Software Composition Analysis. Pipeline chạy nhanh hoặc unit test pass chưa chứng minh mã không có vấn đề bảo mật/chất lượng mà các phép kiểm tra khác nhắm tới. [Tài liệu Code Security](https://docs.datadoghq.com/security/code_security/)
+Code Security includes capabilities such as Static Code Analysis and Software Composition Analysis. A fast pipeline or passing unit tests do not prove code is free of the security/quality issues targeted by other checks. [Code Security Documentation](https://docs.datadoghq.com/security/code_security/)
 
-Đừng dùng tên “CI/CD” để suy ra tự động có mọi loại gate, scan, deployment correlation hoặc rollback. Xác định câu hỏi, khả năng liên quan, dữ liệu cần thu thập và hành vi đã cấu hình.
+Do not use the term "CI/CD" to assume every type of gate, scan, deployment correlation, or rollback exists automatically. Identify the question, relevant capability, data to collect, and configured behavior.
 
-Một luồng release có thể dùng nhiều khả năng cùng lúc. Điều quan trọng là biết kết quả nào đến từ đâu và quyết định phát hành do quy tắc nào của tổ chức kiểm soát.
+A release flow can use multiple capabilities simultaneously. What matters is knowing which result comes from where and which organizational rules govern release decisions.
 
-## 15. Lộ trình pilot: quan sát trước, thay đổi có mục tiêu
+## 15. Pilot Roadmap: Observe First, Make Targeted Changes
 
-Một pilot tự dựng cho repository `checkout-lab` có thể chia thành bốn bước.
+A fabricated pilot for the `checkout-lab` repository can be divided into four steps.
 
-### 15.1. Xác định câu hỏi và phạm vi
-
-```text
-Mục tiêu:
-Giảm thời gian nhận kết quả PR mà vẫn giữ tín hiệu kiểm thử cần thiết.
-
-Phạm vi:
-Một repository, một loại PR pipeline, các runtime đã chọn.
-
-Câu hỏi đầu:
-Thời gian mất ở queue, chuẩn bị job, thực thi test hay retry?
-
-Người phụ trách:
-Đầu mối platform cho pipeline; owner code/test cho hành vi kiểm thử.
-```
-
-Mục tiêu giúp tránh bắt đầu bằng một giải pháp sẵn như “bật thêm shard” hoặc “skip nhiều test hơn” khi chưa biết bottleneck.
-
-### 15.2. Xác minh dữ liệu
-
-Chọn execution thành công, execution thất bại và trường hợp retry đã biết. Kiểm tra pipeline tree, metadata, test data, status và thời gian.
-
-Nếu một nguồn thiếu dữ liệu, ghi phần chưa quan sát được trước khi phân tích xu hướng. Đừng điền 0 duration hoặc 0 failures thay cho việc chưa ingest thành công.
-
-### 15.3. Chọn một cải thiện có giả thuyết
-
-Ví dụ:
+### 15.1. Define the Question and Scope
 
 ```text
-Quan sát:
-Job Tests A thường nằm trên đường hoàn tất; phần chuẩn bị chiếm nhiều thời gian.
+Goal:
+Reduce PR feedback time while preserving necessary test signal.
 
-Giả thuyết:
-Cải thiện cache của phần chuẩn bị có thể giảm thời gian phản hồi.
+Scope:
+One repository, one PR pipeline type, selected runtimes.
 
-Thay đổi dự kiến:
-Thử trong phạm vi pilot và giữ các điều kiện so sánh đã định nghĩa.
+Initial question:
+Is time lost in queuing, job preparation, test execution, or retries?
 
-Bằng chứng cần đọc:
-Thời gian chuẩn bị, pipeline wall time, cache behavior, failure và tổng công việc.
+Owners:
+Platform point of contact for pipeline; code/test owners for test behavior.
 ```
 
-Nếu bottleneck nằm ở queue, một tính năng lựa chọn test có thể chỉ tác động một phần nhỏ của mục tiêu. Nếu bottleneck nằm ở test không ổn định, cần đánh giá cơ chế gây lỗi cùng chính sách retry/quarantine.
+Defining the goal prevents starting with a preset solution like "add more shards" or "skip more tests" before knowing the bottleneck.
 
-### 15.4. Đánh giá và quyết định mở rộng
+### 15.2. Verify the Data
 
-So sánh theo baseline và mức rủi ro được nhóm chấp nhận. Ghi cả kết quả cải thiện lẫn mặt không đổi hoặc xấu đi.
+Pick a known successful execution, a failed execution, and a retry case. Check the pipeline tree, metadata, test data, status, and timestamps.
 
-Quyết định có thể là mở rộng, điều chỉnh hoặc dừng thay đổi. Không cần chứng minh mọi tính năng đều phù hợp với repository để pilot được coi là có giá trị.
+If a source lacks data, document the unobserved portion before analyzing trends. Do not fill in 0 duration or 0 failures in place of unsuccessful ingestion.
 
-Một báo cáo pilot nên chỉ ra dữ liệu đã bao phủ tới đâu, các yếu tố khác đã thay đổi cùng lúc và điều gì còn chưa thể kết luận.
+### 15.3. Choose an Improvement with a Hypothesis
 
-## 16. Tình huống tổng hợp: pipeline chậm và test bị đổ lỗi
-
-Dữ liệu lab dùng lại mô hình pipeline ở phần critical path:
+Example:
 
 ```text
-Queue trước thực thi: 5 phút
-Checkout: 4 phút
-Tests A: 10 phút
-Tests B: 7 phút, song song với Tests A
-Package: 3 phút, chờ cả hai nhánh
+Observation:
+The Tests A job frequently sits on the completion path; preparation takes significant time.
 
-Thời gian thực thi mô hình: 17 phút
-Thời gian từ lúc chờ tới kết quả trong mô hình: 22 phút
+Hypothesis:
+Improving caching for the preparation phase may reduce feedback time.
+
+Proposed change:
+Test within the pilot scope while keeping defined comparison conditions.
+
+Evidence to inspect:
+Preparation time, pipeline wall time, cache behavior, failures, and total work.
 ```
 
-Không coi các mốc mô hình là định nghĩa mặc định của mọi field duration Datadog; khi đọc sản phẩm, đối chiếu cách đo thực tế.
+If the bottleneck is in queuing, a test selection feature may address only a small part of the goal. If the bottleneck is unstable tests, evaluate failure mechanisms alongside retry/quarantine policies.
 
-### 16.1. Quan sát ở pipeline
+### 15.4. Evaluate and Decide on Expansion
 
-CI Visibility cho thấy nhánh Tests A đang quyết định thời điểm Package bắt đầu. Cần xem bên trong job A thay vì chỉ kết luận “thêm runner cho mọi job”.
+Compare against the baseline and the risk level accepted by the team. Record both improvements and aspects that stayed the same or worsened.
 
-Giả sử nguồn lab cho biết:
+The decision may be to expand, adjust, or halt the change. You do not have to prove every feature fits the repository for a pilot to be considered valuable.
 
-| Phần của Tests A | Thời gian |
+A pilot report should show how far the data reached, other factors that changed at the same time, and what remains inconclusive.
+
+## 16. Comprehensive Scenario: A Slow Pipeline and Blamed Tests
+
+The lab data reuses the pipeline model from the critical path section:
+
+```text
+Pre-execution queue: 5 min
+Checkout: 4 min
+Tests A: 10 min
+Tests B: 7 min, parallel with Tests A
+Package: 3 min, waiting for both branches
+
+Model execution time: 17 min
+Model time from queue to result: 22 min
+```
+
+Do not treat model milestones as default definitions for all Datadog duration fields; when reading the product, verify actual measurement semantics.
+
+### 16.1. Pipeline Observation
+
+CI Visibility shows the Tests A branch determines when Package starts. Look inside job A rather than merely concluding "add runners for all jobs".
+
+Suppose the lab source shows:
+
+| Part of Tests A | Duration |
 |---|---:|
-| Chuẩn bị và dependency | 6 phút |
-| Chạy test | 4 phút |
-| Tổng nối tiếp | 10 phút |
+| Preparation and dependencies | 6 min |
+| Running tests | 4 min |
+| Sequential total | 10 min |
 
-### 16.2. Quan sát ở test
+### 16.2. Test Observation
 
-Test Optimization cho thấy một test `payment_timeout_test` có các attempt không ổn định, nhưng tổng thời gian test hiện chỉ là 4 phút của job. Cần giữ hai vấn đề:
+Test Optimization shows a test `payment_timeout_test` has unstable attempts, yet total test time is currently only 4 minutes of the job. Keep the two issues distinct:
 
-- Test không ổn định làm mất độ tin cậy và tăng công việc điều tra.
-- Phần chuẩn bị 6 phút có thể là ứng viên riêng cho mục tiêu giảm thời gian.
+- The unstable test reduces reliability and increases investigation work.
+- The 6-minute preparation phase may be a separate candidate for time reduction.
 
-Không nên quy toàn bộ 10 phút của job cho test flaky. Cũng không bỏ qua test đó chỉ vì nó không phải phần dài nhất.
+Do not attribute the entire 10 minutes of the job to the flaky test. Nor should you ignore that test simply because it is not the longest part.
 
-### 16.3. Đánh giá lựa chọn cải thiện
+### 16.3. Evaluate Improvement Options
 
-Giả sử một thay đổi cache được phép có thể giảm phần chuẩn bị từ 6 xuống 2 phút, còn các phần khác giữ nguyên. Khi đó A thành 6 phút và nhánh B 7 phút quyết định thời gian:
-
-```text
-4 + max(6, 7) + 3 = 14 phút thực thi
-5 + 14 = 19 phút từ lúc chờ tới kết quả trong mô hình
-```
-
-Đây là ước tính của mô hình, chưa phải kết quả thực tế. Cần đo trong pilot, vì cache, tải và độ đồng thời có thể thay đổi.
-
-Mặt khác, sửa flaky test có thể giảm rerun và tăng độ tin cậy dù một execution không có retry chỉ nhanh hơn ít. Hai giá trị cải thiện cần được báo riêng.
-
-### 16.4. Đưa ra quyết định có thể kiểm tra
-
-Bản ghi đề xuất:
+Suppose an approved cache change reduces preparation from 6 to 2 minutes, with other parts unchanged. Then A becomes 6 minutes and branch B at 7 minutes determines completion time:
 
 ```text
-Việc 1:
-Pilot cải thiện chuẩn bị job A.
-Theo dõi: thời gian phần chuẩn bị, wall time, failure và tổng tài nguyên.
-
-Việc 2:
-Điều tra payment_timeout_test theo configuration và lịch sử attempt.
-Theo dõi: lỗi lần đầu, nguyên nhân môi trường/sản phẩm, thời gian retry.
-
-Việc chưa đủ cơ sở:
-Bật lựa chọn test trên mọi repository hoặc quarantine rộng để làm pipeline xanh.
+4 + max(6, 7) + 3 = 14 min execution
+5 + 14 = 19 min from queue to result in the model
 ```
 
-Kết luận nên dựa trên bằng chứng của hai lớp. Giao diện hợp nhất giúp chuyển góc nhìn thuận tiện; trách nhiệm giải thích dữ liệu vẫn thuộc nhóm.
+This is a model estimate, not an actual result. Measure in a pilot, because cache, load, and concurrency may vary.
 
-## 17. Monitor, quyền truy cập và trách nhiệm vận hành
+On the other hand, fixing the flaky test can reduce reruns and increase reliability even if a retry-free execution is only slightly faster. Report the two improvement values separately.
 
-Khi dữ liệu đã đáng tin cậy, monitor có thể giúp phát hiện xu hướng hoặc failure cần người xử lý. Datadog phân biệt CI Pipeline monitor dùng CI Visibility và CI Test monitor dùng Test Optimization. [Tài liệu CI/CD & Test Monitor](https://docs.datadoghq.com/monitors/types/ci/)
+### 16.4. Make Testable Decisions
 
-Chọn cảnh báo theo hành động cần có. Một failure ở feature branch có thể phù hợp với owner PR; failure kéo dài của default-branch pipeline có thể cần đầu mối platform. Không phải mọi test fail đều cần gọi người trực production.
+Proposed record:
 
-Với một monitor dự kiến, ghi:
+```text
+Action 1:
+Pilot improving preparation in job A.
+Track: preparation time, wall time, failures, and total resources.
 
-- Đối tượng và bộ lọc.
-- Điều kiện dữ liệu đủ để đánh giá.
-- Người nhận và hành động mong muốn.
-- Cách xử lý canceled, retry hoặc thiếu dữ liệu theo mục tiêu.
-- Khi nào xem lại độ hữu ích.
+Action 2:
+Investigate payment_timeout_test by configuration and attempt history.
+Track: first-attempt failures, environment/product causes, retry time.
 
-Bảng hoặc query cần được kiểm chứng với dữ liệu đã biết trước khi tạo thông báo rộng. Bài học chỉ mô tả thiết kế, không tạo monitor hay gửi test notification.
+Insufficient basis:
+Enabling test selection across all repositories or broad quarantine just to turn pipelines green.
+```
 
-Test data có thể chứa tên test, source path, lỗi hoặc dữ liệu fixture. Tài liệu Test Optimization hỗ trợ Data Access Control theo repository bằng Restricted Dataset trong Software Delivery. Cần kiểm tra quyền phù hợp khi triển khai. [Tài liệu Data Access Control](https://docs.datadoghq.com/tests/setup/#data-access-control)
+Conclusions should rely on evidence from both layers. The unified interface makes switching perspectives convenient; responsibility for interpreting the data still belongs to the team.
 
-Metadata ownership không tự chứng minh mọi người có quyền xem dữ liệu hoặc sửa thiết lập. Xác định rõ owner pipeline, owner test và người quản lý cấu hình sản phẩm.
+## 17. Monitors, Access Control, and Operational Ownership
 
-Khi một test service được đặt tên giống service production, tên giống nhau chưa chứng minh mọi correlation đã hoạt động. Giữ ngữ cảnh repository, commit, test run, environment và version đủ rõ cho câu hỏi điều tra.
+Once data is reliable, monitors can help detect trends or failures needing human attention. Datadog distinguishes CI Pipeline monitors using CI Visibility and CI Test monitors using Test Optimization. [CI/CD & Test Monitor Documentation](https://docs.datadoghq.com/monitors/types/ci/)
 
-## 18. Những hiểu nhầm thường gặp
+Choose alerts based on the required action. A failure on a feature branch may belong to the PR owner; a prolonged failure on a default-branch pipeline may require the platform contact. Not every test failure needs to page production on-call.
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+For a planned monitor, record:
+
+- Target and filters.
+- Conditions for sufficient data to evaluate.
+- Recipients and expected actions.
+- How canceled runs, retries, or missing data are handled per the goal.
+- When to review usefulness.
+
+Tables or queries should be verified against known data before creating broad notifications. This lesson only describes design; it does not create monitors or send test notifications.
+
+Test data can contain test names, source paths, errors, or fixture data. Test Optimization documentation supports repository-based Data Access Control via Restricted Datasets in Software Delivery. Check appropriate permissions when deploying. [Data Access Control Documentation](https://docs.datadoghq.com/tests/setup/#data-access-control)
+
+Ownership metadata does not prove everyone has permission to view data or edit settings. Clearly define the pipeline owner, test owner, and product configuration administrator.
+
+When a test service is named similarly to a production service, identical names do not prove all correlations are working. Keep repository, commit, test run, environment, and version context clear enough for investigation questions.
+
+## 18. Common Misconceptions
+
+| Misconception | Appropriate Understanding |
 |---|---|
-| CI/CD Optimization thay toàn bộ CI provider | Nó kết nối trải nghiệm quan sát/cải thiện; provider vẫn thực thi workflow theo cấu hình |
-| CI Visibility và Test Optimization là hai bộ dữ liệu tự giống nhau | Pipeline và test có góc nhìn, cách thu thập và mức chi tiết khác nhau |
-| Thấy job test là đã có từng test case | Xác minh instrumentation/report và metadata test |
-| Bật giao diện mới là bật mọi automation | Kiểm tra thiết lập, tương thích và phạm vi tính năng |
-| Mọi framework có cùng khả năng | Đọc ma trận hỗ trợ và phương thức reporting |
-| Job dài nhất luôn là nơi giảm pipeline nhiều nhất | Xem critical path, song song, dependency và exclusive time |
-| Tổng job duration bằng thời gian chờ của người phát triển | Phân biệt song song, queue và thời điểm bắt đầu/kết thúc |
-| Pipeline xanh chứng minh test ổn định | Xem attempt, retry và chính sách ảnh hưởng trạng thái |
-| Skip tương đương pass | Ghi rõ phần đã chạy và cơ chế bỏ qua |
-| Quarantine là sửa lỗi | Theo dõi nguyên nhân, owner và điều kiện quay lại |
-| TIA mặc định nhận biết mọi thay đổi bên ngoài mã | Xem giới hạn và cơ chế xử lý phù hợp |
-| Giảm wall time cùng tỷ lệ với giảm hóa đơn | Đọc riêng usage runner, telemetry và quy tắc billing |
-| Test pass chứng minh không có vấn đề chất lượng/bảo mật nào | Mỗi loại kiểm tra có phạm vi và giới hạn riêng |
-| Không có test event là không chạy test | Kiểm tra ingestion, filter, metadata và quyền xem |
+| CI/CD Optimization replaces the entire CI provider | It connects observation/improvement experiences; the provider still executes workflows as configured |
+| CI Visibility and Test Optimization are automatically identical datasets | Pipelines and tests have different perspectives, collection methods, and granularity |
+| Seeing a test job means individual test cases are present | Verify test instrumentation/reporting and metadata |
+| Enabling the new UI turns on all automation | Check setup, compatibility, and feature scope |
+| Every framework has the same capabilities | Read the support matrix and reporting methods |
+| The longest job is always where to reduce pipeline time most | Check critical path, parallelism, dependencies, and exclusive time |
+| Total job duration equals developer wait time | Distinguish parallelism, queuing, and start/end timestamps |
+| A green pipeline proves tests are stable | Check attempts, retries, and policies affecting status |
+| Skipped equals passed | Record what actually ran and the skip mechanism |
+| Quarantine means fixed | Track root cause, owner, and reinstatement criteria |
+| TIA automatically detects every change outside code | Check limitations and appropriate tracking mechanisms |
+| Wall time drops proportionally with billing | Read runner usage, telemetry, and billing rules separately |
+| Passing tests prove no quality/security issues exist | Each check type has its own scope and limitations |
+| No test events means no tests ran | Check ingestion, filters, metadata, and viewing permissions |
 
-Khi một số liệu khó giải thích, quay lại đối tượng, đơn vị đếm, scope và nguồn. Không dùng một phần trăm tổng để thay cho việc hiểu đường thực thi.
+When a metric is hard to explain, go back to the target, counting unit, scope, and source. Do not use a single overall percentage in place of understanding the execution path.
 
-## 19. Bài thực hành và mẫu bàn giao
+## 19. Exercises and Handover Template
 
-### 19.1. Xác định đúng lớp quan sát
+### 19.1. Identify the Right Observation Layer
 
-Với mỗi tình huống, chọn điểm bắt đầu và dữ liệu cần thêm:
+For each scenario, choose the starting point and additional data needed:
 
-1. Pipeline không bắt đầu trong 10 phút nhưng các test khi chạy đều nhanh.
-2. Job build thất bại trước khi test runner khởi động.
-3. Một test lỗi trên một runtime nhưng pass trên runtime khác.
-4. Final pipeline pass sau nhiều lần retry.
-5. Pipeline vẫn chậm sau khi đã giảm thời gian một nhánh test song song.
-6. Test bị bỏ qua sau một thay đổi liên quan dependency.
+1. A pipeline does not start for 10 minutes, but tests run fast once started.
+2. The build job fails before the test runner starts.
+3. A test fails on one runtime but passes on another.
+4. The final pipeline passes after multiple retries.
+5. The pipeline remains slow after reducing the duration of one parallel test branch.
+6. Tests are skipped after a dependency-related change.
 
-Câu trả lời cần giải thích vì sao chọn pipeline hoặc test view, giả thuyết nào cần kiểm tra và điều gì chưa biết. Không chỉ ghi tên một sản phẩm.
+Answers should explain why the pipeline or test view is chosen, which hypotheses need testing, and what remains unknown—not just name a product.
 
-### 19.2. Thiết kế pilot trên giấy
+### 19.2. Design a Pilot on Paper
 
-Dùng repository tự dựng và viết:
+Use a fabricated repository and write:
 
 ```text
-Repository / pipeline / loại trigger:
-Người phụ trách pipeline và test:
+Repository / pipeline / trigger type:
+Pipeline and test owners:
 CI provider / runner:
-Ngôn ngữ và framework:
-Cách thu thập pipeline:
-Cách báo test và các giới hạn tính năng:
-Metadata để liên kết:
-Một execution và một test dùng kiểm tra dữ liệu:
+Language and framework:
+Pipeline collection method:
+Test reporting method and feature limitations:
+Metadata for linking:
+One execution and one test for data verification:
 
-Mục tiêu cải thiện:
-Baseline, đơn vị và mẫu số:
-Bottleneck hoặc failure đã quan sát:
-Thay đổi đề xuất:
-Phạm vi và điều kiện đánh giá:
-Chỉ số chất lượng cần giữ:
-Usage/tài nguyên cần đọc:
-Kết quả có thể khiến dừng hoặc điều chỉnh:
+Improvement goal:
+Baseline, unit, and denominator:
+Observed bottleneck or failure:
+Proposed change:
+Evaluation scope and conditions:
+Quality metrics to preserve:
+Usage/resources to read:
+Outcomes that would trigger stopping or adjusting:
 ```
 
-Đây là mẫu mô tả, không phải file cấu hình để đưa vào CI.
+This is a descriptive template, not a configuration file to put into CI.
 
-### 19.3. Giải thích quan hệ sản phẩm
+### 19.3. Explain Product Relationships
 
-Người học cần mô tả bằng lời: CI/CD Optimization hợp nhất trải nghiệm; CI Visibility giải thích đường thực thi pipeline; Test Optimization giải thích quá trình kiểm thử và các khả năng tối ưu phù hợp. Hai nguồn cần metadata nhất quán để hỗ trợ cùng một điều tra.
+Learners should state verbally: CI/CD Optimization unifies the experience; CI Visibility explains the pipeline execution path; Test Optimization explains the testing process and appropriate optimization capabilities. Both sources need consistent metadata to support the same investigation.
 
-Với tình huống Tests A và Tests B, cần tính đúng thời gian hoàn tất và phân biệt nó với tổng job-phút. Với tình huống retry/skip, cần nêu vì sao kết quả cuối chưa đủ để đánh giá chất lượng tín hiệu.
+For the Tests A and Tests B scenario, calculate completion time accurately and distinguish it from total job-minutes. For the retry/skip scenario, explain why the final result alone is insufficient to evaluate signal quality.
 
-### 19.4. Tiêu chí hoàn thành
+### 19.4. Completion Criteria
 
-Một bản bàn giao tốt cho người khác biết đang quan sát lớp nào, dữ liệu bao phủ tới đâu, cần cải thiện điều gì và cách xác minh kết quả. Nó cũng chỉ ra khả năng liên quan nào cần thiết lập riêng thay vì suy từ tên giao diện.
+A good handover lets others know which layer is being observed, how far the data covers, what needs improvement, and how results are verified. It also points out which related capabilities require separate setup rather than inferring from the UI name.
 
-CI/CD Optimization có giá trị khi giúp nhóm nối từ một pipeline chậm hoặc lỗi tới đúng nguyên nhân cần điều tra và một cải thiện đo được. Giữ rõ quan hệ giữa pipeline, test, tài nguyên và chính sách chất lượng để tối ưu tốc độ mà vẫn hiểu được mức tin cậy của kết quả.
+CI/CD Optimization is valuable when it helps teams connect a slow or failing pipeline to the right root cause to investigate and a measurable improvement. Keep the relationships among pipelines, tests, resources, and quality policies clear so you optimize speed while still understanding how trustworthy the results are.

@@ -1,111 +1,111 @@
-# Ánh xạ OTel metrics, histogram và temporality
+# Mapping OTel Metrics, Histograms, and Temporality
 
-Một metric đi từ OpenTelemetry vào Datadog không chỉ mang tên và giá trị. Kiểu điểm dữ liệu, đơn vị, thuộc tính, cửa sổ thời gian và cách chuyển đổi trên đường gửi đều quyết định cách đọc nó. Một biểu đồ có số liệu vẫn có thể sai ngữ nghĩa nếu cộng các cumulative totals, lấy trung bình các percentile hoặc chia hai chỉ số không cùng phạm vi.
+A metric flowing from OpenTelemetry into Datadog carries more than a name and value. Data point type, unit, attributes, time window, and transformations along the delivery path all govern how it should be read. A chart with numbers can still be semantically wrong if it sums cumulative totals, averages percentiles, or divides two metrics with mismatched scopes.
 
-Bài học này hướng dẫn phân biệt các lớp đó, đọc histogram và chọn temporality phù hợp. Các ví dụ dùng `orders-api` với dữ liệu giả đã biết trước. Mapping thực tế phải được xác nhận theo SDK, Agent/Collector, exporter và đường intake đang triển khai.
+This lesson walks through separating those layers, reading histograms, and choosing appropriate temporality. Examples use `orders-api` with known synthetic data. Actual mapping must be verified against the deployed SDK, Agent/Collector, exporter, and intake path.
 
-## 1. Ba lớp kiểu dữ liệu cần tách riêng
+## 1. Three data-type layers to separate
 
-| Lớp | Ví dụ | Câu hỏi cần trả lời |
+| Layer | Example | Question to answer |
 | --- | --- | --- |
-| Instrument trong code | Counter, UpDownCounter, Gauge, Histogram | Ứng dụng ghi loại measurement nào? |
-| Metric data stream trong OTLP | Sum, Gauge, Histogram, ExponentialHistogram | SDK đã tổng hợp và biểu diễn dữ liệu ra sao? |
-| Kiểu/aggregation ở Datadog | Count, gauge, distribution hoặc histogram theo đường ingest hỗ trợ | Backend lưu và truy vấn số liệu như thế nào? |
+| Instrument in code | Counter, UpDownCounter, Gauge, Histogram | What kind of measurement does the app record? |
+| Metric data stream in OTLP | Sum, Gauge, Histogram, ExponentialHistogram | How did the SDK aggregate and represent the data? |
+| Type/aggregation in Datadog | Count, gauge, distribution, or histogram per supported ingest path | How does the backend store and query the numbers? |
 
-Một Counter instrument không phải lời hứa rằng backend sẽ lưu nguyên một đường cumulative tăng mãi. Một Histogram instrument cũng không tự đồng nghĩa metric type HISTOGRAM của DogStatsD.
+A Counter instrument is not a promise that the backend stores an endlessly rising cumulative curve. Nor does a Histogram instrument automatically equal DogStatsD's HISTOGRAM metric type.
 
-OTel API ghi measurements; SDK và Views có thể quyết định aggregation của metric stream. Đọc tên instrument chỉ là bước đầu, chưa đủ để biết payload cuối. [Tài liệu OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/).
+The OTel API records measurements; the SDK and Views can determine the metric stream's aggregation. Reading the instrument name is only the first step, insufficient to know the final payload. [OpenTelemetry Metrics documentation](https://opentelemetry.io/docs/concepts/signals/metrics/).
 
-Khi review một metric quan trọng, ghi đủ hợp đồng:
+When reviewing an important metric, document the full contract:
 
 ```text
-Tên và mục đích
-Instrument nguồn
+Name and purpose
+Source instrument
 OTLP data point type
 Unit
 Attributes/resource identity
-Monotonicity nếu là Sum
-Temporality nếu áp dụng
-Export interval và đường ingest
-Kiểu/aggregation thực tế trong Datadog
-Query/dashboard/monitor sử dụng nó
+Monotonicity if Sum
+Temporality if applicable
+Export interval and ingest path
+Actual type/aggregation in Datadog
+Queries/dashboards/monitors using it
 ```
 
-## 2. Instrument phải khớp câu hỏi nghiệp vụ
+## 2. The instrument must match the business question
 
-Ví dụ lựa chọn:
+Selection examples:
 
-| Câu hỏi | Instrument có thể phù hợp | Sai lầm cần tránh |
+| Question | Suitable instrument | Mistake to avoid |
 | --- | --- | --- |
-| Có bao nhiêu đơn được xử lý? | Counter tăng cho mỗi kết quả đã định nghĩa | Ghi tổng từ đầu process vào Counter tăng dần mỗi lần |
-| Đang có bao nhiêu tác vụ hoạt động? | UpDownCounter hoặc observable instrument phù hợp | Chỉ tăng mà quên giảm ở nhánh lỗi/hủy |
-| Nhiệt độ hoặc giá trị hiện tại là bao nhiêu? | Gauge theo semantics của nguồn | Cộng các snapshot theo thời gian như event count |
-| Phân bố thời gian xử lý là gì? | Histogram ghi duration của từng thao tác | Chỉ ghi trung bình rồi kỳ vọng khôi phục p95 |
+| How many orders were processed? | Counter incremented per defined outcome | Writing running total since process start into an additive Counter each time |
+| How many tasks are currently active? | UpDownCounter or suitable observable instrument | Incrementing without decrementing on error/cancel branches |
+| What is the current temperature or value? | Gauge matching source semantics | Summing snapshots over time like an event count |
+| What is the distribution of processing time? | Histogram recording duration of each operation | Recording only an average and expecting to recover p95 |
 
-Các instrument có cách ghi khác nhau: một lời gọi `add(1)` tăng bộ đếm khác với một callback báo tổng hiện tại. Chọn theo API ngôn ngữ và nguồn dữ liệu, không dựa vào tên metric có chữ `count`.
+Instruments record differently: an `add(1)` call increments a counter differently from a callback reporting a current total. Choose based on language API and data source, not because the metric name contains `count`.
 
-Một metric đếm “lần thử thanh toán” cũng khác “đơn hàng thanh toán thất bại cuối cùng”. Nếu mỗi đơn retry ba lần, cả hai có thể cùng đúng nhưng khác mẫu số. Ghi định nghĩa trước khi dùng làm error rate.
+A metric counting "payment attempts" also differs from "orders with final payment failure." If each order retries three times, both can be right while having different denominators. Document definitions before using them in error rates.
 
-## 3. Đọc OTLP Sum theo monotonicity và temporality
+## 3. Read OTLP Sum by monotonicity and temporality
 
-Sum có tính cộng theo mô hình của nó. Hai đặc tính cần đọc là:
+Sum is additive according to its model. Two properties to inspect are:
 
-| Đặc tính | Câu hỏi |
+| Property | Question |
 | --- | --- |
-| Monotonicity | Measurement tổng có chỉ tăng theo semantics hay có thể tăng/giảm? |
-| Temporality | Giá trị bao phủ một khoảng mới hay cộng từ một điểm bắt đầu? |
+| Monotonicity | Can the total measurement only increase semantically, or can it go up and down? |
+| Temporality | Does the value cover a new interval or accumulate from a start point? |
 
-Trong tài liệu mapping OTLP của Datadog, delta sums được chuyển thành count; cumulative monotonic sums được lấy chênh lệch; cumulative non-monotonic sums được biểu diễn dạng gauge. Xác nhận phiên bản và đường ingest trước khi áp quy tắc vào metric cụ thể. [Tham chiếu OTLP Metric Types](https://docs.datadoghq.com/opentelemetry/reference/otlp_metric_types/).
+In Datadog's OTLP mapping documentation, delta sums map to count; cumulative monotonic sums are differenced; cumulative non-monotonic sums are represented as gauge. Verify version and ingest path before applying rules to a specific metric. [OTLP Metric Types reference](https://docs.datadoghq.com/opentelemetry/reference/otlp_metric_types/).
 
-Các nhãn này không phải phép đo sức khỏe ứng dụng. Monotonic counter reset do process mới là một sự kiện lifecycle, không phải số request âm. Non-monotonic value giảm có thể là hành vi hợp lệ, chẳng hạn số tác vụ đang hoạt động giảm khi chúng hoàn tất.
+These labels are not measures of application health. A monotonic counter reset from a new process is a lifecycle event, not negative requests. A non-monotonic value decreasing can be normal behavior, such as active tasks dropping as they complete.
 
-Không đổi một giá trị hiện tại thành count chỉ vì muốn dashboard có hàm tổng. Phải giữ đúng ý nghĩa của nguồn trước khi chọn biểu diễn.
+Do not turn a current gauge value into a count just because you want a sum function on a dashboard. Preserve the source's meaning before choosing a representation.
 
-## 4. Delta và cumulative biểu diễn cùng công việc bằng hai cách
+## 4. Delta and cumulative express the same work two ways
 
-Giả sử process bắt đầu ở `t0`, ba cửa sổ liên tiếp đều dài 10 giây:
+Suppose a process starts at `t0`, with three consecutive 10-second windows:
 
-| Cửa sổ | Request mới | Delta report | Cumulative report |
+| Window | New requests | Delta report | Cumulative report |
 | --- | --- | --- | --- |
 | (t0, t1] | 10 | 10 | 10 |
 | (t1, t2] | 5 | 5 | 15 |
 | (t2, t3] | 9 | 9 | 24 |
 
-Tổng request của 30 giây là:
+Total requests over the 30 seconds:
 
 ```text
 Delta:      10 + 5 + 9 = 24
-Cumulative: giá trị cuối 24, nếu đã biết start và coverage phù hợp
-Sai:        10 + 15 + 24 = 49
+Cumulative: final value 24, given known start and proper coverage
+Wrong:      10 + 15 + 24 = 49
 ```
 
-Với cumulative, các điểm lặp lại phần lịch sử đã có. Với delta, các cửa sổ liên tiếp không chồng lấn theo stream liên tục. Timestamps bắt đầu/kết thúc là dữ liệu quan trọng để nhận diện khoảng và reset. [Tài liệu OTel Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
+With cumulative, points repeat prior history. With delta, consecutive windows are non-overlapping across a continuous stream. Start/end timestamps are essential data for identifying intervals and resets. [OTel Metrics Data Model documentation](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
 
-Trong ví dụ delta, rate từng cửa sổ là 1; 0,5; 0,9 request/giây. Tổng 24 request và rate trung bình 0,8 request/giây là hai cách biểu diễn khác nhau, không phải hai metric có thể cộng với nhau.
+In the delta example, per-window rates are 1, 0.5, and 0.9 requests/second. A total of 24 requests and an average rate of 0.8 requests/second are two different representations, not two metrics to add together.
 
-Khi Datadog đã chuyển thành count/rate theo pipeline, chọn aggregation/query phù hợp với kiểu đã nhận. Không tự lấy đạo hàm thêm chỉ vì instrument ban đầu là Counter.
+Once Datadog converts the stream to count/rate along the pipeline, pick queries/aggregations matching the ingested type. Do not take an extra derivative just because the original instrument was a Counter.
 
-## 5. Temporality không phải export interval hoặc rollup
+## 5. Temporality is not export interval or rollup
 
-Ba khái niệm độc lập:
+Three independent concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Temporality | Phạm vi thời gian mà giá trị tổng hợp đại diện |
-| Export/collection interval | Nhịp SDK thu và gửi dữ liệu |
-| Query rollup | Cách backend tổng hợp các điểm để hiển thị/tính toán |
+| Temporality | Time span the aggregated value represents |
+| Export/collection interval | Cadence at which the SDK collects and sends data |
+| Query rollup | How the backend aggregates points for display/calculation |
 
-Một exporter có thể gửi cumulative mỗi 10 giây hoặc mỗi 60 giây. Một dashboard rollup 5 phút không làm payload cumulative thành delta.
+An exporter can send cumulative every 10 seconds or every 60 seconds. A 5-minute dashboard rollup does not turn a cumulative payload into delta.
 
-Ví dụ đổi export interval từ 10 lên 60 giây có thể làm một điểm delta chứa nhiều request hơn vì cửa sổ dài hơn. Không kết luận traffic tăng sáu lần chỉ từ chiều cao của điểm count nếu query chưa chuẩn hóa theo thời gian.
+For instance, changing the export interval from 10 to 60 seconds can put more requests into each delta point because the window is longer. Do not conclude traffic jumped sixfold from point height on a count graph if the query is not time-normalized.
 
-Với gauge, hãy xác định phép tổng hợp theo thời gian muốn dùng: last, average hay maximum có ý nghĩa khác nhau. Tổng các snapshot queue length không phải số job đã đi qua queue.
+For gauges, clarify the desired time aggregation: last, average, or maximum mean different things. Summing queue-length snapshots does not yield the number of jobs that passed through the queue.
 
-Khi so sánh trước/sau, giữ hoặc giải thích thay đổi export interval, rollup và aggregation. Nếu cả ba cùng đổi, một đường graph khác hình dạng chưa đủ nói ứng dụng đổi hành vi.
+When comparing before and after, keep or account for changes in export interval, rollup, and aggregation. If all three change together, a differently shaped graph curve does not prove application behavior changed.
 
-## 6. Reset, điểm đầu và mất state khi chuyển cumulative sang delta
+## 6. Resets, initial points, and state loss when converting cumulative to delta
 
-Cumulative-to-delta cần biết điểm trước của cùng stream. Với các giá trị:
+Cumulative-to-delta conversion needs the prior point of the same stream. Given values:
 
 ```text
 t1: 100
@@ -113,277 +113,277 @@ t2: 130
 t3: 170
 ```
 
-chênh lệch giữa những điểm đã biết là 30 rồi 40. Nhưng khi consumer vừa khởi động ở t1, không thể mặc định 100 là công việc mới của cửa sổ hiện tại. Nó có thể đã tích lũy từ nhiều giờ trước.
+the differences between known points are 30 then 40. Yet when a consumer first starts at t1, it cannot assume 100 is new work in the current window. It may have accumulated for hours beforehand.
 
-Sau restart ứng dụng:
-
-```text
-Trước restart: 170 với start time cũ
-Sau restart:     3 với start time mới
-```
-
-Đây không phải delta -167. Cần nhận diện lifecycle mới thay vì làm số âm rồi che bằng hàm clamp tùy ý.
-
-Datadog hướng dẫn ưu tiên delta cho các kiểu phù hợp để giảm phụ thuộc state và khoảng trống tại startup khi phải chuyển đổi cumulative. Cumulative conversion còn yêu cầu các điểm cùng series đến đúng thành phần giữ state. [Hướng dẫn Producing Delta Temporality Metrics](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/).
-
-Không dùng “không có dữ liệu ở điểm đầu” làm bằng chứng ứng dụng không xử lý request. Hãy xem start timestamp, trạng thái consumer và chính sách xử lý initial point.
-
-## 7. Scale Collector có thể làm thay đổi phép đo
-
-Giả sử một cumulative series lần lượt tới Collector A, B rồi A:
+After an application restart:
 
 ```text
-Nguồn: 100 → 130 → 170
-A thấy: 100 →       170
-B thấy:       130
+Before restart: 170 with old start time
+After restart:    3 with new start time
 ```
 
-Mỗi consumer có một phần lịch sử khác nhau. Nếu cả hai đều tự lấy chênh lệch, kết quả có thể mất khoảng hoặc sai so với chuỗi mong muốn, tùy chính sách initial/reset.
+This is not a delta of -167. The new lifecycle must be recognized rather than producing negative numbers and hiding them with arbitrary clamping.
 
-Collector cumulative-to-delta processor là thành phần có state. Cần routing giữ liên tục các điểm của cùng stream đến nơi xử lý state phù hợp; restart, reshard hoặc state eviction đều phải được đánh giá. [README chính thức của cumulative-to-delta processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/cumulativetodeltaprocessor/README.md).
+Datadog recommends preferring delta for applicable types to reduce state dependency and startup gaps when converting cumulative. Cumulative conversion also requires points of the same series to reach the same stateful component. [Producing Delta Temporality Metrics guide](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/).
 
-Khi có thể cấu hình nguồn phát delta đúng semantics, cân nhắc làm gần nguồn để đơn giản hóa đường sau. Nếu cần chuyển ở Collector:
+Do not treat "no data at the initial point" as proof the application processed zero requests. Check start timestamps, consumer state, and initial-point handling policy.
 
-- Xác nhận component/name hỗ trợ trong distribution và phiên bản.
-- Chọn chính sách initial point và state lifetime có lý do.
-- Giữ stream identity trước bước chuyển.
-- Kiểm chứng restart và thay đổi số replica bằng dữ liệu biết trước.
+## 7. Scaling Collectors can alter measurements
 
-Đặt processor vào YAML chưa làm nó chạy; phải nối vào metrics pipeline. Tránh thêm một bước chuyển chỉ vì thấy tên nó trong ví dụ khác mà chưa biết payload đã là delta hay cumulative.
-
-## 8. Histogram giữ một quần thể measurements
-
-Một OTLP histogram không phải danh sách mọi duration. Nó tóm tắt quần thể thành count, sum, buckets và các trường tùy chọn theo loại dữ liệu.
-
-Ví dụ bốn duration tính bằng giây:
+Suppose a cumulative series arrives alternately at Collector A, B, then A:
 
 ```text
-0,05 ; 0,12 ; 0,20 ; 0,80
+Source: 100 → 130 → 170
+A sees: 100 →       170
+B sees:       130
 ```
 
-Với explicit boundaries:
+Each consumer holds a different fragment of history. If both compute deltas independently, results can miss intervals or diverge from the expected series depending on initial/reset policies.
+
+The Collector cumulative-to-delta processor is stateful. Routing must keep points of the same stream hitting the right stateful processor consistently; restarts, resharding, or state eviction must all be evaluated. [Official cumulative-to-delta processor README](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/cumulativetodeltaprocessor/README.md).
+
+Where sources can emit delta with accurate semantics, consider doing so close to the source to simplify downstream pipelines. If converting in the Collector:
+
+- Confirm component/name support in the distribution and version.
+- Choose initial-point and state-lifetime policies deliberately.
+- Preserve stream identity prior to the conversion step.
+- Verify restarts and replica count changes with known data.
+
+Placing the processor in YAML does not make it run; it must be wired into the metrics pipeline. Avoid adding a conversion step just from seeing it in another example without knowing whether the payload is already delta or cumulative.
+
+## 8. Histograms capture a population of measurements
+
+An OTLP histogram is not a list of every individual duration. It summarizes the population into count, sum, buckets, and optional fields depending on data type.
+
+Example with four durations in seconds:
 
 ```text
-0,1 ; 0,5 ; 1,0
+0.05 ; 0.12 ; 0.20 ; 0.80
 ```
 
-bảng bucket của bài là:
+With explicit boundaries:
 
-| Khoảng | Số observations |
+```text
+0.1 ; 0.5 ; 1.0
+```
+
+the lesson's bucket table is:
+
+| Range | Observations |
 | --- | --- |
-| (-∞, 0,1] | 1 |
-| (0,1, 0,5] | 2 |
-| (0,5, 1,0] | 1 |
-| (1,0, +∞) | 0 |
+| (-∞, 0.1] | 1 |
+| (0.1, 0.5] | 2 |
+| (0.5, 1.0] | 1 |
+| (1.0, +∞) | 0 |
 
-Các bất biến có thể kiểm tra bằng dữ liệu gốc:
+Invariants checkable against raw data:
 
 ```text
 Count = 1 + 2 + 1 + 0 = 4
-Sum = 0,05 + 0,12 + 0,20 + 0,80 = 1,17 giây
-Mean = 1,17 / 4 = 0,2925 giây
+Sum = 0.05 + 0.12 + 0.20 + 0.80 = 1.17 seconds
+Mean = 1.17 / 4 = 0.2925 seconds
 ```
 
-Đừng nhầm OTLP per-bucket counts trong ví dụ với các giá trị `le` lũy kế thường thấy trong một dạng exposition Prometheus. Nếu quy đổi biểu diễn đó, các count lũy kế tương ứng sẽ là 1, 3, 4, 4; cộng chúng sẽ đếm lặp.
+Do not confuse OTLP per-bucket counts in this example with cumulative `le` values commonly seen in Prometheus exposition formats. Converted to that representation, cumulative counts would be 1, 3, 4, 4; summing them would double count.
 
-Khi nhận dữ liệu, kiểm tra representation trước khi dùng công thức; tên `bucket` không đủ phân biệt hai dạng.
+When ingesting data, verify representation before applying formulas; the word `bucket` alone does not distinguish the two formats.
 
-## 9. Histogram có hai chiều “cumulative” dễ nhầm
+## 9. Histograms have two "cumulative" dimensions easily confused
 
-Một chiều là bucket structure; chiều khác là aggregation temporality theo thời gian.
+One dimension is bucket structure; the other is aggregation temporality over time.
 
-| Chiều | Ví dụ |
+| Dimension | Example |
 | --- | --- |
-| Count theo bucket value range | Mỗi khoảng có bao nhiêu observations |
-| Temporality theo thời gian | Histogram bao quần thể trong khoảng mới hay từ start time |
+| Count per bucket value range | How many observations fall in each range |
+| Temporality over time | Whether the histogram covers a new interval or since start time |
 
-Một explicit histogram có per-bucket counts vẫn có thể mang cumulative temporality. “Buckets không lũy kế theo boundary” không có nghĩa nó là delta theo thời gian.
+An explicit histogram with per-bucket counts can still carry cumulative temporality. "Non-cumulative buckets by boundary" does not mean delta over time.
 
-Ví dụ cùng boundaries, cửa sổ sau thêm hai duration 0,08 và 0,30 giây:
+Example with the same boundaries, adding two durations of 0.08 and 0.30 seconds in the next window:
 
 ```text
-Delta cửa sổ sau:
+Delta next window:
   bucket counts = [1, 1, 0, 0]
   count = 2
-  sum = 0,38 giây
+  sum = 0.38 seconds
 
-Cumulative gồm cả hai cửa sổ:
+Cumulative covering both windows:
   bucket counts = [2, 3, 1, 0]
   count = 6
-  sum = 1,55 giây
+  sum = 1.55 seconds
 ```
 
-Nếu start và cấu trúc tương thích, phép chênh lệch cumulative có thể xác định phần mới của count/sum/buckets. Không lấy chênh lệch tùy ý giữa histogram thuộc hai process, hai bộ boundaries hoặc hai identity đã bị gộp.
+When start time and structure are compatible, differencing cumulative histograms can yield new count/sum/buckets. Never arbitrarily difference histograms across two processes, two boundary sets, or merged identities.
 
-Min/max của cumulative cũng không thể được biến thành min/max của khoảng mới chỉ bằng phép trừ. Cực trị cả đời process không chứa đủ lịch sử để làm việc đó.
+Cumulative min/max also cannot be turned into new-interval min/max simply by subtraction. Process-lifetime extrema do not contain enough history for that.
 
-## 10. Explicit và exponential histogram
+## 10. Explicit and exponential histograms
 
-| Kiểu | Đặc điểm cần hiểu khi thiết kế |
+| Type | Design characteristics to understand |
 | --- | --- |
-| Explicit bucket histogram | Boundaries được khai cụ thể; thuận tiện nếu cần ranh giới quan tâm rõ |
-| Exponential histogram | Buckets theo cấu trúc exponential/scale; phù hợp dải giá trị rộng với độ phân giải tương ứng |
+| Explicit bucket histogram | Boundaries declared explicitly; convenient when specific thresholds matter |
+| Exponential histogram | Buckets follow exponential/scale structure; fits wide value ranges with matching resolution |
 
-Không có kiểu nào tự tạo lại từng observation đã mất. Khi dữ liệu được nén thành buckets, backend suy ra thống kê theo độ phân giải có sẵn.
+Neither type reconstructs individual discarded observations. Once compressed into buckets, the backend derives statistics at the available resolution.
 
-Với explicit buckets, chọn boundary quanh mức cần phân tích. Nếu mục tiêu là số request trên 0,5 giây, boundary 0,5 giúp phép đếm trong ví dụ rõ hơn. Nếu bucket kéo từ 0,1 đến 10 giây, không thể biết chính xác bao nhiêu observation trong bucket đó vượt 0,5 chỉ từ bucket count.
+With explicit buckets, place boundaries around thresholds of interest. If targeting requests over 0.5 seconds, a 0.5 boundary clarifies the example's count. If a bucket spans 0.1 to 10 seconds, you cannot tell precisely how many observations in that bucket exceeded 0.5 from the bucket count alone.
 
-Exponential histogram cần support scale/translation của pipeline. Chuyển đổi giữa kiểu hoặc hạ độ phân giải có thể thay độ chính xác và biểu diễn. Giữ cấu hình SDK/View và thông tin pipeline trong bản ghi metric để giải thích chênh lệch sau nâng cấp. [Đặc tả OTel Metrics SDK về aggregation](https://opentelemetry.io/docs/specs/otel/metrics/sdk/).
+Exponential histograms require pipeline scale/translation support. Converting between types or reducing resolution can change precision and representation. Keep SDK/View configs and pipeline details in the metric record to explain post-upgrade differences. [OTel Metrics SDK aggregation specification](https://opentelemetry.io/docs/specs/otel/metrics/sdk/).
 
-Không đổi buckets chỉ để biểu đồ đẹp hơn mà không đánh giá ảnh hưởng monitor/SLO và khả năng so sánh với dữ liệu trước đó.
+Do not alter buckets just to make charts look smoother without assessing impact on monitors/SLOs and comparability with prior data.
 
-## 11. Ánh xạ histogram vào Datadog phải xét đường và phiên bản
+## 11. Histogram mapping in Datadog depends on path and version
 
-Tránh khẳng định mọi OTLP histogram luôn được lưu cùng một kiểu ở mọi cấu hình. Datadog có các đường Agent OTLP, Collector/Datadog Exporter và direct OTLP intake; lịch sử cùng phiên bản của translator có thể khác nhau.
+Avoid claiming every OTLP histogram is always stored as the same type across all configurations. Datadog has Agent OTLP, Collector/Datadog Exporter, and direct OTLP intake paths; translator history and versions can differ.
 
-Với direct OTLP metrics intake hiện hành, tài liệu Datadog yêu cầu delta và mô tả explicit/exponential histograms được lưu native với bucket structure. Các tùy chọn histogram translation cũ của đường này có thể đã không còn tác dụng theo thay đổi được công bố. [Tài liệu Direct OTLP Metrics Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
+For current direct OTLP metrics intake, Datadog documentation requires delta and states explicit/exponential histograms are stored natively with bucket structure. Legacy histogram translation options on that path may no longer take effect per published changes. [Direct OTLP Metrics Intake documentation](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
 
-Với Agent/Collector đang vận hành, kiểm tra release/component và metric metadata thực tế. Nếu histogram được dịch thành distribution hoặc các series thành phần theo cấu hình cũ, query cùng suffix/aggregation cần phản ánh đúng biểu diễn đó.
+For running Agents/Collectors, check the release/component and actual metric metadata. If histograms are translated into distributions or component series under older configs, queries and suffixes/aggregations must reflect that representation.
 
-Một checklist mapping cho một histogram:
+A mapping checklist for a histogram:
 
 ```text
-Đường ingest và phiên bản translator
+Ingest path and translator version
 OTLP histogram type + temporality + unit
-Tên metric sau mapping
-Kiểu lưu được Metrics Catalog/Explorer báo cáo
-Count/sum/min/max và percentile có thể query thế nào
-Tag/resource được giữ hoặc biến đổi ra sao
-Các cấu hình legacy còn hiệu lực không
+Metric name after mapping
+Storage type reported by Metrics Catalog/Explorer
+How count/sum/min/max and percentiles can be queried
+How tags/resources are kept or transformed
+Whether legacy configs still apply
 ```
 
-Không tự tìm `<name>.sum` và `<name>.count` rồi kết luận mất dữ liệu nếu đường hiện tại cung cấp aggregation trực tiếp trên metric histogram. Ngược lại, không xóa dashboard suffix cũ trước khi kiểm tra chúng đang dựa vào representation nào.
+Do not look for `<name>.sum` and `<name>.count` and conclude data is missing if the current path supports direct aggregation on the histogram metric. Conversely, do not delete old suffix dashboards before checking which representation they query.
 
-## 12. Gộp count và sum trước khi tính trung bình
+## 12. Aggregate count and sum before computing a mean
 
-Giả sử hai instance trong cùng cửa sổ:
+Suppose two instances in the same window:
 
-| Instance | Observations | Mean duration | Tổng duration |
+| Instance | Observations | Mean duration | Total duration |
 | --- | --- | --- | --- |
-| A | 100 | 0,1 giây | 10 giây |
-| B | 1 | 1 giây | 1 giây |
+| A | 100 | 0.1 seconds | 10 seconds |
+| B | 1 | 1 second | 1 second |
 
-Trung bình toàn bộ observations:
+Mean across all observations:
 
 ```text
 Global mean = (10 + 1) / (100 + 1)
-            ≈ 0,10891 giây
+            ≈ 0.10891 seconds
 ```
 
-Lấy trung bình hai mean `(0,1 + 1)/2 = 0,55` giây là cho mỗi instance trọng số như nhau, không phải mỗi request.
+Averaging the two means `(0.1 + 1)/2 = 0.55` seconds weights each instance equally rather than each request.
 
-Khi query trên Datadog, dùng phép gộp quần thể được biểu diễn đúng thay vì trung bình các giá trị đã tổng hợp ngoài ý định. Xác định muốn “mean của mọi request” hay “mean giữa các instance” trước khi chọn query.
+When querying in Datadog, use population-level aggregation for the represented type instead of unintentionally averaging pre-aggregated values. Clarify whether you want "mean of all requests" or "mean across instances" before writing the query.
 
-Với một request có nhiều lần ghi histogram, count histogram là số measurements, chưa chắc số request. Nếu mỗi retry đều ghi duration, trung bình sẽ mô tả lần thử; muốn request duration cuối cùng cần nguồn khác hoặc vị trí ghi khác.
+When a single request records a histogram multiple times, histogram count reflects measurements, not necessarily requests. If every retry records duration, the mean describes attempts; getting final request duration requires a different source or recording site.
 
-## 13. Percentile không gộp bằng cách lấy trung bình
+## 13. Percentiles cannot be combined by averaging
 
-`p95` của A và B không đủ để khôi phục p95 toàn service. Mỗi percentile chỉ là một thống kê của quần thể riêng; nó không chứa đầy đủ phân bố cùng trọng số.
+`p95` of A and B is insufficient to recover the overall service p95. Each percentile is merely a statistic of its own population; it lacks the full distribution and weights.
 
-Thậm chí trung bình có trọng số của các p95 cũng không phải công thức p95 toàn bộ. Cần gộp phân bố tương thích trước, rồi tính percentile từ quần thể được gộp theo khả năng backend.
+Even a weighted average of p95 values is not the formula for overall p95. Compatible distributions must be merged first, then percentiles computed from the combined population per backend capabilities.
 
-Nếu pipeline đưa dữ liệu thành Datadog distribution, dùng aggregation của distribution để phân tích toàn tập phù hợp; đừng thay bằng một gauge có tên `latency.p95`. [Tài liệu Datadog Distributions](https://docs.datadoghq.com/metrics/distributions/).
+If the pipeline routes data into a Datadog distribution, use distribution aggregations for proper whole-set analysis rather than replacing it with a gauge named `latency.p95`. [Datadog Distributions documentation](https://docs.datadoghq.com/metrics/distributions/).
 
-Với bucket histogram, percentile có độ chính xác phụ thuộc cấu trúc bucket và thuật toán backend; không gọi đó là p95 chính xác đến từng microsecond của dữ liệu thô nếu nguồn không cung cấp độ phân giải ấy.
+With bucketed histograms, percentile accuracy depends on bucket structure and backend algorithms; do not call it microsecond-exact raw p95 if the source does not supply that resolution.
 
-Phân biệt hai câu hỏi:
+Distinguish two questions:
 
 ```text
-95% mọi measurements của service dưới bao nhiêu?
+Below what value do 95% of all service measurements fall?
 
-Có bao nhiêu instance có p95 riêng vượt ngưỡng?
+How many instances have their own p95 exceeding the threshold?
 ```
 
-Cả hai có thể hữu ích, nhưng cần nguồn và aggregation khác nhau. Không đặt cùng nhãn “service p95” cho hai biểu đồ.
+Both can be useful, yet require different sources and aggregations. Never label two such charts identically as "service p95."
 
-## 14. Đơn vị và scale phải được giữ xuyên suốt
+## 14. Units and scale must stay consistent end to end
 
-Ví dụ histogram nguồn ghi giây:
+Suppose a source histogram records seconds:
 
 ```text
-Value = 0,2
+Value = 0.2
 Unit = s
 ```
 
-Nếu dashboard hiển thị milliseconds, nó có thể biểu diễn 200 ms bằng metadata/display unit phù hợp. Đừng vừa nhân dữ liệu với 1.000 trong processor vừa để một lớp khác tiếp tục đổi giây sang milliseconds mà không kiểm tra.
+If a dashboard displays milliseconds, it can show 200 ms via appropriate metadata/display units. Do not both multiply values by 1,000 in a processor and let another layer convert seconds to milliseconds without checking.
 
-Các tình huống cần kiểm tra:
+Cases to watch:
 
-| Dấu hiệu | Giả thuyết |
+| Symptom | Hypothesis |
 | --- | --- |
-| Latency sai khoảng 1.000 lần | Seconds/milliseconds bị hiểu sai hoặc chuyển hai lần |
-| Sum tăng theo traffic nhưng mean không hợp lý | Count/sum khác phạm vi hoặc khác đơn vị |
-| Một version có cùng tên metric nhưng khác type | Đăng ký instrument hoặc pipeline mapping đổi |
-| Histogram có count nhưng không có phân bố hữu ích | Buckets thiếu/thô hoặc representation không như query mong đợi |
+| Latency off by ~1,000x | Seconds/milliseconds misinterpreted or converted twice |
+| Sum grows with traffic yet mean looks wrong | Count/sum have mismatched scope or units |
+| One version has same metric name but different type | Instrument registration or pipeline mapping changed |
+| Histogram has count but no useful distribution | Buckets missing/coarse or representation differs from query expectation |
 
-Giữ unit, type và ý nghĩa ổn định cho cùng metric name. Đừng phát cùng tên như gauge ở một process và histogram ở process khác để “giữ tương thích dashboard”. Xác định kế hoạch migration rõ khi hợp đồng dữ liệu phải đổi. [Tài liệu Datadog Metric Types](https://docs.datadoghq.com/metrics/types/).
+Keep unit, type, and meaning stable for a given metric name. Never emit the same name as a gauge in one process and a histogram in another to "stay dashboard-compatible." Plan a clear migration when a data contract must change. [Datadog Metric Types documentation](https://docs.datadoghq.com/metrics/types/).
 
-## 15. Identity và cardinality ảnh hưởng cả tính đúng
+## 15. Identity and cardinality affect correctness too
 
-Một stream không chỉ là metric name. Resource, instrumentation scope và attributes tham gia nhận diện dữ liệu theo mô hình OTel. Với phép chuyển cumulative cần state, gộp nhầm hai process thành một stream có thể làm chênh lệch sai.
+A stream is not just a metric name. Resource, instrumentation scope, and attributes all identify data in the OTel model. With stateful cumulative conversion, accidentally merging two processes into one stream can corrupt deltas.
 
-Ví dụ hai replica độc lập cùng gửi cumulative total nhưng bị làm mất identity trước bước chuyển. Consumer có thể thấy chuỗi xen kẽ từ hai nguồn thay vì một bộ đếm liên tục. Giảm tag không được phép làm hỏng semantics rồi bù bằng filter ở dashboard.
+For example, two independent replicas emit cumulative totals while losing identity before the conversion step. The consumer can see interleaved sequences from two sources instead of one continuous counter. Dropping tags must not break semantics and try to compensate with dashboard filters later.
 
-Phân biệt:
+Distinguish:
 
-- Giữ nhận diện nguồn đủ để chuyển đổi đúng.
-- Chủ động tổng hợp không gian sau bước phù hợp.
-- Chọn tập tag được index/query để quản lý cardinality theo khả năng backend.
+- Preserving sufficient source identity for accurate conversion.
+- Intentionally aggregating dimensions after the appropriate step.
+- Choosing indexed/queryable tags to manage cardinality per backend capabilities.
 
-Chỉ dùng attributes phục vụ phân tích thực tế. `route` chuẩn hóa và nhóm kết quả thường dễ quản lý hơn URL chứa ID, order ID hoặc user ID. Số series tăng là vấn đề chi phí/tài nguyên, nhưng xóa tùy ý attributes cần cho state cũng là rủi ro dữ liệu.
+Use only attributes serving real analysis. Normalized and grouped `route` values are generally far easier to manage than raw URLs with IDs, order IDs, or user IDs. Rising series count is a cost/resource issue, yet arbitrarily stripping attributes needed for state is also a data-integrity risk.
 
-Nếu gộp histogram giữa nhiều nguồn, kiểm tra compatibility của population, unit và bucket representation. Không gộp response size với request duration chỉ vì hai stream có cùng tên do lỗi đặt tên.
+When merging histograms across sources, check compatibility of population, unit, and bucket representation. Never merge response size with request duration just because two streams share a name by naming mistake.
 
-## 16. Cấu hình delta ở đâu và kiểm tra thế nào?
+## 16. Where to configure delta and how to verify
 
-Trong các SDK/exporter hỗ trợ env preference, có thể chọn:
+In SDKs/exporters supporting the environment preference, you can select:
 
 ```text
 OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=Delta
 ```
 
-Support khác theo ngôn ngữ/phiên bản. Đây là preference mà implementation hiểu theo loại instrument; không phải chỉ thị biến gauge thành delta count hoặc bảo đảm mọi nguồn scrape đã đổi. Kiểm tra payload hoặc diagnostics của đúng metric.
+Support varies by language/version. This is a preference interpreted by the implementation per instrument type; it is not an instruction that turns gauges into delta counts or guarantees every scraped source changed. Inspect the payload or diagnostics for the specific metric.
 
-Nếu nguồn không xuất delta theo yêu cầu, Collector có thể là nơi chuyển đổi cho các kiểu hỗ trợ. Chọn một tầng chịu trách nhiệm và ghi cấu hình đó trong hợp đồng metric. Không cùng lúc chỉnh SDK, receiver, processor và exporter mà chưa biết tầng nào thực sự đổi dữ liệu.
+If a source cannot emit delta as required, a Collector can perform conversion for supported types. Pick one layer to own responsibility and record that config in the metric contract. Do not tweak SDK, receiver, processor, and exporter simultaneously without knowing which layer actually alters the data.
 
-Với direct intake yêu cầu delta, tiêu chí phải là payload gửi cuối mang temporality phù hợp, không chỉ “đã đặt biến Delta ở app”. Một receiver scrape hoặc processor khác trên đường có thể tạo/chuyển stream theo semantics khác.
+With direct intake requiring delta, the criterion must be that the final sent payload carries the right temporality, not merely "set the Delta env var in the app." A scrape receiver or other processor along the path may generate/transform streams with different semantics.
 
-Đối chiếu biểu diễn ở ba điểm khi cần: nguồn, trước export cuối và Datadog. Với diagnostics chi tiết, giới hạn vào dữ liệu thử để tránh xuất lượng lớn attributes hoặc giá trị thật vào logs.
+Cross-check representation at three points when needed: source, before final export, and Datadog. For verbose diagnostics, restrict to synthetic test data to avoid logging large attribute sets or real values.
 
-## 17. Xác minh bằng một bộ dữ liệu biết trước
+## 17. Verify with a known dataset
 
-Bộ ca lab nên có ít nhất:
+A lab suite should include at least:
 
-| Ca | Dữ liệu biết trước | Điều cần chứng minh |
+| Case | Known input | What to prove |
 | --- | --- | --- |
-| Counter | 10, 5, 9 events trong ba cửa sổ | Tổng 24, rate phù hợp, không cộng cumulative thành 49 |
-| Gauge | Snapshot 4, 7, 3 | Không xem tổng snapshot là số sự kiện |
-| Histogram | Bốn duration 0,05; 0,12; 0,20; 0,80 giây | Count 4, sum 1,17, mean 0,2925 và buckets đúng |
-| Restart | Process mới sau cumulative sequence | Không có delta âm hoặc spike tổng cũ ngoài ý định |
-| Consumer restart | Collector/Agent restart trong lab | Initial-point policy và khoảng thiếu được hiểu |
-| Hai replica | Mỗi replica có sequence riêng | Không trộn state hoặc phát duplicate |
-| Unit | Giá trị 0,2 giây | Hiển thị 200 ms khi đổi đúng, không 0,2 ms |
-| Không có observation | Cửa sổ rỗng | Phân biệt missing, zero count và gauge không cập nhật |
+| Counter | 10, 5, 9 events across three windows | Total 24, matching rate, not summing cumulative to 49 |
+| Gauge | Snapshots 4, 7, 3 | Snapshot sum is not treated as event count |
+| Histogram | Four durations 0.05; 0.12; 0.20; 0.80 s | Count 4, sum 1.17, mean 0.2925, and accurate buckets |
+| Restart | New process after cumulative sequence | No negative delta or unintended old-total spike |
+| Consumer restart | Collector/Agent restart in lab | Initial-point policy and gap understood |
+| Two replicas | Each replica has its own sequence | No mixed state or duplicate emission |
+| Unit | Value 0.2 seconds | Displays 200 ms when converted accurately, not 0.2 ms |
+| No observations | Empty window | Distinguish missing, zero count, and stale gauge |
 
-Dùng namespace metric thử riêng, ghi identity/time và đợi đúng export interval. Không tạo conflict type với metric production đang tồn tại.
+Use a dedicated test metric namespace, log identity/timestamps, and wait for the exact export interval. Do not create type conflicts with existing production metrics.
 
-Sau khi ingest, kiểm tra metadata và query trước khi đặt monitor. Nếu tổng không khớp, đi theo chuỗi instrumentation → aggregation → temporality → identity → export → mapping → query; không sửa công thức dashboard để ép khớp một lỗi phía trước.
+After ingest, check metadata and queries before adding monitors. If totals mismatch, walk the chain instrumentation → aggregation → temporality → identity → export → mapping → query; do not tweak dashboard formulas to force-fit an upstream bug.
 
-## 18. Những sai lầm cần tránh và bài thực hành
+## 18. Mistakes to avoid and hands-on exercise
 
-| Sai lầm | Cách kiểm tra lại |
+| Mistake | How to re-check |
 | --- | --- |
-| Counter trong code luôn là cumulative gauge ở backend | Đọc OTLP type và mapping thực tế |
-| Cộng mọi cumulative point để ra tổng | Dùng chênh lệch/reset và semantics phù hợp |
-| Delta nghĩa gửi mỗi giây | Temporality và export interval độc lập |
-| Gauge giảm là reset lỗi | Gauge có thể giảm hợp lệ |
-| Histogram count là request count | Kiểm tra mỗi request ghi bao nhiêu measurements |
-| OTLP bucket counts luôn giống Prometheus `le` | Phân biệt per-bucket và cumulative-by-boundary |
-| Lấy trung bình p95 theo host là p95 service | Gộp phân bố phù hợp trước khi tính percentile |
-| Trừ cumulative max sẽ ra max cửa sổ | Cực trị không thể suy như counter delta |
-| Mọi đường Datadog lưu histogram giống nhau | Đối chiếu intake/component/version |
-| Có cùng tên metric nghĩa cùng hợp đồng | Kiểm tra type, unit, identity và semantics |
-| Scale Collector không liên quan temporality | Conversion có state và cần stream continuity |
-| Không có điểm đầu nghĩa không có traffic | Có thể là initial-point policy hoặc thiếu state |
+| Counter in code is always a cumulative gauge in backend | Inspect OTLP type and actual mapping |
+| Summing all cumulative points to get total | Apply differencing/resets and proper semantics |
+| Delta means sending every second | Temporality and export interval are independent |
+| Gauge decreasing is a reset bug | Gauges can legitimately decrease |
+| Histogram count equals request count | Check how many measurements each request records |
+| OTLP bucket counts always match Prometheus `le` | Distinguish per-bucket vs. cumulative-by-boundary |
+| Averaging per-host p95 gives service p95 | Merge compatible distributions before computing percentiles |
+| Subtracting cumulative max gives window max | Extrema cannot be derived like counter deltas |
+| Every Datadog path stores histograms identically | Check intake/component/version |
+| Same metric name implies same contract | Check type, unit, identity, and semantics |
+| Scaling Collector has nothing to do with temporality | Conversion is stateful and needs stream continuity |
+| Missing first point means zero traffic | Could be initial-point policy or missing state |
 
-Bài thực hành: chọn một counter và một duration histogram trong service thử, lập hợp đồng metric rồi phát các giá trị đã biết. Theo dữ liệu qua đường Agent/Collector/intake đang dùng, xác nhận temporality, mapping và các bất biến count/sum/mean. Tiếp tục thử restart cùng hai replica trong lab, ghi phần nào còn thiếu và vì sao. Cuối cùng viết query cho tổng, rate, mean và percentile theo representation thực tế, giải thích phạm vi cùng độ chính xác của từng kết quả.
+Hands-on exercise: choose one counter and one duration histogram in a test service, draft a metric contract, and emit known values. Trace the data through the active Agent/Collector/intake path, confirming temporality, mapping, and count/sum/mean invariants. Next, test a restart and two replicas in the lab, recording what is missing and why. Finally, write queries for total, rate, mean, and percentile matching the actual representation, explaining scope and precision for each result.

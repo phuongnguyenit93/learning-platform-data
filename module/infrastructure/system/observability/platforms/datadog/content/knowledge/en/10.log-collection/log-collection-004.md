@@ -1,23 +1,23 @@
-# Thu thập stdout, stderr và log từ container
+# Collecting Stdout, Stderr, and Container Logs
 
-Trong môi trường container, ứng dụng thường ghi logs ra stdout và stderr thay vì quản lý file riêng. Container runtime nhận các luồng này, xử lý theo logging driver hoặc cơ chế của nền tảng, rồi thành phần thu thập đọc và gửi đến Datadog.
+In containerized environments, applications typically write logs to stdout and stderr rather than managing separate log files. The container runtime receives these streams, handles them according to its logging driver or platform mechanism, and the collection component reads and forwards them to Datadog.
 
-Cách làm này giúp log đi cùng vòng đời workload và có thể được bổ sung metadata container. Tuy nhiên, in một dòng ra stdout chưa có nghĩa dòng đó đã được lưu bền vững hoặc chuyển đến Datadog. Cần hiểu runtime lưu gì, Agent đọc ở đâu và dữ liệu còn tồn tại bao lâu khi container thay thế.
+This approach ties logs to the workload lifecycle and allows enrichment with container metadata. However, printing a line to stdout does not mean it has been durably persisted or delivered to Datadog. You must understand what the runtime stores, where the Agent reads from, and how long data survives when containers are replaced.
 
-Bài học trình bày đường đi, cấu hình nguồn và cách kiểm chứng với Docker/Kubernetes trong môi trường được phép. Các snippet chỉ minh họa phần liên quan, không phải bộ cài Agent đầy đủ cho mọi nền tảng.
+This lesson covers the delivery path, source configuration, and verification with Docker/Kubernetes in authorized environments. Snippets illustrate only the relevant sections rather than serving as full Agent installations across all platforms.
 
-## 1. Stdout và stderr là gì trong container?
+## 1. What are stdout and stderr in containers?
 
-Mỗi tiến trình có các luồng chuẩn. Hai luồng đầu ra quan trọng là:
+Every process has standard streams. The two key output streams are:
 
-| Luồng | Vai trò thông thường | Điều cần nhớ |
+| Stream | Typical role | What to remember |
 | --- | --- | --- |
-| Stdout | Đầu ra chính, thường dùng cho logs hoạt động | Không tự bảo đảm mọi dòng có mức INFO |
-| Stderr | Đầu ra lỗi/chẩn đoán | Không tự bảo đảm mọi dòng là lỗi ứng dụng cần cảnh báo |
+| Stdout | Primary output, commonly used for operational logs | Does not guarantee every line is INFO level |
+| Stderr | Error/diagnostic output | Does not guarantee every line is an alertable application error |
 
-Một thư viện có thể đưa mọi logs ra stderr, còn một ứng dụng có thể in thông báo lỗi ra stdout. Phân loại mức độ cần dựa trên hợp đồng logging và cách pipeline nhận diện trường mức độ.
+A library may send all logs to stderr, while an application might print error messages to stdout. Severity classification must rely on the logging contract and how the pipeline detects the level field.
 
-Ví dụ Node.js phát dữ liệu tổng hợp:
+Node.js example emitting synthetic records:
 
 ```javascript
 console.log(JSON.stringify({
@@ -37,51 +37,51 @@ console.error(JSON.stringify({
 }));
 ```
 
-Hai bản ghi có mức độ được khai báo rõ. Pipeline vẫn cần parse và nhận diện các trường theo cấu hình. Không phát dữ liệu thật của khách hàng hoặc khóa ứng dụng để thử đường logs.
+Both records declare explicit severity levels. The pipeline still needs to parse and recognize fields according to configuration. Never emit real customer data or application keys to test log paths.
 
-## 2. Đường đi từ ứng dụng đến Datadog
+## 2. Path from application to Datadog
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng trong container] --> O[Stdout]
+    A[Application in container] --> O[Stdout]
     A --> E[Stderr]
-    O --> R[Container runtime và cơ chế logs]
+    O --> R[Container runtime and logging mechanism]
     E --> R
-    R --> C[Agent hoặc bộ thu container logs]
-    C --> M[Bổ sung metadata và xử lý nguồn]
+    R --> C[Agent or container log collector]
+    C --> M[Metadata enrichment and source processing]
     M --> D[Datadog]
 ```
 
-Có thể có thêm lớp chuyển tiếp của nền tảng. Để chẩn đoán, vẽ đúng đường thực tế thay vì giả định mọi container đều dùng cùng file hoặc logging driver.
+Platforms may introduce additional forwarding layers. When troubleshooting, map the actual path instead of assuming every container uses the same file or logging driver.
 
-### 2.1. Runtime có thể thêm lớp bao bản ghi
+### 2.1. The runtime may wrap records
 
-Dữ liệu runtime có thể chứa timestamp, tên stream và phần nội dung ứng dụng. Định dạng khác nhau theo Docker logging driver hoặc chuẩn runtime được dùng trong Kubernetes.
+Runtime records may include a timestamp, stream name, and the application payload. Formats vary by Docker logging driver or the container runtime standard used in Kubernetes.
 
-Một collector hiểu định dạng container có thể xử lý lớp bao trước khi phân tích nội dung. Nếu tự tail một file runtime như văn bản thông thường, có thể giữ nhầm JSON lớp ngoài hoặc tách dòng sai.
+A collector that understands container formats unwraps the outer envelope before parsing contents. Tailing a runtime file directly as plain text can preserve the outer JSON wrapper or split lines incorrectly.
 
-### 2.2. File bên trong container là một tuyến khác
+### 2.2. Files inside a container are a different path
 
-Nếu ứng dụng chỉ ghi `/app/logs/app.log` mà không đưa nội dung ra stdout/stderr, collector container stdout không tự đọc file đó.
+If an application writes only to `/app/logs/app.log` without emitting to stdout/stderr, a container stdout collector will not automatically read that file.
 
-Muốn thu file, cần một thiết kế riêng: Agent đọc được nguồn qua cách được hỗ trợ, volume phù hợp, sidecar hoặc cơ chế khác. Tránh bật thêm nhiều cách thu cùng nội dung mà không biết chúng chồng nhau.
+Collecting files requires a dedicated design: the Agent reading the source through a supported method, an appropriate volume, a sidecar, or another mechanism. Avoid enabling multiple paths that collect the same content without knowing they overlap.
 
-## 3. Chọn phạm vi thu trước khi bật rộng
+## 3. Choose collection scope before enabling broadly
 
-Có hai ý định chính:
+There are two main intents:
 
-- Thu các container phù hợp theo một phạm vi rộng đã được quản lý.
-- Chỉ thu những nguồn được chọn bằng cấu hình hoặc Autodiscovery.
+- Collect eligible containers under a broad managed scope.
+- Collect only selected sources via configuration or Autodiscovery.
 
-Bắt đầu với một service lab giúp xác nhận metadata, parsing và khối lượng trước khi mở rộng. Thu mọi container có thể đưa vào cả logs hệ thống, công việc thử và nguồn rất nhiều dữ liệu.
+Starting with a single lab service lets you verify metadata, parsing, and volume before scaling out. Collecting every container can pull in system logs, test jobs, and high-volume sources.
 
-Phạm vi cần gắn với nhu cầu vận hành. Không loại logs hệ thống cần thiết chỉ để bảng sử dụng giảm, cũng không giữ mọi nguồn mãi mà không có chủ sở hữu.
+Scope should align with operational needs. Do not drop necessary system logs simply to lower usage tables, and do not keep every source indefinitely without an owner.
 
-## 4. Thu container logs với Datadog Agent
+## 4. Collecting container logs with the Datadog Agent
 
-Agent cần được triển khai theo phương thức hỗ trợ cho Docker, Kubernetes hoặc nền tảng cụ thể. Cấu hình logs, quyền đọc nguồn và quyền lấy metadata là các phần riêng cần xác nhận.
+The Agent must be deployed using the supported method for Docker, Kubernetes, or your specific platform. Log config, source read access, and metadata access are separate requirements to confirm.
 
-Một phần cấu hình chung có thể là:
+A general configuration snippet may look like:
 
 ```yaml
 logs_enabled: true
@@ -90,9 +90,9 @@ logs_config:
   container_collect_all: true
 ```
 
-Đoạn này minh họa bật logs và ý định thu container rộng theo khả năng Agent tương ứng. Nó chưa cấp quyền đọc runtime, chưa cài Agent và chưa xác định mọi ngoại lệ nguồn.
+This snippet illustrates enabling logs and broad container collection per Agent capabilities. It does not grant runtime read permissions, install the Agent, or define source exclusions.
 
-Trong cách triển khai Agent bằng biến môi trường hỗ trợ các tùy chọn này, có thể có:
+In Agent deployments supporting environment variables for these options, you might have:
 
 ```yaml
 environment:
@@ -100,42 +100,42 @@ environment:
   DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL: "true"
 ```
 
-Đây là cấu hình cho Agent, không phải chỉ đặt vào container ứng dụng là nguồn tự được thu.
+This configures the Agent itself; placing these on an application container will not make its logs collected automatically.
 
-### 4.1. Agent phải nhìn thấy đúng nguồn runtime
+### 4.1. The Agent must see the right runtime source
 
-Tùy nền tảng, Agent có thể cần truy cập file logs, metadata hoặc giao diện runtime theo cách cài đặt. Dùng cấu hình triển khai được hỗ trợ và cấp đúng quyền cho mục tiêu.
+Depending on the platform, the Agent may need access to log files, metadata, or runtime interfaces per installation instructions. Use a supported deployment configuration and grant the minimum permissions required.
 
-Một Agent container đang chạy không chứng minh nó nhìn thấy dữ liệu của container khác. Một đường metrics khỏe cũng không chứng minh logs đã có nguồn và quyền đọc.
+A running Agent container does not prove it can see other containers' data. A healthy metrics pipeline does not prove logs have valid sources and read access.
 
-### 4.2. Giữ cấu hình ở nguồn quản lý chuẩn
+### 4.2. Keep configuration in the authoritative management source
 
-Nếu dùng Compose, chart, operator hoặc manifest được công cụ khác quản lý, sửa tại nguồn đó. Thay đổi trực tiếp trong một Agent Pod/container có thể mất khi tài nguyên được tạo lại.
+If using Compose, charts, operators, or manifests managed by another tool, edit at that source. Direct changes inside a running Agent Pod or container may be lost when the resource is recreated.
 
-Sau áp dụng, kiểm tra cấu hình và workload Agent thực tế. Không chỉ xem bản YAML trong repository.
+After applying changes, inspect the actual running Agent configuration and workload—not just the YAML in a repository.
 
-## 5. Docker: chọn nguồn và đặt metadata
+## 5. Docker: select sources and set metadata
 
-### 5.1. Kiểm tra dữ liệu tại runtime
+### 5.1. Check data at the runtime
 
-Với một container được phép quan sát:
+For an authorized container:
 
 ```bash
 docker logs --since 5m --tail 50 <APP_CONTAINER>
 ```
 
-Thay `<APP_CONTAINER>` bằng tên hoặc ID thực tế. Khả năng đọc lại phụ thuộc logging driver, cấu hình và dữ liệu còn được giữ.
+Replace `<APP_CONTAINER>` with the real name or ID. Readability depends on the logging driver, configuration, and retained data.
 
-Nếu chưa thấy logs ở đây, cần kiểm tra ứng dụng đang ghi ra đâu và runtime có nhận không. Không bắt đầu bằng việc đổi pipeline Datadog khi nguồn chưa có dữ liệu như kỳ vọng.
+If logs do not appear here, check where the application is writing and whether the runtime receives them. Do not start by changing Datadog pipelines when the source itself lacks expected records.
 
-### 5.2. Dùng labels cho Autodiscovery logs
+### 5.2. Use labels for Autodiscovery logs
 
-Một đoạn Compose minh họa:
+An illustrative Compose snippet:
 
 ```yaml
 services:
   checkout-api:
-    image: "<APP_IMAGE_DA_CHON>"
+    image: "<CHOSEN_APP_IMAGE>"
     labels:
       com.datadoghq.tags.env: lab
       com.datadoghq.tags.service: learning-checkout-api
@@ -143,45 +143,45 @@ services:
       com.datadoghq.ad.logs: '[{"source":"nodejs","service":"learning-checkout-api"}]'
 ```
 
-Image là placeholder. Agent vẫn cần được triển khai với khả năng đọc labels và logs theo cách hỗ trợ.
+The image is a placeholder. The Agent still needs to be deployed with label-reading and log-collection support.
 
-Labels chuẩn cung cấp danh tính môi trường/service/version. Label Autodiscovery logs mô tả nguồn và service theo cấu hình tương ứng.
+Standard labels provide environment/service/version identity. The Autodiscovery logs label describes the source and service per configuration rules.
 
-### 5.3. Xác nhận label ở container thực
+### 5.3. Verify labels on the actual container
 
-Một công cụ điều phối có thể có labels ở nhiều cấp đối tượng. Điều cần kiểm tra là container Agent liên hệ được có metadata như mong muốn.
+Orchestration tools can attach labels at multiple object levels. What matters is that the container seen by the Agent carries the intended metadata.
 
-Sửa file Compose chưa chắc đã cập nhật mọi container đang chạy. Áp dụng thay đổi theo vòng đời triển khai, rồi kiểm tra tài nguyên thực tế và dữ liệu mới.
+Editing a Compose file does not necessarily update already-running containers. Apply changes through your deployment lifecycle, then inspect the live resource and newly emitted data.
 
-### 5.4. Logging driver quyết định khả năng đọc
+### 5.4. The logging driver determines readability
 
-Các logging driver có cách lưu/chuyển khác nhau. Không giả định mọi driver đều tạo cùng một file cục bộ hoặc cho phép collector dùng cùng phương thức.
+Different logging drivers store or forward logs differently. Do not assume every driver writes the same local file or allows collectors to use the same method.
 
-Khi chọn driver hoặc đổi tuyến chuyển tiếp, kiểm tra tương thích với cách thu Datadog đang dùng. Nếu logs đã được gửi qua một driver/forwarder khác, bật thêm Agent đọc cùng nội dung có thể tạo bản ghi lặp.
+When selecting a driver or changing forwarding paths, check compatibility with your Datadog collection method. If logs are already shipped via another driver or forwarder, having the Agent read the same content can create duplicates.
 
-## 6. Kubernetes: đọc đúng Pod và container
+## 6. Kubernetes: read the right Pod and container
 
-Trong Kubernetes, stdout/stderr được container runtime trên node xử lý. Kubelet và các thành phần liên quan cung cấp cơ chế truy cập logs; Agent cần đường thu phù hợp với runtime và cách triển khai.
+In Kubernetes, stdout/stderr are handled by the container runtime on each node. Kubelet and related components provide log access; the Agent needs a collection path compatible with the runtime and deployment method.
 
-### 6.1. Kiểm tra bằng kubectl
+### 6.1. Inspect with kubectl
 
 ```bash
 kubectl logs -n <NAMESPACE> <POD_NAME> -c app --since=5m --tail=50
 ```
 
-Tên `app` phải khớp container trong Pod. Nếu Pod có nhiều container, chọn rõ container để không nhầm logs của sidecar với ứng dụng.
+The name `app` must match a container in the Pod. In multi-container Pods, specify the container explicitly so sidecar logs are not mistaken for application logs.
 
-Với một container đã khởi động lại và dữ liệu còn khả dụng, có thể kiểm tra lần chạy trước:
+For a restarted container whose data is still available, check the previous run:
 
 ```bash
 kubectl logs -n <NAMESPACE> <POD_NAME> -c app --previous --tail=50
 ```
 
-`--previous` không phải kho lưu lịch sử vô hạn. Khả năng đọc phụ thuộc vòng đời container và logs còn được nền tảng giữ. Thu tập trung giúp giữ dữ liệu theo chính sách khác với file cục bộ của Pod/node.
+`--previous` is not an infinite history store. Availability depends on container lifecycle and logs still retained by the platform. Centralized collection retains data under policies independent of local Pod/node files.
 
-### 6.2. Đặt annotation trong Pod template
+### 6.2. Place annotations in the Pod template
 
-Với workload như Deployment, annotation logs cần ở đối tượng mà cơ chế discovery đọc. Ví dụ phần Pod template:
+For workloads like Deployments, log annotations belong on the object read by discovery. Pod template snippet:
 
 ```yaml
 spec:
@@ -196,22 +196,22 @@ spec:
     spec:
       containers:
         - name: app
-          image: "<APP_IMAGE_DA_CHON>"
+          image: "<CHOSEN_APP_IMAGE>"
 ```
 
-Đây chỉ là phần cấu trúc liên quan, không phải manifest Deployment hoàn chỉnh.
+This shows only the relevant structure, not a complete Deployment manifest.
 
-`app` trong tên annotation phải tương ứng tên container cần cấu hình. Nó không tự là tên Deployment, tên service Kubernetes hoặc tên image.
+`app` in the annotation key must match the target container name. It does not automatically map to the Deployment name, Kubernetes Service name, or image name.
 
-### 6.3. Annotation cấp Deployment chưa chắc là annotation của Pod
+### 6.3. Deployment-level annotations are not Pod annotations
 
-Metadata trên Deployment và metadata trong Pod template có phạm vi khác nhau. Nếu chỉ sửa metadata đối tượng bên ngoài, Pod đang chạy có thể không có annotation cần cho discovery.
+Metadata on a Deployment and metadata inside its Pod template have different scopes. Editing only the outer object's metadata may leave running Pods without the annotations required for discovery.
 
-Kiểm tra Pod thực tế sau rollout. Dữ liệu của Pod cũ và mới có thể cùng xuất hiện trong một cửa sổ, cần đọc theo version cùng thời gian.
+Inspect live Pods after rollout. Data from old and new Pods can appear together during a window, so filter by version and timestamp.
 
-### 6.4. Cấu hình Agent bằng chart
+### 6.4. Configure the Agent via chart
 
-Với chart hỗ trợ các giá trị tương ứng, ý định có thể được mô tả như:
+With charts supporting corresponding values, the intent can be expressed as:
 
 ```yaml
 datadog:
@@ -220,187 +220,187 @@ datadog:
     containerCollectAll: false
 ```
 
-Ví dụ chọn bật logs nhưng chưa thu mọi container, để dùng nguồn được chọn theo thiết kế. Tên giá trị và cách phối hợp discovery phải được xác nhận với phiên bản chart triển khai.
+This example enables logs without collecting every container, allowing selected sources by design. Value names and discovery coordination must be verified against the deployed chart version.
 
-Không trộn nguyên khóa `datadog.yaml` vào chart values nếu chart không hỗ trợ cùng cấu trúc. File nguồn của công cụ triển khai và file Agent cuối cùng là hai lớp khác nhau.
+Do not paste raw `datadog.yaml` keys directly into chart values unless the chart explicitly supports that structure. Deployment tool inputs and the resulting Agent config are two separate layers.
 
-### 6.5. Metadata nguồn cần được giữ đúng
+### 6.5. Preserve accurate source metadata
 
-Các chiều như container, Pod, namespace, cluster và node giúp xác định nơi phát log. Service/env/version nhận diện workload theo cấu hình và khả năng làm giàu.
+Dimensions such as container, Pod, namespace, cluster, and node identify where a log originated. Service/env/version identify the workload based on config and enrichment capabilities.
 
-Một namespace có nhiều ứng dụng không nên bị gán một service duy nhất cho mọi bản ghi. Một sidecar cũng không tự có cùng service logic với container ứng dụng chỉ vì cùng Pod.
+A namespace containing multiple applications should not assign a single service to all records. Nor does a sidecar automatically share the logical service of the application container simply by residing in the same Pod.
 
-## 7. Mức độ log không chỉ phụ thuộc stream
+## 7. Log severity does not depend solely on the stream
 
-Một bản ghi có thể có trường `level` hoặc dạng mức độ khác. Pipeline cần diễn giải nó thành mức độ mà người dùng tìm kiếm và tạo cảnh báo.
+A record may carry a `level` field or other severity indicator. The pipeline must interpret it into the severity users search and alert on.
 
-### Những tình huống cần phân biệt
+### Situations to distinguish
 
-| Tình huống | Cách hiểu |
+| Situation | How to interpret |
 | --- | --- |
-| Dòng stderr có `level:INFO` | Có thể là cách thư viện cấu hình output, cần đọc hợp đồng |
-| Dòng stdout báo lỗi | Không tự biến thành INFO chỉ vì đi stdout |
-| Stack trace nhiều dòng | Có thể cần gom thành một sự kiện |
-| Runtime có lỗi khởi động | Có thể khác log nghiệp vụ của ứng dụng |
-| Một request có nhiều dòng error do retry | Số dòng không tự bằng số request thất bại |
+| Stderr line has `level:INFO` | May reflect library output config; check the logging contract |
+| Stdout line reports an error | Does not become INFO just because it traveled over stdout |
+| Multiline stack trace | May need merging into a single event |
+| Runtime startup error | May differ from business application logs |
+| One request emits multiple error lines due to retries | Line count does not equal failed request count |
 
-Nếu pipeline dùng stream làm một tín hiệu suy luận mức độ, xác nhận nó có phù hợp ứng dụng không. Không tạo monitor chỉ từ việc một dòng đi qua stderr khi chưa biết ý nghĩa.
+If a pipeline uses the stream as a hint for inferring severity, confirm that suits the application. Do not build monitors solely on lines arriving via stderr without knowing what they mean.
 
-## 8. JSON một dòng, stack trace và bản ghi bị chia
+## 8. Single-line JSON, stack traces, and split records
 
-### 8.1. Ưu tiên ranh giới bản ghi rõ
+### 8.1. Prefer clear record boundaries
 
-Một JSON object trên một dòng giúp collector và parser xác định mỗi sự kiện. Nếu stack trace nằm trong một trường string với ký tự xuống dòng được escape đúng, ứng dụng vẫn có thể giữ một bản ghi logic.
+One JSON object per line helps collectors and parsers delimit each event. If a stack trace sits inside a string field with properly escaped newlines, the application can still preserve a single logical record.
 
-Với văn bản nhiều dòng thật, cần quy tắc gom phù hợp với định dạng. Một regex quá rộng có thể gộp nhiều sự kiện; một quy tắc quá hẹp có thể chia một lỗi thành nhiều bản ghi.
+For true multiline text, configure aggregation rules matching the format. Too broad a regex merges separate events; too narrow a rule splits one error into many records.
 
-### 8.2. Runtime có thể chia dòng dài
+### 8.2. Runtimes can split long lines
 
-Dòng rất dài hoặc buffer của runtime/collector có giới hạn. Cần biết khả năng xử lý partial record, truncate hoặc ghép lại theo đường thu thực tế.
+Very long lines or runtime/collector buffers have limits. Understand how partial records, truncation, or reassembly work along your collection path.
 
-Không dùng log toàn bộ payload lớn chỉ để quan sát một thao tác. Chọn các trường đủ giải thích và giữ kích thước có kiểm soát.
+Do not log massive full payloads just to trace an operation. Pick sufficient explanatory fields and keep sizes bounded.
 
-### 8.3. Kiểm tra cả lớp ngoài và nội dung ứng dụng
+### 8.3. Check both outer wrapper and application content
 
-Nếu kết quả Datadog có một trường chứa nguyên JSON dưới dạng chuỗi mà các trường bên trong chưa dùng được, cần kiểm tra lớp parse tương ứng. Dữ liệu đến nơi và dữ liệu được nhận diện đúng là hai kiểm chứng riêng.
+If Datadog displays a field holding an entire JSON string while inner fields are not queryable, check the corresponding parsing layer. Arriving at Datadog and being parsed properly are two distinct checks.
 
-## 9. Rotation, restart và mất dữ liệu
+## 9. Rotation, restarts, and data loss
 
-### 9.1. Logs cục bộ có vòng đời riêng
+### 9.1. Local logs have their own lifecycle
 
-File hoặc vùng lưu runtime có thể được xoay vòng, giới hạn hoặc xóa khi tài nguyên kết thúc. Collector bị chậm quá lâu có thể không còn nguồn để đọc lại.
+Runtime files or storage areas can rotate, hit size caps, or be deleted when resources terminate. A collector lagging too far behind may find the source gone before it can read it.
 
-Cần hiểu giới hạn lưu cục bộ cùng tốc độ phát log. Không dựa vào khả năng `kubectl logs` hoặc `docker logs` tại một thời điểm để kết luận lịch sử luôn còn.
+Know local retention limits alongside log emission rates. Do not rely on `kubectl logs` or `docker logs` working at one point in time to assume history always remains available.
 
-### 9.2. Ứng dụng có thể mất dữ liệu trước runtime
+### 9.2. Applications can lose data before reaching the runtime
 
-Thư viện logging bất đồng bộ có thể giữ logs trong bộ nhớ. Khi tiến trình bị dừng đột ngột, một số bản ghi có thể chưa được flush ra stdout/stderr.
+Asynchronous logging libraries can buffer logs in memory. When a process terminates abruptly, buffered records may never be flushed to stdout/stderr.
 
-Agent không thể thu thứ chưa từng ra nguồn mà nó đọc. Quy trình shutdown và thư viện logging cần được kiểm tra với vòng đời thực tế của ứng dụng.
+The Agent cannot collect what never reached the source it reads. Shutdown procedures and logging libraries must be validated against real application lifecycles.
 
-### 9.3. Collector cũng có buffer và trạng thái
+### 9.3. Collectors also have buffers and state
 
-Agent có thể có trạng thái đọc và cơ chế gửi theo cấu hình. Không mặc định mọi dữ liệu đều được giữ bền vững qua mọi kiểu restart hoặc lỗi máy.
+The Agent maintains read state and shipping mechanisms per configuration. Do not assume all data is durably preserved across every restart or node failure.
 
-Khi xử lý sự cố, tránh xóa trạng thái đọc tùy ý. Việc đó có thể tạo đọc lại hoặc bỏ sót theo hành vi nguồn.
+When troubleshooting, avoid deleting read state arbitrarily. Doing so can cause re-reads or gaps depending on source behavior.
 
-### 9.4. Logging có thể tạo áp lực tài nguyên
+### 9.4. Logging can create resource pressure
 
-Nguồn phát quá nhiều logs có thể gây I/O, CPU, đĩa hoặc áp lực đường gửi. Hành vi chặn hay bỏ dữ liệu phụ thuộc driver, thư viện và cấu hình.
+High-volume log sources can stress I/O, CPU, disk, or egress paths. Whether writes block or drop depends on the driver, library, and configuration.
 
-Theo dõi khối lượng, lỗi thu và dữ liệu bị bỏ khi có thông tin. Giảm log lặp hoặc mức chi tiết ngoài nhu cầu trước khi chỉ tăng buffer không giới hạn.
+Monitor volume, collection errors, and dropped-data telemetry where available. Cut noisy or overly verbose logs before simply raising buffer sizes without limit.
 
-## 10. Tránh thu cùng nội dung nhiều lần
+## 10. Avoid collecting the same content multiple times
 
-Các trường hợp thường gặp:
+Common scenarios:
 
-- Ứng dụng ghi cả file lẫn stdout và cả hai đều được thu.
-- Sidecar đọc file rồi in stdout trong khi Agent cũng đọc file đó.
-- Agent đọc container logs đồng thời một driver/forwarder gửi cùng nội dung.
-- Nhiều thành phần thu trên cùng node cùng nhắm một nguồn.
-- Cấu hình tĩnh và discovery chồng nhau ngoài ý muốn.
+- Application writes to both a file and stdout, and both are collected.
+- A sidecar tails a file to stdout while the Agent also reads that file directly.
+- The Agent reads container logs while a logging driver/forwarder ships the same data.
+- Multiple collection agents on the same node target the same source.
+- Static configurations unintentionally overlap with autodiscovery.
 
-Một nội dung message giống nhau chưa đủ chứng minh là bản sao; hai thao tác có thể tạo thông báo giống nhau. Cần dùng nguồn, thời gian, sự kiện và định danh chi tiết phù hợp để điều tra.
+Identical message text alone does not prove duplication; two operations can emit identical messages. Use source, timestamp, event fields, and specific identifiers to investigate.
 
-Khi thiết kế, ghi một tuyến chính cho mỗi tập bản ghi. Nếu chạy chồng để thử chuyển đổi, giới hạn phạm vi/thời gian và biết dữ liệu có thể bị lặp.
+By design, document one primary route per record set. If overlapping temporarily to validate a migration, bound the scope and timeframe and account for duplicates.
 
-## 11. Kiểm chứng đầu cuối bằng hai stream
+## 11. End-to-end verification using both streams
 
-### Bước 1: tạo dữ liệu tổng hợp
+### Step 1: emit synthetic data
 
-Phát hai bản ghi như ví dụ đầu bài, với sequence 1/2 và event_name ổn định. Ghi service, môi trường, container/Pod và mốc thời gian.
+Emit two records like the earlier example, with sequences 1 and 2 and a stable `event_name`. Record the service, environment, container/Pod, and timestamps.
 
-### Bước 2: xác nhận tại runtime
+### Step 2: verify at the runtime
 
-Dùng công cụ Docker/Kubernetes phù hợp để thấy nội dung. Nếu chỉ thấy một dòng, kiểm tra ứng dụng, vòng đời và nơi logging trước khi xét Datadog.
+Use the appropriate Docker/Kubernetes CLI to view the output. If only one line appears, check the application, lifecycle, and logging setup before inspecting Datadog.
 
-### Bước 3: xác nhận cấu hình Agent
+### Step 3: verify Agent configuration
 
-Kiểm tra logs được bật, nguồn được phát hiện, labels/annotations đúng container và quyền truy cập runtime phù hợp.
+Confirm logs are enabled, the source is discovered, labels/annotations target the right container, and runtime access permissions are valid.
 
-Với Agent Linux thông dụng, có thể dùng trạng thái để tìm phần logs liên quan:
+On common Linux Agent deployments, inspect status for the relevant logs section:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Cách gọi khác với Windows/container. Chỉ chia sẻ đầu ra chẩn đoán trong phạm vi phù hợp, không công khai cấu hình hoặc thông tin nhạy cảm.
+Invocation differs on Windows and containers. Share diagnostic output only within authorized boundaries, and never expose configurations or sensitive values publicly.
 
-### Bước 4: tìm trong Datadog
+### Step 4: search in Datadog
 
-Trong đúng organization/site và khoảng thời gian, tìm service/env rồi sự kiện nếu đã parse:
+In the right organization/site and time range, filter by service/env and then by the parsed event if available:
 
 ```text
 service:learning-checkout-api env:lab @event_name:container_log_test
 ```
 
-Cú pháp giả định `event_name` là thuộc tính tùy chỉnh được nhận diện. Nếu dữ liệu đang ở dạng message thô, cần kiểm tra pipeline/parse trước khi kết luận log không có.
+This syntax assumes `event_name` is recognized as a custom attribute. If contents remain inside an unparsed raw message, inspect the pipeline/parsing configuration before concluding logs are missing.
 
-### Bước 5: đối chiếu metadata
+### Step 5: cross-check metadata
 
-Xác nhận:
+Confirm:
 
-- Đúng hai bản ghi của lượt thử theo tập được thu/tìm kiếm.
-- Service/env/version đúng khi các chiều đó áp dụng.
-- Container/Pod/namespace và cluster phù hợp theo khả năng metadata.
-- Timestamp không lệch ngoài cửa sổ.
-- Mức độ được nhận diện đúng hợp đồng.
-- Stream có thể xác định qua trường mà tuyến thực tế cung cấp, nếu thông tin này được giữ.
+- Exactly two records from the test run in the collected/searchable set.
+- Service/env/version are accurate where applicable.
+- Container/Pod/namespace and cluster match metadata capabilities.
+- Timestamps fall within the expected window.
+- Severity matches the logging contract.
+- Stream can be identified via the field provided by your actual route, if retained.
 
-Tên trường stream có thể khác theo nguồn/pipeline. Không mặc định một thuộc tính có cùng tên ở mọi triển khai.
+Stream field names can differ by source/pipeline. Do not assume an attribute has the same name across all deployments.
 
-### Bước 6: thử restart trong lab
+### Step 6: test restart in the lab
 
-Nếu được phép, khởi động lại workload thử theo quy trình nền tảng, phát log mới và tìm đúng container/Pod/version mới. Xem dữ liệu của lần chạy trước còn ở đâu và giới hạn nguồn cục bộ là gì.
+Where permitted, restart the test workload using standard platform procedures, emit new logs, and locate the new container/Pod/version. Check where prior-run logs remain and what local source limits apply.
 
-Không cần gây dừng đột ngột trên môi trường chia sẻ để hoàn thành phép thử cơ bản. Những kiểm tra mất dữ liệu do lỗi cưỡng bức cần phạm vi riêng được phép.
+Do not force abrupt terminations in shared environments just for basic tests. Forced-failure data-loss tests require an isolated, authorized scope.
 
-## 12. Bảng chẩn đoán thường gặp
+## 12. Common diagnostic table
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Không có logs ở runtime | Ứng dụng ghi file khác, chưa phát log hoặc buffer chưa flush |
-| Có runtime logs nhưng Agent không có nguồn | Bật logs, discovery, quyền đọc và phạm vi runtime |
-| Annotation có mà không áp dụng | Đúng Pod template, đúng tên container, rollout và Agent hỗ trợ |
-| Service thành tên không mong muốn | Labels, config nguồn và pipeline có gán mâu thuẫn không |
-| Stderr bị coi mọi dòng là lỗi | Quy ước output và cách nhận diện mức độ |
-| JSON nằm nguyên trong message | Chưa parse đúng lớp hoặc source/pipeline không phù hợp |
-| Stack trace thành nhiều bản ghi | Ranh giới dòng và cấu hình nhiều dòng |
-| Logs bị lặp | Nhiều tuyến thu cùng file/stdout/runtime |
-| Mất logs khi Pod thay thế | Vòng đời nguồn, thời gian đọc, rotation và buffer |
-| Không thấy log cũ bằng kubectl | Giới hạn lưu runtime, tài nguyên/lần chạy còn khả dụng |
-| Có dữ liệu nhưng ngoài thời gian tìm | Timestamp, timezone, độ trễ hoặc pipeline parse |
-| Khối lượng tăng đột ngột | Logging level, vòng lỗi lặp hoặc phạm vi collect-all |
+| No logs at runtime | App writes to a different file, hasn't logged yet, or buffer hasn't flushed |
+| Runtime logs exist, Agent shows no source | Logs enabled, discovery, read permissions, and runtime scope |
+| Annotation present, not applied | Pod template placement, exact container name, rollout, and Agent support |
+| Service gets an unexpected name | Conflicting labels, source config, and pipelines |
+| All stderr lines marked as errors | Output conventions and severity detection rules |
+| JSON stays as a raw string in message | Missing parsing layer or mismatched source/pipeline |
+| Stack trace split into multiple records | Line boundaries and multiline configuration |
+| Duplicate logs | Multiple routes reading the same file/stdout/runtime |
+| Logs lost when Pod is replaced | Source lifecycle, read latency, rotation, and buffering |
+| Old logs missing via kubectl | Runtime retention caps and available resources/runs |
+| Data exists outside search window | Timestamp, timezone, latency, or parsing pipeline |
+| Sudden volume spike | Log level, tight error loops, or broad collect-all scope |
 
-## 13. Quản lý nguồn khi mở rộng
+## 13. Managing sources at scale
 
-Có thể dùng một danh mục nhỏ:
+Maintain a compact inventory:
 
-| Nội dung | Cần ghi |
+| Item | What to record |
 | --- | --- |
-| Workload/container | Tên logic và phạm vi triển khai |
-| Nguồn | Stdout/stderr hay file riêng |
-| Cách chọn | Collect-all, labels/annotations hoặc cấu hình khác |
-| Ngữ cảnh | Service/env/source/version và metadata nguồn |
-| Chủ sở hữu | Nhóm ứng dụng và nhóm vận hành đường thu |
-| Giới hạn | Rotation, kích thước dòng, vòng đời và chính sách dữ liệu |
-| Cách kiểm chứng | Sự kiện thử và query dữ liệu mới |
+| Workload/container | Logical name and deployment scope |
+| Source | Stdout/stderr or dedicated file |
+| Selection method | Collect-all, labels/annotations, or other config |
+| Context | Service/env/source/version and source metadata |
+| Owners | Application team and collection pipeline operators |
+| Limits | Rotation, line size, lifecycle, and data policies |
+| Verification | Test event and query for new records |
 
-Khi thay image, logging driver hoặc runtime, kiểm tra lại đường logs. Khi workload ngừng, cập nhật cấu hình chọn nguồn, monitor và tài liệu liên quan để không giữ lỗi thu vô ích.
+When changing images, logging drivers, or runtimes, re-verify the log path. When decommissioning a workload, update source selection, monitors, and docs so stale collection errors do not linger.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice exercise and completion criteria
 
-Trong môi trường được phép:
+In an authorized environment:
 
-1. Xác định ứng dụng đang ghi stdout/stderr hay file.
-2. Tạo hai log JSON tổng hợp với mức độ và sequence rõ.
-3. Xác nhận nội dung tại container runtime.
-4. Chọn phạm vi Agent thu và cấu hình metadata đúng container.
-5. Áp dụng labels/annotations trong nguồn triển khai chuẩn.
-6. Kiểm tra nguồn cùng tình trạng logs của Agent.
-7. Tìm bản ghi mới trong Datadog, kiểm tra timestamp, mức độ và service.
-8. Giải thích vì sao stderr không tự là số request lỗi.
-9. Kiểm tra một nguy cơ thu trùng và cách tránh.
-10. Mô tả giới hạn log rotation/restart cùng nơi tìm dữ liệu lần chạy trước.
+1. Identify whether the application writes to stdout/stderr or a file.
+2. Emit two synthetic JSON logs with explicit levels and sequences.
+3. Verify the content at the container runtime.
+4. Select the Agent collection scope and configure metadata for the right container.
+5. Apply labels/annotations in the authoritative deployment source.
+6. Check the source and logs status on the Agent.
+7. Find the new records in Datadog, verifying timestamp, severity, and service.
+8. Explain why stderr line count does not automatically equal failed request count.
+9. Identify one duplicate-collection risk and how to prevent it.
+10. Describe log rotation/restart limits and where to find prior-run data.
 
-Bài học hoàn tất khi người học lần theo được bản ghi từ luồng ứng dụng qua runtime đến Datadog và giải thích metadata đi kèm. Khi stdout/stderr được thu đúng phạm vi, có ranh giới bản ghi rõ và vòng đời được hiểu, logs container trở thành nguồn bằng chứng ổn định cho điều tra ứng dụng cùng hạ tầng.
+The lesson is complete when you can trace a record from the application stream through the runtime to Datadog and explain the attached metadata. When stdout/stderr are collected with well-defined scope, clear record boundaries, and understood lifecycles, container logs become reliable evidence for application and infrastructure investigation.

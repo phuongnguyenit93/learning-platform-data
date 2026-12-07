@@ -1,18 +1,18 @@
-# Cho phép công bố /actuator/prometheus và bảo vệ đường truy cập
+# Exposing /actuator/prometheus and Securing Access Paths
 
-Spring Boot Actuator cung cấp endpoint `/actuator/prometheus` để Prometheus scrape metrics do Micrometer ghi nhận. Để endpoint hoạt động, ứng dụng cần có Prometheus registry, expose endpoint qua HTTP và thiết lập quyền truy cập phù hợp với mạng giám sát. Ba việc này là các lớp cấu hình khác nhau: có dependency không đồng nghĩa endpoint đã được expose, và expose endpoint cũng không đồng nghĩa mọi client đều được phép truy cập.
+Spring Boot Actuator provides the `/actuator/prometheus` endpoint so Prometheus can scrape metrics recorded by Micrometer. For the endpoint to work, the application needs the Prometheus registry, HTTP endpoint exposure, and access controls matching the monitoring network. These three are distinct configuration layers: having the dependency does not mean the endpoint is exposed, and exposing the endpoint does not mean every client is allowed to read it.
 
-Metrics có thể tiết lộ tên service, route, trạng thái dependency, mức tải và cấu trúc hạ tầng. Vì vậy, endpoint Prometheus nên chỉ mở trong mạng quan sát được kiểm soát, đồng thời yêu cầu xác thực hoặc cơ chế bảo vệ tương đương khi phù hợp.
+Metrics can reveal service names, routes, dependency states, load levels, and infrastructure layout. Therefore, the Prometheus endpoint should only be opened inside a controlled observability network, while requiring authentication or equivalent protection where appropriate.
 
-## 1. Ba lớp để endpoint Prometheus hoạt động
+## 1. Three Layers for the Prometheus Endpoint to Work
 
-Một endpoint scrape cần ba điều kiện:
+A scrape endpoint requires three conditions:
 
-1. **Có registry và endpoint:** ứng dụng có Micrometer Prometheus registry để chuyển meter thành Prometheus exposition.
-2. **Được expose qua HTTP:** Spring Boot cho phép endpoint `prometheus` xuất hiện trên web.
-3. **Được phép truy cập:** Spring Security và lớp mạng xác định client nào có thể đọc endpoint.
+1. **Registry and endpoint present:** the application has the Micrometer Prometheus registry to convert meters into Prometheus exposition.
+2. **Exposed over HTTP:** Spring Boot allows the `prometheus` endpoint to appear on the web.
+3. **Authorized access:** Spring Security and the network layer determine which clients can read the endpoint.
 
-Luồng request:
+Request flow:
 
 ~~~text
 Prometheus server
@@ -35,11 +35,11 @@ PrometheusMeterRegistry
 Prometheus text / OpenMetrics payload
 ~~~
 
-Nếu thiếu dependency, endpoint có thể không được tạo. Nếu endpoint chưa expose, request thường nhận 404. Nếu security policy yêu cầu xác thực nhưng request không đáp ứng, server thường trả 401 hoặc 403 tùy quy tắc. Nếu response 200 nhưng Prometheus vẫn không scrape được, cần kiểm tra kết nối, TLS, Content-Type và cấu hình scrape.
+If the dependency is missing, the endpoint may not be created. If the endpoint is not exposed, requests typically return 404. If the security policy requires authentication and the request fails to meet it, the server typically returns 401 or 403 depending on rules. If the response is 200 yet Prometheus still cannot scrape, check connectivity, TLS, `Content-Type`, and scrape configuration.
 
-## 2. Thêm Actuator và Prometheus registry
+## 2. Adding Actuator and the Prometheus Registry
 
-Với Gradle, dependency thường dùng:
+With Gradle, common dependencies are:
 
 ~~~groovy
 dependencies {
@@ -48,52 +48,52 @@ dependencies {
 }
 ~~~
 
-Spring Boot dependency management sẽ chọn phiên bản Micrometer tương thích với phiên bản Boot của dự án. Tránh tự ghim một phiên bản registry khác với BOM nếu chưa xác minh tương thích.
+Spring Boot dependency management selects a Micrometer version compatible with the project's Boot version. Avoid pinning a different registry version from the BOM without verifying compatibility.
 
-Actuator cung cấp endpoint quản trị và quan sát. Prometheus registry cung cấp implementation để chuyển meter sang định dạng Prometheus. Khi registry được phát hiện và cấu hình, Spring Boot có thể tạo endpoint Prometheus tương ứng.
+Actuator provides management and observation endpoints. The Prometheus registry provides the implementation to convert meters to Prometheus format. Once the registry is detected and configured, Spring Boot can create the corresponding Prometheus endpoint.
 
-Chỉ thêm dependency không có nghĩa endpoint tự động được mở ra bên ngoài. Cần cấu hình exposure và security riêng.
+Simply adding the dependency does not automatically open the endpoint externally. Exposure and security must be configured separately.
 
-## 3. Expose endpoint /actuator/prometheus
+## 3. Exposing the /actuator/prometheus Endpoint
 
-Các endpoint Spring Boot Actuator được expose qua HTTP theo cấu hình. Ví dụ chỉ công bố health và Prometheus:
+Spring Boot Actuator endpoints are exposed over HTTP via configuration. Example exposing only health and Prometheus:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,prometheus
 management.endpoint.health.show-details=never
 ~~~
 
-Nếu cần thông tin khác, hãy thêm rõ từng endpoint vào danh sách. Không dùng `*` trong production nếu không có lý do cụ thể, vì nó có thể expose thêm nhiều endpoint quản trị.
+If other information is needed, explicitly add each endpoint to the list. Do not use `*` in production without a concrete reason, as it can expose many additional management endpoints.
 
-Đường dẫn mặc định của Prometheus endpoint là:
+The default path of the Prometheus endpoint is:
 
 ~~~text
 /actuator/prometheus
 ~~~
 
-Có thể giữ base path mặc định hoặc thay đổi:
+You can keep the default base path or change it:
 
 ~~~properties
 management.endpoints.web.base-path=/manage
 ~~~
 
-Khi đổi base path, đường scrape sẽ đổi tương ứng thành `/manage/prometheus`. Nếu dùng path mapping riêng, Prometheus scrape config cũng phải dùng đường dẫn mới.
+When changing the base path, the scrape path changes correspondingly to `/manage/prometheus`. If using custom path mappings, Prometheus scrape configuration must also use the new path.
 
-Phân biệt các thuộc tính:
+Distinguishing properties:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| `management.endpoints.web.exposure.include` | Chọn endpoint được công bố qua HTTP |
-| `management.endpoints.web.base-path` | Đổi tiền tố đường dẫn HTTP |
-| `management.server.port` | Chọn cổng riêng cho management endpoint |
-| Spring Security | Xác thực và phân quyền request |
-| Firewall / NetworkPolicy | Giới hạn nguồn mạng được kết nối |
+| `management.endpoints.web.exposure.include` | Selects which endpoints are exposed over HTTP |
+| `management.endpoints.web.base-path` | Changes the HTTP path prefix |
+| `management.server.port` | Selects a separate port for management endpoints |
+| Spring Security | Authenticates and authorizes requests |
+| Firewall / NetworkPolicy | Restricts network sources allowed to connect |
 
-Exposure chỉ quyết định endpoint có được phục vụ qua web hay không. Nó không thay thế xác thực, phân quyền hoặc kiểm soát mạng.
+Exposure only controls whether an endpoint is served over the web. It does not replace authentication, authorization, or network control.
 
-## 4. Tách cổng management khỏi cổng ứng dụng
+## 4. Separating the Management Port from the Application Port
 
-Trong môi trường production, có thể chạy management endpoint trên một cổng riêng:
+In production environments, management endpoints can run on a dedicated port:
 
 ~~~properties
 server.port=8080
@@ -101,7 +101,7 @@ management.server.port=8081
 management.endpoints.web.exposure.include=health,prometheus
 ~~~
 
-Khi đó ứng dụng phục vụ request nghiệp vụ ở cổng 8080, còn Actuator phục vụ ở cổng 8081. Prometheus scrape:
+The application then serves business requests on port 8080, while Actuator serves on port 8081. Prometheus scrapes:
 
 ~~~yaml
 scrape_configs:
@@ -112,23 +112,23 @@ scrape_configs:
           - "orders-service:8081"
 ~~~
 
-Ví dụ scrape trên dùng HTTP mặc định. Nếu đặt `scheme: https` ở Prometheus, management endpoint phải thực sự phục vụ TLS hoặc request phải đi qua một reverse proxy kết thúc TLS. Chỉ đổi scheme trong scrape config không tự bật HTTPS cho Spring Boot. Khi dùng TLS trực tiếp, cấu hình certificate và private key cho management server theo phiên bản Boot; khi TLS kết thúc tại proxy, giới hạn đường từ proxy tới ứng dụng trong mạng tin cậy.
+The scrape example above uses default HTTP. If `scheme: https` is set in Prometheus, the management endpoint must actually serve TLS or requests must pass through a reverse proxy terminating TLS. Simply changing `scheme` in scrape config does not automatically enable HTTPS for Spring Boot. When using direct TLS, configure certificates and private keys for the management server per the Boot version; when terminating TLS at a proxy, restrict the path from proxy to application within a trusted network.
 
-Tách cổng giúp cấu hình ingress, firewall hoặc Kubernetes Service riêng cho traffic quản trị. Tuy nhiên, một cổng riêng không tự động an toàn: nếu cổng đó vẫn được publish ra Internet hoặc mạng người dùng, endpoint vẫn có thể bị truy cập.
+Separating ports helps configure dedicated ingress, firewalls, or Kubernetes Services for management traffic. However, a separate port is not automatically secure: if that port is still published to the Internet or user networks, the endpoint remains accessible.
 
-Có thể bind management server vào một địa chỉ mạng nội bộ:
+You can bind the management server to an internal network address:
 
 ~~~properties
 management.server.address=10.20.0.15
 ~~~
 
-Địa chỉ phải tồn tại trên interface của máy hoặc container. Nếu đặt `127.0.0.1`, chỉ tiến trình truy cập được loopback của cùng network namespace mới kết nối được. Prometheus chạy ở pod hoặc máy khác sẽ không scrape được loopback đó.
+The address must exist on an interface of the host or container. If set to `127.0.0.1`, only processes able to reach loopback in the same network namespace can connect. Prometheus running in another pod or host will not be able to scrape that loopback address.
 
-Với Kubernetes, thường tạo Service riêng cho management port và dùng NetworkPolicy để chỉ cho phép Prometheus namespace hoặc các scraper được chỉ định truy cập. Không expose management port qua public Ingress nếu không có yêu cầu rõ ràng.
+In Kubernetes, it is common to create a separate Service for the management port and use a NetworkPolicy allowing only the Prometheus namespace or designated scrapers to connect. Do not expose the management port through a public Ingress without an explicit requirement.
 
-## 5. Bảo vệ endpoint bằng Spring Security
+## 5. Protecting the Endpoint with Spring Security
 
-Khi ứng dụng dùng Spring Security, hãy yêu cầu role riêng cho endpoint Prometheus. Có thể dùng `EndpointRequest` để match Actuator endpoint theo ID thay vì tự viết chuỗi path; cách này bền hơn khi base path thay đổi.
+When an application uses Spring Security, require a dedicated role for the Prometheus endpoint. You can use `EndpointRequest` to match Actuator endpoints by ID instead of hard-coding path strings; this is more resilient when the base path changes.
 
 ~~~java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -159,22 +159,22 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Request tới Prometheus endpoint cần authority `ROLE_METRICS`.
-- Health endpoint được phép truy cập công khai theo chính sách ví dụ.
-- Các request còn lại cần xác thực.
-- HTTP Basic được bật để minh họa cách Prometheus gửi credentials.
+- Requests to the Prometheus endpoint require authority `ROLE_METRICS`.
+- The health endpoint is permitted publicly per this example policy.
+- All other requests require authentication.
+- HTTP Basic is enabled to illustrate how Prometheus sends credentials.
 
-`hasRole("METRICS")` tự kiểm tra authority có tiền tố `ROLE_`. User scrape cần được cấp `ROLE_METRICS` bởi user store, LDAP, OAuth2 resource server hoặc cơ chế xác thực mà ứng dụng sử dụng.
+`hasRole("METRICS")` automatically checks for the authority prefixed with `ROLE_`. The scraping user must be granted `ROLE_METRICS` by the user store, LDAP, OAuth2 resource server, or authentication mechanism the application uses.
 
-Nếu khai báo `SecurityFilterChain` tùy chỉnh, cấu hình bảo mật mặc định của Spring Boot Actuator có thể nhường chỗ cho cấu hình đó. Khi ấy, ứng dụng phải tự quy định quyền cho cả endpoint quản trị và các route nghiệp vụ. Không tạo một chain chỉ bảo vệ Prometheus rồi vô tình để các route còn lại không có quy tắc phù hợp.
+When declaring a custom `SecurityFilterChain`, Spring Boot Actuator's default security configuration may back off in favor of it. In that case, the application must define rules for both management endpoints and business routes. Do not create a chain protecting only Prometheus and inadvertently leave remaining routes without proper rules.
 
-Không cần tắt CSRF toàn cục chỉ để cho phép Prometheus scrape bằng GET. Nếu ứng dụng có form login hoặc các endpoint thay đổi trạng thái, hãy giữ chính sách CSRF phù hợp cho chúng.
+There is no need to disable CSRF globally just to let Prometheus scrape via GET. If the application has form login or state-changing endpoints, keep appropriate CSRF policies for them.
 
-## 6. Cấp credentials riêng cho Prometheus
+## 6. Issuing Dedicated Credentials for Prometheus
 
-Prometheus có thể gửi HTTP Basic credentials khi scrape:
+Prometheus can send HTTP Basic credentials when scraping:
 
 ~~~yaml
 scrape_configs:
@@ -190,56 +190,56 @@ scrape_configs:
       password_file: /etc/prometheus/secrets/orders-metrics-password
 ~~~
 
-File password phải được mount từ secret store hoặc cơ chế quản lý secret của môi trường. Giới hạn quyền đọc file cho tiến trình Prometheus. Không commit password thật vào Git, không ghi credentials vào log và không dùng cùng một tài khoản quản trị có quyền rộng cho scrape.
+The password file should be mounted from a secret store or the environment's secret management mechanism. Restrict file read permissions to the Prometheus process. Do not commit real passwords to Git, do not log credentials, and do not reuse a broad administrative account for scraping.
 
-HTTP Basic chỉ mã hóa credentials bằng Base64, không phải mã hóa đường truyền. Khi gửi credentials qua mạng, dùng HTTPS/TLS. Với hạ tầng có hỗ trợ, có thể dùng mutual TLS, service identity hoặc bearer token thay cho Basic Auth.
+HTTP Basic only encodes credentials with Base64, not transport encryption. When sending credentials over a network, use HTTPS/TLS. Where infrastructure supports it, mutual TLS, service identity, or bearer tokens can be used instead of Basic Auth.
 
-Tài khoản scrape nên có quyền đọc metrics cần thiết và không có quyền thay đổi cấu hình, dữ liệu nghiệp vụ hoặc các endpoint quản trị khác.
+The scrape account should have permission to read required metrics and no permission to modify configuration, business data, or other administrative endpoints.
 
-## 7. Kết hợp xác thực với giới hạn mạng
+## 7. Combining Authentication with Network Restrictions
 
-Bảo vệ tốt thường có nhiều lớp:
+Strong protection usually has multiple layers:
 
-- Chỉ bind management port trên interface nội bộ hoặc private network.
-- Chỉ publish management port qua Service dành cho monitoring.
-- Dùng firewall hoặc NetworkPolicy giới hạn nguồn là Prometheus scraper.
-- Yêu cầu xác thực và role riêng tại Spring Security.
-- Dùng TLS khi credentials hoặc metrics đi qua mạng.
-- Theo dõi request bị từ chối và thay đổi cấu hình endpoint.
+- Bind the management port only on an internal interface or private network.
+- Publish the management port only through a Service dedicated to monitoring.
+- Use firewalls or NetworkPolicy to restrict sources to Prometheus scrapers.
+- Require authentication and a dedicated role in Spring Security.
+- Use TLS whenever credentials or metrics cross a network.
+- Monitor denied requests and endpoint configuration changes.
 
-Mạng nội bộ không nên được xem là mặc định đáng tin cậy. Một pod khác trong cùng cluster có thể bị xâm nhập; nếu mọi workload đều truy cập được management port, endpoint vẫn có bề mặt tấn công đáng kể.
+An internal network should not be treated as trusted by default. Another pod in the same cluster could be compromised; if every workload can reach the management port, the endpoint still presents a significant attack surface.
 
-Nếu dùng reverse proxy, hãy bảo đảm proxy không mở đường truy cập thay thế bỏ qua Spring Security. Không dựa vào header IP do client tự gửi để xác định nguồn tin cậy nếu proxy chưa được cấu hình để xóa và ghi lại header đó.
+If using a reverse proxy, ensure the proxy does not open an alternate path bypassing Spring Security. Do not rely on client-supplied IP headers to identify trusted sources unless the proxy is configured to strip and overwrite those headers.
 
-## 8. Không đưa dữ liệu nhạy cảm vào metrics
+## 8. Avoiding Sensitive Data in Metrics
 
-Endpoint Prometheus thường chứa tên metric, tag, route, trạng thái dependency và các thông tin vận hành. Những dữ liệu này có thể giúp người ngoài suy ra cấu trúc hệ thống hoặc hành vi tải.
+The Prometheus endpoint typically contains metric names, tags, routes, dependency states, and operational data. These details can help outsiders infer system architecture or load behavior.
 
-Không đưa các giá trị sau vào tag:
+Do not put the following values into tags:
 
-- Access token, API key, session ID.
-- Email, số điện thoại hoặc dữ liệu cá nhân.
-- User ID, order ID, request ID.
-- URL đầy đủ chứa query string hoặc ID thực.
-- Nội dung exception có thể chứa dữ liệu đầu vào.
+- Access tokens, API keys, session IDs.
+- Emails, phone numbers, or personal data.
+- User IDs, order IDs, request IDs.
+- Full URLs containing query strings or real IDs.
+- Exception messages that may contain input data.
 
-Dùng route template và nhóm trạng thái có cardinality hữu hạn, ví dụ `uri=/orders/{id}` hoặc `outcome=success|failure`. Nếu cần phân tích request cụ thể, dùng tracing hoặc log có kiểm soát quyền truy cập và retention thay vì tag metrics.
+Use route templates and finite-cardinality status groups, such as `uri=/orders/{id}` or `outcome=success|failure`. If per-request analysis is needed, use tracing or logs with controlled access and retention rather than metric tags.
 
-Bảo vệ endpoint không thay thế việc giảm dữ liệu nhạy cảm trong chính payload metrics. Một scraper được xác thực vẫn có thể lưu trữ dữ liệu không phù hợp nếu instrumentation đã tạo tag sai.
+Securing the endpoint does not replace minimizing sensitive data inside the metric payload itself. An authenticated scraper can still store inappropriate data if instrumentation created bad tags.
 
-## 9. Kiểm tra endpoint bằng curl
+## 9. Verifying the Endpoint with curl
 
-Có thể kiểm tra response từ máy có đường mạng tới management port.
+You can check responses from a host with network reachability to the management port.
 
-Không gửi credentials:
+Without credentials:
 
 ~~~bash
 curl -i https://orders-service.internal:8081/actuator/prometheus
 ~~~
 
-Nếu endpoint yêu cầu xác thực, response dự kiến là `401 Unauthorized`.
+If the endpoint requires authentication, the expected response is `401 Unauthorized`.
 
-Gửi credentials:
+With credentials:
 
 ~~~bash
 curl -i \
@@ -247,23 +247,23 @@ curl -i \
   https://orders-service.internal:8081/actuator/prometheus
 ~~~
 
-`curl` sẽ hỏi password tương tác nếu không truyền password trong command line. Cách này giúp tránh để password xuất hiện trong lịch sử shell. Trong môi trường tự động, dùng secret injection phù hợp và không in giá trị secret ra log.
+`curl` will prompt for the password interactively when omitted from the command line. This avoids leaving passwords in shell history. In automated environments, use proper secret injection and avoid printing secret values to logs.
 
-Kiểm tra ba tình huống:
+Check three outcomes:
 
-| Kết quả | Diễn giải |
+| Result | Interpretation |
 |---|---|
-| 401 Unauthorized | Thiếu credentials hoặc credentials không hợp lệ |
-| 403 Forbidden | Đã xác thực nhưng thiếu role `METRICS` hoặc bị policy từ chối |
-| 200 OK | Request được phép; tiếp tục kiểm tra body và Content-Type |
+| 401 Unauthorized | Missing or invalid credentials |
+| 403 Forbidden | Authenticated but missing `METRICS` role or denied by policy |
+| 200 OK | Request permitted; proceed to inspect body and `Content-Type` |
 
-Nếu nhận 404, kiểm tra dependency Prometheus registry, exposure include, base path, management port và path mapping. Nếu nhận 200 nhưng body là HTML hoặc JSON, có thể request đang đi nhầm endpoint hoặc bị proxy/login page thay thế.
+If you receive 404, check the Prometheus registry dependency, exposure include list, base path, management port, and path mapping. If you receive 200 but the body is HTML or JSON, the request may be hitting the wrong endpoint or being intercepted by a proxy/login page.
 
-Payload hợp lệ thường có các dòng HELP, TYPE và sample. Tên metric cụ thể phụ thuộc meter và registry; xác minh payload thực tế trước khi viết PromQL.
+Valid payloads typically contain HELP, TYPE, and sample lines. Exact metric names depend on meters and registry; verify the actual payload before writing PromQL.
 
-## 10. Kiểm thử quyền truy cập
+## 10. Testing Access Permissions
 
-Có thể kiểm thử security rule bằng Spring Boot test và Spring Security Test. Ví dụ sau giả sử Actuator và Prometheus registry có trong test runtime, endpoint được expose trên cùng cổng ứng dụng và SecurityFilterChain ở trên đang hoạt động.
+You can test security rules with Spring Boot test and Spring Security Test. The following example assumes Actuator and the Prometheus registry are in test runtime, the endpoint is exposed on the application port, and the SecurityFilterChain above is active.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -308,19 +308,19 @@ class PrometheusEndpointSecurityTest {
 }
 ~~~
 
-Cần thêm dependency test tương ứng, thường là `spring-security-test` cùng `spring-boot-starter-test`. Nếu management server chạy cổng riêng, MockMvc của application port không đại diện đầy đủ cho management server; hãy dùng integration test qua HTTP tới management port thật.
+Add the matching test dependencies, typically `spring-security-test` alongside `spring-boot-starter-test`. If the management server runs on a separate port, MockMvc on the application port does not fully represent the management server; use an integration test over HTTP targeting the actual management port.
 
-Ngoài test authorization, nên kiểm tra từ network boundary:
+Beyond authorization tests, verify from the network boundary:
 
-- Host không thuộc mạng monitoring không thể kết nối management port.
-- Prometheus scraper hợp lệ có thể kết nối và xác thực.
-- Scraper không có role nhận 403.
-- TLS certificate được xác minh đúng.
-- Endpoint không bị expose qua public ingress ngoài dự kiến.
+- Hosts outside the monitoring network cannot connect to the management port.
+- A valid Prometheus scraper can connect and authenticate.
+- A scraper without the role receives 403.
+- TLS certificates are properly verified.
+- The endpoint is not unintentionally exposed via a public ingress.
 
-## 11. Cấu hình ví dụ hoàn chỉnh
+## 11. Complete Example Configuration
 
-Một cấu hình tối thiểu cho ứng dụng dùng cổng management riêng:
+A minimal configuration for an application using a separate management port:
 
 ~~~properties
 server.port=8080
@@ -332,7 +332,7 @@ management.endpoint.health.show-details=never
 management.metrics.tags.application=orders-service
 ~~~
 
-Dependency:
+Dependencies:
 
 ~~~groovy
 dependencies {
@@ -343,41 +343,40 @@ dependencies {
 }
 ~~~
 
-SecurityFilterChain giới hạn Prometheus endpoint cho role `METRICS`. Prometheus scrape management port qua HTTPS với tài khoản riêng và password được mount từ secret. Firewall hoặc NetworkPolicy chỉ cho phép scraper truy cập cổng 8081.
+`SecurityFilterChain` restricts the Prometheus endpoint to role `METRICS`. Prometheus scrapes the management port over HTTPS with a dedicated account and a password mounted from a secret. Firewalls or NetworkPolicy allow only the scraper to access port 8081.
 
-Đây là cấu hình mẫu; địa chỉ, TLS termination, user store, role provisioning và property cần điều chỉnh theo phiên bản Spring Boot cũng như hạ tầng triển khai.
+This is a sample configuration; addresses, TLS termination, user stores, role provisioning, and properties should be adapted to your Spring Boot version and deployment infrastructure.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-- **Thêm dependency nhưng quên expose endpoint:** registry có thể tồn tại nhưng HTTP endpoint không truy cập được.
-- **Expose endpoint nhưng không có Prometheus registry:** endpoint có thể không được tạo hoặc không có dữ liệu mong muốn.
-- **Dùng wildcard cho mọi endpoint:** vô tình công bố nhiều chức năng quản trị hơn cần thiết.
-- **Cho rằng cổng management riêng đã đủ an toàn:** cổng vẫn có thể được truy cập từ mạng không mong muốn.
-- **Dùng `permitAll()` cho Prometheus trong production:** bất kỳ client nào tới được endpoint đều có thể đọc metrics.
-- **Dùng tài khoản scrape có quyền quản trị:** tăng phạm vi ảnh hưởng nếu credentials bị lộ.
-- **Dùng HTTP Basic qua HTTP không mã hóa:** credentials có thể bị nghe lén trên đường truyền.
-- **Chỉ bảo vệ ở proxy:** route nội bộ hoặc đường truy cập khác có thể bỏ qua proxy.
-- **Custom SecurityFilterChain nhưng quên các route khác:** cấu hình tùy chỉnh thay đổi hành vi security auto-configuration.
-- **Bind management vào loopback khi Prometheus ở máy/pod khác:** scraper không thể kết nối.
-- **Đưa ID hoặc dữ liệu cá nhân vào label:** endpoint được bảo vệ vẫn có thể phát tán dữ liệu nhạy cảm tới hệ thống lưu metrics.
-- **Không kiểm tra 401, 403 và 200:** khó phân biệt lỗi xác thực, phân quyền và kết nối.
+- **Adding the dependency but forgetting to expose the endpoint:** the registry exists, yet the HTTP endpoint is unreachable.
+- **Exposing the endpoint without the Prometheus registry:** the endpoint may not be created or lacks expected data.
+- **Using a wildcard for all endpoints:** inadvertently exposes more administrative functions than necessary.
+- **Assuming a separate management port is sufficient security:** the port may still be reachable from untrusted networks.
+- **Using `permitAll()` for Prometheus in production:** any client reaching the endpoint can read metrics.
+- **Using a scrape account with administrative privileges:** increases blast radius if credentials leak.
+- **Using HTTP Basic over unencrypted HTTP:** credentials can be sniffed in transit.
+- **Protecting only at the proxy:** internal routes or alternate access paths may bypass the proxy.
+- **Custom SecurityFilterChain forgetting other routes:** custom configuration alters default security auto-configuration behavior.
+- **Binding management to loopback when Prometheus is on another host/pod:** the scraper cannot connect.
+- **Putting IDs or personal data in labels:** even a secured endpoint can propagate sensitive data to the metrics store.
+- **Failing to test 401, 403, and 200:** makes it harder to distinguish authentication, authorization, and connectivity errors.
 
-## 13. Checklist triển khai production
+## 13. Production Deployment Checklist
 
-- [ ] Có `spring-boot-starter-actuator` và Prometheus registry tương thích.
-- [ ] Chỉ expose `prometheus` cùng các endpoint thật sự cần thiết.
-- [ ] Xác nhận đúng path, base path và management port.
-- [ ] Tách management port hoặc management network khi phù hợp.
-- [ ] Chỉ cho phép Prometheus scraper kết nối qua firewall/NetworkPolicy.
-- [ ] Bảo vệ endpoint bằng authentication và role riêng.
-- [ ] Dùng HTTPS/TLS hoặc mutual TLS khi đi qua mạng.
-- [ ] Lưu credentials trong secret store, không commit vào repository.
-- [ ] Không đưa dữ liệu nhạy cảm hoặc ID duy nhất vào tag.
-- [ ] Kiểm tra request không credentials trả 401.
-- [ ] Kiểm tra user thiếu role trả 403.
-- [ ] Kiểm tra scraper hợp lệ nhận 200 và payload metrics.
-- [ ] Kiểm tra endpoint không đi qua public ingress ngoài dự kiến.
-- [ ] Theo dõi scrape failure, access denied và thay đổi cấu hình.
+- [ ] Compatible `spring-boot-starter-actuator` and Prometheus registry are present.
+- [ ] Only `prometheus` and genuinely required endpoints are exposed.
+- [ ] Correct path, base path, and management port are verified.
+- [ ] Management port or management network is separated where appropriate.
+- [ ] Only Prometheus scrapers are allowed to connect via firewall/NetworkPolicy.
+- [ ] Endpoint is protected with authentication and a dedicated role.
+- [ ] HTTPS/TLS or mutual TLS is used across the network.
+- [ ] Credentials are stored in a secret store, never committed to the repository.
+- [ ] No sensitive data or unique IDs are included in tags.
+- [ ] Unauthenticated requests return 401.
+- [ ] Users lacking the role return 403.
+- [ ] Valid scrapers receive 200 and the metrics payload.
+- [ ] Endpoint is not routed through an unintended public ingress.
+- [ ] Scrape failures, access denials, and configuration changes are monitored.
 
-Endpoint `/actuator/prometheus` cần được công bố có chủ đích và giới hạn cho hệ thống giám sát. Kết hợp dependency đúng, HTTP exposure tối thiểu, Spring Security, TLS và network policy sẽ giúp Prometheus lấy được metrics mà không mở rộng quyền đọc dữ liệu vận hành cho các client không cần thiết.
-
+The `/actuator/prometheus` endpoint should be exposed intentionally and restricted to the monitoring system. Combining the right dependencies, minimal HTTP exposure, Spring Security, TLS, and network policies enables Prometheus to collect metrics without granting operational data read access to unnecessary clients.

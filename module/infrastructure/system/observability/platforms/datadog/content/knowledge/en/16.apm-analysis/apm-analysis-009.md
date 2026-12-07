@@ -1,30 +1,30 @@
-# Theo dõi dependency map và tác động đến dịch vụ liên quan
+# Tracking Dependency Maps and Downstream Impact on Related Services
 
-Checkout phản hồi chậm hơn sau khi dịch vụ thanh toán tăng độ trễ. Một vài phút sau, thao tác đọc giỏ hàng cũng chậm dù không gọi thanh toán. Có thể các request đang giữ chung thread hoặc connection pool, retry làm tăng tải, hoặc có một yếu tố khác cùng ảnh hưởng. Một bản đồ phụ thuộc giúp xác định những quan hệ cần kiểm tra, nhưng chưa tự chứng minh cơ chế lan truyền đó.
+Checkout responds more slowly after the payment service's latency rises. A few minutes later, cart reads also slow down despite never calling payment. Requests may be holding shared threads or connection pools, retries may be amplifying load, or another factor may be affecting both. A dependency map helps identify which relationships to inspect, but it does not prove that propagation mechanism on its own.
 
-Dependency map trong bối cảnh Datadog APM biểu diễn những quan hệ quan sát được từ telemetry theo phạm vi thời gian, môi trường và các điều kiện tương ứng. Nó giúp đi từ một dịch vụ có triệu chứng tới những bên gọi, phụ thuộc và tài nguyên liên quan.
+A dependency map in Datadog APM represents relationships observed from telemetry for a given time range, environment, and corresponding filters. It helps move from a service showing symptoms to its callers, dependencies, and related resources.
 
-Bài học hướng dẫn đọc đồ thị, phân biệt hướng gọi với hướng tác động và kiểm chứng bằng số liệu cùng trace mẫu. Bố cục, loại node và các tín hiệu trên bản đồ phụ thuộc khả năng sản phẩm cùng dữ liệu đã được thu thập.
+This lesson guides you through reading the graph, distinguishing call direction from impact direction, and verifying with metrics and sample traces. Layout, node types, and signals on the map depend on product capabilities and collected data.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích node và cạnh đại diện cho quan hệ nào trong bản đồ.
-- Đọc upstream, downstream và chiều gọi mà không nhầm chiều lan tác động.
-- Phân biệt đồ thị quan sát với kiến trúc đầy đủ của hệ thống.
-- Chọn một đường phụ thuộc để đối chiếu request, lỗi và độ trễ.
-- Đánh giá retry, timeout, queue và tài nguyên dùng chung trong tác động dây chuyền.
-- Tìm nhóm dịch vụ có thể bị ảnh hưởng mà không gọi toàn bộ chúng là đã lỗi.
-- Xác nhận sau thay đổi rằng cả điểm khởi phát cùng những hệ quả đã được xử lý.
+- Explain which relationships nodes and edges represent on the map.
+- Read upstream, downstream, and call direction without confusing the direction of impact spread.
+- Distinguish the observed graph from the complete system architecture.
+- Select a dependency edge to cross-check requests, errors, and latency.
+- Evaluate retries, timeouts, queues, and shared resources in cascading impacts.
+- Identify the group of potentially affected services without declaring all of them failing.
+- Verify after changes that both the origin and downstream/upstream consequences have been resolved.
 
-Bạn nên hiểu instrumentation, context propagation và các chỉ số request/error/duration có phạm vi riêng.
+You should understand instrumentation, context propagation, and that request/error/duration metrics each have their own scope.
 
-## 2. Bản đồ là một góc nhìn từ dữ liệu
+## 2. The map is a view derived from data
 
-Một node có thể là service hoặc một thực thể phụ thuộc được công cụ nhận diện theo dữ liệu. Với những khả năng được hỗ trợ, một số phụ thuộc có thể được suy ra từ span phía client ngay cả khi không có server instrumentation đầy đủ ở phía đích.
+A node can be a service or a dependency entity recognized by the tool from data. With supported capabilities, some dependencies can be inferred from client-side spans even without full server instrumentation at the destination.
 
-Một cạnh thường biểu diễn quan hệ gọi hoặc tương tác đã được quan sát. Cần đọc chú giải của giao diện để biết hướng, cách nhóm và loại dữ liệu đang được hiển thị.
+An edge typically represents an observed call or interaction relationship. Read the UI legend to know direction, grouping, and the type of data shown.
 
 ```mermaid
 flowchart LR
@@ -32,430 +32,430 @@ flowchart LR
     C --> P[payment-api]
     C --> I[inventory-api]
     C --> D[(orders database)]
-    P --> G[Cổng thanh toán]
+    P --> G[Payment gateway]
     I --> S[(stock database)]
 ```
 
-Sơ đồ là ví dụ logic. Nó không phải kết quả đã đọc từ một organization Datadog thực tế.
+This diagram is a logical example. It is not output read from a real Datadog organization.
 
-### Node không bảo đảm quan sát từ cả hai phía
+### A node does not guarantee observation from both sides
 
-Một database node có thể cho biết ứng dụng thực hiện thao tác client tới một database được nhận diện. Nó không tự chứng minh đã có mọi metrics nội bộ, truy vấn hoặc trạng thái server của database đó.
+A database node may show that the application performs client operations against a recognized database. It does not prove all internal metrics, queries, or server state of that database are present.
 
-Một lời gọi HTTP có span client cũng chưa đảm bảo context được nhận và server span phía bên kia còn trong dữ liệu.
+An HTTP call with a client span also does not guarantee context was received and the server span on the other side exists in the data.
 
-Đọc mỗi cạnh theo mức bằng chứng, không coi mọi mũi tên là một cặp quan sát hoàn chỉnh ở cả hai hệ thống.
+Read each edge according to evidence level; do not treat every arrow as a complete pair of observations across both systems.
 
-## 3. Hướng gọi khác hướng tác động
+## 3. Call direction differs from impact direction
 
-Trong bài này, quy ước mũi tên:
+In this lesson, arrow convention:
 
 ```text
 A → B
-A gọi hoặc sử dụng B.
+A calls or uses B.
 ```
 
-Theo cách nói tương đối với A:
+Relative to A:
 
-- B là downstream dependency của A.
-- A là bên upstream gọi B.
+- B is a downstream dependency of A.
+- A is the upstream caller calling B.
 
-Nếu B chậm, A có thể chậm vì chờ. Tác động có thể đi ngược chiều gọi tới các bên phụ thuộc vào A.
+If B slows down, A can slow down while waiting. Impact can travel against the call direction back toward callers that depend on A.
 
 ```text
-Hướng gọi:
+Call direction:
 storefront → checkout-api → payment-api.
 
-Một hướng tác động có thể xảy ra:
-payment-api chậm → checkout-api chờ → storefront phản hồi chậm.
+One possible impact direction:
+payment-api slow → checkout-api waits → storefront responds slowly.
 ```
 
-Từ upstream/downstream có thể được dùng khác trong một số hệ hoặc quy trình. Khi chia sẻ, viết rõ “bên gọi” và “dịch vụ bị gọi” nếu có nguy cơ nhầm.
+The terms upstream/downstream may be used differently in some systems or processes. When sharing, write "caller" and "called service" explicitly if there is any risk of confusion.
 
-### Không phải mọi cạnh đều truyền cùng mức tác động
+### Not every edge transmits the same level of impact
 
-Cache, fallback, circuit breaker, timeout hoặc cách chạy bất đồng bộ có thể giảm hoặc đổi tác động. Một dependency chậm không tự làm mọi caller lỗi.
+Caches, fallbacks, circuit breakers, timeouts, or asynchronous execution can reduce or alter impact. A slow dependency does not automatically make every caller fail.
 
-Đồ thị cho những đường có thể cần kiểm tra, còn dữ liệu kết quả cùng thiết kế ứng dụng cho biết tác động thực tế.
+The graph shows paths worth checking, while outcome data and application design reveal actual impact.
 
-## 4. Xác nhận phạm vi trước khi đọc quan hệ
+## 4. Confirm scope before reading relationships
 
-Ghi:
+Record:
 
 ```text
-Organization và site.
+Organization and site.
 Environment.
-Khoảng thời gian cùng múi giờ.
-Service hoặc nhóm được chọn.
-Version, region hoặc những filter khác nếu áp dụng.
-Loại dữ liệu và chú giải của bản đồ.
+Time range and timezone.
+Selected service or group.
+Version, region, or other filters if applicable.
+Data type and map legend.
 ```
 
-Một bản đồ toàn bộ ngày có thể gồm các quan hệ không hoạt động trong 10 phút sự cố. Một bản đồ production khác staging ngay cả khi tên service giống nhau.
+A full-day map may include relationships inactive during a 10-minute incident. A production map differs from staging even when service names match.
 
-### Đồ thị hợp nhiều request không phải một trace
+### A graph aggregating many requests is not a single trace
 
-Giả sử trong cùng cửa sổ có cạnh A→B và B→C. Chúng có thể đến từ các request hoặc workflow khác nhau.
+Suppose in the same window there are edges A→B and B→C. They could come from different requests or workflows.
 
-Không tự kết luận một request cụ thể đã đi A→B→C chỉ từ hai cạnh có mặt trên bản đồ. Mở trace phù hợp để xác nhận đường thực thi của mẫu đó.
+Do not conclude a specific request traveled A→B→C solely from two edges appearing on the map. Open an appropriate trace to confirm that sample's execution path.
 
-### Bản đồ hiện tại không tự là lịch sử đầy đủ
+### The current map is not complete history
 
-Nếu quan hệ không còn xuất hiện trong cửa sổ mới, có thể không có lưu lượng tương ứng, dữ liệu bị thiếu hoặc hệ đã đổi route. Cần đối chiếu thời gian và telemetry trước khi nói dependency đã bị gỡ khỏi kiến trúc.
+If a relationship no longer appears in a new window, there may be no matching traffic, missing data, or changed routing. Cross-check time and telemetry before saying a dependency was removed from the architecture.
 
-## 5. Cạnh vắng mặt chưa chứng minh không có phụ thuộc
+## 5. An absent edge does not prove no dependency exists
 
-Những khả năng cần xem xét:
+Possibilities to consider:
 
-- Thao tác chưa được instrument.
-- Client hoặc server library chưa được integration hỗ trợ theo cách đang dùng.
-- Context bị mất qua HTTP, queue hoặc async.
-- Dữ liệu chưa tới hoặc không còn trong phạm vi được xem.
-- Sampling hoặc chính sách dữ liệu làm thiếu quan sát liên quan.
-- Filter loại service, env hoặc nguồn.
-- Tên service hoặc mapping đích bị phân tán.
-- Trong cửa sổ đó không có lời gọi thật.
+- The operation is uninstrumented.
+- Client or server library is not supported by integrations as used.
+- Context was lost across HTTP, queues, or async boundaries.
+- Data has not arrived yet or fell out of the viewed range.
+- Sampling or data policies dropped relevant observations.
+- Filters on service type, env, or source.
+- Service names or target mappings are fragmented.
+- No real calls occurred in that window.
 
-Bản đồ không thay inventory hay tài liệu thiết kế hệ thống. Nó là bằng chứng hành vi quan sát được cần đối chiếu với những nguồn khác.
+The map does not replace an inventory or system design documentation. It is evidence of observed behavior to cross-check against other sources.
 
-### Cạnh có mặt cũng cần ngữ nghĩa
+### Present edges also need context
 
-Một cạnh với lưu lượng lớn có thể là hành vi bình thường hoặc retry bất thường. Một cạnh mới có thể do tính năng mới, instrumentation được bổ sung hoặc đổi cách đặt tên.
+A high-traffic edge can be normal behavior or abnormal retries. A new edge can come from a new feature, added instrumentation, or changed naming.
 
-Không gán “rủi ro” chỉ từ độ đậm của đường. Đọc chỉ số, phạm vi và kỳ vọng của service.
+Do not assign "risk" solely from line thickness. Read metrics, scope, and service expectations.
 
-## 6. Từ một dịch vụ có triệu chứng, đi hai hướng
+## 6. From a service with symptoms, walk both directions
 
-Giả sử `checkout-api` có P95 tăng.
+Suppose `checkout-api` sees P95 increase.
 
-### Đi về phía downstream
+### Walk downstream
 
-Kiểm tra các phụ thuộc mà checkout gọi:
+Inspect dependencies checkout calls:
 
-- Lời gọi nào tăng duration hoặc error?
-- Có thay đổi số lần gọi trên một request không?
-- Có retry, timeout hoặc nhánh fallback không?
-- Có nguồn dùng chung như database, cache hoặc queue chịu áp lực không?
+- Which calls increased in duration or errors?
+- Did the number of calls per request change?
+- Are there retries, timeouts, or fallback branches?
+- Are shared resources like databases, caches, or queues under pressure?
 
-### Đi về phía upstream
+### Walk upstream
 
-Kiểm tra các bên gọi checkout:
+Inspect callers calling checkout:
 
-- Những hành trình nào có thể bị ảnh hưởng?
-- Có caller nào giảm request hoặc tăng lỗi không?
-- Caller có timeout sớm hơn checkout hoàn tất không?
-- Có một nhóm route hoặc khách hàng theo phạm vi dữ liệu được phép bị tác động riêng không?
+- Which user journeys might be affected?
+- Did any caller see dropped requests or increased errors?
+- Does a caller time out before checkout finishes?
+- Is a specific route or customer group (per authorized data scope) affected separately?
 
-Downstream giúp tìm nơi cần kiểm tra cơ chế. Upstream giúp đánh giá phạm vi tác động. Hai hướng không tự chứng minh nguyên nhân gốc hoặc số người dùng bị ảnh hưởng.
+Downstream helps find where to inspect mechanisms. Upstream helps assess impact scope. Neither direction automatically proves root cause or total affected users.
 
-## 7. Đối chiếu số liệu ở node và cạnh
+## 7. Cross-check metrics on nodes and edges
 
-| Góc nhìn | Câu hỏi | Giới hạn cần nhớ |
+| Perspective | Question | Limitation to keep in mind |
 | --- | --- | --- |
-| Request của service | Service nhận hoặc xử lý bao nhiêu công việc theo operation? | Không tự bằng số lần gọi phụ thuộc |
-| Lưu lượng trên quan hệ | Có bao nhiêu lần tương tác theo dữ liệu cạnh? | Có thể gồm retry hoặc nhiều lời gọi cho một request |
-| Error của caller | Kết quả bên gọi có lỗi theo instrumentation không? | Có thể khác lỗi trong một dependency attempt |
-| Error phía phụ thuộc | Lời gọi hoặc service đích ghi nhận lỗi thế nào? | Cần biết đang xem client hay server span |
-| Duration phía client | Thời gian của thao tác gọi theo ranh giới client | Không tự là CPU hoặc thời gian server thuần |
-| Duration phía server | Thời gian xử lý được instrument ở đích | Có thể không bao phủ mọi phần trước khi vào server |
+| Service requests | How much work did the service receive or process per operation? | Does not automatically equal dependency call count |
+| Edge traffic | How many interactions occurred per edge data? | May include retries or multiple calls per request |
+| Caller errors | Did caller outcomes fail per instrumentation? | May differ from an error in one dependency attempt |
+| Dependency errors | How did the call or target service record errors? | Know whether viewing client or server spans |
+| Client-side duration | Duration of the call operation per client boundary | Not automatically CPU or pure server time |
+| Server-side duration | Processing time instrumented at destination | May omit time prior to entering the server |
 
-Đọc đơn vị rate/count, cửa sổ và cách tổng hợp trước khi so.
+Read rate/count units, windows, and aggregations before comparing.
 
-### Một request có thể tạo nhiều lời gọi
+### One request can generate many calls
 
-Một handler có thể gọi inventory ba lần hoặc gửi hai lần retry payment. Số lời gọi dependency cao hơn request không tự là thu trùng.
+A handler might call inventory three times or make two payment retry attempts. Dependency calls exceeding requests do not automatically indicate duplicate collection.
 
-Cần xác định đó là hành vi thiết kế, N+1 calls, retry hay duplicate instrumentation. Trace mẫu cùng mã giúp phân biệt.
+Determine whether it is intended behavior, N+1 calls, retries, or duplicate instrumentation. Sample traces and code help distinguish them.
 
-## 8. Duration hai phía không trừ đơn giản thành thời gian mạng
+## 8. Two-sided durations do not subtract cleanly into network time
 
-Client span có thể bao gồm chờ pool, kết nối, gửi request hoặc đọc response theo integration. Server span có thể bắt đầu sau một phần thời gian đó.
+A client span can include pool wait, connection setup, sending the request, or reading the response per integration. The server span may start after part of that time.
 
-Trước khi lấy chênh lệch, kiểm tra:
+Before taking the difference, check:
 
-- Có đúng cùng một lần gọi không?
-- Có retry hoặc proxy trung gian không?
-- Ranh giới đo hai bên là gì?
-- Có streaming hoặc đọc body kéo dài không?
-- Context cùng clock có được hiểu đúng không?
-- Có phần instrumentation thiếu hoặc bị lọc không?
+- Are these truly the same single call?
+- Are there retries or intermediate proxies?
+- What are the measurement boundaries on both sides?
+- Is there streaming or prolonged body reading?
+- Are context and clocks properly understood?
+- Is instrumentation missing or filtered?
 
-Nếu chưa xác nhận, chênh lệch chỉ là một manh mối về phần ngoài ranh giới server span, chưa phải network latency đã đo chính xác.
+Unless confirmed, the difference is merely a clue about time outside the server span boundary, not accurately measured network latency.
 
-Một node đỏ hoặc một cạnh dài không tự là nguyên nhân sâu nhất. Nó có thể đang chịu tác động từ một dịch vụ khác phía sau.
+A red node or long edge is not automatically the deepest root cause. It may be suffering impact from another service further downstream.
 
-## 9. Retry có thể khuếch đại tải
+## 9. Retries can amplify load
 
-Mô hình đơn giản:
-
-```text
-λ: request đầu vào mỗi giây.
-f: phần request có gọi một dependency.
-k: số lời gọi logic dependency trên một request thuộc nhóm đó.
-a: số attempts trung bình trên mỗi lời gọi logic, gồm retry.
-
-Attempts dependency mỗi giây ≈ λ × f × k × a.
-```
-
-Ví dụ giả định:
+Simple model:
 
 ```text
-Checkout nhận 200 request/giây.
-80% request gọi payment.
-Mỗi request thuộc nhóm đó cần một lời gọi logic.
+λ: incoming requests per second.
+f: fraction of requests calling a dependency.
+k: logical dependency calls per request in that group.
+a: average attempts per logical call, including retries.
+
+Dependency attempts per second ≈ λ × f × k × a.
 ```
 
-Khi attempts trung bình là 1,1:
+Hypothetical example:
 
 ```text
-200 × 0,8 × 1 × 1,1 = 176 attempts/giây.
+Checkout receives 200 requests/second.
+80% of requests call payment.
+Each request in that group needs one logical call.
 ```
 
-Nếu attempts tăng lên 3:
+When average attempts are 1.1:
 
 ```text
-200 × 0,8 × 1 × 3 = 480 attempts/giây.
+200 × 0.8 × 1 × 1.1 = 176 attempts/second.
 ```
 
-Request đầu vào không đổi nhưng dependency nhận nhiều attempts hơn. Đây là mô hình lập luận, chưa tính mọi backoff, hủy hoặc điều kiện routing.
+If attempts rise to 3:
 
-### Điều cần kiểm chứng
+```text
+200 × 0.8 × 1 × 3 = 480 attempts/second.
+```
 
-Dùng dữ liệu phù hợp về attempts hoặc trace mẫu, không lấy số dòng trace được giữ làm tổng chắc chắn. Kiểm tra chính sách retry, timeout và idempotency của thao tác.
+Incoming requests stayed constant, yet the dependency receives far more attempts. This is a reasoning model, omitting backoff, cancellations, or routing conditions.
 
-Không tăng retry như phản xạ khi dependency đã quá tải. Nó có thể làm tác động dây chuyền mạnh hơn, tùy thiết kế.
+### What to verify
 
-## 10. Tài nguyên dùng chung có thể lan ảnh hưởng ngoài đường gọi trực tiếp
+Use appropriate attempt data or sample traces; do not treat retained trace row counts as a certain total. Check retry policies, timeouts, and operation idempotency.
 
-Checkout có hai route:
+Do not reflexively increase retries when a dependency is already overloaded. It can worsen cascading impacts, depending on design.
+
+## 10. Shared resources can spread impact outside direct call paths
+
+Checkout has two routes:
 
 ```text
 POST /orders → payment-api.
-GET /cart → không gọi payment-api.
+GET /cart → does not call payment-api.
 ```
 
-Nếu request tạo đơn giữ chung thread hoặc pool trong lúc chờ payment, route đọc giỏ hàng cũng có thể chậm do cạnh tranh tài nguyên tại checkout.
+If order creation requests hold shared threads or pools while waiting on payment, the cart-reading route can also slow down due to resource contention inside checkout.
 
-Bản đồ service-level chỉ cho một phần bối cảnh. Để kiểm tra, cần thêm:
+A service-level map gives only part of the context. To check further, inspect:
 
-- Request in-flight hoặc queue.
-- Thread pool, connection pool theo khả năng đo.
-- Metrics tài nguyên từng instance.
-- Traces của cả hai resource.
-- Timeout cùng cách hủy công việc.
+- In-flight requests or queues.
+- Thread pools and connection pools as measurable.
+- Per-instance resource metrics.
+- Traces for both resources.
+- Timeouts and task cancellation handling.
 
-Đừng kết luận `GET /cart` gọi payment chỉ vì cả hai cùng suy giảm. Cơ chế có thể là tài nguyên dùng chung, một phụ thuộc khác hoặc một yếu tố chưa được xác nhận.
+Do not conclude `GET /cart` calls payment just because both degrade together. The mechanism may be shared resources, another dependency, or an unconfirmed factor.
 
-## 11. Các cơ chế cô lập thay đổi mức lan tác động
+## 11. Isolation mechanisms change how impact spreads
 
-| Cơ chế ứng dụng | Câu hỏi khi đọc tác động |
+| Application mechanism | Question when reading impact |
 | --- | --- |
-| Timeout | Caller chờ bao lâu, phía đích còn xử lý sau đó không? |
-| Retry | Có tăng attempts cùng tải, có giới hạn và backoff không? |
-| Circuit breaker | Có ngừng gọi theo điều kiện, caller trả kết quả gì? |
-| Fallback | Người dùng nhận kết quả chấp nhận được hay dữ liệu suy giảm? |
-| Cache | Tỷ lệ hit thay đổi có làm tăng tải dependency không? |
-| Tách pool hoặc bulkhead | Nhánh bị lỗi có cô lập với route khác không? |
-| Queue bất đồng bộ | Lỗi đích chuyển thành backlog hoặc chậm hoàn tất thế nào? |
+| Timeout | How long does the caller wait, and does the target continue processing afterward? |
+| Retry | Does it raise attempts and load; are there caps and backoff? |
+| Circuit breaker | Does it stop calling under conditions, and what result does the caller return? |
+| Fallback | Do users receive acceptable results or degraded data? |
+| Cache | Does a changing hit rate increase dependency load? |
+| Pool splitting or bulkhead | Is a failing branch isolated from other routes? |
+| Async queue | How do target failures turn into backlogs or delayed completion? |
 
-Tên cơ chế không tự chứng minh nó được cấu hình hoặc hoạt động đúng. Kiểm tra logs, metrics cùng traces của tình huống thực tế.
+A mechanism's name does not prove it is configured or working properly. Check logs, metrics, and traces from the actual incident.
 
-Một circuit breaker mở có thể làm số calls trên cạnh giảm, nhưng chức năng nghiệp vụ vẫn đang suy giảm. Cạnh ít lưu lượng hơn không tự là phục hồi.
+An open circuit breaker can reduce calls on an edge while business functionality remains degraded. Lower traffic on an edge is not automatically recovery.
 
-## 12. Xử lý bất đồng bộ và dependency map
+## 12. Asynchronous processing and dependency maps
 
-Producer có thể đưa việc vào queue rồi phản hồi, consumer xử lý sau. Bản đồ có thể thể hiện các quan hệ messaging theo khả năng instrumentation cùng context.
+A producer can push work to a queue and respond, while a consumer processes later. The map may show messaging relationships depending on instrumentation and context capabilities.
 
-Cần tách:
+Separate:
 
 ```text
-API tiếp nhận thành công.
-Message được gửi hoặc được chấp nhận.
-Thời gian chờ queue.
-Consumer bắt đầu và hoàn tất xử lý.
-Kết quả nghiệp vụ cuối.
+API accepts request successfully.
+Message is sent or accepted.
+Queue wait time.
+Consumer starts and finishes processing.
+Final business outcome.
 ```
 
-API duration thấp không loại trừ khách hàng chờ lâu để nhận kết quả sau cùng. Worker lỗi có thể không làm request tiếp nhận HTTP lỗi ngay.
+Low API duration does not rule out customers waiting a long time for the final outcome. A failing worker may not immediately fail the HTTP ingestion request.
 
-Đánh giá backlog, tuổi công việc và kết quả hoàn tất. Không ép mọi tương tác qua queue thành một chuỗi HTTP đồng bộ rồi cộng duration theo cùng cách.
+Assess backlog, job age, and completion outcomes. Do not force every queue interaction into a synchronous HTTP chain and sum durations the same way.
 
-Nếu propagation qua queue thiếu, quan hệ đồ thị có thể không đầy đủ. Đối chiếu cấu hình cùng metadata message theo cơ chế được hỗ trợ, không tự nối ID bằng tay để đồ thị trông liền.
+If propagation across a queue is missing, graph relationships may be incomplete. Cross-check config and message metadata per supported mechanisms; do not manually stitch IDs together just to make the graph look connected.
 
-## 13. Tìm tập dịch vụ có thể bị ảnh hưởng
+## 13. Find the set of potentially affected services
 
-Một cách lập danh sách:
+One way to build a list:
 
-1. Chọn node hoặc dependency đang có dấu hiệu bất thường.
-2. Tìm các caller trực tiếp trong phạm vi dữ liệu.
-3. Với từng caller, kiểm tra request, error, duration và resource bị tác động.
-4. Tiếp tục tới caller của chúng nếu có bằng chứng phù hợp.
-5. Đánh giá các nguồn dùng chung và workflow async liên quan.
-6. Phân loại mức chắc chắn của từng tác động.
+1. Select the node or dependency showing anomalous signs.
+2. Find direct callers within the data scope.
+3. For each caller, check requests, errors, duration, and affected resources.
+4. Continue to their callers if supporting evidence exists.
+5. Evaluate shared resources and related async workflows.
+6. Classify certainty level for each impact.
 
-Có thể dùng bảng:
+You can use a table:
 
-| Dịch vụ hoặc hành trình | Quan hệ | Trạng thái bằng chứng |
+| Service or journey | Relationship | Evidence status |
 | --- | --- | --- |
-| Checkout | Gọi payment trực tiếp | Đã thấy duration và timeout tăng trong cùng nhóm request |
-| Storefront | Gọi checkout | Cần xác nhận trải nghiệm cùng lỗi phía client |
-| Cart route | Chia sẻ tài nguyên trong checkout | Có dấu hiệu chậm, cơ chế đang kiểm tra |
-| Notifications | Workflow nền liên quan đơn hàng | Chưa có bằng chứng bị ảnh hưởng |
+| Checkout | Calls payment directly | Observed increased duration and timeouts in same request group |
+| Storefront | Calls checkout | Need to confirm client-side experience and errors |
+| Cart route | Shares resources inside checkout | Shows signs of slowing; mechanism under check |
+| Notifications | Background workflow related to orders | No evidence of impact yet |
 
-Phân biệt “có đường liên quan” với “đã xác nhận tác động”. Một tập reachable trên đồ thị là phạm vi tiềm năng để kiểm tra, không tự là blast radius thực tế.
+Distinguish "has a connecting path" from "confirmed impact." A reachable set on the graph is a candidate scope to inspect, not automatically the real blast radius.
 
-## 14. Tình huống minh họa: payment chậm và tác động dây chuyền
+## 14. Illustrative scenario: slow payment and cascading impact
 
-Giả sử số liệu cùng cửa sổ cho thấy:
+Suppose metrics in the same window show:
 
-- Request đầu vào checkout gần mức nền.
-- Client duration gọi payment tăng rõ.
-- Attempts trên mỗi lời gọi logic tăng theo dữ liệu đã xác nhận.
-- Error rate cùng P95 checkout tăng.
-- Một số route khác trong checkout cũng chậm.
+- Checkout incoming requests are near baseline.
+- Client duration calling payment rose clearly.
+- Attempts per logical call increased per verified data.
+- Checkout error rate and P95 increased.
+- Some other routes inside checkout also slowed down.
 
-### Bước 1: xác nhận scope
+### Step 1: confirm scope
 
-Giữ production, cùng service/operation, thời gian và version phù hợp. Kiểm tra số nguồn gửi dữ liệu không giảm.
+Keep production, matching service/operation, time, and appropriate version. Confirm reporting source counts did not drop.
 
-### Bước 2: xem cạnh checkout→payment
+### Step 2: inspect the checkout→payment edge
 
-Đối chiếu client spans với server data payment nếu có. Kiểm tra những phần lỗi là timeout ở caller, lỗi phản hồi từ payment hay một điều kiện khác.
+Cross-check client spans with payment server data if available. Check whether errors are caller-side timeouts, error responses from payment, or another condition.
 
-### Bước 3: tiếp tục downstream của payment
+### Step 3: continue downstream of payment
 
-Nếu payment đang chờ cổng thanh toán, nó có thể là trung gian chịu ảnh hưởng. Không dừng ở node payment chỉ vì node đó đầu tiên có màu bất thường.
+If payment is waiting on a payment gateway, payment may be an affected intermediary. Do not stop at the payment node just because it was the first one colored anomalously.
 
-### Bước 4: đánh giá upstream cùng tài nguyên chung
+### Step 4: assess upstream and shared resources
 
-Xem storefront và các resource checkout. Kiểm tra in-flight, pool hoặc queue để kiểm chứng giả thuyết caller giữ tài nguyên lâu.
+Check storefront and checkout resources. Inspect in-flight work, pools, or queues to test the hypothesis that callers are holding resources longer.
 
-### Bước 5: chọn hành động theo bằng chứng
+### Step 5: choose action based on evidence
 
-Những lựa chọn như rollback, giảm tải, điều chỉnh một cấu hình hoặc dùng cơ chế khôi phục đã thiết kế phải theo quyền và runbook. Không chọn hành động chỉ từ vị trí node trên bản đồ.
+Options like rollback, load shedding, adjusting configuration, or invoking designed recovery mechanisms must follow permissions and runbooks. Do not pick actions solely from node position on the map.
 
-### Bước 6: xác nhận kết quả
+### Step 6: verify outcome
 
-Xem cả dependency, checkout, caller cùng backlog liên quan. Payment hết lỗi nhưng checkout vẫn có hàng đợi không có nghĩa tác động đã kết thúc.
+Inspect the dependency, checkout, callers, and related backlogs. Payment stopping errors while checkout still holds a backlog does not mean the impact has ended.
 
-## 15. So trước và sau thay đổi phải giữ topology có thể so sánh
+## 15. Before-and-after comparisons must preserve comparable topology
 
-Khi so rollout hoặc một hành động khôi phục, kiểm tra:
+When comparing a rollout or recovery action, check:
 
 ```text
-Cùng môi trường và nhóm dịch vụ.
-Cùng khoảng đủ đại diện về lưu lượng.
-Cùng loại operation hoặc resource logic.
-Version cùng số instance.
-Định nghĩa lỗi và duration.
-Tập nguồn telemetry.
-Thay đổi instrumentation hoặc naming.
+Same environment and service group.
+Comparable window representative of traffic.
+Same operation type or logical resource.
+Versions and instance counts.
+Error and duration definitions.
+Telemetry source set.
+Changes in instrumentation or naming.
 ```
 
-Một bản đồ có ít node hơn có thể do service được gộp tên, hết lưu lượng hoặc mất dữ liệu. Nhiều node hơn có thể do thêm coverage hoặc định danh động, không phải hệ tự nhiên phức tạp hơn trong một phút.
+A map with fewer nodes may result from merged service names, zero traffic, or missing data. More nodes may result from added coverage or dynamic identities, not the system suddenly growing more complex in one minute.
 
-Nếu thay tên service hoặc quy tắc nhận diện dependency, ghi mốc để giải thích lịch sử. Query cùng monitor cũ có thể không tự theo tên mới.
+If changing service names or dependency recognition rules, record milestones to explain history. Old queries and monitors may not follow new names automatically.
 
-## 16. Giữ danh tính service và dependency ổn định
+## 16. Keep service and dependency identities stable
 
-Những vấn đề thường làm bản đồ khó đọc:
+Issues that commonly make maps hard to read:
 
-- Service name chứa pod ID hoặc version mỗi lần phát hành.
-- Hostname đích động bị diễn giải thành quá nhiều danh tính phụ thuộc.
-- Cùng một hệ thống có nhiều tên alias không được quản lý.
-- Env thiếu hoặc dùng không nhất quán.
-- Một sidecar bị gán tên service ứng dụng ngoài ý định.
+- Service names containing pod IDs or versions on every release.
+- Dynamic destination hostnames interpreted as too many dependency identities.
+- One system having multiple unmanaged aliases.
+- Missing or inconsistent env tags.
+- A sidecar accidentally tagged with the application service name.
 
-Dùng service logic ổn định cùng `env`, `version` và metadata phù hợp để phân tách. Nếu cần mapping phụ thuộc, sử dụng khả năng được hỗ trợ và kiểm chứng ý nghĩa sau mapping.
+Use stable logical service names alongside `env`, `version`, and proper metadata to separate slices. If dependency mapping is needed, use supported features and verify post-mapping meaning.
 
-Không gom mọi database hoặc HTTP target thành một node chỉ để giảm số lượng. Làm vậy có thể mất khả năng nhận diện hệ phụ thuộc đang lỗi.
+Do not collapse all databases or HTTP targets into a single node just to reduce clutter. Doing so can strip away the ability to tell which dependency is failing.
 
-Cardinality cần được đánh giá cả khi những field đó được dùng để sinh metrics. Một ID có ích trong trace không nên mặc định là tag trên mọi custom metric.
+Cardinality must also be evaluated when those fields generate metrics. An ID useful inside a trace should not automatically become a tag on every custom metric.
 
-## 17. Tác động người dùng không thể suy chỉ từ node count
+## 17. User impact cannot be inferred solely from node count
 
-Một service có nhiều caller có thể có phạm vi ảnh hưởng tiềm năng rộng, nhưng mức tác động còn phụ thuộc:
+A service with many callers may have a wide potential blast radius, yet actual impact still depends on:
 
-- Tỷ lệ request thực sự sử dụng chức năng đó.
-- Thao tác có nằm trên đường bắt buộc không.
-- Cache, fallback và cách xử lý lỗi.
-- Tính đồng bộ hoặc bất đồng bộ.
-- Mục tiêu của hành trình người dùng.
-- Nhóm tài nguyên hoặc vùng thật sự bị ảnh hưởng.
+- Share of requests actually using that feature.
+- Whether the operation sits on a mandatory path.
+- Caches, fallbacks, and error handling.
+- Synchronous vs. asynchronous execution.
+- User journey goals.
+- Which resource groups or regions are actually affected.
 
-Một dependency ít caller nhưng phục vụ thanh toán quan trọng có thể cần ưu tiên cao. Một node nhiều cạnh nhưng lỗi ở một route ít quan trọng cần được đánh giá theo dữ liệu và mục tiêu, không theo hình ảnh đơn thuần.
+A dependency with few callers serving critical payments may deserve high priority. A node with many edges failing only on a low-priority route should be evaluated by data and targets, not visuals alone.
 
-Khi có dữ liệu trải nghiệm hoặc kết quả nghiệp vụ, đối chiếu để xác nhận khách hàng có hoàn tất tác vụ không. Backend thành công chưa tự bao phủ mọi phần giao diện.
+When experience or business outcome data exists, cross-check to verify whether customers complete tasks. Backend success does not automatically cover every frontend component.
 
-## 18. Những lỗi lập luận cần tránh
+## 18. Reasoning errors to avoid
 
-| Nhận định | Vấn đề | Hướng kiểm chứng |
+| Claim | Problem | Verification path |
 | --- | --- | --- |
-| Node đỏ là nguyên nhân gốc | Có thể chịu ảnh hưởng từ downstream | Xem trace cùng những phụ thuộc tiếp theo |
-| Không có cạnh nên không có lời gọi | Coverage hoặc phạm vi có thể thiếu | Đối chiếu instrumentation, mã và thời gian |
-| Mọi node reachable đều đã bị ảnh hưởng | Reachability chỉ là quan hệ tiềm năng | Kiểm tra kết quả thực tế của từng nhóm |
-| Ít calls hơn nghĩa đã tốt | Circuit breaker, traffic mất hoặc telemetry lỗi | Xem request, kết quả và freshness |
-| Cộng latency mọi cạnh là thời gian request | Có song song, retry và ranh giới khác | Đọc timeline cùng đường thực thi |
-| Error client bằng error server | Điều kiện hai phía có thể khác | So đúng span và contract |
-| Thêm retry sẽ khôi phục ổn định | Có thể khuếch đại tải | Đo attempts, capacity và chính sách |
-| Map mới ít node hơn nghĩa kiến trúc đơn giản hơn | Có thể naming hoặc dữ liệu đổi | Kiểm tra danh tính cùng độ bao phủ |
+| Red node is the root cause | May be suffering downstream impact | Check traces and further dependencies |
+| No edge so no calls exist | Coverage or scope may be missing | Cross-check instrumentation, code, and timeframe |
+| Every reachable node is affected | Reachability is only potential relationship | Check actual outcomes for each group |
+| Fewer calls means healthier | Circuit breaker, lost traffic, or broken telemetry | Inspect requests, outcomes, and freshness |
+| Summing latencies across all edges equals request time | Ignores parallelism, retries, and differing boundaries | Read timelines and execution paths |
+| Client errors equal server errors | Conditions on both sides can differ | Compare exact spans and contracts |
+| Adding retries will restore stability | Can amplify load | Measure attempts, capacity, and policies |
+| New map with fewer nodes means simpler architecture | Naming or data may have changed | Check identities and coverage |
 
-## 19. Mẫu ghi nhận dependency và tác động
+## 19. Template for recording dependencies and impact
 
 ```text
-Tác động hoặc câu hỏi điều tra:
+Impact or investigation question:
 Organization / site / env:
-Khoảng thời gian và múi giờ:
-Service / version / filter trên bản đồ:
+Time range and timezone:
+Service / version / filters on map:
 
-Quy ước hướng cạnh:
-Dependency đang kiểm tra:
-Bằng chứng quan hệ: client / server / suy ra theo dữ liệu
-Phần instrumentation hoặc propagation còn thiếu:
+Edge direction convention:
+Dependency under inspection:
+Relationship evidence: client / server / inferred from data
+Missing instrumentation or propagation:
 
-Caller trực tiếp:
-Những dịch vụ tiềm năng liên quan:
-Những dịch vụ đã xác nhận tác động:
-Resource / request / error / duration tương ứng:
-Attempts và retry nếu có:
-Queue / pool / hạ tầng dùng chung:
+Direct callers:
+Potentially related services:
+Services with confirmed impact:
+Corresponding resource / request / error / duration:
+Attempts and retries, if any:
+Shared queues / pools / infrastructure:
 
-Trace hoặc logs mẫu được phép:
-Giả thuyết cùng bằng chứng mâu thuẫn:
-Hành động và tiêu chí kiểm tra:
-Kết quả ở dependency, caller và backlog:
-Giới hạn còn tồn tại:
+Authorized sample traces or logs:
+Hypotheses and conflicting evidence:
+Action and verification criteria:
+Outcomes at dependency, callers, and backlog:
+Remaining limitations:
 ```
 
-Không đưa credential, token hoặc payload người dùng không cần thiết vào báo cáo. Dùng mã tham chiếu theo quyền và ghi đủ scope để người khác tái hiện.
+Do not place credentials, tokens, or unnecessary user payloads into reports. Use authorized reference IDs and record enough scope for others to reproduce.
 
-## 20. Bài tập thực hành tư duy
+## 20. Thinking exercise
 
-Một bản đồ có A→B và B→C. A chậm, B có lỗi, C không có metrics server. Người điều tra kết luận mọi request A đều đi qua C, C không có lỗi vì không thấy số liệu và cần tăng retry từ A để khắc phục.
+A map shows A→B and B→C. A is slow, B has errors, and C has no server metrics. An investigator concludes every request to A goes through C, C has no errors because no metrics appear, and retries from A should be increased to fix it.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao hai cạnh tổng hợp chưa chứng minh đường của mọi request A?
-2. Không có metrics server C cho phép kết luận gì và chưa cho phép kết luận gì?
-3. Cần trace hoặc dữ liệu nào để hiểu lỗi B có liên quan C không?
-4. Tăng retry có thể làm tải trên B hoặc C thay đổi ra sao?
-5. Làm sao xác định các caller nào thực sự bị tác động?
-6. Nếu route khác của A cũng chậm nhưng không gọi B, cần kiểm tra cơ chế dùng chung nào?
-7. Khi C hồi phục, cần xem những điều kiện nào trước khi nói toàn hành trình đã tốt?
-8. Mốc thời gian, env cùng những giới hạn coverage cần được ghi thế nào?
+1. Why do two aggregated edges fail to prove the path of every request to A?
+2. What does lacking server metrics on C allow and not allow you to conclude?
+3. What traces or data are needed to tell if B's errors relate to C?
+4. How could increasing retries change load on B or C?
+5. How do you determine which callers are actually impacted?
+6. If another route on A is also slow without calling B, which shared mechanism needs checking?
+7. When C recovers, which conditions must be checked before declaring the entire journey healthy?
+8. How should timestamps, env, and coverage limitations be documented?
 
-Bài làm đạt yêu cầu khi phân biệt topology quan sát, đường request mẫu và tác động đã được chứng minh.
+A satisfactory answer distinguishes observed topology, sample request paths, and proven impact.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Dependency map là bản đồ kiến trúc đầy đủ hay đồ thị theo dữ liệu trong scope nào?
-2. Hướng gọi và hướng lan tác động có thể khác nhau ra sao?
-3. Một node phụ thuộc được nhận diện chưa tự cung cấp dữ liệu gì ở phía server?
-4. Vì sao graph hợp nhiều request không thể thay một trace cụ thể?
-5. Request count và dependency attempts cần được đối chiếu theo đơn vị nào?
-6. Retry, timeout và tài nguyên chung có thể khuếch đại tác động như thế nào?
-7. Bất đồng bộ làm việc đọc ảnh hưởng theo thời gian khác HTTP đồng bộ ra sao?
-8. Reachability khác tác động thực tế ở những điều kiện nào?
-9. Bằng chứng nào xác nhận dependency cùng những dịch vụ liên quan đã phục hồi?
+1. Is a dependency map a complete architecture map, or a data-driven graph within what scope?
+2. How can call direction and impact propagation direction differ?
+3. What server-side data does a recognized dependency node fail to automatically provide?
+4. Why can a graph aggregating many requests not replace a concrete trace?
+5. In what units should request count and dependency attempts be cross-checked?
+6. How can retries, timeouts, and shared resources amplify impact?
+7. How does asynchronous execution change reading time-based impact compared to synchronous HTTP?
+8. Under what conditions does reachability differ from actual impact?
+9. What evidence confirms both a dependency and its related services have recovered?
 
-Hãy trả lời bằng một cạnh, bên gọi, bên bị gọi và các chỉ số trong cùng khoảng. Dependency map hữu ích khi nó giúp chọn đúng nơi kiểm tra và đánh giá đúng phạm vi tác động, đồng thời không thay thế bằng chứng về cơ chế của sự cố.
+Answer using a concrete edge, caller, callee, and metrics within the same window. A dependency map is useful when it guides where to inspect and how to size impact scope, without replacing evidence of the incident's mechanism.

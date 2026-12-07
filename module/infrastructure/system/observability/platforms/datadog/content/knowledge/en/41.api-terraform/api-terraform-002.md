@@ -1,186 +1,186 @@
-# Xác thực, scopes và quyền tài khoản gọi API
+# Authentication, Scopes, and Account Permissions for Calling the API
 
-Một script đọc dashboard được, nhưng Terraform lại bị 403 khi làm việc với monitor. Điều đó không nhất thiết do secret sai: công cụ có thể đang dùng danh tính khác, endpoint khác hoặc thiếu quyền cho chính tác vụ đó. Để xử lý đúng, cần phân biệt credential dùng xác thực với quyền mà danh tính và công cụ thực sự được cấp.
+A script can read a dashboard, yet Terraform gets a 403 when working with a monitor. That is not necessarily caused by a wrong secret: the tool may be using a different identity, a different endpoint, or lacking permission for that specific task. To troubleshoot properly, you need to distinguish the credential used for authentication from the permissions actually granted to the identity and tool.
 
-Bài học tập trung vào cách thiết kế và kiểm chứng một luồng gọi Datadog API: xác định organization/site, chọn cơ chế xác thực, lập danh sách endpoint, cấp scopes và quyền phù hợp rồi thử bằng tác vụ có phạm vi rõ ràng. Ví dụ dùng job `dashboard-auditor` chỉ đọc cấu hình dashboard và automation quản lý monitor thử; không chứa secret thật hoặc yêu cầu thay tài khoản đang vận hành.
+This lesson focuses on how to design and verify a Datadog API calling flow: identifying the organization/site, selecting an authentication mechanism, listing endpoints, granting appropriate scopes and permissions, and testing with a clearly scoped task. Examples use a read-only `dashboard-auditor` job reading dashboard configurations and a test monitor-management automation; they contain no real secrets or instructions to alter live operating accounts.
 
-## 1. Ba câu hỏi phải trả lời trước khi viết request
+## 1. Three Questions to Answer Before Writing a Request
 
-1. Request gửi tới organization/site nào?
-2. Request xác thực bằng danh tính và loại credential nào?
-3. Danh tính đó có được phép thực hiện thao tác trên tài nguyên đích không?
+1. Which organization/site is the request sent to?
+2. Which identity and credential type does the request authenticate with?
+3. Is that identity allowed to perform the operation on the target resource?
 
 ```mermaid
 flowchart LR
-    A["Công việc cần thực hiện"] --> B["Endpoint + method + tài nguyên"]
+    A["Task to perform"] --> B["Endpoint + method + resource"]
     B --> C["Organization / API host"]
-    C --> D["Credential và owner"]
-    D --> E["Scopes + quyền + giới hạn tài nguyên"]
-    E --> F["Kiểm tra hợp lệ"]
-    F --> G["Kiểm tra tác vụ thực tế"]
+    C --> D["Credential and owner"]
+    D --> E["Scopes + permissions + resource limits"]
+    E --> F["Validity check"]
+    F --> G["Actual task check"]
 ```
 
-Đây là trình tự thiết kế và xác minh, không phải sơ đồ mô tả toàn bộ cơ chế phân quyền nội bộ của Datadog. Mỗi lớp có lỗi riêng và cần bằng chứng riêng.
+This is a design and verification sequence, not a diagram of Datadog's entire internal authorization engine. Each layer has its own failures and requires its own evidence.
 
-### Xác thực khác với được phép thao tác
+### Authentication Is Different from Authorization
 
-Xác thực cho biết hệ thống nhận diện credential. Kiểm tra quyền cho biết request cụ thể có được phép thực hiện hay không. Một lần validate thành công không chứng minh script được sửa monitor; một lần GET dashboard thành công không chứng minh job được đọc logs hoặc quản lý users.
+Authentication tells the system who the credential belongs to. Permission checks determine whether the specific request is allowed to execute. A successful validate call does not prove a script can edit monitors; a successful GET dashboard call does not prove a job can read logs or manage users.
 
-Cũng cần phân biệt gửi telemetry với quản lý cấu hình qua API. Agent gửi metrics và một automation tạo monitor có thể đều gửi HTTP requests, nhưng không vì cùng dùng POST mà chúng cần cùng loại credential hay cùng quyền.
+It is also necessary to distinguish sending telemetry from managing configuration via the API. An Agent sending metrics and an automation creating monitors may both send HTTP requests, but using POST does not mean they need the same credential type or the same permissions.
 
-## 2. Chọn cơ chế xác thực theo công cụ và công việc
+## 2. Choosing an Authentication Mechanism by Tool and Task
 
-Datadog hiện khuyến nghị Personal Access Token hoặc Service Access Token cho integration mới. Với những công cụ còn dùng application key, cần hiểu cơ chế cặp API key/application key thay vì thay ngẫu nhiên các chuỗi cấu hình. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+Datadog currently recommends a Personal Access Token or Service Access Token for new integrations. For tools that still use application keys, it is necessary to understand the API key/application key pair mechanism rather than swapping configuration strings at random. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-| Cơ chế | Danh tính/vai trò điển hình | Điều cần xác minh |
+| Mechanism | Typical identity/role | What to verify |
 | --- | --- | --- |
-| API key cho luồng gửi telemetry yêu cầu nó | Credential thuộc organization | Đúng tổ chức/site và endpoint ingestion |
-| API key + application key | API access theo owner của application key | Cặp khóa, scopes, quyền owner và yêu cầu endpoint |
-| Personal Access Token, PAT | Công việc của người dùng cá nhân | Scopes, thời hạn và client hỗ trợ |
-| Service Access Token, SAT | Automation của service account | Owner, scopes, thời hạn được chọn và client hỗ trợ |
+| API key for telemetry flows that require it | Organization-level credential | Correct organization/site and ingestion endpoint |
+| API key + application key | API access under the application key owner | Key pair, scopes, owner permissions, and endpoint requirements |
+| Personal Access Token, PAT | Tasks tied to an individual user | Scopes, expiration, and client support |
+| Service Access Token, SAT | Team automation via service account | Owner, scopes, selected expiration, and client support |
 
-API keys là riêng cho organization; application key cũng thuộc organization nơi nó được tạo. Một người có mặt trong nhiều organization không có nghĩa một application key dùng được cho mọi organization đó. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
+API keys are organization-specific; an application key also belongs to the organization where it was created. A user belonging to multiple organizations does not mean a single application key works across all of those organizations. [API and Application Keys](https://docs.datadoghq.com/account_management/api-app-keys/).
 
-### 2.1. PAT cho công việc gắn với cá nhân
+### 2.1. PAT for Individual-Tied Work
 
-PAT xác thực độc lập, không cần API key đi kèm, có scopes bắt buộc và TTL bắt buộc. Nó phù hợp khi công việc cần được quy về người dùng sở hữu, với thời hạn đã chọn. Datadog khuyến nghị dùng `Authorization: Bearer <PAT>` cho request. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/).
+A PAT authenticates independently without requiring an API key, has mandatory scopes, and has a mandatory TTL. It fits tasks that should be attributed to an owning user, with a chosen expiration. Datadog recommends using `Authorization: Bearer <PAT>` for requests. [Personal Access Tokens](https://docs.datadoghq.com/account_management/personal-access-tokens/).
 
-Không để một thử nghiệm cá nhân trở thành scheduled job của cả nhóm mà không đổi thiết kế owner và vòng đời. Người dùng đổi vai trò, nghỉ việc hoặc token hết hạn đều là các tình huống công cụ phải được quản lý.
+Do not let an individual experiment turn into a team's scheduled job without redesigning ownership and lifecycle. A user changing roles, leaving the company, or a token expiring are all operational events the tool must account for.
 
-### 2.2. SAT cho automation của nhóm
+### 2.2. SAT for Team Automation
 
-SAT thuộc service account, dùng độc lập và yêu cầu scopes; thời hạn có thể được chọn theo nhu cầu hỗ trợ của sản phẩm, gồm lựa chọn không hết hạn. Đây là danh tính automation, giúp tránh gắn một job chạy lâu dài với tài khoản cá nhân. [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/).
+An SAT belongs to a service account, is used independently, and requires scopes; expiration can be chosen according to product-supported needs, including a non-expiring option. This is an automation identity, avoiding tying a long-running job to a personal account. [Service Access Tokens](https://docs.datadoghq.com/account_management/service-access-tokens/).
 
-Không hết hạn không có nghĩa không cần người chịu trách nhiệm. Job vẫn cần inventory, kiểm tra quyền, đường phân phối secret và cách thay/thu hồi khi mục đích sử dụng kết thúc.
+Non-expiring does not mean no one is accountable. The job still needs an inventory entry, permission reviews, a secret distribution path, and a process to rotate/revoke when its purpose ends.
 
-### 2.3. Cặp API key và application key
+### 2.3. API Key and Application Key Pair
 
-Với cơ chế cặp khóa, API Reference mô tả các headers `DD-API-KEY` và `DD-APPLICATION-KEY`. Chỉ gửi các credential cần cho cơ chế/endpoint đang dùng. [Datadog API Reference](https://docs.datadoghq.com/api/latest/).
+For the key-pair mechanism, the API Reference describes the `DD-API-KEY` and `DD-APPLICATION-KEY` headers. Send only the credentials needed for the mechanism/endpoint in use. [Datadog API Reference](https://docs.datadoghq.com/api/latest/).
 
 ```http
-DD-API-KEY: <API_KEY_CUA_ORGANIZATION>
-DD-APPLICATION-KEY: <APPLICATION_KEY_DA_CAP_QUYEN>
+DD-API-KEY: <ORGANIZATION_API_KEY>
+DD-APPLICATION-KEY: <AUTHORIZED_APPLICATION_KEY>
 ```
 
-Với bearer token, request có dạng:
+For bearer tokens, the request looks like:
 
 ```http
-Authorization: Bearer <PAT_HOAC_SAT>
+Authorization: Bearer <PAT_OR_SAT>
 ```
 
-Đây là mẫu hình thức header, không phải secret có thể sử dụng. Đừng điền những giá trị thật vào tài liệu, repository hoặc ví dụ được chia sẻ.
+These are header format templates, not usable secrets. Never fill real values into documentation, repositories, or shared examples.
 
-Client token dùng cho SDK gửi dữ liệu phía người dùng không thay thế credential quản lý dashboard, monitor hoặc tài khoản. Cần chọn đúng cơ chế mà endpoint và công cụ hỗ trợ.
+A client token used for client-side SDK data submission does not replace credentials for managing dashboards, monitors, or accounts. Choose the mechanism supported by the endpoint and tool.
 
-## 3. Bắt đầu từ endpoint, không bắt đầu từ role Admin
+## 3. Start from the Endpoint, Not from the Admin Role
 
-Liệt kê thao tác công cụ thực sự làm. “Đọc cấu hình dashboard” khác với “query dữ liệu mà các widget sử dụng”; “quản lý monitor” còn có bước đọc hiện trạng, validate và cập nhật.
+List the operations the tool actually performs. "Reading dashboard configuration" differs from "querying data used by widgets"; "managing monitors" also involves reading current state, validating, and updating.
 
-| Công việc | Endpoint minh họa | Quyền trong tài liệu endpoint |
+| Task | Illustrative endpoint | Permission in endpoint docs |
 | --- | --- | --- |
-| Đọc một dashboard đã biết | `GET /api/v1/dashboard/{dashboard_id}` | `dashboards_read` |
-| Đọc một monitor đã biết | `GET /api/v1/monitor/{monitor_id}` | `monitors_read` |
-| Tạo monitor | `POST /api/v1/monitor` | Có các lựa chọn quyền như `monitors_write` hoặc `monitors_draft_write`; phải chọn phù hợp hành vi cần thực hiện |
+| Read a known dashboard | `GET /api/v1/dashboard/{dashboard_id}` | `dashboards_read` |
+| Read a known monitor | `GET /api/v1/monitor/{monitor_id}` | `monitors_read` |
+| Create a monitor | `POST /api/v1/monitor` | Permission options such as `monitors_write` or `monitors_draft_write`; must match the intended behavior |
 
-Đối chiếu với từng tài liệu: [Get a dashboard](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/), [Get a monitor's details](https://docs.datadoghq.com/api/latest/monitors/get-a-monitors-details/), [Create a monitor](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/).
+Cross-check each page: [Get a dashboard](https://docs.datadoghq.com/api/latest/dashboards/get-a-dashboard/), [Get a monitor's details](https://docs.datadoghq.com/api/latest/monitors/get-a-monitors-details/), [Create a monitor](https://docs.datadoghq.com/api/latest/monitors/create-a-monitor/).
 
-Bảng không phải tập quyền đầy đủ cho mọi loại monitor hoặc mọi resource Terraform. Mục đích là chỉ ra cách đọc yêu cầu của endpoint, rồi bổ sung các request thực tế mà công cụ sử dụng.
+This table is not the complete permission set for every monitor type or every Terraform resource. Its purpose is to show how to read an endpoint's requirements, then add the actual requests the tool makes.
 
-### 3.1. Hồ sơ quyền cho dashboard-auditor
+### 3.1. Permission Profile for dashboard-auditor
 
 ```text
-Mục đích: đọc định nghĩa dashboard để đối chiếu cấu hình.
+Purpose: read dashboard definitions to cross-check configuration.
 Endpoint: GET /api/v1/dashboard/{dashboard_id}.
-Danh tính: service account của automation được chỉ định.
-Credential: SAT hoặc cơ chế cặp khóa mà client đang hỗ trợ.
-Quyền/scopes cần xem xét: dashboards_read.
-Không phát sinh từ mục đích: sửa dashboard, quản trị user, query mọi logs.
-Tài nguyên kiểm tra: dashboard ID đã xác nhận trong organization đích.
-Bằng chứng: credential hợp lệ và job đọc được đúng dashboard.
+Identity: designated automation service account.
+Credential: SAT or key-pair mechanism supported by the client.
+Permissions/scopes to review: dashboards_read.
+Not implied by purpose: editing dashboards, user administration, querying all logs.
+Test resource: confirmed dashboard ID in the target organization.
+Evidence: valid credential and job reads the target dashboard accurately.
 ```
 
-Tên job có chữ `auditor` không làm nó tự thành read-only. Danh sách scopes/quyền thực được lưu và tác vụ kiểm tra mới là bằng chứng.
+Having `auditor` in a job name does not automatically make it read-only. The saved list of scopes/permissions and the verification task are the actual evidence.
 
-### 3.2. Quyền đọc và ghi phải có lý do riêng
+### 3.2. Read and Write Permissions Need Separate Justification
 
-Một công cụ triển khai có thể cần đọc tài nguyên trước khi thay đổi. Không suy ra chỉ cần quyền ghi vì mục tiêu cuối là tạo/sửa. Ngược lại, một job chỉ đọc không cần quyền ghi chỉ để “dự phòng”.
+A deployment tool may need to read a resource before changing it. Do not assume only write permission is needed because the final goal is creating/editing. Conversely, a read-only job does not need write permissions "just in case".
 
-Khi thêm resource mới vào automation, cập nhật danh sách endpoint và quyền. Nếu công cụ tự gọi endpoint khám phá hoặc validate, xác định request đó từ tài liệu hoặc log đã làm sạch; không mở toàn bộ quyền chỉ để tránh tìm hiểu.
+When adding a new resource to automation, update the endpoint and permission list. If a tool calls discovery or validation endpoints on its own, identify those requests from docs or sanitized logs; do not open all permissions just to avoid investigating.
 
-### 3.3. Kiểm tra ghi chú đặc biệt của endpoint
+### 3.3. Check Endpoint-Specific Notes
 
-Tài liệu validate monitor có ghi chú riêng cho log monitors về unscoped application key và `logs_read_data`. Không lấy yêu cầu của một metric monitor rồi suy ra mọi loại monitor giống nhau. [Validate a monitor](https://docs.datadoghq.com/api/latest/monitors/validate-a-monitor/).
+The monitor validation docs include a specific note for log monitors regarding unscoped application keys and `logs_read_data`. Do not take a metric monitor's requirements and assume every monitor type is identical. [Validate a monitor](https://docs.datadoghq.com/api/latest/monitors/validate-a-monitor/).
 
-Với trường hợp đặc biệt, xác minh cơ chế credential được hỗ trợ và tách automation theo phạm vi cần thiết nếu phù hợp. Một endpoint có điều kiện riêng không phải lý do biến credential của mọi job thành quyền rộng.
+For special cases, verify the supported credential mechanism and separate automation by required scope if appropriate. One endpoint having a special condition is not a reason to give every job's credential broad permissions.
 
-## 4. Scopes, quyền owner và giới hạn tài nguyên
+## 4. Scopes, Owner Permissions, and Resource Restrictions
 
-Với scoped application key, chỉ scopes được chỉ định được cấp; owner phải có các quyền cần thiết để ủy quyền. Nếu role/quyền của owner thay đổi, danh sách scopes đã đặt cho application key không tự đổi theo. Cần rà soát credential riêng khi thay quyền owner. [Application key scopes](https://docs.datadoghq.com/account_management/api-app-keys/#scopes).
+With a scoped application key, only the specified scopes are granted; the owner must hold the permissions needed to delegate them. If the owner's roles/permissions change, the scopes already set on the application key do not update automatically. Review credentials separately when owner permissions change. [Application key scopes](https://docs.datadoghq.com/account_management/api-app-keys/#scopes).
 
-Không mặc định application key mới được tạo là read-only hoặc đã được scope. Đọc lại cấu hình đã lưu trước khi đưa vào job.
+Do not assume a newly created application key is read-only or already scoped. Read back the saved configuration before putting it into a job.
 
-### 4.1. Không dùng một công thức chung thay cho kiểm chứng
+### 4.1. Do Not Substitute One Generic Formula for Verification
 
-Khi chẩn đoán, kiểm tra danh tính owner, scopes của credential, quyền cho endpoint và giới hạn của tài nguyên. Không giả định thay role của owner sẽ tự thu hồi mọi phạm vi trước đây của mọi loại token/key; các cơ chế có vòng đời và quy tắc khác nhau.
+When diagnosing, check owner identity, credential scopes, endpoint permissions, and resource restrictions. Do not assume changing an owner's role automatically revokes all previous capabilities across every token/key type; mechanisms have different lifecycles and rules.
 
-Nếu cần giảm quyền, cập nhật đúng cấu hình được yêu cầu, đọc lại và thử từ consumer. Khi cần thu hồi, thực hiện theo đúng loại credential và xác minh consumer không còn dùng bản cũ.
+If permissions need to be reduced, update the required configuration, read it back, and test from the consumer. When revoking, follow the specific credential type's process and verify the consumer is no longer using the old version.
 
-### 4.2. Scope thao tác không phải filter theo service/env
+### 4.2. Operation Scopes Are Not Service/Env Filters
 
-`dashboards_read` là quyền thao tác, không phải điều kiện `service:checkout-api`. Đặt tên credential `checkout-prod` hoặc thêm tag filter trong script không tự tạo ranh giới phân quyền độc lập.
+`dashboards_read` is an operation permission, not a `service:checkout-api` condition. Naming a credential `checkout-prod` or adding a tag filter in a script does not create an independent authorization boundary.
 
-Datadog có cơ chế giới hạn từng tài nguyên cho một số loại resource theo các principals được hỗ trợ, chẳng hạn role, team hoặc user/service account. Xem khả năng của tài nguyên thực tế và kiểm tra bằng danh tính gọi API. [Granular Access Control](https://docs.datadoghq.com/account_management/rbac/granular_access/).
+Datadog provides per-resource restriction mechanisms for certain resource types by supported principals, such as roles, teams, or users/service accounts. Check the capabilities of the specific resource and test using the API-calling identity. [Granular Access Control](https://docs.datadoghq.com/account_management/rbac/granular_access/).
 
-Một user mở được tài nguyên trên UI không chứng minh token của job được phép làm cùng việc. Phiên UI, credential automation và các scopes/restrictions liên quan phải được xác minh riêng.
+A user being able to open a resource in the UI does not prove the job's token is allowed to do the same. UI session, automation credential, and relevant scopes/restrictions must be verified separately.
 
-## 5. Xác nhận site, host và cấu hình client
+## 5. Confirming Site, Host, and Client Configuration
 
-Credential phải đi tới API host đúng của organization. Tài liệu xác thực liệt kê các endpoint theo site; chẳng hạn US1 dùng `https://api.datadoghq.com`, EU dùng `https://api.datadoghq.eu`. URL trang dashboard trên browser không phải API base URL để ghép tùy ý với endpoint. [Authentication](https://docs.datadoghq.com/api/latest/authentication/).
+Credentials must go to the organization's right API host. Authentication docs list endpoints by site; for example, US1 uses `https://api.datadoghq.com` and EU uses `https://api.datadoghq.eu`. The browser dashboard URL is not an API base URL to arbitrarily concatenate with endpoints. [Authentication](https://docs.datadoghq.com/api/latest/authentication/).
 
-Ghi các thông tin sau trong hồ sơ tích hợp, không chứa secret:
+Record the following in the integration profile without secrets:
 
 ```text
-Organization: ID/tên đã được xác nhận trong tài khoản đích
-Datadog site: site thực tế
-API base URL: host theo tài liệu site
-Client: HTTP script / SDK / Terraform provider và phiên bản được chọn
-Cơ chế: bearer token hoặc cặp API key/application key
-Owner: user hoặc service account tương ứng
-Consumer: job/runner/workspace thực sự sẽ gọi API
+Organization: confirmed ID/name in the target account
+Datadog site: actual site
+API base URL: host per site documentation
+Client: HTTP script / SDK / Terraform provider and selected version
+Mechanism: bearer token or API key/application key pair
+Owner: corresponding user or service account
+Consumer: job/runner/workspace that will actually call the API
 ```
 
-### 5.1. Biến môi trường không giống nhau ở mọi client
+### 5.1. Environment Variables Are Not Identical Across Clients
 
-Một ví dụ API có thể dùng `DD_SITE` để dựng host. Một SDK có trường cấu hình server hoặc base URL; Terraform provider có `api_url`. Không giả định một tên biến tự được mọi công cụ đọc.
+An API example may use `DD_SITE` to build the host. An SDK has a server or base URL configuration field; the Terraform provider has `api_url`. Do not assume one variable name is read automatically by every tool.
 
-Khi script chạy được trên máy người vận hành nhưng CI lỗi, so sánh cấu hình đã resolve của đúng client: host, loại credential, nguồn secret, phiên bản thư viện/provider và danh tính workload. Chỉ xuất metadata cần thiết; không in toàn bộ environment hoặc cấu hình headers.
+When a script runs on an operator's machine but fails in CI, compare the resolved configuration of that exact client: host, credential type, secret source, library/provider version, and workload identity. Output only necessary metadata; never print the full environment or configured headers.
 
-### 5.2. Sai organization và sai quyền có thể trông giống nhau
+### 5.2. Wrong Organization and Wrong Permissions Can Look Alike
 
-Một ID dashboard lấy từ organization A có thể không dùng được khi client gọi organization B. Nếu thấy 403/404, kiểm tra host, org, ID và danh tính trước khi tăng quyền.
+A dashboard ID taken from organization A may not work when the client calls organization B. If you see 403/404, check host, org, ID, and identity before escalating permissions.
 
-Không thử credential trên các host ngẫu nhiên để tìm nơi nó hoạt động. Chỉ dùng endpoint đã xác nhận của organization; gửi credential tới host lấy từ input không tin cậy tạo thêm đường lộ secret.
+Do not try credentials against random hosts to see where they work. Use only the organization's confirmed endpoint; sending credentials to a host from untrusted input creates another secret exposure path.
 
-## 6. Kiểm tra theo hai tầng: credential và tác vụ
+## 6. Two-Tier Checks: Credential and Task
 
-### 6.1. Kiểm tra API key riêng khi dùng cơ chế đó
+### 6.1. Checking the API Key Separately When Using That Mechanism
 
-`GET /api/v1/validate` chỉ kiểm tra API key, không kiểm tra application key. Response thành công có `valid: true`; tài liệu mô tả 403 cho API key không hợp lệ. [Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
+`GET /api/v1/validate` checks only the API key, not the application key. A successful response has `valid: true`; the docs describe 403 for an invalid API key. [Validate API key](https://docs.datadoghq.com/api/latest/authentication/validate-api-key/).
 
-Vì vậy, một job có API key hợp lệ nhưng application key sai hoặc thiếu quyền vẫn có thể thất bại ở request quản lý tài nguyên. Không dùng kết quả endpoint này làm tiêu chí duy nhất cho toàn bộ integration.
+Therefore, a job with a valid API key but a wrong or under-privileged application key can still fail on resource management requests. Do not use this endpoint's result as the sole criterion for the entire integration.
 
-### 6.2. Probe xác thực và phép đọc có phạm vi rõ ràng
+### 6.2. Auth Probe and Scoped Read Check
 
-`GET /api/v2/validate_keys` là probe nhẹ cho credential dùng gọi API; tài liệu hiện có ví dụ bearer token và response `status: ok`. Probe xác thực không thay thế kiểm tra quyền trên endpoint đích. [Validate API and application keys](https://docs.datadoghq.com/api/latest/key-management/validate-api-and-application-keys/).
+`GET /api/v2/validate_keys` is a lightweight probe for API-calling credentials; current docs show a bearer token example and a `status: ok` response. An auth probe does not replace checking permissions on the target endpoint. [Validate API and application keys](https://docs.datadoghq.com/api/latest/key-management/validate-api-and-application-keys/).
 
-Ví dụ PowerShell dưới đây dùng bearer token đã được cấp vào môi trường. Nó chỉ thực hiện GET, không tạo/sửa/xóa tài nguyên. API base URL minh họa là EU; thay bằng host đúng đã xác nhận trước khi dùng.
+The PowerShell example below uses a bearer token provisioned in the environment. It only performs GETs and does not create, modify, or delete resources. The illustrative API base URL is EU; replace with the confirmed host before use.
 
 ```powershell
 $apiBase = 'https://api.datadoghq.eu'
 
 if ([string]::IsNullOrWhiteSpace($env:DD_BEARER_TOKEN) -or
     [string]::IsNullOrWhiteSpace($env:DD_DASHBOARD_ID)) {
-    throw 'Thiếu token hoặc dashboard ID trong môi trường được cấp.'
+    throw 'Missing token or dashboard ID in provisioned environment.'
 }
 
 $headers = @{
@@ -195,7 +195,7 @@ $probe = Invoke-RestMethod `
     -ErrorAction Stop
 
 if ($probe.status -ne 'ok') {
-    throw 'Credential chưa được xác minh hợp lệ.'
+    throw 'Credential has not been verified as valid.'
 }
 
 $dashboardId = [uri]::EscapeDataString($env:DD_DASHBOARD_ID)
@@ -206,20 +206,20 @@ $dashboard = Invoke-RestMethod `
     -ErrorAction Stop
 
 if ($dashboard.id -ne $env:DD_DASHBOARD_ID) {
-    throw 'Response không khớp dashboard dự kiến.'
+    throw 'Response does not match expected dashboard.'
 }
 
 'AUTHENTICATION=PASS'
 'DASHBOARD_READ=PASS'
 ```
 
-Đoạn script không hiển thị token hoặc toàn bộ dashboard definition. Không thêm dump headers, HTTP tracing hoặc in environment vào log chỉ để chứng minh đã nạp secret.
+The script does not display the token or the full dashboard definition. Do not add header dumps, HTTP tracing, or environment printing to logs just to prove secrets were loaded.
 
-Bằng chứng tốt là chính consumer đọc được đúng tài nguyên bằng credential dự kiến. Kết quả trên máy cá nhân chưa chứng minh scheduled job đã nhận cùng token/version secret.
+Good evidence is the actual consumer reading the right resource with the intended credential. A result on a personal machine does not prove a scheduled job received the same token/secret version.
 
-### 6.3. Thử cơ chế cặp khóa một cách tách biệt
+### 6.3. Testing the Key-Pair Mechanism Separately
 
-Nếu client dùng API key/application key, dùng đúng hai headers của cơ chế đó. Trong script tương ứng, dictionary headers có thể là:
+If the client uses an API key/application key, use the exact two headers for that mechanism. In a corresponding script, the headers dictionary could be:
 
 ```powershell
 $headers = @{
@@ -229,25 +229,25 @@ $headers = @{
 }
 ```
 
-Cần kiểm tra biến đã được cấp trước request. `DD_APP_KEY` là tên biến môi trường của ví dụ/công cụ, còn `DD-APPLICATION-KEY` là tên HTTP header; đừng nhầm hai lớp cấu hình.
+Check that the variables are populated before making the request. `DD_APP_KEY` is an example/tool environment variable name, while `DD-APPLICATION-KEY` is the HTTP header name; do not confuse the two configuration layers.
 
-PAT/SAT cũng có chế độ đưa vào application-key header để hỗ trợ tích hợp tương ứng. Khi một PAT hoặc SAT hợp lệ được gửi trong header đó, Datadog xác thực bằng token và không đánh giá API key đi kèm. Do đó, request thành công trong cấu hình như vậy không chứng minh API key đã được dùng hay hợp lệ. [PAT application key header](https://docs.datadoghq.com/account_management/personal-access-tokens/#application-key-header), [SAT application key header](https://docs.datadoghq.com/account_management/service-access-tokens/#application-key-header).
+PATs/SATs also support being placed in the application-key header to support compatible integrations. When a valid PAT or SAT is sent in that header, Datadog authenticates using the token and does not evaluate the accompanying API key. Hence, a successful request in that setup does not prove the API key was used or is valid. [PAT application key header](https://docs.datadoghq.com/account_management/personal-access-tokens/#application-key-header), [SAT application key header](https://docs.datadoghq.com/account_management/service-access-tokens/#application-key-header).
 
-Khi kiểm tra hoặc chuyển đổi cơ chế, ghi rõ loại credential đang thực sự được dùng. Đừng trộn các biến cũ/mới rồi suy ra quyền từ một lần gọi thành công không rõ danh tính.
+When testing or migrating mechanisms, record explicitly which credential type is actually being used. Do not mix old/new variables and infer permissions from a successful call of unclear identity.
 
-### 6.4. Kiểm tra hành động bị giới hạn trong môi trường thử
+### 6.4. Testing Restricted Actions in a Test Environment
 
-Phép đọc thành công không chứng minh quyền ghi đã bị chặn. Nếu cần xác minh giới hạn, xây bài thử trên tài nguyên dùng riêng cho thử nghiệm và thao tác được phép, đồng thời đọc lại scope/restriction đã lưu.
+A successful read does not prove write access is blocked. If you need to verify restrictions, build a test against a dedicated test resource and permitted operation, while also reading back the saved scopes/restrictions.
 
-Không gọi DELETE một dashboard đang vận hành để thử khóa read-only. Một lỗi schema hoặc ID không tồn tại cũng không phải bằng chứng API đã chặn vì quyền. Bài thử phải có kết quả phân biệt được nguyên nhân.
+Do not call DELETE on a live dashboard just to test whether a key is read-only. A schema error or nonexistent ID is also not evidence the API blocked the call due to permissions. A test must produce results that distinguish the causes.
 
-## 7. Cấu hình Terraform theo cơ chế đã chọn
+## 7. Configuring Terraform According to the Chosen Mechanism
 
-Terraform provider là API client. Nó cần host, credential và quyền tương ứng với toàn bộ resources/data sources trong cấu hình, không chỉ tài nguyên người viết đang chú ý.
+The Terraform provider is an API client. It needs host, credentials, and permissions matching all resources and data sources in the configuration, not just the one resource the author is focusing on.
 
-Tài liệu hiện tại của provider Datadog có `bearer_token`, nhận PAT/SAT, cùng biến môi trường `DD_BEARER_TOKEN` hoặc `DATADOG_BEARER_TOKEN`. Cơ chế cặp khóa dùng `api_key`/`app_key` hoặc `DD_API_KEY`/`DD_APP_KEY`; API URL dùng `api_url` hoặc `DD_HOST`. Kiểm tra tài liệu của phiên bản đã khóa trong dự án, vì hỗ trợ ở tài liệu hiện tại không chứng minh một bản provider cũ có cùng schema. [Datadog Terraform provider](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/index.md).
+Current Datadog provider docs include `bearer_token`, accepting a PAT/SAT, along with environment variables `DD_BEARER_TOKEN` or `DATADOG_BEARER_TOKEN`. The key-pair mechanism uses `api_key`/`app_key` or `DD_API_KEY`/`DD_APP_KEY`; API URL uses `api_url` or `DD_HOST`. Check docs for the version locked in the project, because support in current docs does not prove an older provider version shares the same schema. [Datadog Terraform provider](https://github.com/DataDog/terraform-provider-datadog/blob/master/docs/index.md).
 
-Trích đoạn cấu hình host, với credential được workload inject từ cơ chế secret đã chọn:
+Host configuration snippet, with credentials injected into the workload from the chosen secret mechanism:
 
 ```hcl
 provider "datadog" {
@@ -255,147 +255,147 @@ provider "datadog" {
 }
 ```
 
-Đoạn này chỉ minh họa cấu hình provider; dự án còn cần khai báo nguồn `DataDog/datadog`, phiên bản đã kiểm nghiệm và tài nguyên/data source muốn quản lý. Không hardcode token vào HCL để ví dụ dễ chạy.
+This snippet only illustrates provider configuration; a project also needs to declare the `DataDog/datadog` source, a tested version, and the resources/data sources to manage. Do not hardcode tokens in HCL just to make examples easy to run.
 
-### 7.1. Plan cần đọc trạng thái từ xa
+### 7.1. Plan Needs to Read Remote State
 
-Theo hành vi mặc định, `terraform plan` đọc trạng thái hiện tại của remote objects trước khi so sánh và đề xuất thay đổi. Bản thân plan không áp dụng các thay đổi được đề xuất. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
+By default, `terraform plan` reads the current state of remote objects before comparing and proposing changes. Plan itself does not apply the proposed changes. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan).
 
-Vì vậy, automation quản lý monitor cần xem xét quyền đọc cho refresh/kiểm tra, cùng quyền ghi phù hợp nếu sau đó thực hiện thay đổi. Một phép GET thủ công thành công hoặc một plan thành công không chứng minh mọi request của apply sẽ được phép.
+Therefore, monitor-management automation needs read permissions for refresh/inspection, along with appropriate write permissions if changes are applied afterward. A successful manual GET or a successful plan does not prove every apply request will be permitted.
 
-Công cụ có thể dùng thêm endpoint validate. Liệt kê những request liên quan theo resource/provider thực tế, không suy ra method POST luôn là tạo dữ liệu hay mọi bước plan chỉ dùng một endpoint GET.
+The tool may also call validation endpoints. List relevant requests by the actual resources/provider rather than assuming POST always creates data or that every plan step uses only a single GET endpoint.
 
-### 7.2. Tách lỗi cấu hình cục bộ khỏi lỗi API
+### 7.2. Separating Local Config Errors from API Errors
 
-`terraform validate` kiểm tra cấu hình theo vai trò của lệnh; nó không phải bằng chứng đầy đủ cho quyền của tất cả tài nguyên trên Datadog. Nếu provider không nhận trường `bearer_token`, kiểm tra phiên bản/schema. Nếu request thật nhận 403, kiểm tra endpoint, loại credential và quyền.
+`terraform validate` checks configuration according to that command's role; it is not complete proof of permissions for all Datadog resources. If the provider rejects `bearer_token`, check version/schema. If a real request gets 403, check endpoint, credential type, and permissions.
 
-Tắt bước validation của provider không cấp thêm quyền ở Datadog và không sửa một API credential sai. Chỉ bỏ kiểm tra làm mất một tín hiệu chẩn đoán; tác vụ thật vẫn cần được hệ thống cho phép.
+Disabling provider validation does not grant extra permissions in Datadog and does not fix an invalid API credential. Skipping validation merely removes a diagnostic signal; the real task still needs authorization from the platform.
 
-### 7.3. Cùng tên biến chưa chắc cùng consumer
+### 7.3. Same Variable Name Does Not Guarantee the Same Consumer
 
-Runner cho plan và runner cho apply có thể nhận secret khác, chạy ở workspace khác hoặc có các biến ưu tiên khác. Kiểm tra cả hai đường: organization/site, danh tính owner, token ID/secret version theo hồ sơ và scopes được cấp.
+The runner for plan and the runner for apply may receive different secrets, run in different workspaces, or have different overriding variables. Check both paths: organization/site, owner identity, token ID/secret version per inventory, and granted scopes.
 
-Một thiết kế có thể dùng danh tính kiểm tra chỉ đọc và danh tính triển khai có quyền thay đổi, nếu quy trình hỗ trợ. Khi đó, báo cáo phải nêu mỗi danh tính được dùng ở bước nào; không mô tả quyền read-only của bước kiểm tra như quyền của cả pipeline.
+A design may use a read-only check identity and a deployment identity with change permissions, if the workflow supports it. In that case, reports must state which identity is used at each step; do not describe the check step's read-only permissions as the permissions of the entire pipeline.
 
-## 8. Chẩn đoán 401/403 mà không mở rộng quyền tùy tiện
+## 8. Diagnosing 401/403 Without Arbitrarily Expanding Permissions
 
-Mã HTTP là điểm bắt đầu. Đọc endpoint và response trong ngữ cảnh, rồi phân loại lỗi: host/organization, secret được nạp, cơ chế xác thực, quyền, giới hạn resource hoặc điều kiện đặc biệt của API.
+The HTTP status code is the starting point. Read the endpoint and response in context, then classify the failure: host/organization, loaded secret, auth mechanism, permissions, resource restrictions, or API-specific conditions.
 
-| Triệu chứng | Kiểm tra tiếp | Hành động chưa có cơ sở |
+| Symptom | Check next | Unjustified action |
 | --- | --- | --- |
-| API key validate lỗi | Đúng site/org chưa, secret/version đã nạp, khóa còn hiệu lực không? | Thêm quyền quản trị user |
-| Probe được nhưng GET dashboard bị 403 | `dashboards_read`, owner, tài nguyên và cơ chế đang dùng | Kết luận probe sai vì quyền khác nhau |
-| GET được nhưng thao tác ghi bị 403 | Endpoint ghi, quyền/scopes, restriction trên tài nguyên | Đổi sang credential Admin dùng chung |
-| Chỉ Terraform lỗi | Phiên bản/schema, host, credential được provider chọn, các endpoint phụ | Tắt validation rồi coi API đã được cấp quyền |
-| Máy cá nhân được, CI lỗi | Danh tính workload, secret injection, thời hạn và cấu hình client | Sao chép session/credential cá nhân vào CI |
-| 403 khi cấp/quản lý credential | Điều kiện của loại token và quyền quản lý credential | Thêm mọi scope sản phẩm |
-| 404 cho ID đã biết | Org/site, ID, endpoint và khả năng truy cập của caller | Khẳng định tài nguyên đã bị xóa |
-| 400 khi validate payload | Schema, kiểu dữ liệu, điều kiện của endpoint | Thu hồi khóa vì cho rằng nó hỏng |
-| 429 | Tần suất, giới hạn request và chính sách retry của API | Cấp quyền cao hơn để hết rate limit |
+| API key validation fails | Right site/org? Secret/version loaded? Key still active? | Add user-admin permissions |
+| Probe passes but GET dashboard gets 403 | `dashboards_read`, owner, resource, and mechanism in use | Conclude probe is broken because permissions differ |
+| GET passes but write gets 403 | Write endpoint, permissions/scopes, resource restrictions | Switch to shared Admin credential |
+| Only Terraform fails | Version/schema, host, credential picked by provider, auxiliary endpoints | Disable validation and assume API is authorized |
+| Local machine works, CI fails | Workload identity, secret injection, expiration, and client config | Copy personal session/credential into CI |
+| 403 when issuing/managing credentials | Token-type restrictions and credential management permissions | Add every product scope |
+| 404 for a known ID | Org/site, ID, endpoint, and caller visibility | Claim resource was deleted |
+| 400 when validating payload | Schema, data types, endpoint conditions | Revoke key assuming it is broken |
+| 429 | Call rate, request limits, and API retry policy | Grant higher permissions to stop rate limits |
 
-Không xây quy tắc “401 luôn do API key, 403 luôn do scopes”. Ngay endpoint validate API key cũng có thể trả 403 cho khóa không hợp lệ; các API có yêu cầu riêng.
+Do not build a rule saying "401 is always API key, 403 is always scopes". Even the API key validation endpoint can return 403 for an invalid key; APIs have their own specifications.
 
-### 8.1. Những giới hạn không giải quyết bằng role Admin
+### 8.1. Limits Not Solved by the Admin Role
 
-PAT/SAT bị giới hạn với một số thao tác quản lý credential: không thể tạo hoặc cập nhật application keys. Việc cấp token mới còn bị ràng buộc bởi scopes và thời hạn của credential dùng gọi, theo quy tắc từng loại token. Request vi phạm có thể trả 403 dù người vận hành đang tìm cách tăng role. [PAT restrictions](https://docs.datadoghq.com/account_management/personal-access-tokens/#restrictions-on-pat-authenticated-api-calls), [SAT restrictions](https://docs.datadoghq.com/account_management/service-access-tokens/#restrictions-on-sat-authenticated-api-calls).
+PATs/SATs are restricted on certain credential management operations: they cannot create or update application keys. Issuing new tokens is also constrained by the scopes and expiration of the calling credential, per each token type's rules. Violating requests can return 403 even when an operator tries elevating roles. [PAT restrictions](https://docs.datadoghq.com/account_management/personal-access-tokens/#restrictions-on-pat-authenticated-api-calls), [SAT restrictions](https://docs.datadoghq.com/account_management/service-access-tokens/#restrictions-on-sat-authenticated-api-calls).
 
-Khi thiết kế automation cấp credential, kiểm tra riêng endpoint và cơ chế được phép. Đừng coi khả năng đọc dashboard hoặc tạo monitor là bằng chứng credential cũng được quản lý mọi loại khóa.
+When designing credential-issuing automation, check the specific endpoints and allowed mechanisms separately. Do not treat being able to read dashboards or create monitors as proof a credential can manage every key type.
 
-### 8.2. Lập một hồ sơ lỗi có thể tái hiện
+### 8.2. Building a Reproducible Error Report
 
-Giữ các thông tin đủ để người khác chẩn đoán:
+Keep enough details for someone else to diagnose:
 
 ```text
-Consumer và phiên bản client/provider:
-Organization/site và API host đã xác nhận:
-HTTP method + path, không chứa credential:
-Tài nguyên/ID thử:
-Cơ chế xác thực, owner và token/key ID theo inventory:
-Scopes/quyền dự kiến:
-HTTP status, thời điểm và thông báo lỗi đã làm sạch:
-Probe xác thực có chạy không, kết quả nào:
-Tác vụ tối thiểu cần thực hiện:
+Consumer and client/provider version:
+Confirmed organization/site and API host:
+HTTP method + path, without credentials:
+Test resource/ID:
+Auth mechanism, owner, and token/key ID per inventory:
+Expected scopes/permissions:
+HTTP status, timestamp, and sanitized error message:
+Was auth probe run, and with what result:
+Minimum task to perform:
 ```
 
-Không đính kèm toàn bộ request, environment dump hoặc file cấu hình secret. Với lỗi chỉ xảy ra ở CI, lấy bằng chứng từ chính runner đó; kết quả thử từ máy cá nhân chỉ là dữ kiện so sánh.
+Do not attach full requests, environment dumps, or secret config files. For CI-only failures, collect evidence from that exact runner; local test results are only comparison data.
 
-### 8.3. Tăng quyền theo yêu cầu có thể giải thích được
+### 8.3. Adding Permissions Only with Explainable Justification
 
-Nếu đã xác nhận thiếu một quyền, ghi request nào cần nó và vì sao công cụ phải gọi request đó. Cập nhật quyền/scopes có chủ đích, đọc lại rồi thử lại tác vụ. Nếu quyền vẫn không giải quyết lỗi, quay lại mô hình chẩn đoán thay vì giữ cộng dồn các quyền thử nghiệm.
+If a missing permission is confirmed, record which request needs it and why the tool must call that request. Update permissions/scopes intentionally, read them back, and retry the task. If the permission still does not resolve the error, return to the diagnostic model rather than accumulating trial permissions.
 
-Đồng thời kiểm tra phần quyền không cần thiết đã cấp trước đó. Một integration chạy được với quyền rộng chưa đạt mục tiêu quyền tối thiểu.
+At the same time, check previously granted unnecessary permissions. An integration that runs with broad privileges has not yet met least-privilege goals.
 
-## 9. Vòng đời credential là một phần của độ tin cậy API
+## 9. Credential Lifecycle Is Part of API Reliability
 
-Một job đúng quyền hôm nay vẫn có thể ngừng chạy khi token hết hạn, credential bị thu hồi, owner thay đổi hoặc runner không nạp được secret mới. Thiết kế vận hành cần bao gồm những tình huống đó.
+A properly permissioned job today can still stop running when a token expires, a credential is revoked, the owner changes, or a runner fails to load a new secret. Operational design must cover those situations.
 
-### 9.1. Lưu và phân phối theo consumer
+### 9.1. Storing and Distributing by Consumer
 
-Dùng secret manager hoặc cơ chế secret của CI được tổ chức quản lý. Workload chỉ nên nhận credential cho công việc cần thực hiện. Một file mẫu hoặc HCL trong repository chỉ giữ thông tin không bí mật như host và tên biến/tham chiếu.
+Use an organization-managed secret manager or CI secret mechanism. A workload should receive only the credentials needed for its tasks. Template files or HCL in a repository should hold only non-secret info like host and variable/reference names.
 
-Hồ sơ credential nên có owner, consumer, org/site, cơ chế, scopes đã lưu, thời hạn nếu có, secret reference/version và phép thử gần nhất. Không lưu secret trong inventory. Dùng ID của token/key để đối chiếu khi cần trao đổi.
+A credential inventory entry should include owner, consumer, org/site, mechanism, saved scopes, expiration if any, secret reference/version, and latest check. Never store secrets in the inventory. Use the token/key ID when communicating.
 
-Credential dùng trong shell nên được nạp từ cơ chế đã chọn, không điền literal vào command history. Tránh truyền credential trong URL. Nếu dùng công cụ có tracing, đánh giá output trước khi lưu hoặc chia sẻ.
+Credentials used in a shell should be loaded from the chosen mechanism, not typed literally into command history. Avoid passing credentials in URLs. If using a tool with tracing, review outputs before saving or sharing.
 
-### 9.2. Thay credential bằng một lần chuyển đổi có kiểm chứng
+### 9.2. Rotating Credentials with a Verified Cutover
 
-Một quy trình đề xuất:
+A suggested process:
 
-1. Liệt kê các consumer còn dùng bản cũ và quyền thực sự cần.
-2. Cấp bản mới với owner/scopes/thời hạn phù hợp cơ chế được chọn.
-3. Lưu secret/version mới vào đường phân phối đã quản lý.
-4. Chạy probe và tác vụ tối thiểu bằng bản mới.
-5. Chuyển consumer thực tế, xác nhận nó đã nạp bản mới.
-6. Thu hồi bản cũ theo điều kiện chuyển đổi đã thống nhất.
-7. Theo dõi lỗi ở các consumer để phát hiện phụ thuộc bị bỏ sót.
+1. List consumers still using the old version and the permissions actually needed.
+2. Issue the new version with owner/scopes/expiration matching the chosen mechanism.
+3. Store the new secret/version in the managed distribution path.
+4. Run the probe and minimum task with the new version.
+5. Switch the actual consumer and confirm it loaded the new version.
+6. Revoke the old version under agreed cutover conditions.
+7. Monitor consumer errors to catch missed dependencies.
 
-Đổi giá trị trong secret store chưa chứng minh tiến trình chạy lâu đã reload. Tùy client và cách triển khai, consumer có thể chỉ nạp credential khi bắt đầu. Kiểm tra hành vi thực tế thay vì chờ một khoảng thời gian tùy ý rồi đánh dấu xong.
+Updating a value in the secret store does not prove a long-running process reloaded it. Depending on the client and deployment, a consumer may load credentials only at startup. Verify actual behavior instead of waiting an arbitrary duration and marking it done.
 
-Khi nghi secret bị lộ, việc khôi phục không nên đưa lại secret đã lộ vào sử dụng. Cần xử lý đường phát tán và chuyển sang credential sạch theo quy trình sự cố, đồng thời theo dõi ảnh hưởng tới thu thập và automation.
+When secret exposure is suspected, recovery must not put the exposed secret back into use. Address the exposure path and move to a clean credential per incident procedures, while monitoring impact on collection and automation.
 
-### 9.3. Giữ khả năng truy vết
+### 9.3. Preserving Traceability
 
-Trong hồ sơ lần chạy, lưu tên job, phiên bản client/provider, thời điểm, org/site và ID/version credential được quản lý, cùng kết quả. Nếu dùng Audit Trail, đối chiếu request với danh tính đã thiết kế thay vì chỉ biết “pipeline chạy thành công”.
+In run logs, record job name, client/provider version, timestamp, org/site, managed credential ID/version, and outcome. When using Audit Trail, match requests against the designed identity rather than only knowing "the pipeline succeeded".
 
-Một consumer dùng credential của đúng service account với phạm vi đã xác minh dễ quản lý hơn một nhóm job dùng chung khóa cá nhân mà không ai biết đầy đủ nơi sử dụng.
+A consumer using the right service account credential with verified scope is easier to manage than a group of jobs sharing a personal key where no one knows all the places it is used.
 
-## 10. Ba tình huống thực hành
+## 10. Three Practical Scenarios
 
-### Tình huống A — Job chỉ đọc dashboard
+### Scenario A — Read-Only Dashboard Job
 
-Yêu cầu: `dashboard-auditor` đọc định nghĩa một dashboard thử đã biết. Chọn owner automation, cơ chế client hỗ trợ và quyền `dashboards_read`; xác nhận org/site và ID.
+Requirement: `dashboard-auditor` reads a known test dashboard definition. Choose the automation owner, a client-supported mechanism, and the `dashboards_read` permission; confirm org/site and ID.
 
-Chạy probe rồi phép GET trong môi trường riêng. Ghi kết quả từ chính consumer, đọc lại scopes và đảm bảo không có quyền quản trị không phát sinh từ yêu cầu. Giải thích vì sao kết quả không cho phép kết luận job đọc được dữ liệu của mọi widget hoặc sửa dashboard.
+Run the probe and then the GET call in a dedicated environment. Record output from the actual consumer, read back scopes, and verify no administrative permissions unrelated to the request are present. Explain why the result does not allow concluding the job can read all widget data or edit dashboards.
 
-Sản phẩm của bài tập là hồ sơ endpoint/quyền/owner và bằng chứng tác vụ, không phải một bản sao secret.
+The deliverable of the exercise is the endpoint/permission/owner profile and task evidence, not a copy of the secret.
 
-### Tình huống B — Terraform quản lý monitor thử
+### Scenario B — Terraform Managing a Test Monitor
 
-Yêu cầu: cấu hình một monitor thử trong dự án có provider đã được khóa phiên bản. Liệt kê các bước đọc, validate và thay đổi mà resource sử dụng. Đối chiếu yêu cầu endpoint, loại monitor và restrictions của tài nguyên.
+Requirement: configure a test monitor in a project with a pinned provider version. List the read, validate, and change steps the resource uses. Cross-check endpoint requirements, monitor type, and resource restrictions.
 
-Thiết kế credential cho runner thật, cấu hình API host và chọn cơ chế được phiên bản provider hỗ trợ. Đọc plan để đánh giá thay đổi dự kiến; khi triển khai trong môi trường thực hành theo quyền đã có, kiểm tra thêm trạng thái tài nguyên sau thao tác.
+Design the credential for the real runner, configure the API host, and select a mechanism supported by the provider version. Read the plan to evaluate proposed changes; when applying in a practice environment under existing permissions, check resource state again after the operation.
 
-Ghi rõ bằng chứng nào đến từ validation cục bộ, phép gọi API, plan và kết quả triển khai. Không dùng một bước thành công để thay cho mọi bước còn lại.
+Record clearly which evidence comes from local validation, API calls, plan, and apply results. Do not use one passing step as a substitute for all remaining steps.
 
-### Tình huống C — Gỡ lỗi 403 sau thay credential
+### Scenario C — Debugging 403 After Credential Rotation
 
-Giả sử request vẫn thành công trên máy cá nhân, nhưng CI vừa chuyển sang token mới và thất bại. Kiểm tra theo thứ tự: client có hỗ trợ cơ chế mới không; host/org đúng không; runner có nạp đúng secret không; token còn hiệu lực không; scopes/owner và endpoint có khớp không.
+Suppose requests still succeed on a personal machine, but CI just switched to a new token and failed. Check in order: does the client support the new mechanism; are host/org right; did the runner load the right secret; is the token still valid; do scopes/owner and endpoint match.
 
-Nếu token được đặt trong application-key header, xác minh cơ chế token đang có hiệu lực thay vì suy từ API key đi kèm. Nếu lỗi ở thao tác quản lý credential, kiểm tra thêm các hạn chế của PAT/SAT.
+If the token was placed in the application-key header, verify the token mechanism taking effect rather than inferring from the accompanying API key. If the error is on a credential-management operation, also check PAT/SAT restrictions.
 
-Kết thúc bằng một thay đổi có thể giải thích được và phép thử tái hiện thành công từ CI. Không kết thúc ở việc đổi sang một credential Admin rồi bỏ qua nguyên nhân.
+Conclude with an explainable fix and a successful reproduction test from CI. Do not finish by switching to an Admin credential and ignoring the root cause.
 
-## 11. Hồ sơ bàn giao cho một integration
+## 11. Handover Record for an Integration
 
-| Nội dung | Câu hỏi người tiếp nhận cần trả lời |
+| Item | Question the recipient needs answered |
 | --- | --- |
-| Công việc và endpoints | Consumer phải làm gì, trên tài nguyên nào? |
-| Host và organization | Request thực sự đi tới đâu? |
-| Danh tính và cơ chế | User/service account nào, loại credential nào được client dùng? |
-| Scopes/quyền/restrictions | Quyền nào có lý do, giới hạn nào đã được kiểm chứng? |
-| Phân phối secret | Ai quản lý, consumer lấy ở đâu và nạp khi nào? |
-| Bằng chứng | Probe nào và tác vụ nào đã chạy bằng đúng consumer? |
-| Vòng đời | Hết hạn, đổi owner, thu hồi hoặc thay secret được xử lý thế nào? |
-| Giới hạn kiểm chứng | Endpoint, loại resource hoặc consumer nào chưa được thử? |
+| Task and endpoints | What must the consumer do, on which resources? |
+| Host and organization | Where do requests actually go? |
+| Identity and mechanism | Which user/service account, and which credential type does the client use? |
+| Scopes/permissions/restrictions | Which permissions are justified, and which limits were verified? |
+| Secret distribution | Who manages it, where does the consumer get it, and when is it loaded? |
+| Evidence | Which probe and task ran using the exact consumer? |
+| Lifecycle | How are expiration, owner changes, revocation, or secret rotation handled? |
+| Verification limits | Which endpoints, resource types, or consumers have not been tested? |
 
-Một luồng API sẵn sàng vận hành cần nhiều hơn một credential hợp lệ. Nhóm phải biết request tới đúng nơi, danh tính có quyền phù hợp và tác vụ thực tế chạy được trong môi trường sử dụng. Khi lỗi xảy ra, hồ sơ đó giúp phân biệt vấn đề xác thực, quyền và cấu hình client mà vẫn giữ được phạm vi truy cập có chủ đích.
+An operationally ready API flow needs more than a valid credential. The team must know requests go to the right place, the identity holds appropriate permissions, and the real task runs in the target environment. When errors occur, that record helps separate authentication, permission, and client configuration issues while maintaining intentional access boundaries.

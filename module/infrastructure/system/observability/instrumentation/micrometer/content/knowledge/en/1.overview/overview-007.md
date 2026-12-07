@@ -1,99 +1,99 @@
-# Kiến thức đầu vào và trình tự học từ phép đo đơn giản đến tích hợp thực tế
+# Prerequisites and Learning Path from Simple Measurements to Practical Integration
 
-Micrometer cung cấp một API đo lường thống nhất cho ứng dụng Java. Thay vì để mã nghiệp vụ phụ thuộc trực tiếp vào Prometheus, Datadog hay một hệ thống giám sát cụ thể, ứng dụng ghi nhận số liệu qua các meter của Micrometer. Một registry phù hợp với môi trường triển khai sẽ chuyển các số liệu đó sang định dạng mà hệ thống giám sát có thể thu thập.
+Micrometer provides a unified measurement API for Java applications. Instead of letting business code depend directly on Prometheus, Datadog, or a specific monitoring system, applications record measurements through Micrometer meters. A registry suited to the deployment environment converts those measurements into a format the monitoring system can collect.
 
-Trong module này, mục tiêu là biết đặt câu hỏi vận hành, chọn đúng loại meter, gắn nhãn có kiểm soát, tích hợp với Spring Boot, xuất metrics và kiểm chứng kết quả. Hãy đi từ một phép đo nhỏ trong mã Java, sau đó mới mở rộng sang ứng dụng đang chạy và hệ thống giám sát.
+In this module, the goal is to know how to formulate operational questions, choose the right meter type, attach tags in a controlled way, integrate with Spring Boot, export metrics, and verify results. Start from a small measurement in Java code, then expand to a running application and monitoring system.
 
-## 1. Kiến thức cần có trước khi bắt đầu
+## 1. Prerequisites Before Starting
 
-Bạn không cần biết sâu về một nền tảng giám sát cụ thể để học Micrometer. Tuy nhiên, một số kiến thức nền sẽ giúp bạn hiểu số đo và tránh ghi nhận sai dữ liệu.
+You do not need deep knowledge of a specific monitoring platform to learn Micrometer. However, some foundational knowledge will help you understand measurements and avoid recording inaccurate data.
 
-- **Java cơ bản:** biết tạo class, inject dependency, sử dụng interface và làm việc với các kiểu dữ liệu số. Ví dụ bên dưới dùng `AtomicInteger`, lambda và `Supplier`.
-- **Spring Boot cơ bản:** hiểu dependency injection, bean và cách cấu hình ứng dụng bằng `application.yml` hoặc `application.properties`.
-- **HTTP và ứng dụng backend:** biết request, response, status code, endpoint và vòng đời xử lý một yêu cầu.
-- **Khái niệm vận hành:** phân biệt thông lượng (throughput), độ trễ (latency), lỗi (error rate), mức sử dụng tài nguyên và trạng thái hiện tại của hệ thống.
-- **Một ít kiến thức về số liệu theo thời gian:** hiểu rằng metric được thu thập lặp lại theo thời gian; một giá trị đơn lẻ thường không đủ để kết luận hệ thống đang khỏe hay gặp sự cố.
+- **Basic Java:** knowing how to create classes, inject dependencies, use interfaces, and work with numeric types. Examples below use `AtomicInteger`, lambdas, and `Supplier`.
+- **Basic Spring Boot:** understanding dependency injection, beans, and how to configure applications using `application.yml` or `application.properties`.
+- **HTTP and backend applications:** knowing requests, responses, status codes, endpoints, and the lifecycle of handling a request.
+- **Operational concepts:** distinguishing throughput, latency, error rate, resource utilization, and current system state.
+- **Basic understanding of time-series data:** understanding that metrics are collected repeatedly over time; a single data point is rarely enough to conclude whether a system is healthy or experiencing an incident.
 
-Nếu chưa quen Prometheus hoặc một công cụ tương tự, bạn vẫn có thể học phần API và kiểm thử bằng `SimpleMeterRegistry`. Registry này lưu số liệu trong bộ nhớ, phù hợp để quan sát hành vi của meter trong ví dụ và bài kiểm thử.
+If you are not yet familiar with Prometheus or a similar tool, you can still learn the API and test with `SimpleMeterRegistry`. This registry stores measurements in memory, making it suitable for observing meter behavior in examples and tests.
 
-## 2. Hiểu mô hình metric của Micrometer
+## 2. Understanding Micrometer's Metric Model
 
-Micrometer tổ chức phép đo quanh ba khái niệm:
+Micrometer organizes measurement around three concepts:
 
-1. **Meter** mô tả đại lượng cần đo, chẳng hạn số đơn hàng được tạo hoặc thời gian xử lý đơn hàng.
-2. **Tag** bổ sung một chiều phân loại có tập giá trị hữu hạn, chẳng hạn kênh bán hàng hoặc kết quả xử lý.
-3. **MeterRegistry** quản lý meter và cung cấp cách xuất dữ liệu đến hệ thống giám sát tương ứng.
+1. **Meter** describes the quantity to measure, such as orders created or order processing time.
+2. **Tag** adds a classification dimension with a finite set of values, such as sales channel or processing outcome.
+3. **MeterRegistry** manages meters and provides a way to export data to the corresponding monitoring system.
 
-Ví dụ, metric `app.orders.created` có tag `channel=web` biểu diễn số đơn hàng được tạo từ kênh web. Cùng tên metric với `channel=mobile` là một chuỗi thời gian khác. Tên metric và toàn bộ tập tag xác định một chuỗi thời gian; vì vậy, mỗi giá trị tag mới có thể làm tăng số chuỗi mà hệ thống phải lưu trữ và truy vấn.
+For example, the metric `app.orders.created` with tag `channel=web` represents the number of orders created from the web channel. The same metric name with `channel=mobile` is a different time series. The metric name and the entire set of tags identify a time series; therefore, each new tag value can increase the number of series the system must store and query.
 
-Micrometer giữ API đo lường tách biệt với backend. Mã ứng dụng thường làm việc với `MeterRegistry`, `Counter`, `Timer` hoặc `Gauge`; registry cụ thể chịu trách nhiệm chuyển dữ liệu sang định dạng của Prometheus hay một hệ thống khác. Cách tổ chức này giúp thay đổi backend với ít ảnh hưởng đến mã nghiệp vụ.
+Micrometer keeps the measurement API decoupled from backends. Application code typically works with `MeterRegistry`, `Counter`, `Timer`, or `Gauge`; the concrete registry is responsible for converting data into the format of Prometheus or another system. This structure allows changing backends with minimal impact on business code.
 
-## 3. Chọn đúng loại meter
+## 3. Choosing the Right Meter Type
 
-Bốn loại meter sau là nền tảng của phần lớn phép đo ứng dụng.
+The following four meter types form the foundation of most application measurements.
 
-| Loại meter | Câu hỏi cần trả lời | Ví dụ phù hợp | Lưu ý |
+| Meter type | Question to answer | Appropriate examples | Notes |
 | --- | --- | --- | --- |
-| `Counter` | Có bao nhiêu sự kiện đã xảy ra? | Đơn hàng tạo thành công, lần gửi email thất bại | Chỉ tăng; không dùng để biểu diễn giá trị có thể giảm. |
-| `Gauge` | Giá trị hiện tại đang là bao nhiêu? | Số request đang xử lý, số phần tử trong hàng đợi | Đọc trạng thái tại thời điểm thu thập; không dùng để đếm tổng sự kiện. |
-| `Timer` | Một thao tác mất bao lâu và có bao nhiêu lần thực hiện? | Thời gian xử lý đơn hàng, gọi dịch vụ bên ngoài | Ghi nhận thời lượng và số lần; có thể cấu hình histogram hoặc percentile. |
-| `DistributionSummary` | Các giá trị được ghi nhận phân bố như thế nào? | Kích thước payload, số bản ghi trong một batch | Ghi nhận phân phối của đại lượng số không nhất thiết là thời gian. |
+| `Counter` | How many events have occurred? | Orders created successfully, failed email sends | Only increases; do not use to represent values that can decrease. |
+| `Gauge` | What is the current value? | Requests currently in flight, items in a queue | Reads state at collection time; do not use to count total events. |
+| `Timer` | How long does an operation take and how many times is it executed? | Order processing duration, external service call | Records duration and count; can configure histograms or percentiles. |
+| `DistributionSummary` | How are recorded values distributed? | Payload size, records in a batch | Records distribution of numeric quantities that are not necessarily time. |
 
-### 3.1. Counter: đếm sự kiện tích lũy
+### 3.1. Counter: Counting Cumulative Events
 
-Counter thích hợp với sự kiện chỉ tăng theo thời gian. Ví dụ, sau mỗi lần tạo đơn hàng thành công, gọi `increment()` một lần. Nếu cần đếm cả thành công lẫn thất bại, có thể dùng một metric với tag `result` có hai giá trị cố định, hoặc hai metric riêng có tên rõ nghĩa.
+A counter fits events that only increase over time. For example, after each successful order creation, call `increment()` once. If you need to count both successes and failures, you can use one metric with a `result` tag having two fixed values, or two separate metrics with clear names.
 
-Không giảm counter khi một đơn hàng bị hủy. Nếu nghiệp vụ cần biết số đơn đang tồn tại, đó là một trạng thái hiện tại và nên được đo bằng gauge hoặc được tính từ dữ liệu nghiệp vụ phù hợp. Với hệ thống như Prometheus, thường quan tâm tốc độ tăng của counter trong một khoảng thời gian (`rate`) hơn là chỉ nhìn tổng tích lũy từ lúc tiến trình khởi động.
+Do not decrement a counter when an order is canceled. If business logic needs to know how many orders currently exist, that is a current state and should be measured with a gauge or derived from appropriate business data. In systems like Prometheus, you usually care about the counter's rate of increase over a time window (`rate`) rather than looking only at the cumulative total since process startup.
 
-### 3.2. Gauge: đo trạng thái hiện tại
+### 3.2. Gauge: Measuring Current State
 
-Gauge phù hợp với đại lượng có thể tăng hoặc giảm, chẳng hạn số request đang chạy hoặc độ dài hàng đợi. Gauge đọc giá trị của một đối tượng tại thời điểm registry thu thập số liệu.
+A gauge fits quantities that can increase or decrease, such as in-flight requests or queue length. A gauge reads the value of an object at the time the registry collects measurements.
 
-Đối tượng được đo cần có vòng đời đủ dài để tiếp tục tồn tại khi metric được đọc. Một cách thông dụng là giữ `AtomicInteger` hoặc đối tượng trạng thái trong một bean sống cùng ứng dụng, đăng ký gauge một lần rồi cập nhật đối tượng đó khi trạng thái thay đổi. Tránh tạo một đối tượng tạm thời chỉ để đăng ký gauge, vì gauge cần tham chiếu đến đúng trạng thái cần quan sát.
+The observed object needs a long enough lifecycle to remain alive when the metric is read. A common approach is holding an `AtomicInteger` or state object inside an application-scoped bean, registering the gauge once, and updating that object as state changes. Avoid creating a temporary object solely to register a gauge, because the gauge needs a reference to the actual state being observed.
 
-### 3.3. Timer: đo thời lượng thao tác
+### 3.3. Timer: Measuring Operation Duration
 
-Timer dành cho thao tác có thời gian thực hiện. Ngoài thời lượng, timer còn ghi nhận số lần được thực hiện và tổng thời gian. Tùy cấu hình registry, bạn có thể xuất histogram hoặc percentile để phân tích độ trễ.
+A timer is for operations with execution duration. Beyond duration, a timer also records execution count and total time. Depending on registry configuration, you can export histograms or percentiles to analyze latency.
 
-Đo thời gian bằng timer giúp trả lời những câu hỏi như: mỗi phút có bao nhiêu thao tác, thời gian trung bình thay đổi ra sao, hoặc 95% thao tác hoàn tất trong bao lâu. Khi thao tác có thể ném exception, hãy dùng API `record` để thời gian vẫn được ghi nhận khi luồng xử lý kết thúc bằng lỗi.
+Measuring duration with a timer helps answer questions such as: how many operations occur per minute, how average time is changing, or within how long 95% of operations complete. When an operation can throw exceptions, use the `record` API so duration is still recorded when execution ends with an error.
 
-### 3.4. DistributionSummary: đo phân phối giá trị
+### 3.4. DistributionSummary: Measuring Value Distributions
 
-DistributionSummary có cách sử dụng gần với timer nhưng dành cho giá trị số bất kỳ. Ví dụ, ứng dụng có thể ghi nhận kích thước payload theo byte hoặc số phần tử trong mỗi batch. Summary cho biết số mẫu, tổng giá trị và các thông tin phân phối đã cấu hình.
+DistributionSummary has usage similar to a timer, but for arbitrary numeric values. For example, an application can record payload size in bytes or item count per batch. A summary tells you sample count, total value, and configured distribution information.
 
-Không dùng summary chỉ để lưu một giá trị trạng thái hiện tại. Nếu câu hỏi là “hàng đợi hiện có bao nhiêu phần tử?”, gauge phù hợp hơn. Nếu câu hỏi là “mỗi batch thường chứa bao nhiêu phần tử và phân phối kích thước batch ra sao?”, distribution summary phù hợp hơn.
+Do not use a summary merely to hold a single current state value. If the question is “how many items are currently in the queue?”, a gauge fits better. If the question is “how many items does each batch typically contain and what is the batch size distribution?”, a distribution summary fits better.
 
-## 4. Lộ trình thực hành từ Java đến ứng dụng thật
+## 4. Practical Path from Java to a Real Application
 
-Có thể học theo trình tự sau. Mỗi bước tạo ra một kết quả có thể kiểm chứng trước khi chuyển sang bước tiếp theo.
+You can learn in the following sequence. Each step yields a verifiable result before moving to the next step.
 
 ```mermaid
 flowchart TD
-    A[Đặt câu hỏi vận hành] --> B[Chọn Counter, Gauge, Timer hoặc Summary]
-    B --> C[Đăng ký meter qua MeterRegistry]
-    C --> D[Kiểm tra bằng SimpleMeterRegistry]
-    D --> E[Tích hợp Spring Boot Actuator]
-    E --> F[Thêm registry xuất metrics]
-    F --> G[Giới hạn tag và cardinality]
-    G --> H[Quan sát dashboard và truy vấn]
+    A[Formulate an operational question] --> B[Choose Counter, Gauge, Timer, or Summary]
+    B --> C[Register meter via MeterRegistry]
+    C --> D[Verify with SimpleMeterRegistry]
+    D --> E[Integrate Spring Boot Actuator]
+    E --> F[Add metrics export registry]
+    F --> G[Limit tags and cardinality]
+    G --> H[Observe dashboards and queries]
 ```
 
-### Bước 1: bắt đầu bằng một câu hỏi cụ thể
+### Step 1: Start with a Concrete Question
 
-Trước khi viết code, hãy mô tả điều bạn muốn biết. Ví dụ:
+Before writing code, describe what you want to know. For example:
 
-- “Mỗi phút có bao nhiêu đơn hàng được tạo thành công?”
-- “Hiện có bao nhiêu đơn hàng đang được xử lý?”
-- “Thời gian xử lý đơn hàng ở phân vị 95 thay đổi thế nào?”
-- “Kích thước payload thường gặp là bao nhiêu byte?”
+- “How many orders are created successfully per minute?”
+- “How many orders are currently being processed?”
+- “How is the 95th percentile order processing time changing?”
+- “What is the typical payload size in bytes?”
 
-Từ câu hỏi, xác định đại lượng, đơn vị và thời điểm ghi nhận. Một sự kiện thành công chỉ nên được đếm sau khi nghiệp vụ xác nhận thành công. Thời gian xử lý nên bao trùm đúng đoạn công việc cần đo. Đơn vị của một đại lượng cần nhất quán, ví dụ byte cho kích thước payload và giây cho thời lượng.
+From the question, identify the quantity, unit, and recording point. A successful event should only be counted after business logic confirms success. Processing time should span the exact work segment to measure. The unit of a quantity must be consistent, such as bytes for payload size and seconds for duration.
 
-### Bước 2: làm quen với MeterRegistry
+### Step 2: Get Familiar with MeterRegistry
 
-Trong ứng dụng, hãy phụ thuộc vào abstraction `MeterRegistry`. Đừng để lớp nghiệp vụ tự tạo hoặc phụ thuộc trực tiếp vào một registry dành riêng cho backend.
+In an application, depend on the `MeterRegistry` abstraction. Do not let business classes construct or depend directly on a backend-specific registry.
 
-Ví dụ đơn giản với counter:
+Simple example with a counter:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -116,11 +116,11 @@ public class OrderMetrics {
 }
 ```
 
-Bean giữ tham chiếu đến counter đã đăng ký và tái sử dụng nó khi sự kiện xảy ra. Trong mã nghiệp vụ, gọi `recordCreated()` tại điểm đơn hàng đã được tạo thành công. Cách đặt tên nên mô tả đại lượng và ý nghĩa nghiệp vụ; phần mô tả giúp người đọc registry hiểu metric đang đo gì.
+The bean holds a reference to the registered counter and reuses it when the event occurs. In business code, call `recordCreated()` at the point where the order has been created successfully. Naming should describe the quantity and business meaning; the description helps readers of the registry understand what the metric measures.
 
-### Bước 3: thêm tag có tập giá trị hữu hạn
+### Step 3: Add Tags with Bounded Value Sets
 
-Tag giúp phân tích metric theo một chiều có ý nghĩa. Ví dụ, số đơn hàng có thể được chia theo `channel`. Các giá trị hợp lệ nên được giới hạn như `web`, `mobile`, `partner` và `other`.
+Tags allow slicing a metric along a meaningful dimension. For example, order counts can be split by `channel`. Valid values should be bounded, such as `web`, `mobile`, `partner`, and `other`.
 
 ```java
 public void recordCreated(MeterRegistry registry, String channel) {
@@ -134,11 +134,11 @@ public void recordCreated(MeterRegistry registry, String channel) {
 }
 ```
 
-Đoạn code trên minh họa cách chuẩn hóa đầu vào về một tập giá trị cố định. Trong đường chạy có lưu lượng cao, có thể tạo và giữ sẵn các meter cho từng giá trị đã biết để giảm thao tác tìm meter lặp lại. Dù chọn cách nào, tập giá trị tag vẫn phải được kiểm soát.
+The snippet above demonstrates normalizing inputs to a fixed set of values. On high-traffic code paths, you can pre-create and retain meters for each known value to reduce repeated meter lookups. Whichever approach you choose, the tag value set must still remain controlled.
 
-### Bước 4: đo thời gian và trạng thái đồng thời
+### Step 4: Measure Duration and Concurrency Simultaneously
 
-Ví dụ sau kết hợp timer và gauge. `Timer` đo thời gian xử lý; `Gauge` đọc số tác vụ đang chạy. `finally` bảo đảm bộ đếm trạng thái được giảm kể cả khi thao tác phát sinh exception.
+The following example combines a timer and a gauge. `Timer` measures processing duration; `Gauge` reads the count of currently running tasks. `finally` ensures the state counter is decremented even if the operation throws an exception.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -175,11 +175,11 @@ public class OrderProcessingMetrics {
 }
 ```
 
-Ở đây `inFlight` là đối tượng được giữ trong bean, vì vậy gauge tiếp tục đọc được trạng thái hiện tại. Histogram được bật để backend có thể tổng hợp các bucket và tính percentile trên nhiều instance. Histogram làm tăng lượng chuỗi thời gian, nên chỉ bật cho những phép đo có giá trị vận hành rõ ràng.
+Here `inFlight` is retained inside the bean, so the gauge continues reading the current state. Histograms are enabled so the backend can aggregate buckets and compute percentiles across multiple instances. Histograms increase the number of time series, so only enable them for measurements with clear operational value.
 
-### Bước 5: đo phân phối của dữ liệu không phải thời gian
+### Step 5: Measure the Distribution of Non-Time Data
 
-Ví dụ ghi nhận kích thước batch:
+Example recording batch size:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -207,13 +207,13 @@ public class BatchMetrics {
 }
 ```
 
-`baseUnit` ghi rõ đơn vị của số đo. Với dữ liệu kích thước, hãy thống nhất cách biểu diễn trong toàn ứng dụng, ví dụ luôn dùng byte thay vì lúc dùng byte, lúc dùng kilobyte.
+`baseUnit` explicitly states the unit of measurement. For size data, use a consistent representation across the entire application—for example, always use bytes rather than mixing bytes and kilobytes.
 
-## 5. Tích hợp Micrometer với Spring Boot
+## 5. Integrating Micrometer with Spring Boot
 
-Spring Boot Actuator giúp ứng dụng cung cấp các endpoint vận hành và tự cấu hình nhiều metric phổ biến. Khi có `MeterRegistry` trong context, các bean có thể inject registry để đăng ký metric nghiệp vụ.
+Spring Boot Actuator helps applications provide operational endpoints and auto-configure many common metrics. When a `MeterRegistry` is in the context, beans can inject the registry to register business metrics.
 
-Với Maven, hai dependency thường dùng khi xuất metrics qua endpoint Prometheus là:
+With Maven, two common dependencies when exporting metrics via the Prometheus endpoint are:
 
 ```xml
 <dependency>
@@ -226,9 +226,9 @@ Với Maven, hai dependency thường dùng khi xuất metrics qua endpoint Prom
 </dependency>
 ```
 
-Phiên bản dependency nên được quản lý theo Spring Boot dependency management của dự án. Khi thêm registry tương ứng vào classpath, Spring Boot có thể tự cấu hình registry và endpoint tích hợp.
+Dependency versions should be managed by the project's Spring Boot dependency management. When the corresponding registry is added to the classpath, Spring Boot can auto-configure the registry and integrated endpoints.
 
-Ví dụ cấu hình `application.yml` để expose endpoint Prometheus:
+Example `application.yml` configuration to expose the Prometheus endpoint:
 
 ```yaml
 management:
@@ -241,48 +241,48 @@ management:
       application: order-service
 ```
 
-Sau khi ứng dụng khởi động, endpoint thường có đường dẫn `/actuator/prometheus`. Hãy kiểm tra endpoint này từ môi trường phù hợp và xác nhận metric tùy chỉnh xuất hiện cùng các metric do Spring Boot hoặc thư viện tích hợp cung cấp. Endpoint metrics có thể tiết lộ thông tin vận hành; chỉ expose trong phạm vi cần thiết và áp dụng cơ chế bảo vệ phù hợp với môi trường triển khai.
+After the application starts, the endpoint is typically at `/actuator/prometheus`. Inspect this endpoint from an appropriate environment and verify that custom metrics appear alongside metrics provided by Spring Boot or integrated libraries. Metrics endpoints can reveal operational details; expose only what is necessary and apply security controls suited to the deployment environment.
 
-Spring Boot và các thư viện có thể cung cấp sẵn số liệu cho JVM, bộ nhớ, CPU, HTTP server, datasource hoặc cache tùy dependency và cấu hình. Các metric tự động này giúp quan sát sức khỏe nền tảng. Metric nghiệp vụ do nhóm phát triển bổ sung để trả lời câu hỏi riêng của sản phẩm, chẳng hạn số đơn hàng tạo thành công hoặc thời gian xử lý một bước nghiệp vụ.
+Spring Boot and libraries can provide built-in measurements for the JVM, memory, CPU, HTTP server, datasource, or cache depending on dependencies and configuration. These automatic metrics help observe platform health. Business metrics are added by the development team to answer product-specific questions, such as orders created successfully or processing time of a business step.
 
-Prometheus thường hoạt động theo mô hình pull: máy chủ Prometheus định kỳ scrape endpoint metrics của ứng dụng. Với backend khác, có thể thêm registry tương ứng của Micrometer. Mã nghiệp vụ vẫn nên phụ thuộc vào API chung để tránh gắn chặt logic ứng dụng với cách vận chuyển dữ liệu.
+Prometheus typically operates on a pull model: the Prometheus server periodically scrapes the application's metrics endpoint. For other backends, you can add the corresponding Micrometer registry. Business code should still depend on the common API to avoid tightly coupling application logic to the data transport mechanism.
 
-## 6. Kiểm soát tag và cardinality
+## 6. Controlling Tags and Cardinality
 
-Cardinality là số lượng chuỗi thời gian riêng biệt được tạo ra. Với một metric, mỗi tổ hợp tag khác nhau có thể tạo một chuỗi thời gian. Nếu metric có tag `method` với 5 giá trị, `status` với 6 giá trị và `region` với 4 giá trị, tổ hợp tối đa có thể là 5 × 6 × 4 = 120 chuỗi. Khi thêm một tag có hàng chục nghìn giá trị, số chuỗi có thể tăng rất nhanh.
+Cardinality is the number of distinct time series created. For a metric, each different tag combination can create a time series. If a metric has a `method` tag with 5 values, `status` with 6 values, and `region` with 4 values, the maximum number of combinations can be 5 × 6 × 4 = 120 series. Adding a tag with tens of thousands of values can cause the number of series to grow very rapidly.
 
-Nên ưu tiên các tag có tập giá trị nhỏ, ổn định và giúp trả lời câu hỏi vận hành:
+Prefer tags with small, stable value sets that help answer operational questions:
 
 - `method`: GET, POST, PUT, DELETE.
-- `status`: nhóm trạng thái hoặc mã trạng thái đã được giới hạn.
+- `status`: bounded status groups or status codes.
 - `result`: success, error, timeout.
 - `channel`: web, mobile, partner, other.
-- `region`: mã vùng nằm trong danh sách cấu hình.
+- `region`: region codes from a configured list.
 
-Tránh đưa các giá trị thay đổi theo từng request hoặc từng người dùng vào tag:
+Avoid putting values that vary per request or per user into tags:
 
-- user ID, order ID, email hoặc session ID;
-- request ID, trace ID hoặc transaction ID;
-- URL đầy đủ chứa ID động hoặc query string;
-- exception message, nội dung tìm kiếm hoặc dữ liệu đầu vào tự do.
+- user ID, order ID, email, or session ID;
+- request ID, trace ID, or transaction ID;
+- full URLs containing dynamic IDs or query strings;
+- exception messages, search queries, or free-form input data.
 
-Ví dụ, dùng route template `/orders/{id}` thay vì URL thực tế `/orders/12345`. Nếu cần điều tra một request cụ thể, log hoặc distributed trace phù hợp hơn metrics. Metrics nên giữ số chiều thấp để có thể tổng hợp qua thời gian và qua nhiều instance.
+For example, use the route template `/orders/{id}` rather than the concrete URL `/orders/12345`. If you need to investigate a specific request, logs or distributed traces are a better fit than metrics. Metrics should keep dimensionality low so they can be aggregated over time and across multiple instances.
 
-Một số nguyên tắc thực tế:
+Several practical principles:
 
-1. Quy định danh sách giá trị hợp lệ cho từng tag ngay tại điểm instrumentation.
-2. Chuẩn hóa giá trị lạ về một nhóm như `other` hoặc `unknown`.
-3. Không thêm tag chỉ vì dữ liệu đó đang có sẵn trong request; hãy xác định trước câu hỏi cần trả lời.
-4. Theo dõi số lượng meter và chuỗi thời gian sau khi triển khai.
-5. Cân nhắc bộ lọc giới hạn số tag hoặc số meter của Micrometer như một lớp bảo vệ bổ sung; bộ lọc không thay thế việc thiết kế tag đúng từ đầu.
+1. Define the list of valid values for each tag right at the instrumentation point.
+2. Normalize unknown values into a group such as `other` or `unknown`.
+3. Do not add a tag merely because the data is available in the request; define the question to answer first.
+4. Monitor meter and time series counts after deployment.
+5. Consider Micrometer filters that cap tag or meter counts as an additional guardrail; filters do not replace designing tags properly from the start.
 
-Cardinality cao làm tăng bộ nhớ, chi phí lưu trữ, lượng dữ liệu truyền đi và độ phức tạp khi truy vấn. Đây là vấn đề thiết kế ngay trong mã instrumentation, không chỉ là vấn đề cấu hình của hệ thống giám sát.
+High cardinality increases memory, storage costs, data transfer volume, and query complexity. This is a design issue directly in instrumentation code, not solely a monitoring system configuration issue.
 
-## 7. Kiểm thử instrumentation
+## 7. Testing Instrumentation
 
-Metric là một phần hành vi quan sát được của ứng dụng, vì vậy nên kiểm tra nó giống như kiểm tra kết quả của một thành phần khác. Với unit test, `SimpleMeterRegistry` cho phép kiểm tra số lần tăng, thời lượng và giá trị gauge mà không cần chạy Prometheus.
+Metrics are part of the observable behavior of an application, so they should be tested just like testing the output of any other component. For unit tests, `SimpleMeterRegistry` allows checking increments, durations, and gauge values without running Prometheus.
 
-Ví dụ kiểm tra counter:
+Example testing a counter:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -305,36 +305,36 @@ class OrderMetricsTest {
 }
 ```
 
-Trong test cho class thực tế, hãy khởi tạo class đó với `SimpleMeterRegistry`, gọi phương thức instrumentation qua hành vi nghiệp vụ cần kiểm tra, rồi đọc meter từ registry. Cách này xác nhận code đã ghi đúng metric và tag. Với timer, có thể kiểm tra `count()` và `totalTime(...)`; với gauge, cập nhật đối tượng trạng thái rồi kiểm tra `value()`.
+In tests for a real class, instantiate that class with `SimpleMeterRegistry`, invoke the instrumentation method via the business behavior under test, and read the meter from the registry. This verifies the code records the right metric and tags. For a timer, you can check `count()` and `totalTime(...)`; for a gauge, update the state object and check `value()`.
 
-Ngoài unit test, integration test nên kiểm tra các điểm sau:
+Beyond unit tests, integration tests should verify the following:
 
-- Spring context khởi tạo được registry và inject đúng bean.
-- Metric nghiệp vụ xuất hiện ở endpoint sau khi thực hiện thao tác tương ứng.
-- Tag có đúng tên và chỉ nhận các giá trị đã cho phép.
-- Endpoint chỉ được expose và truy cập theo cấu hình bảo mật của ứng dụng.
-- Một thao tác lỗi vẫn ghi nhận timer và cập nhật trạng thái gauge đúng cách.
+- The Spring context initializes the registry and injects the right beans.
+- Business metrics appear at the endpoint after executing the corresponding operation.
+- Tags have the right names and only accept permitted values.
+- Endpoints are exposed and accessible only according to the application's security configuration.
+- Failed operations still record the timer and update gauge state properly.
 
-Không nên kiểm thử bằng cách phụ thuộc vào thời lượng chạy thực tế quá chính xác. Với timer, kiểm tra số lần ghi nhận và giới hạn thời gian rộng, hoặc kiểm tra API được gọi theo cách xác định. Mục tiêu là xác minh instrumentation, không đo hiệu năng của máy chạy test.
+Do not write tests that depend on overly precise actual execution durations. For timers, assert the recording count and generous time bounds, or verify the API is invoked deterministically. The goal is to verify instrumentation, not benchmark the test runner machine.
 
-## 8. Đọc và diễn giải số liệu
+## 8. Reading and Interpreting Measurements
 
-Sau khi metrics được xuất, hãy đọc chúng theo câu hỏi ban đầu. Một số cách diễn giải thường gặp:
+After metrics are exported, read them against your original questions. Several common interpretations:
 
-| Câu hỏi | Số liệu nên quan sát | Cách đọc |
+| Question | Measurement to observe | How to read |
 | --- | --- | --- |
-| Lưu lượng đơn hàng thay đổi ra sao? | Counter `app.orders.created` | Quan sát tốc độ tăng trong một cửa sổ thời gian, có thể nhóm theo `channel`. |
-| Có bao nhiêu đơn đang xử lý? | Gauge `app.orders.inflight` | Đọc giá trị hiện tại và xem nó có tăng kéo dài hay không. |
-| Độ trễ xử lý có xấu đi không? | Timer `app.orders.processing` | Theo dõi phân vị như p95/p99 cùng thông lượng; percentile cần histogram phù hợp để tổng hợp giữa các instance. |
-| Batch thường có kích thước bao nhiêu? | DistributionSummary `app.orders.batch.size` | Xem count, tổng và phân phối; đối chiếu với giới hạn batch của ứng dụng. |
+| How is order traffic changing? | Counter `app.orders.created` | Observe the rate of increase over a time window, optionally grouped by `channel`. |
+| How many orders are in progress? | Gauge `app.orders.inflight` | Read the current value and see whether it grows persistently. |
+| Is processing latency worsening? | Timer `app.orders.processing` | Track percentiles like p95/p99 alongside throughput; percentiles require appropriate histograms to aggregate across instances. |
+| What size are batches typically? | DistributionSummary `app.orders.batch.size` | Check count, sum, and distribution; compare against the application's batch limits. |
 
-Với Prometheus, truy vấn minh họa cho tốc độ tạo đơn theo kênh có thể là:
+With Prometheus, an illustrative query for order creation rate by channel can be:
 
 ```promql
 sum by (channel) (rate(app_orders_created_total[5m]))
 ```
 
-Truy vấn phân vị 95 của timer khi histogram được xuất có thể có dạng:
+A query for the 95th percentile of a timer when histograms are exported can take the form:
 
 ```promql
 histogram_quantile(
@@ -343,34 +343,34 @@ histogram_quantile(
 )
 ```
 
-Tên metric trong ví dụ là tên theo quy ước Prometheus thường gặp; registry có thể chuẩn hóa tên và đơn vị. Hãy xem trực tiếp `/actuator/prometheus` để xác nhận tên thực tế trước khi viết truy vấn dashboard hoặc alert.
+The metric names in the examples follow common Prometheus conventions; the registry can normalize names and units. Inspect `/actuator/prometheus` directly to confirm actual names before writing dashboard queries or alerts.
 
-Percentile được tính riêng ở từng instance không thể luôn cộng gộp chính xác thành percentile toàn cụm. Khi cần tổng hợp percentile giữa nhiều instance, histogram bucket là lựa chọn phù hợp hơn. Việc bật histogram cũng làm tăng số chuỗi thời gian, vì vậy hãy cân nhắc độ chính xác cần thiết và chi phí thu thập.
+Percentiles calculated separately per instance cannot always be accurately aggregated into a cluster-wide percentile. When aggregating percentiles across multiple instances is needed, histogram buckets are a better choice. Enabling histograms also increases the number of time series, so weigh required accuracy against collection cost.
 
-Đừng kết luận từ một metric riêng lẻ. Ví dụ, số request đang xử lý tăng có thể do lưu lượng tăng bình thường; nếu đồng thời độ trễ p95 và tỷ lệ lỗi tăng, đó mới là dấu hiệu cần điều tra sâu hơn. Dashboard hữu ích thường kết hợp thông lượng, độ trễ, lỗi và mức sử dụng tài nguyên để cung cấp bối cảnh.
+Do not draw conclusions from a single metric in isolation. For example, an increase in in-flight requests may be due to normal traffic growth; if p95 latency and error rate rise at the same time, that is a signal warranting deeper investigation. Useful dashboards typically combine throughput, latency, errors, and resource utilization to provide context.
 
-## 9. Những lỗi thường gặp khi bắt đầu
+## 9. Common Mistakes When Getting Started
 
-- **Chọn sai meter:** dùng counter cho số lượng đang chờ, hoặc dùng gauge để đếm tổng sự kiện. Hãy xác định đại lượng là sự kiện tích lũy hay trạng thái hiện tại.
-- **Đo sai ranh giới nghiệp vụ:** tăng counter trước khi giao dịch thành công khiến số liệu thể hiện số lần thử thay vì số đơn được tạo. Đặt điểm ghi nhận đúng với ý nghĩa metric.
-- **Đăng ký gauge với đối tượng tạm:** đối tượng không còn được giữ tham chiếu có thể khiến gauge không còn đọc được trạng thái mong muốn. Giữ đối tượng trạng thái sống cùng bean.
-- **Gắn tag động:** đưa ID, URL đầy đủ hoặc exception message vào tag khiến cardinality tăng khó kiểm soát. Chuẩn hóa về nhóm giá trị hữu hạn.
-- **Bật histogram tràn lan:** histogram hữu ích cho phân tích phân phối nhưng làm tăng dữ liệu. Chỉ bật cho metric cần phân tích percentile hoặc bucket.
-- **Không thống nhất đơn vị:** trộn byte với kilobyte hoặc milliseconds với seconds làm dashboard khó so sánh. Chọn đơn vị rõ ràng và dùng nhất quán.
-- **Chỉ kiểm tra endpoint có phản hồi:** endpoint hoạt động chưa chứng minh metric nghiệp vụ được ghi đúng. Kiểm tra cả tên, tag, count và giá trị.
-- **Đồng nhất metrics với log và trace:** metrics cho xu hướng và tổng hợp; log và trace giúp điều tra chi tiết một sự kiện hoặc request cụ thể. Ba loại dữ liệu bổ sung cho nhau.
+- **Choosing the wrong meter:** using a counter for queued counts, or using a gauge to count total events. Determine whether the quantity is a cumulative event or current state.
+- **Measuring at the wrong business boundary:** incrementing a counter before a transaction succeeds makes the figure reflect attempts rather than created orders. Place recording points in alignment with metric semantics.
+- **Registering gauges with temporary objects:** objects no longer strongly referenced can prevent the gauge from reading desired state. Keep state objects alive alongside the bean.
+- **Attaching dynamic tags:** putting IDs, full URLs, or exception messages into tags causes cardinality to grow uncontrollably. Normalize to finite value groups.
+- **Enabling histograms indiscriminately:** histograms help analyze distributions but increase data volume. Only enable them for metrics needing percentile or bucket analysis.
+- **Inconsistent units:** mixing bytes with kilobytes or milliseconds with seconds makes dashboards hard to compare. Choose clear units and use them consistently.
+- **Checking only that the endpoint responds:** a working endpoint does not prove business metrics are recorded accurately. Verify names, tags, counts, and values.
+- **Equating metrics with logs and traces:** metrics provide trends and aggregations; logs and traces help investigate details of a specific event or request. The three data types complement each other.
 
-## 10. Checklist hoàn thành phần nhập môn
+## 10. Introductory Completion Checklist
 
-Bạn đã nắm được nền tảng khi có thể tự thực hiện các việc sau:
+You have mastered the fundamentals when you can independently accomplish the following:
 
-- [ ] Diễn đạt một câu hỏi vận hành thành đại lượng có đơn vị và điểm ghi nhận rõ ràng.
-- [ ] Chọn đúng giữa `Counter`, `Gauge`, `Timer` và `DistributionSummary`.
-- [ ] Inject `MeterRegistry` và đăng ký meter theo tên có ý nghĩa.
-- [ ] Dùng tag với tập giá trị hữu hạn và giải thích được cardinality phát sinh.
-- [ ] Kiểm tra counter, timer và gauge bằng `SimpleMeterRegistry`.
-- [ ] Cấu hình Spring Boot Actuator và xác nhận metric xuất hiện ở endpoint.
-- [ ] Đọc được tốc độ tăng counter, trạng thái gauge và phân phối thời lượng hoặc kích thước.
-- [ ] Giải thích vì sao metrics cần kết hợp với log, trace và bối cảnh vận hành.
+- [ ] Express an operational question as a quantity with a clear unit and recording point.
+- [ ] Choose correctly among `Counter`, `Gauge`, `Timer`, and `DistributionSummary`.
+- [ ] Inject `MeterRegistry` and register meters with meaningful names.
+- [ ] Use tags with finite value sets and explain the resulting cardinality.
+- [ ] Test counters, timers, and gauges using `SimpleMeterRegistry`.
+- [ ] Configure Spring Boot Actuator and confirm metrics appear on the endpoint.
+- [ ] Read counter increase rates, gauge state, and duration or size distributions.
+- [ ] Explain why metrics need to be combined with logs, traces, and operational context.
 
-Khi đã hoàn thành các bước này, bạn có thể tiếp tục với các chủ đề sâu hơn như quy ước đặt tên metric theo backend, cấu hình histogram và percentile theo nhu cầu, lọc meter bằng `MeterFilter`, instrumentation cho JDBC hoặc HTTP client, và tích hợp metrics vào dashboard cùng cảnh báo của môi trường triển khai.
+Once you have completed these steps, you can continue to deeper topics such as backend-specific metric naming conventions, configuring histograms and percentiles as needed, filtering meters with `MeterFilter`, instrumenting JDBC or HTTP clients, and integrating metrics into dashboards and alerts in your deployment environment.

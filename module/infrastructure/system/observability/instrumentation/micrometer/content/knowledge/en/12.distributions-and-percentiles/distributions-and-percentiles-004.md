@@ -1,65 +1,65 @@
-# Giới hạn tổng hợp phân vị đã tính sẵn giữa các tag hoặc instance
+# Limits on Aggregating Precomputed Quantiles Across Tags or Instances
 
-Percentile là cách hữu ích để mô tả độ trễ, chẳng hạn p95 cho biết ngưỡng thời gian mà khoảng 95% thao tác hoàn tất. Tuy nhiên, một giá trị p95 đã tính sẵn ở từng instance hoặc từng nhóm tag không thể được cộng, lấy trung bình hay gộp trực tiếp để suy ra p95 của toàn hệ thống.
+Percentiles are a useful way to describe latency—for example, p95 indicates the time threshold within which roughly 95% of operations complete. However, a p95 value precomputed on each instance or each tag group cannot be summed, averaged, or directly combined to derive the system-wide p95.
 
-Trong Micrometer cần phân biệt hai cách xuất phân phối:
+In Micrometer, two distribution publishing approaches must be distinguished:
 
-- **Client-side percentile**: mỗi meter tính percentile từ các mẫu mà chính nó nhận được rồi xuất giá trị percentile đó. Giá trị này mô tả riêng meter/tag set đó và không giữ đủ thông tin để tái tạo phân phối gốc.
-- **Percentile histogram**: meter xuất số lượng mẫu theo các bucket. Backend có thể cộng các bucket tương ứng giữa nhiều tag hoặc instance rồi tính percentile từ phân phối đã gộp.
+- **Client-side percentile**: each meter computes percentiles from the samples it individually receives and exports those percentile values. This value describes that specific meter/tag set alone and does not retain enough information to reconstruct the original distribution.
+- **Percentile histogram**: the meter exports sample counts across buckets. The backend can sum corresponding buckets across multiple tags or instances and then compute percentiles from the combined distribution.
 
-Nếu dashboard cần p95 toàn service hoặc p95 qua nhiều instance, histogram thường là lựa chọn phù hợp. Nếu chỉ cần percentile cục bộ cho một meter riêng lẻ, client-side percentile có thể đáp ứng, tùy backend và yêu cầu vận hành.
+If dashboards require a service-wide p95 or a p95 across multiple instances, a histogram is usually the right choice. If only local percentiles for a single meter are needed, client-side percentiles may suffice, depending on the backend and operational requirements.
 
-## 1. Percentile biểu diễn điều gì?
+## 1. What does a percentile represent?
 
-Giả sử đo thời gian xử lý của nhiều request. Sau khi sắp xếp các thời lượng từ nhỏ đến lớn, percentile p95 là giá trị ở vị trí tương ứng với 95% mẫu có thời lượng nhỏ hơn hoặc bằng giá trị đó.
+Suppose you measure the processing time of many requests. After sorting the durations from smallest to largest, the p95 percentile is the value at the position corresponding to 95% of samples having a duration less than or equal to that value.
 
-Ví dụ, p95 bằng 300 ms có nghĩa khoảng 95% request trong tập mẫu được xét hoàn tất trong tối đa 300 ms; khoảng 5% còn lại chậm hơn. p50 là trung vị, p99 mô tả phần đuôi chậm hơn của phân phối.
+For example, a p95 of 300 ms means roughly 95% of requests in the sample set under consideration completed in at most 300 ms; the remaining roughly 5% were slower. p50 is the median, and p99 describes the slower tail of the distribution.
 
-Percentile khác với trung bình và max:
+Percentiles differ from mean and max:
 
-| Thống kê | Ý nghĩa | Giới hạn khi đọc riêng |
+| Statistic | Meaning | Limitation when read alone |
 | --- | --- | --- |
-| Mean | Tổng thời lượng chia số mẫu | Có thể bị kéo lên bởi một số request rất chậm. |
-| p50 | Trung vị | Không mô tả tốt phần đuôi chậm. |
-| p95/p99 | Các ngưỡng ở phần đuôi phân phối | Cần biết tập mẫu và cách tổng hợp. |
-| Max | Mẫu lớn nhất trong phạm vi thống kê | Nhạy với một ngoại lệ và có thể thay đổi theo cửa sổ thời gian. |
+| Mean | Total duration divided by sample count | Can be pulled upward by a few very slow requests. |
+| p50 | Median | Does not describe the slow tail well. |
+| p95/p99 | Thresholds in the tail of the distribution | Requires knowing the sample set and aggregation method. |
+| Max | Largest sample within the statistics scope | Sensitive to a single outlier and can vary with the time window. |
 
-Điểm quan trọng: percentile là một thống kê đã rút gọn từ tập mẫu. Chỉ giữ lại p95 không có nghĩa là vẫn giữ toàn bộ thông tin của 100% thời lượng đã đo.
+The key point: a percentile is a summary statistic distilled from a set of samples. Retaining only p95 does not mean retaining full information about 100% of measured durations.
 
-## 2. Vì sao percentile tính sẵn không thể gộp trực tiếp?
+## 2. Why can't precomputed percentiles be aggregated directly?
 
-Một percentile riêng lẻ không chứa thông tin về số lượng mẫu ở từng vùng của phân phối. Khi có nhiều nhóm, p95 của mỗi nhóm không đủ để tính p95 của tập hợp các nhóm.
+A single percentile contains no information about the number of samples in each region of the distribution. When there are multiple groups, each group's p95 is not enough to compute the p95 of the union of those groups.
 
-Ví dụ có hai instance, mỗi instance xử lý 100 request:
+For example, suppose there are two instances, each handling 100 requests:
 
-- Instance A: 95 request mất 100 ms, 5 request mất 1.000 ms. p95 xấp xỉ 100 ms.
-- Instance B: 95 request mất 400 ms, 5 request mất 2.000 ms. p95 xấp xỉ 400 ms.
+- Instance A: 95 requests take 100 ms, 5 requests take 1,000 ms. p95 is approximately 100 ms.
+- Instance B: 95 requests take 400 ms, 5 requests take 2,000 ms. p95 is approximately 400 ms.
 
-Lấy trung bình hai p95 sẽ được 250 ms. Nhưng khi gộp 200 request, 95 request đầu tiên mất 100 ms và 95 request tiếp theo mất 400 ms; do đó p95 toàn bộ tập mẫu là khoảng 400 ms theo cách xếp hạng mẫu gần nhất. Kết quả 250 ms không mô tả p95 của tập request đã gộp.
+Averaging the two p95s gives 250 ms. Yet when combining all 200 requests, the first 95 requests take 100 ms and the next 95 requests take 400 ms; therefore, the p95 of the entire sample set is around 400 ms by nearest-rank ordering. The 250 ms result does not describe the p95 of the combined request set.
 
-Ngay cả khi biết p95 của từng instance, bạn vẫn thiếu thông tin về:
+Even if you know each instance's p95, you still lack information about:
 
-- Số mẫu mà mỗi instance đã ghi nhận trong khoảng thời gian đó.
-- Phân bố của các mẫu thấp hơn và cao hơn p95.
-- Hình dạng phần đuôi phân phối và mức độ tập trung của các mẫu quanh percentile.
-- Tương quan giữa lượng traffic và độ trễ ở từng nhóm.
+- How many samples each instance recorded during that interval.
+- The distribution of samples below and above p95.
+- The shape of the distribution tail and how tightly samples cluster around the percentile.
+- The correlation between traffic volume and latency in each group.
 
-Vì vậy, các phép tính sau không tạo ra percentile tổng hợp chính xác:
+Therefore, the following calculations do not produce an accurate aggregated percentile:
 
-- Trung bình p95 của các instance.
-- Lấy max hoặc min của p95 từng instance.
-- Cộng các giá trị p95 của từng route hoặc từng tag.
-- Lấy trung bình percentile theo số instance mà không có phân phối gốc.
+- Averaging per-instance p95 values.
+- Taking the max or min of per-instance p95 values.
+- Summing p95 values across routes or tags.
+- Averaging percentiles by instance count without the underlying distribution.
 
-Đây không phải hạn chế riêng của Micrometer. Đó là tính chất toán học của percentile: các quantile đã tính riêng không thể được ghép lại thành quantile của hợp các tập dữ liệu chỉ bằng cách thao tác trên những con số quantile đó.
+This is not a limitation specific to Micrometer. It is a mathematical property of percentiles: independently computed quantiles cannot be combined into the quantile of the union of datasets solely by operating on those quantile numbers.
 
-## 3. Hai cách xuất percentile trong Micrometer
+## 3. Two ways to publish percentiles in Micrometer
 
-Micrometer cung cấp API để yêu cầu percentile hoặc histogram trên các meter hỗ trợ thống kê phân phối. Cấu hình thường được đặt ngay trên builder của `Timer` hoặc `DistributionSummary`.
+Micrometer provides APIs to request percentiles or histograms on meters that support distribution statistics. Configuration is typically placed directly on the `Timer` or `DistributionSummary` builder.
 
-### 3.1. Client-side percentile với publishPercentiles
+### 3.1. Client-side percentiles with publishPercentiles
 
-`publishPercentiles(...)` yêu cầu Micrometer tính các percentile đã chọn trên phía ứng dụng cho từng meter identity:
+`publishPercentiles(...)` instructs Micrometer to compute the selected percentiles on the application side per meter identity:
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -70,13 +70,13 @@ Timer requestTimer = Timer.builder("shop.http.request.duration")
         .register(registry);
 ```
 
-Trong ví dụ, ứng dụng yêu cầu p50, p95 và p99 cho meter này. Nếu meter được đăng ký với tag `route=/orders`, percentile phản ánh các mẫu thuộc tag set đó. Meter với `route=/payments` có tập mẫu và percentile riêng.
+In this example, the application requests p50, p95, and p99 for this meter. If the meter is registered with the tag `route=/orders`, the percentiles reflect samples belonging to that tag set. A meter with `route=/payments` has its own sample set and percentiles.
 
-Các giá trị này hữu ích khi muốn quan sát percentile tại từng meter/tag set. Nhưng khi mỗi instance chạy một registry riêng, percentile mà instance A tính và percentile mà instance B tính vẫn là hai thống kê riêng. Backend không thể cộng hoặc lấy trung bình chúng để khôi phục percentile toàn cụm.
+These values are useful when observing percentiles per individual meter/tag set. However, when each instance runs its own registry, the percentile computed by instance A and the percentile computed by instance B remain two separate statistics. The backend cannot sum or average them to recover the cluster-wide percentile.
 
-### 3.2. Percentile histogram với publishPercentileHistogram
+### 3.2. Percentile histograms with publishPercentileHistogram
 
-`publishPercentileHistogram()` yêu cầu meter xuất histogram bucket phù hợp với registry/backend:
+`publishPercentileHistogram()` instructs the meter to export histogram buckets compatible with the registry/backend:
 
 ```java
 Timer requestTimer = Timer.builder("shop.http.request.duration")
@@ -85,15 +85,15 @@ Timer requestTimer = Timer.builder("shop.http.request.duration")
         .register(registry);
 ```
 
-Histogram giữ số lượng mẫu trong các bucket thời lượng. Với classic histogram của Prometheus, các bucket có nhãn `le` biểu diễn giới hạn trên tích lũy. Backend có thể cộng số lượng bucket tương ứng giữa các instance hoặc tag set rồi tính percentile trên phân phối tổng hợp.
+A histogram holds sample counts across duration buckets. With Prometheus classic histograms, buckets carry the `le` label representing a cumulative upper bound. The backend can sum corresponding bucket counts across instances or tag sets and then compute percentiles on the aggregated distribution.
 
-Histogram vì thế giữ nhiều thông tin hơn một vài percentile riêng lẻ. Đổi lại, nó tạo thêm chuỗi thời gian và làm tăng chi phí bộ nhớ, scrape, lưu trữ và truy vấn. Cần lựa chọn phạm vi histogram dựa trên yêu cầu phân tích và ngân sách cardinality.
+Histograms therefore preserve more information than a few standalone percentiles. In return, they create more time series and increase memory, scrape, storage, and query costs. Choose the histogram range based on analytical requirements and cardinality budgets.
 
-Nguyên tắc tương tự áp dụng cho `DistributionSummary`. Ví dụ, nếu đo kích thước payload, `publishPercentiles(...)` cho percentile kích thước tại từng meter/tag set; `publishPercentileHistogram()` xuất bucket kích thước để backend tổng hợp qua các instance. Cần thống nhất đơn vị và ranh giới bucket giữa các instance, chẳng hạn tất cả cùng ghi byte.
+The same principle applies to `DistributionSummary`. For example, when measuring payload size, `publishPercentiles(...)` provides size percentiles per meter/tag set; `publishPercentileHistogram()` exports size buckets for the backend to aggregate across instances. Keep units and bucket boundaries consistent across instances—for instance, all recording bytes.
 
-### 3.3. Kết hợp percentile và histogram khi cần
+### 3.3. Combining percentiles and histograms when needed
 
-Có thể cấu hình cả client-side percentile và histogram nếu cần cả hai cách quan sát:
+Both client-side percentiles and histograms can be configured if both observation approaches are needed:
 
 ```java
 Timer requestTimer = Timer.builder("shop.http.request.duration")
@@ -103,25 +103,25 @@ Timer requestTimer = Timer.builder("shop.http.request.duration")
         .register(registry);
 ```
 
-Client-side percentile cung cấp thống kê cục bộ cho từng meter. Histogram cung cấp bucket để backend tổng hợp. Bật cả hai làm tăng lượng dữ liệu; chỉ nên dùng khi dashboard hoặc quy trình vận hành thực sự cần cả percentile cục bộ và percentile tổng hợp.
+Client-side percentiles provide local statistics per meter. Histograms provide buckets for backend aggregation. Enabling both increases data volume; only do so when dashboards or operational workflows genuinely require both local and aggregated percentiles.
 
-## 4. Tổng hợp histogram đúng cách
+## 4. Aggregating histograms properly
 
-Để gộp percentile qua nhiều instance, cần cộng số lượng ở cùng một bucket trước, sau đó mới tính percentile. Với histogram cổ điển, mỗi chuỗi bucket có nhãn `le` xác định giới hạn bucket.
+To combine percentiles across multiple instances, sum the counts in matching buckets first, and only then compute the percentile. With classic histograms, each bucket series has an `le` label identifying the bucket boundary.
 
-Giả sử hai instance cùng xuất bucket `le="0.1"`, `le="0.3"`, `le="1.0"` và `le="+Inf"`. Backend có thể cộng số lượng tương ứng của từng bucket từ cả hai instance. Kết quả là histogram đại diện cho tập mẫu của cả hai instance.
+Suppose two instances both export buckets `le="0.1"`, `le="0.3"`, `le="1.0"`, and `le="+Inf"`. The backend can sum the corresponding counts for each bucket from both instances. The result is a histogram representing the sample set of both instances combined.
 
-Thứ tự xử lý đúng:
+The proper processing order:
 
-1. Lấy tốc độ tăng hoặc số lượng bucket trong cùng khoảng thời gian.
-2. Cộng bucket tương ứng qua những chiều cần gộp, đồng thời giữ lại nhãn `le`.
-3. Dùng hàm percentile của backend trên histogram đã gộp.
+1. Take the rate of increase or bucket counts over the same time interval.
+2. Sum corresponding buckets across the dimensions to merge, while retaining the `le` label.
+3. Apply the backend's percentile function to the merged histogram.
 
-Không tính p95 riêng trên từng instance rồi mới gộp p95. Phải gộp histogram trước rồi mới tính p95.
+Do not compute p95 separately on each instance and then merge the p95 values. Aggregate the histogram first, then compute p95.
 
-### 4.1. Tổng hợp qua tất cả instance và tag
+### 4.1. Aggregating across all instances and tags
 
-Với Prometheus classic histogram, truy vấn minh họa cho p95 của toàn bộ request trong service:
+With Prometheus classic histograms, an illustrative query for p95 across all requests in a service:
 
 ```promql
 histogram_quantile(
@@ -132,13 +132,13 @@ histogram_quantile(
 )
 ```
 
-`sum by (le)` gộp các bucket từ nhiều instance và các tag khác, chỉ giữ lại nhãn bucket `le`. `histogram_quantile(0.95, ...)` tính p95 trên histogram đã tổng hợp.
+`sum by (le)` merges buckets across multiple instances and other tags, keeping only the `le` bucket label. `histogram_quantile(0.95, ...)` computes p95 on the aggregated histogram.
 
-Tên metric trong ví dụ là tên minh họa sau khi Prometheus registry chuẩn hóa tên và đơn vị. Hãy xác nhận tên thực tế cùng các nhãn có trong `/actuator/prometheus` trước khi dùng truy vấn.
+The metric name in the example is illustrative after the Prometheus registry normalizes name and unit. Confirm the actual name and labels in `/actuator/prometheus` before using the query.
 
-### 4.2. Tổng hợp theo một tag, ví dụ route
+### 4.2. Aggregating by a tag, such as route
 
-Nếu cần p95 riêng cho từng route nhưng vẫn gộp qua các instance, giữ lại cả `le` và tag route trong phép cộng:
+If separate p95 values per route are needed while still merging across instances, keep both `le` and the `route` tag in the sum:
 
 ```promql
 histogram_quantile(
@@ -149,11 +149,11 @@ histogram_quantile(
 )
 ```
 
-Kết quả có một p95 cho mỗi route, được tính từ histogram của tất cả instance thuộc service. Tên tag route có thể khác tùy instrumentation, chẳng hạn `uri`, `path` hoặc một tag tùy chỉnh. Hãy dùng đúng tên nhãn được xuất.
+The result produces one p95 per route, calculated from the histograms of all instances belonging to the service. The route tag name may differ depending on instrumentation, such as `uri`, `path`, or a custom tag. Use the exact exported label name.
 
-### 4.3. Giữ nhiều chiều phân tích
+### 4.3. Retaining multiple analytical dimensions
 
-Bạn có thể giữ lại nhiều nhãn khi muốn xem p95 theo route và method:
+You can keep multiple labels when you want to view p95 by route and method:
 
 ```promql
 histogram_quantile(
@@ -164,31 +164,31 @@ histogram_quantile(
 )
 ```
 
-Mỗi tổ hợp `route` và `method` tạo một phân phối riêng sau khi bucket được gộp giữa các instance. Số nhóm kết quả tăng theo cardinality của các nhãn được giữ lại; không nên giữ các tag có quá nhiều giá trị chỉ để tạo dashboard chi tiết.
+Each combination of `route` and `method` forms a separate distribution after buckets are merged across instances. The number of result groups grows with the cardinality of retained labels; do not keep tags with too many values merely for granular dashboards.
 
-## 5. Điều kiện để histogram có thể gộp có ý nghĩa
+## 5. Conditions for meaningful histogram aggregation
 
-Histogram chỉ có thể tổng hợp đúng khi các chuỗi được gộp mô tả cùng một đại lượng và có bucket tương thích.
+Histograms can only be aggregated accurately when the merged series describe the same quantity and have compatible buckets.
 
-Hãy bảo đảm:
+Ensure that:
 
-- Cùng metric name mang cùng ý nghĩa và đơn vị đo.
-- Các instance dùng cùng cấu hình bucket hoặc cùng các ranh giới bucket cần thiết.
-- Tag được chuẩn hóa nhất quán, đặc biệt là route, status và outcome.
-- Cùng một cửa sổ truy vấn và cách lấy rate/count được áp dụng cho mọi chuỗi.
-- Các nhóm được gộp thuộc cùng một loại thao tác hoặc có ý nghĩa so sánh được.
+- The same metric name carries the same meaning and unit of measurement.
+- Instances use the same bucket configuration or the same required bucket boundaries.
+- Tags are normalized consistently, especially `route`, `status`, and `outcome`.
+- The same query window and rate/count method are applied to all series.
+- Merged groups belong to the same type of operation or are meaningfully comparable.
 
-Nếu một instance xuất bucket 100 ms, 300 ms, 1 giây còn instance khác chỉ xuất 200 ms, 500 ms, 2 giây, việc cộng các bucket theo nhãn `le` không tạo ra phân phối đầy đủ theo cùng một lưới bucket. Hãy thống nhất cấu hình phân phối giữa các instance của cùng service và cùng metric.
+If one instance exports buckets at 100 ms, 300 ms, and 1 second while another exports only 200 ms, 500 ms, and 2 seconds, summing buckets by the `le` label does not produce a complete distribution on a shared bucket grid. Standardize distribution configuration across instances of the same service and metric.
 
-### 5.1. Bucket và độ chính xác
+### 5.1. Buckets and accuracy
 
-Percentile tính từ histogram là ước lượng dựa trên bucket, không phải phép tính lại trên toàn bộ mẫu thô. Độ chính xác phụ thuộc vào ranh giới bucket và cách backend nội suy trong bucket chứa percentile.
+Percentiles calculated from histograms are estimates based on buckets, not a recalculation over all raw samples. Accuracy depends on bucket boundaries and how the backend interpolates within the bucket containing the percentile.
 
-Bucket càng dày quanh vùng độ trễ quan trọng thì ước lượng ở vùng đó càng chi tiết, nhưng số chuỗi thời gian tăng. Hãy xác định ngưỡng độ trễ quan trọng của ứng dụng rồi chọn bucket phù hợp thay vì tăng bucket không giới hạn.
+The denser the buckets around critical latency regions, the more granular the estimate in that region, though time series count grows. Identify the application's key latency thresholds and pick suitable buckets rather than adding buckets without bound.
 
 ### 5.2. Service Level Objectives
 
-Có thể thêm các ranh giới bucket theo SLO để dễ đánh giá tỷ lệ thao tác hoàn thành dưới một ngưỡng:
+Bucket boundaries can be added for SLOs to make it easier to evaluate the ratio of operations completing below a threshold:
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -204,27 +204,27 @@ Timer requestTimer = Timer.builder("shop.http.request.duration")
         .register(registry);
 ```
 
-Các ranh giới 100 ms, 300 ms và 1 giây giúp theo dõi các ngưỡng có ý nghĩa vận hành. Khi cấu hình SLO bucket trên các instance, cần giữ cấu hình giống nhau để kết quả tổng hợp nhất quán.
+Boundaries at 100 ms, 300 ms, and 1 second help monitor operationally meaningful thresholds. When configuring SLO buckets across instances, keep the configuration identical so aggregation results remain consistent.
 
-## 6. Tổng hợp giữa tag values và tổng hợp giữa instances
+## 6. Aggregating across tag values vs. across instances
 
-Hai nhu cầu thường gặp có cùng nguyên tắc nhưng khác chiều cần giữ:
+Two common needs follow the same principle but differ in which dimensions are preserved:
 
-| Nhu cầu | Client-side percentile | Histogram |
+| Need | Client-side percentiles | Histogram |
 | --- | --- | --- |
-| Xem p95 riêng cho từng route | Có thể xem percentile của từng meter/tag set | Có thể tính riêng bằng cách giữ tag route khi gộp bucket |
-| Gộp p95 của tất cả route thành p95 toàn service | Không thể gộp các p95 đã tính sẵn | Gộp bucket và bỏ tag route khỏi `group by` |
-| Gộp p95 qua nhiều instance | Không thể gộp các p95 đã tính sẵn | Gộp bucket giữa instance rồi tính percentile |
-| Gộp theo route qua nhiều instance | Không thể gộp percentile riêng của từng route/instance | Giữ route và `le` khi gộp bucket |
-| Giữ chi phí chuỗi thời gian thấp | Thường ít chuỗi hơn histogram, tùy registry | Tạo nhiều chuỗi bucket hơn |
+| View p95 separately per route | Can view percentiles of each meter/tag set | Can compute separately by keeping the `route` tag when merging buckets |
+| Merge p95 of all routes into service-wide p95 | Cannot merge precomputed p95 values | Merge buckets and omit the `route` tag from `group by` |
+| Merge p95 across multiple instances | Cannot merge precomputed p95 values | Merge buckets across instances, then compute percentiles |
+| Merge by route across multiple instances | Cannot merge individual percentiles per route/instance | Keep `route` and `le` when merging buckets |
+| Keep time series cost low | Usually fewer series than histograms, depending on registry | Creates more bucket series |
 
-Khi cần p95 toàn service, không nên lấy trung bình p95 của từng route. Route có lưu lượng khác nhau và phân phối độ trễ khác nhau; phải gộp dữ liệu phân phối trước.
+When a service-wide p95 is needed, do not average the p95 of each route. Routes have different traffic volumes and different latency distributions; the distribution data must be merged first.
 
-Tương tự, nếu muốn p95 của một tag value qua nhiều instance, cần gộp histogram của tag value đó trên tất cả instance rồi mới tính quantile. Giữ tag trong `group by` nếu muốn kết quả riêng cho từng value; bỏ tag khỏi `group by` nếu muốn gộp các value thành một phân phối.
+Similarly, if you want the p95 of a tag value across multiple instances, merge the histogram for that tag value across all instances before computing the quantile. Keep the tag in `group by` if you want per-value results; omit the tag from `group by` if you want to merge the values into a single distribution.
 
-## 7. Ví dụ đầy đủ với Spring Boot và Prometheus
+## 7. Complete example with Spring Boot and Prometheus
 
-Một component instrumentation có thể đăng ký timer với histogram và SLO bucket:
+An instrumentation component can register a timer with histograms and SLO buckets:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -255,9 +255,9 @@ public class HttpOperationMetrics {
 }
 ```
 
-Trong ứng dụng thực tế, nếu muốn phân tích theo route hoặc method, hãy gắn các tag có tập giá trị hữu hạn và chuẩn hóa trước khi đăng ký meter. Các instance của cùng service phải dùng cùng quy ước tên, tag và cấu hình phân phối.
+In a real application, if you want to break down by route or method, attach tags with finite value sets and normalize them before registering the meter. Instances of the same service must use consistent naming, tag, and distribution configuration conventions.
 
-Prometheus scrape endpoint metrics của từng instance. Truy vấn p95 toàn service có thể dùng:
+Prometheus scrapes the metrics endpoint of each instance. A service-wide p95 query can look like:
 
 ```promql
 histogram_quantile(
@@ -268,7 +268,7 @@ histogram_quantile(
 )
 ```
 
-Truy vấn p95 theo route:
+Query for p95 by route:
 
 ```promql
 histogram_quantile(
@@ -279,46 +279,46 @@ histogram_quantile(
 )
 ```
 
-Các truy vấn này minh họa classic histogram. Với native histogram hoặc backend khác, cú pháp và cách tổng hợp có thể khác; hãy sử dụng kiểu dữ liệu mà registry thực tế xuất ra.
+These queries illustrate classic histograms. For native histograms or other backends, syntax and aggregation mechanics may differ; use the data format actually exported by your registry.
 
-## 8. Cách lựa chọn cấu hình
+## 8. Choosing a configuration
 
-Hãy bắt đầu từ câu hỏi vận hành thay vì bật mọi thống kê:
+Start from the operational question instead of enabling every statistic:
 
-| Câu hỏi | Cấu hình gợi ý | Lý do |
+| Question | Recommended configuration | Reason |
 | --- | --- | --- |
-| Cần p95 riêng cho một meter cục bộ | `publishPercentiles(0.95)` | Tính percentile ở phía ứng dụng cho meter đó. |
-| Cần p95 toàn service qua nhiều instance | `publishPercentileHistogram()` | Backend có bucket để tổng hợp trước khi tính percentile. |
-| Cần p95 theo route, gộp qua các instance | Histogram và truy vấn giữ `le, route` | Cộng bucket theo route rồi tính p95. |
-| Cần đánh giá ngưỡng SLO cụ thể | Histogram cùng `serviceLevelObjectives(...)` | Có bucket tại các ranh giới quan trọng. |
-| Cần cả p95 cục bộ lẫn p95 toàn cụm | Có thể bật cả percentile và histogram | Chấp nhận chi phí bổ sung để đáp ứng hai nhu cầu khác nhau. |
+| Need p95 for a single local meter | `publishPercentiles(0.95)` | Computes the percentile on the application side for that meter. |
+| Need service-wide p95 across multiple instances | `publishPercentileHistogram()` | Backend has buckets to aggregate before computing percentiles. |
+| Need p95 by route, merged across instances | Histogram and query preserving `le, route` | Sums buckets per route and then computes p95. |
+| Need to evaluate a specific SLO threshold | Histogram with `serviceLevelObjectives(...)` | Provides buckets at key boundaries. |
+| Need both local p95 and cluster-wide p95 | Can enable both percentiles and histograms | Accepts extra cost to satisfy two distinct needs. |
 
-Hãy xem xét số metric, số tag, số route, số instance, số bucket và tần suất scrape. Histogram trên một metric có cardinality cao có thể tạo ra lượng chuỗi thời gian lớn. Cần kiểm soát tag trước khi mở rộng histogram.
+Consider metric count, tag count, route count, instance count, bucket count, and scrape frequency. A histogram on a high-cardinality metric can generate a large number of time series. Control tags before expanding histograms.
 
-## 9. Những lỗi thường gặp khi tổng hợp percentile
+## 9. Common pitfalls when aggregating percentiles
 
-- **Lấy trung bình p95 giữa các instance:** kết quả không phải p95 toàn cụm vì percentile riêng không chứa phân phối gốc.
-- **Cộng p95 giữa các tag:** percentile không phải đại lượng cộng dồn; cần tổng hợp bucket hoặc mẫu gốc.
-- **Dùng client-side percentile cho dashboard toàn service:** giá trị được tính riêng tại từng meter/instance và không thể gộp chính xác.
-- **Gộp histogram sau khi đã tính quantile:** phải cộng bucket trước, sau đó mới gọi hàm percentile.
-- **Bỏ nhãn `le` khi cộng bucket:** histogram classic cần giữ ranh giới bucket để tính quantile.
-- **Bucket không nhất quán giữa instance:** các bucket không tương thích làm kết quả tổng hợp không đáng tin cậy.
-- **Giữ quá nhiều tag trong `group by`:** kết quả vẫn bị chia thành nhiều nhóm và không phản ánh p95 toàn service.
-- **Bỏ tag cần phân tích:** nếu muốn p95 theo route, phải giữ route trong phép nhóm bucket.
-- **Quên chi phí histogram:** số bucket nhân với tổ hợp tag và số instance làm tăng số chuỗi thời gian.
-- **Cộng hoặc trung bình percentile qua thời gian:** percentile của các cửa sổ thời gian riêng cũng không tạo ra percentile của toàn bộ khoảng dài hơn.
+- **Averaging p95 across instances:** the result is not the cluster-wide p95 because individual percentiles do not contain the underlying distribution.
+- **Summing p95 across tags:** percentiles are not additive quantities; aggregate buckets or raw samples instead.
+- **Using client-side percentiles for service-wide dashboards:** values are computed separately per meter/instance and cannot be accurately merged.
+- **Aggregating histograms after computing quantiles:** sum buckets first, then call the percentile function.
+- **Dropping the `le` label when summing buckets:** classic histograms require preserving bucket boundaries to compute quantiles.
+- **Inconsistent buckets across instances:** incompatible buckets make aggregation results unreliable.
+- **Keeping too many tags in `group by`:** results remain fragmented into many groups and do not reflect service-wide p95.
+- **Dropping a needed analytical tag:** if p95 per route is wanted, keep `route` in the bucket grouping.
+- **Forgetting histogram cost:** bucket count multiplied by tag combinations and instance count inflates time series counts.
+- **Summing or averaging percentiles over time:** percentiles of separate time windows do not yield the percentile of the longer combined period either.
 
-## 10. Checklist trước khi xây dashboard percentile
+## 10. Checklist before building percentile dashboards
 
-- [ ] Xác định percentile cần xem ở cấp meter, tag group, instance hay toàn service.
-- [ ] Nếu chỉ cần percentile cục bộ, xác định rõ phạm vi của client-side percentile.
-- [ ] Nếu cần tổng hợp qua tag hoặc instance, cấu hình histogram bucket.
-- [ ] Gộp bucket tương ứng trước khi tính percentile.
-- [ ] Giữ `le` trong truy vấn histogram cổ điển.
-- [ ] Giữ các tag muốn phân tích và bỏ các tag muốn gộp khỏi `group by`.
-- [ ] Bảo đảm mọi instance dùng cùng đơn vị và ranh giới bucket.
-- [ ] Xác minh tên metric và nhãn thực tế tại endpoint export.
-- [ ] Tính chi phí cardinality, bucket và số instance.
-- [ ] Không lấy trung bình hoặc cộng các percentile đã tính sẵn để suy ra percentile tổng hợp.
+- [ ] Determine whether the percentile is needed at the meter, tag-group, instance, or service-wide level.
+- [ ] If only local percentiles are needed, clearly define the scope of client-side percentiles.
+- [ ] If aggregating across tags or instances is required, configure histogram buckets.
+- [ ] Merge corresponding buckets before computing percentiles.
+- [ ] Keep `le` in classic histogram queries.
+- [ ] Retain tags to analyze and exclude tags to merge from `group by`.
+- [ ] Ensure all instances use the same unit and bucket boundaries.
+- [ ] Verify actual metric names and labels at the export endpoint.
+- [ ] Account for cardinality, bucket, and instance costs.
+- [ ] Never average or sum precomputed percentiles to derive an aggregated percentile.
 
-Giới hạn cốt lõi cần nhớ là percentile đã tính sẵn chỉ mô tả phân phối tại nơi nó được tính. Muốn biết p95 của nhiều tag hoặc nhiều instance, hãy giữ dữ liệu phân phối dưới dạng histogram bucket, cộng các bucket tương ứng rồi mới tính percentile ở backend. Cách này bảo toàn đủ thông tin cần thiết để có một thống kê tổng hợp có ý nghĩa.
+The core limitation to remember is that a precomputed percentile describes only the distribution where it was calculated. To know the p95 across multiple tags or multiple instances, retain distribution data as histogram buckets, sum the corresponding buckets, and only then compute percentiles on the backend. This preserves the information needed for a meaningful aggregated statistic.

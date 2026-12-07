@@ -1,76 +1,76 @@
-# Cập nhật kiểm thử hợp đồng dữ liệu và tài liệu phép đo sau thay đổi
+# Updating Data Contract Tests and Measurement Documentation After Changes
 
-Metrics là một giao diện dữ liệu giữa ứng dụng và những thành phần sử dụng dữ liệu đó: dashboard, alert, recording rule, SLO, báo cáo vận hành và hệ thống phân tích. Khi đổi tên meter, loại meter, đơn vị, tag hoặc bucket, code Java có thể vẫn chạy bình thường nhưng các truy vấn ở phía sau có thể sai hoặc mất dữ liệu. Vì vậy, một thay đổi instrumentation cần cập nhật cả kiểm thử hợp đồng metrics và tài liệu phép đo.
+Metrics act as a data interface between the application and the components that consume that data: dashboards, alerts, recording rules, SLOs, operational reports, and analytics systems. When you change a meter name, meter type, unit, tag, or bucket, Java code may still run without errors while downstream queries break or lose data. Therefore, an instrumentation change must update both metric contract tests and measurement documentation.
 
-Hợp đồng metrics mô tả ý nghĩa và hình dạng dữ liệu mà ứng dụng cam kết xuất ra. Hợp đồng không chỉ là tên metric. Nó còn bao gồm loại meter, đơn vị, ý nghĩa của một lần tăng/ghi nhận, tag key và miền giá trị, cardinality dự kiến, cách tổng hợp, phân phối histogram và thời điểm ghi nhận. Các thuộc tính này cần được kiểm thử ở mức phù hợp và được ghi lại trong catalog để người vận hành hiểu đúng dữ liệu.
+A metrics contract describes the meaning and shape of the data an application commits to emitting. A contract is more than just the metric name. It also includes meter type, unit, the meaning of one increment/recording, tag keys and value domains, expected cardinality, aggregation method, histogram distribution, and recording timing. These attributes must be tested at the appropriate level and documented in a catalog so operators interpret the data accurately.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, việc quản lý hợp đồng giúp thay đổi instrumentation có thể review và triển khai an toàn. Một thay đổi đo lường chỉ hoàn tất khi code, contract test, dashboard/alert và tài liệu phép đo cùng phản ánh một semantics thống nhất.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, contract governance makes instrumentation changes safe to review and deploy. A measurement change is complete only when code, contract tests, dashboards/alerts, and measurement documentation all reflect a unified semantics.
 
-## 1. Vì sao metrics cần hợp đồng?
+## 1. Why Do Metrics Need a Contract?
 
-Giả sử ứng dụng đang xuất:
+Suppose an application exports:
 
 ```text
 business.order.results{outcome="success"}
 business.order.processing.duration
 ```
 
-Dashboard dùng `business.order.results` để tính tỷ lệ đơn hàng thành công. Alert dùng `business.order.processing.duration` để theo dõi p95 dưới 500 ms. Một thay đổi tưởng nhỏ có thể phá vỡ hai consumer này:
+A dashboard uses `business.order.results` to calculate the order success rate. An alert uses `business.order.processing.duration` to monitor p95 below 500 ms. A seemingly minor change can break both consumers:
 
-- Đổi `outcome=success` thành `result=ok`: truy vấn cũ không còn khớp tag.
-- Đổi Counter thành Gauge: truy vấn `rate()` không còn mang cùng ý nghĩa.
-- Đổi đơn vị duration từ milliseconds sang seconds nhưng giữ nguyên tên: dashboard có thể sai hệ số 1000.
-- Bỏ percentile histogram: truy vấn `histogram_quantile()` không còn bucket để tính.
-- Thêm `customerId` vào tag: số time series có thể tăng theo số khách hàng.
-- Chuyển điểm ghi nhận từ mỗi lần thử sang một kết quả cuối cùng: count thay đổi semantics dù tên metric không đổi.
+- Changing `outcome=success` to `result=ok`: existing queries no longer match the tag.
+- Changing Counter to Gauge: `rate()` queries no longer carry the same meaning.
+- Changing duration units from milliseconds to seconds while keeping the name: dashboards may be off by a factor of 1000.
+- Removing the percentile histogram: `histogram_quantile()` queries lose buckets to compute against.
+- Adding `customerId` as a tag: time series count can scale with the number of customers.
+- Moving recording from each attempt to a single final outcome: the count changes semantics even though the metric name stayed the same.
 
-Hợp đồng giúp reviewer phát hiện các thay đổi như vậy trước khi triển khai. Nó cũng cho phép nhóm vận hành biết metric nào có thể dùng cho throughput, tỷ lệ lỗi, latency hoặc SLO.
+A contract helps reviewers catch such changes before deployment. It also clarifies for operations teams which metrics are valid for throughput, error rates, latency, or SLOs.
 
-## 2. Những phần tạo nên metrics contract
+## 2. What Makes Up a Metrics Contract
 
-Với mỗi meter quan trọng, ghi rõ các thuộc tính sau:
+For every important meter, document the following attributes:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Element | Question to answer | Example |
 | --- | --- | --- |
-| Name | Tên ổn định của meter là gì? | `business.order.results` |
-| Type | Counter, Gauge, Timer, DistributionSummary hay LongTaskTimer? | Counter |
-| Unit | Giá trị có đơn vị gì? | `orders`, `seconds`, `bytes` |
-| Description | Meter mô tả điều gì? | Số kết quả cuối cùng của command đặt hàng |
-| Semantics | Một lần tăng/record đại diện cho sự kiện nào? | Một logical command có outcome cuối cùng |
-| Tag keys | Các chiều phân loại nào được xuất? | `outcome` |
-| Tag values | Mỗi key có vocabulary nào? | `success`, `rejected`, `timeout`, `error` |
-| Cardinality | Số giá trị và tổ hợp series dự kiến? | 4 outcome |
-| Distribution | Có percentile, histogram hay SLO buckets? | Buckets 100 ms, 300 ms, 1 s |
-| Lifecycle | Meter được cập nhật ở thời điểm nào? | Một lần khi command hoàn tất |
-| Consumers | Dashboard, alert, SLO hoặc team nào sử dụng? | Order success rate, latency SLO |
-| Owner | Ai chịu trách nhiệm khi contract thay đổi? | Order Platform team |
+| Name | What is the stable name of the meter? | `business.order.results` |
+| Type | Counter, Gauge, Timer, DistributionSummary, or LongTaskTimer? | Counter |
+| Unit | What unit does the value represent? | `orders`, `seconds`, `bytes` |
+| Description | What does the meter describe? | Number of final outcomes of order placement commands |
+| Semantics | What event does one increment/record represent? | One logical command reaching a final outcome |
+| Tag keys | Which categorization dimensions are exported? | `outcome` |
+| Tag values | What vocabulary does each key allow? | `success`, `rejected`, `timeout`, `error` |
+| Cardinality | Expected number of values and series combinations? | 4 outcomes |
+| Distribution | Are percentiles, histograms, or SLO buckets configured? | Buckets 100 ms, 300 ms, 1 s |
+| Lifecycle | At what point is the meter updated? | Once when the command completes |
+| Consumers | Which dashboards, alerts, SLOs, or teams consume it? | Order success rate, latency SLO |
+| Owner | Who is responsible when the contract changes? | Order Platform team |
 
-Không phải mọi meter đều cần tài liệu dài như nhau. Các meter được dùng trong alert, SLO hoặc báo cáo cấp dịch vụ cần contract rõ ràng hơn meter debug tạm thời.
+Not every meter requires equally lengthy documentation. Meters used in alerts, SLOs, or service-level reporting require stricter contracts than temporary debug meters.
 
-## 3. Phân biệt thay đổi implementation và thay đổi contract
+## 3. Distinguish Implementation Changes from Contract Changes
 
-Một số thay đổi không ảnh hưởng đến dữ liệu được xuất; số khác là thay đổi contract và cần kế hoạch tương thích.
+Some changes do not affect emitted data; others are contract changes requiring a compatibility plan.
 
-| Thay đổi | Có thể là breaking change? | Vì sao? |
+| Change | Potential breaking change? | Why? |
 | --- | --- | --- |
-| Refactor class ghi meter nhưng giữ nguyên name/type/tags/semantics | Thường không | Consumer vẫn đọc cùng dữ liệu |
-| Đổi tên metric | Có | Dashboard và alert tham chiếu tên cũ |
-| Đổi Counter thành Gauge hoặc Timer | Có | Kiểu dữ liệu và phép truy vấn thay đổi |
-| Đổi unit hoặc scale giá trị | Có | So sánh và ngưỡng cảnh báo không còn đúng |
-| Đổi tag key hoặc vocabulary | Có | Series identity và filter thay đổi |
-| Thêm tag có cardinality lớn | Có, kể cả khi query cũ vẫn chạy | Chi phí và số series tăng mạnh |
-| Thêm một tag key bắt buộc cho mọi series | Có thể | Schema series và truy vấn downstream thay đổi |
-| Thay đổi bucket/SLO boundaries | Có thể | Quantile hoặc SLO query có thể thay đổi độ chính xác |
-| Đổi thời điểm record hoặc semantics count | Có | Số đo không còn đại diện cùng sự kiện |
-| Chỉ đổi description | Thường không | Ý nghĩa máy đọc không đổi, nhưng tài liệu vẫn cần cập nhật |
+| Refactor meter-recording class while keeping name/type/tags/semantics | Usually no | Consumers still read the same data |
+| Rename metric | Yes | Dashboards and alerts reference the old name |
+| Change Counter to Gauge or Timer | Yes | Data type and query operations change |
+| Change unit or value scale | Yes | Comparisons and alert thresholds break |
+| Change tag key or vocabulary | Yes | Series identity and filters change |
+| Add a high-cardinality tag | Yes, even if existing queries still run | Cost and series counts spike |
+| Add a mandatory tag key across all series | Potentially | Series schema and downstream queries change |
+| Change bucket/SLO boundaries | Potentially | Quantile or SLO query accuracy may shift |
+| Change recording timing or count semantics | Yes | Measurements no longer represent the same event |
+| Change description only | Usually no | Machine-readable meaning is unchanged, though docs still need updates |
 
-Một metric name nên giữ một semantics ổn định trong suốt thời gian tồn tại. Không tái sử dụng tên cũ cho một phép đo khác chỉ vì tên đó đã có trong dashboard.
+A metric name should preserve stable semantics throughout its lifetime. Never reuse an old name for a different measurement merely because that name already exists in a dashboard.
 
-## 4. Viết contract test cho meter name, type và unit
+## 4. Write Contract Tests for Meter Name, Type, and Unit
 
-Unit test có thể dùng `SimpleMeterRegistry` để xác nhận instrumentation tạo đúng meter. Registry trong test nên độc lập, tránh phụ thuộc meter tự động của Spring Boot hoặc backend bên ngoài.
+Unit tests can use `SimpleMeterRegistry` to verify that instrumentation creates the expected meters. Test registries should be independent, avoiding reliance on Spring Boot auto-configured meters or external backends.
 
-Ví dụ service ghi số kết quả và thời lượng xử lý:
+Example service recording result counts and processing duration:
 
 ```java
 import java.time.Duration;
@@ -132,7 +132,7 @@ public final class OrderMetrics {
 }
 ```
 
-Contract test xác nhận tên, type, base unit, tag key và dữ liệu:
+Contract test asserting names, types, base units, tag keys, and values:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -183,15 +183,15 @@ class OrderMetricsContractTest {
 }
 ```
 
-Ví dụ dùng `var` để giữ code test gọn; nếu dự án chưa dùng Java hỗ trợ local variable type inference, khai báo `Timer` tường minh. `Timer` xuất thời gian theo base unit mà registry hỗ trợ; trong contract của ứng dụng, ghi rõ đơn vị chuẩn là giây và dùng `TimeUnit` khi record.
+The example uses `var` to keep test code concise; if the project uses a Java version without local variable type inference, declare `Timer` explicitly. `Timer` exposes time using the base unit supported by the registry; in the application's contract, document seconds as the standard unit and pass `TimeUnit` when recording.
 
-Không chỉ kiểm tra meter tồn tại. Hãy kiểm tra `Meter.Type`, base unit, tag key và phép đo thực tế. Nếu một metric name vô tình đổi từ Timer sang Gauge, test chỉ kiểm tra tên sẽ không phát hiện semantics đã thay đổi.
+Do not merely assert that a meter exists. Check `Meter.Type`, base unit, tag keys, and actual recorded measurements. If a metric name accidentally changes from `Timer` to `Gauge`, a test checking only the name will miss the semantic change.
 
-## 5. Kiểm thử vocabulary và cardinality của tag
+## 5. Test Tag Vocabulary and Cardinality
 
-Tag value là một phần của contract. Một tag `outcome` nên có miền giá trị hữu hạn được tài liệu hóa, ví dụ `success`, `rejected`, `error`. Không để exception message, user ID hoặc input tự do trở thành tag value.
+Tag values are part of the contract. An `outcome` tag should have a documented finite domain such as `success`, `rejected`, `error`. Never let exception messages, user IDs, or free-form inputs become tag values.
 
-Ví dụ kiểm tra tập outcome sau khi thực thi các trường hợp:
+Example verifying the set of outcome values after exercising scenarios:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,11 +226,11 @@ class OrderOutcomeTagContractTest {
 }
 ```
 
-Test chỉ thấy các giá trị đã được kích hoạt trong kịch bản. Nếu cần kiểm tra toàn bộ vocabulary, phải chạy đủ nhánh nghiệp vụ hoặc kiểm tra hằng số/enum dùng để ánh xạ tag. Không thể suy ra giá trị chưa từng được phát ra chỉ từ registry rỗng.
+Tests only observe values triggered in the executed scenarios. To verify the full vocabulary, exercise all business branches or verify the constants/enums used to map tags. Unemitted values cannot be inferred from an empty registry alone.
 
-Có thể đặt giới hạn phòng vệ bằng `MeterFilter.maximumAllowableTags(...)`, nhưng filter không thay thế thiết kế vocabulary. Khi đạt giới hạn, meter mới có thể bị từ chối và dữ liệu mất; contract test nên phát hiện trường hợp đó trước production.
+You can set a defensive limit with `MeterFilter.maximumAllowableTags(...)`, but filters do not replace vocabulary design. Once the cap is reached, new meters may be rejected and data lost; contract tests should catch such issues before production.
 
-Ví dụ giới hạn số giá trị tag `outcome`:
+Example capping `outcome` tag values:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -242,11 +242,11 @@ registry.config().meterFilter(MeterFilter.maximumAllowableTags(
         MeterFilter.deny()));
 ```
 
-Hãy kiểm tra API của phiên bản Micrometer đang dùng và đặt filter trước khi meter được đăng ký. Nếu tag có cardinality cao như `customerId`, giới hạn 1000 giá trị vẫn có thể quá lớn; cách đúng là bỏ dimension đó khỏi metrics hoặc chuyển chi tiết sang log/trace.
+Verify the API for your Micrometer version and register the filter before meters are registered. For a high-cardinality tag like `customerId`, even a cap of 1000 values may be excessive; the proper fix is dropping that dimension from metrics or moving details to logs/traces.
 
-## 6. Kiểm thử histogram và SLO bucket ở tầng registry
+## 6. Test Histograms and SLO Buckets at the Registry Layer
 
-Unit test với `SimpleMeterRegistry` không xác nhận được định dạng Prometheus bucket. Khi contract có percentile histogram, hãy kiểm tra raw exposition bằng `PrometheusMeterRegistry`:
+Unit tests with `SimpleMeterRegistry` do not validate Prometheus bucket formatting. When a contract includes percentile histograms, inspect raw exposition using `PrometheusMeterRegistry`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -288,48 +288,48 @@ class OrderLatencyHistogramContractTest {
 }
 ```
 
-Package `io.micrometer.prometheusmetrics` thuộc adapter Prometheus Java Client 1.x. Nếu dự án dùng adapter legacy, thay package và kiểu registry theo dependency thực tế. Contract test cần cố định các ngưỡng SLO mà dashboard/alert phụ thuộc; không nhất thiết khóa toàn bộ bucket tự động do Micrometer sinh ra vì chúng có thể thay đổi theo phiên bản hoặc cấu hình miền.
+The `io.micrometer.prometheusmetrics` package belongs to the Prometheus Java Client 1.x adapter. If your project uses the legacy adapter, adjust the package and registry type to match your actual dependency. Contract tests should pin the SLO thresholds that dashboards and alerts rely on; you do not necessarily need to lock every automatically generated Micrometer bucket since those can vary across versions or range configurations.
 
-Nếu thay đổi SLO từ 300 ms sang 500 ms, cập nhật test bucket, measurement catalog, PromQL, dashboard và alert trong cùng thay đổi. Một test chỉ xác nhận có `_bucket` sẽ không phát hiện ngưỡng quan trọng đã bị xóa.
+If an SLO shifts from 300 ms to 500 ms, update the bucket test, measurement catalog, PromQL, dashboards, and alerts in the same change. A test asserting only the presence of `_bucket` will miss the removal of a critical threshold.
 
-## 7. Chọn đúng tầng kiểm thử
+## 7. Choose the Right Testing Layer
 
-Không nên dùng một test duy nhất để xác minh toàn bộ pipeline. Chia kiểm thử theo trách nhiệm:
+Do not rely on a single test to verify the entire pipeline. Separate tests by responsibility:
 
-| Tầng test | Thành phần | Điều cần xác minh |
+| Test layer | Component | What to verify |
 | --- | --- | --- |
-| Unit/contract test | `SimpleMeterRegistry` | Name, type, base unit, description, tag keys/values, count và total time |
-| Distribution test | Registry tương ứng | Percentile, histogram config, SLO boundaries và expected value range |
-| Exposition test | `PrometheusMeterRegistry.scrape()` hoặc output registry đích | Tên sau chuẩn hóa, unit, bucket, label và metric family |
-| Spring integration test | Application context và Actuator endpoint | Properties, auto-configuration, customizer, filter và endpoint export |
-| Dashboard/query test | Recording rule hoặc query validation | Query vẫn trả dữ liệu đúng semantics và đơn vị |
-| Operational test | Backend/collector thử nghiệm | Scrape, ingest, retention, alert và quyền truy cập |
+| Unit/contract test | `SimpleMeterRegistry` | Name, type, base unit, description, tag keys/values, count, and total time |
+| Distribution test | Corresponding registry | Percentiles, histogram config, SLO boundaries, and expected value ranges |
+| Exposition test | `PrometheusMeterRegistry.scrape()` or target registry output | Normalized names, units, buckets, labels, and metric families |
+| Spring integration test | Application context and Actuator endpoint | Properties, auto-configuration, customizers, filters, and export endpoint |
+| Dashboard/query test | Recording rule or query validation | Queries still return data with accurate semantics and units |
+| Operational test | Test backend/collector | Scrape, ingest, retention, alerts, and access permissions |
 
-Unit test nên nhanh và không cần backend. Integration test kiểm tra adapter và Spring wiring. Test dashboard/alert có thể dùng fixture exposition hoặc môi trường staging. Không cần chạy toàn bộ backend trong mọi lần chạy unit test.
+Unit tests should be fast and require no backend. Integration tests verify adapters and Spring wiring. Dashboard/alert tests can run against exposition fixtures or staging environments. There is no need to spin up the entire backend on every unit test run.
 
-## 8. Hợp đồng phải kiểm tra semantics, không chỉ hình dạng
+## 8. Contracts Must Verify Semantics, Not Just Shape
 
-Hai meter có cùng name/type/tag vẫn có thể mang semantics khác nhau. Ví dụ, `business.order.results` trước đây tăng một lần cho mỗi logical command hoàn tất; sau refactor nó tăng một lần cho mỗi dependency attempt. Hình dạng meter không đổi nhưng count không còn trả lời cùng câu hỏi.
+Two meters can share the same name/type/tags while carrying different semantics. For example, `business.order.results` previously incremented once per completed logical command; after refactoring, it increments once per dependency attempt. The meter shape did not change, yet the count no longer answers the same question.
 
-Hãy ghi semantics rõ ràng:
+Document semantics explicitly:
 
-| Thuộc tính | Mô tả cần ghi |
+| Attribute | Description to record |
 | --- | --- |
-| Start boundary | Thời điểm nào được xem là command mới được chấp nhận? |
-| Record boundary | Counter tăng ở mỗi delivery, mỗi attempt hay mỗi logical command? |
-| Completion boundary | Timer dừng khi method trả về, transaction commit hay workflow kết thúc? |
-| Failure semantics | Exception nào được xem là `error`, `rejected` hay `timeout`? |
-| Retry semantics | Retry có làm tăng business counter hay chỉ dependency counter? |
-| Async semantics | Timer kết thúc khi tạo Future hay khi CompletionStage hoàn tất? |
-| Deduplication | Request/message redelivery có được tính lại không? |
+| Start boundary | When is a command considered newly accepted? |
+| Record boundary | Does the Counter increment per delivery, per attempt, or per logical command? |
+| Completion boundary | Does the Timer stop on method return, transaction commit, or workflow completion? |
+| Failure semantics | Which exceptions count as `error`, `rejected`, or `timeout`? |
+| Retry semantics | Do retries increment business counters or only dependency counters? |
+| Async semantics | Does the Timer end when creating a Future or when CompletionStage finishes? |
+| Deduplication | Are redelivered requests/messages counted again? |
 
-Nếu semantics thay đổi, cần đổi tên metric hoặc cung cấp metric mới trong giai đoạn chuyển tiếp. Không giữ nguyên tên chỉ vì code vẫn dùng cùng một builder.
+If semantics change, rename the metric or provide a new metric during a transition period. Never keep the same name solely because the code still uses the same builder.
 
-## 9. Tài liệu phép đo nên là catalog có cấu trúc
+## 9. Measurement Documentation Should Be a Structured Catalog
 
-Một catalog metrics giúp developer, SRE và nhóm phân tích cùng hiểu dữ liệu. Có thể lưu trong tài liệu module hoặc hệ thống tài liệu nội bộ, miễn là có owner và quy trình cập nhật.
+A metrics catalog helps developers, SREs, and analytics teams share a common understanding of the data. It can live inside module documentation or an internal documentation system, provided it has an owner and an update process.
 
-Ví dụ một mục catalog:
+Example catalog entry:
 
 ```yaml
 name: business.order.processing.duration
@@ -353,118 +353,118 @@ consumers:
 owner: order-platform
 ```
 
-Đây là cấu trúc minh họa cho measurement catalog, không phải định dạng cấu hình Micrometer tự đọc. Không copy nội dung này vào `application.yml` rồi kỳ vọng Spring Boot tự tạo meter. Catalog mô tả contract để người review và công cụ kiểm tra sử dụng.
+This is an illustrative structure for a measurement catalog, not a Micrometer auto-parsed configuration format. Do not paste this into `application.yml` expecting Spring Boot to create meters automatically. The catalog documents the contract for reviewers and validation tools.
 
-Một mục catalog nên trả lời tối thiểu:
+At minimum, a catalog entry should answer:
 
-- Metric đại diện cho sự kiện hoặc đại lượng nào?
-- Đơn vị chuẩn và kiểu meter là gì?
-- Tag nào được phép, miền giá trị và cardinality dự kiến ra sao?
-- Histogram/percentile/SLO boundary nào được cấu hình?
-- Metric được ghi ở ranh giới nào và có tính retry hay không?
-- Consumer nào phụ thuộc và ai sở hữu contract?
-- Khi metric thay đổi, dashboard/alert/runbook nào phải cập nhật?
+- Which event or quantity does the metric represent?
+- What are the standard unit and meter type?
+- Which tags are allowed, what are their value domains, and what is the expected cardinality?
+- Which histogram/percentile/SLO boundaries are configured?
+- At which boundary is the metric recorded, and does it include retries?
+- Which consumers depend on it, and who owns the contract?
+- When the metric changes, which dashboards/alerts/runbooks must be updated?
 
-## 10. Cập nhật tài liệu khi code thay đổi
+## 10. Update Documentation When Code Changes
 
-Mỗi thay đổi instrumentation cần cập nhật các tài liệu có liên quan:
+Every instrumentation change must update its corresponding artifacts:
 
-| Artifact | Khi nào phải cập nhật? | Nội dung cần sửa |
+| Artifact | When to update? | What to update |
 | --- | --- | --- |
-| Metrics catalog | Name/type/unit/tag/semantics/distribution thay đổi | Định nghĩa contract mới và trạng thái deprecated |
-| Code comments/Javadoc | API instrumentation hoặc ý nghĩa method thay đổi | Ranh giới record và mục đích đo |
-| Dashboard | Name, tag hoặc query thay đổi | Panel, legend, filter, đơn vị và grouping |
-| Alert/recording rule | Metric hoặc threshold thay đổi | Query, cửa sổ, ngưỡng và no-data behavior |
-| SLO document | Latency boundary hoặc denominator thay đổi | Target, bucket và cách tính compliance |
-| Runbook | Metric/alert mới hoặc sự cố thay đổi | Cách đọc tín hiệu và bước điều tra |
-| Release note | Có breaking change hoặc migration | Tác động, thời gian dual-publish và ngày xóa metric cũ |
+| Metrics catalog | Name/type/unit/tags/semantics/distribution change | New contract definition and deprecation status |
+| Code comments/Javadoc | Instrumentation API or method meaning changes | Recording boundaries and measurement purpose |
+| Dashboard | Names, tags, or queries change | Panels, legends, filters, units, and groupings |
+| Alert/recording rule | Metrics or thresholds change | Queries, windows, thresholds, and no-data behavior |
+| SLO document | Latency boundaries or denominators change | Targets, buckets, and compliance calculations |
+| Runbook | New metrics/alerts or changed incidents | How to read signals and investigation steps |
+| Release note | Breaking change or migration | Impact, dual-publish window, and old metric removal date |
 
-Đừng chỉ cập nhật code và cho rằng dashboard sẽ tự thích ứng. Các consumer thường được quản lý ở repository hoặc nền tảng khác, do đó PR cần liệt kê rõ các thay đổi phối hợp và người chịu trách nhiệm.
+Do not update only code and assume dashboards will adapt automatically. Consumers are often managed in other repositories or platforms, so PRs should explicitly list coordinated updates and responsible owners.
 
-## 11. Migration khi đổi tên, tag, unit hoặc semantics
+## 11. Migrating When Names, Tags, Units, or Semantics Change
 
-Metrics không có cơ chế versioning tự động cho consumer. Khi một contract đã được dashboard hoặc alert sử dụng, hãy thay đổi theo quy trình tương thích:
+Metrics have no automatic versioning mechanism for consumers. When a contract is already used by dashboards or alerts, follow a compatible change process:
 
-1. **Inventory:** tìm tất cả dashboard, alert, recording rule, SLO và báo cáo đang dùng metric cũ.
-2. **Classify:** xác định thay đổi chỉ là implementation hay làm thay đổi semantics/schema.
-3. **Define new contract:** nếu name/type/unit/semantics thay đổi, định nghĩa metric mới với tên và tài liệu rõ ràng.
-4. **Dual-publish:** trong thời gian chuyển tiếp, ghi cả metric cũ và mới nếu chi phí cho phép và hai phép đo có semantics tương đương hoặc được giải thích rõ.
-5. **Migrate consumers:** cập nhật query, dashboard, alert, runbook và tài liệu.
-6. **Compare:** so sánh hai metric trong staging/production để phát hiện khác biệt không dự kiến.
-7. **Deprecate:** thông báo metric cũ sẽ bị loại bỏ, ghi ngày dự kiến và owner.
-8. **Remove:** chỉ xóa metric cũ khi consumer đã chuyển và thời gian tương thích kết thúc.
+1. **Inventory:** find all dashboards, alerts, recording rules, SLOs, and reports using the old metric.
+2. **Classify:** determine whether the change is purely implementation or alters semantics/schema.
+3. **Define new contract:** if name/type/unit/semantics change, define the new metric with a clear name and documentation.
+4. **Dual-publish:** during transition, record both old and new metrics if cost permits and both measurements share equivalent semantics or are clearly explained.
+5. **Migrate consumers:** update queries, dashboards, alerts, runbooks, and documentation.
+6. **Compare:** compare both metrics in staging/production to catch unexpected differences.
+7. **Deprecate:** announce the upcoming removal of the old metric with a target date and owner.
+8. **Remove:** delete the old metric only once consumers have migrated and the compatibility window has closed.
 
-Không dual-publish cùng một metric name với hai đơn vị hoặc hai semantics khác nhau. Nếu metric mới là cùng dữ liệu nhưng cách đặt tên khác, có thể ghi hai tên trong giai đoạn chuyển tiếp. Nếu semantics khác, phải mô tả rõ hai metric và không giả vờ chúng tương đương.
+Never dual-publish the same metric name with two different units or two different semantics. If the new metric is the same data under a new name, both names can be recorded during transition. If semantics differ, document both metrics clearly and do not pretend they are equivalent.
 
-Với thay đổi tag key, dual-publish có thể cần tạo meter cũ và meter mới hoặc duy trì cả hai tag schema tạm thời. Hãy kiểm tra cardinality và tránh tạo hai chiều tag không cần thiết. Với thay đổi bucket, giữ các ngưỡng cũ trong giai đoạn chuyển tiếp nếu dashboard/alert cũ còn phụ thuộc; bucket mới không làm dữ liệu lịch sử được tái tạo.
+When changing a tag key, dual publishing may require creating both the old and new meters or temporarily maintaining both tag schemas. Check cardinality and avoid introducing redundant tag dimensions unnecessarily. When changing buckets, keep old thresholds during the transition if legacy dashboards/alerts depend on them; new buckets cannot retroactively regenerate historical data.
 
-## 12. Kiểm tra contract trong CI
+## 12. Enforcing Contract Checks in CI
 
-Một pipeline CI có thể kiểm tra theo thứ tự:
+A CI pipeline can validate changes in sequence:
 
-1. Chạy unit tests cho instrumentation và contract của meter.
-2. Chạy tests kiểm tra tag vocabulary/cardinality.
-3. Chạy exposition tests cho registry được hỗ trợ chính thức.
-4. Chạy Spring integration test cho properties và endpoint nếu thay đổi auto-configuration.
-5. Kiểm tra catalog được cập nhật khi contract snapshot thay đổi.
-6. Kiểm tra dashboard/alert fixtures hoặc query lint nếu repository quản lý chúng.
-7. Yêu cầu review từ owner khi có breaking change.
+1. Run unit tests for instrumentation and meter contracts.
+2. Run tests verifying tag vocabulary and cardinality.
+3. Run exposition tests for officially supported registries.
+4. Run Spring integration tests for properties and endpoints if auto-configuration changed.
+5. Verify the catalog is updated whenever the contract snapshot changes.
+6. Run dashboard/alert fixture checks or query linters if the repository manages them.
+7. Require owner review on breaking changes.
 
-Không nên tạo snapshot exposition quá lớn và khóa mọi chi tiết implementation. Snapshot dễ vỡ khi registry thêm metadata hoặc đổi formatting. Ưu tiên assertion vào các phần contract quan trọng: metric family name, type, unit, tag keys, vocabulary và SLO boundaries.
+Avoid creating huge exposition snapshots that lock every implementation detail. Large snapshots break easily when a registry adds metadata or adjusts formatting. Focus assertions on critical contract elements: metric family name, type, unit, tag keys, vocabulary, and SLO boundaries.
 
-Nếu dùng snapshot test, chuẩn hóa thứ tự series và loại bỏ timestamp hoặc metadata không ổn định. Khi snapshot thay đổi, reviewer cần xem diff và xác nhận đó là thay đổi contract có chủ đích.
+If using snapshot tests, normalize series order and strip timestamps or unstable metadata. When a snapshot diff appears, reviewers should inspect it to confirm an intentional contract change.
 
-## 13. Checklist review cho một thay đổi metrics
+## 13. Review Checklist for a Metrics Change
 
-Trước khi merge một thay đổi instrumentation, reviewer có thể kiểm tra:
+Before merging an instrumentation change, reviewers can check:
 
-- [ ] Tên metric phản ánh đúng đại lượng và ổn định.
-- [ ] Meter type phù hợp với semantics.
-- [ ] Unit được khai báo và nhất quán từ code đến dashboard.
-- [ ] Description giải thích đúng một observation đại diện cho điều gì.
-- [ ] Tag keys ổn định; tag values thuộc vocabulary hữu hạn.
-- [ ] Không có ID hoặc dữ liệu tự do trong metric tags.
-- [ ] Cardinality dự kiến và số series được đánh giá.
-- [ ] Percentile/histogram/SLO buckets được cấu hình có chủ đích.
-- [ ] Contract test kiểm tra name, type, unit, tags và dữ liệu.
-- [ ] Exposition test xác nhận format mà backend nhận thực sự sử dụng.
-- [ ] Dashboard, alert, SLO, recording rule và runbook được cập nhật.
-- [ ] Breaking change có migration plan, owner và thời gian deprecation.
-- [ ] Có cách so sánh dữ liệu trước/sau khi triển khai.
+- [ ] Metric name reflects the measured quantity and is stable.
+- [ ] Meter type matches the semantics.
+- [ ] Unit is declared and consistent from code to dashboard.
+- [ ] Description explains accurately what one observation represents.
+- [ ] Tag keys are stable; tag values belong to a finite vocabulary.
+- [ ] No IDs or free-form data appear in metric tags.
+- [ ] Expected cardinality and series count are evaluated.
+- [ ] Percentiles/histograms/SLO buckets are configured intentionally.
+- [ ] Contract tests check name, type, unit, tags, and values.
+- [ ] Exposition tests confirm the exact format consumed by the backend.
+- [ ] Dashboards, alerts, SLOs, recording rules, and runbooks are updated.
+- [ ] Breaking changes have a migration plan, owner, and deprecation window.
+- [ ] A mechanism exists to compare pre- and post-deployment data.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test meter có tồn tại | Không phát hiện đổi type, unit hoặc tag | Kiểm tra toàn bộ contract quan trọng |
-| Đổi tên metric mà không tìm consumer | Dashboard/alert mất dữ liệu | Inventory consumer và migration có thời hạn |
-| Giữ tên nhưng đổi semantics | Query vẫn chạy nhưng kết quả sai ý nghĩa | Tạo metric mới hoặc version hóa tên theo quy ước |
-| Thêm tag động | Cardinality và chi phí tăng | Dùng vocabulary hữu hạn hoặc chuyển chi tiết sang trace/log |
-| Thay SLO bucket nhưng không sửa query | Tỷ lệ compliance sai hoặc không có dữ liệu | Đồng bộ config, exposition test và PromQL |
-| Chỉ test SimpleMeterRegistry cho Prometheus histogram | Không phát hiện adapter không xuất bucket như kỳ vọng | Thêm Prometheus exposition test |
-| Khóa toàn bộ raw exposition bằng snapshot | Test vỡ do metadata/format không liên quan | Assert các trường contract quan trọng |
-| Tài liệu ghi milliseconds nhưng Timer xuất seconds | Dashboard sai scale | Ghi rõ unit chuẩn và kiểm tra conversion |
-| Dual-publish metric có semantics khác nhau nhưng không chú thích | Người dùng so sánh hai số không tương đương | Tách contract và giải thích khác biệt |
-| Xóa metric cũ ngay khi code mới merge | Consumer chưa kịp migrate | Dùng giai đoạn deprecation và theo dõi usage |
+| Testing only that a meter exists | Misses changes in type, unit, or tags | Assert the full critical contract |
+| Renaming a metric without finding consumers | Dashboards/alerts lose data | Inventory consumers and run a time-bounded migration |
+| Keeping the name while changing semantics | Queries run yet return misleading results | Create a new metric or version the name per convention |
+| Adding dynamic tags | Cardinality and cost spike | Use a finite vocabulary or move details to traces/logs |
+| Changing SLO buckets without updating queries | Wrong compliance rates or missing data | Synchronize config, exposition tests, and PromQL |
+| Testing Prometheus histograms only with SimpleMeterRegistry | Misses adapter failing to emit expected buckets | Add Prometheus exposition tests |
+| Snapshotting entire raw exposition | Tests break on unrelated metadata/formatting | Assert critical contract fields |
+| Docs state milliseconds while Timer exports seconds | Dashboards mis-scale values | Document standard units clearly and verify conversions |
+| Dual-publishing semantically different metrics without notes | Users compare two non-equivalent numbers | Separate contracts and explain differences |
+| Deleting old metrics as soon as new code merges | Consumers have not migrated yet | Use a deprecation window and monitor usage |
 
-## 15. Quy trình cập nhật contract và measurement documentation
+## 15. Process for Updating Contracts and Measurement Documentation
 
-Khi thay đổi instrumentation, hãy thực hiện theo trình tự:
+When modifying instrumentation, follow this sequence:
 
-1. Xác định meter và consumer đang bị ảnh hưởng.
-2. Ghi lại contract hiện tại: name, type, unit, semantics, tags, cardinality và distribution.
-3. Phân loại thay đổi có tương thích hay phá vỡ contract.
-4. Cập nhật instrumentation và bổ sung contract test cho schema mới.
-5. Kiểm tra raw exposition bằng registry adapter phù hợp.
-6. Cập nhật measurement catalog, dashboard, alert, SLO và runbook.
-7. Nếu breaking, triển khai dual-publish/deprecation theo kế hoạch.
-8. Chạy CI và review diff contract cùng owner.
-9. Sau rollout, so sánh metric cũ/mới và kiểm tra consumer thực tế.
-10. Gỡ metric cũ sau khi hết thời gian tương thích và xác nhận không còn consumer.
+1. Identify affected meters and consumers.
+2. Record the current contract: name, type, unit, semantics, tags, cardinality, and distribution.
+3. Classify whether the change is compatible or contract-breaking.
+4. Update instrumentation and add contract tests for the new schema.
+5. Verify raw exposition using the appropriate registry adapter.
+6. Update the measurement catalog, dashboards, alerts, SLOs, and runbooks.
+7. If breaking, execute the planned dual-publish/deprecation flow.
+8. Run CI and review the contract diff with the owner.
+9. After rollout, compare old/new metrics and verify real consumers.
+10. Remove the old metric once the compatibility window ends and no consumers remain.
 
-Kiểm thử hợp đồng metrics bảo vệ ý nghĩa dữ liệu khi code thay đổi. Tài liệu phép đo giúp các consumer hiểu và sử dụng dữ liệu đúng cách. Khi hai phần được cập nhật cùng instrumentation, thay đổi Micrometer có thể được triển khai có kiểm soát mà không làm dashboard, alert hoặc SLO âm thầm sai lệch.
+Metric contract tests protect data meaning when code evolves. Measurement documentation ensures consumers understand and use the data properly. When both are updated alongside instrumentation, Micrometer changes can be deployed in a controlled manner without silently skewing dashboards, alerts, or SLOs.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer: Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer: Meters and Meter Types](https://docs.micrometer.io/micrometer/reference/concepts/meters.html)

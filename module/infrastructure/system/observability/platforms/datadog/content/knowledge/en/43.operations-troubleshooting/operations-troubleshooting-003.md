@@ -1,85 +1,85 @@
-# Điều tra metrics thiếu, sai đơn vị, sai tag hoặc ghi trùng
+# Investigating missing metrics, wrong units, wrong tags, or duplicate writes
 
-Một biểu đồ không có dữ liệu chưa đủ để kết luận ứng dụng không tạo metric. Một đường tăng gấp đôi cũng chưa đủ để kết luận hệ thống xử lý gấp đôi công việc. Kết quả trong Datadog phụ thuộc vào nguồn đo, đường gửi, kiểu metric, các dimension nhận diện series và cách truy vấn.
+A chart with no data is not enough to conclude the application failed to emit the metric. A line doubling is also not enough to conclude the system is processing twice the work. Results in Datadog depend on the measurement source, delivery path, metric type, series-identifying dimensions, and query definition.
 
-Khi vận hành hạ tầng và ứng dụng, cần giải thích được cả đường đi lẫn ý nghĩa của số liệu. Nếu chưa rõ hai điều đó, quyết định về cảnh báo, mở rộng tài nguyên hoặc giảm chi phí thu thập có thể dựa trên dữ liệu sai.
+When operating infrastructure and applications, you must be able to explain both the path and the meaning of the numbers. Without clarity on both, decisions about alerts, capacity scaling, or collection cost reduction may rest on faulty data.
 
-Bài học xây dựng quy trình điều tra bốn nhóm biểu hiện: metric thiếu, đơn vị hoặc giá trị sai, tag sai và ghi trùng. Các lệnh là ví dụ cho môi trường phù hợp, không phải danh sách phải chạy trên mọi hệ thống.
+This lesson builds an investigation workflow for four symptom groups: missing metrics, wrong units or values, wrong tags, and duplicate writes. Commands are examples for appropriate environments, not a checklist to run on every system.
 
-## 1. Mô tả kỳ vọng trước khi tìm nguyên nhân
+## 1. Define expectations before hunting for root causes
 
-Thay câu “metric không đúng” bằng một mô tả có thể kiểm tra:
+Replace "the metric is wrong" with a testable description:
 
-- Tên metric chính xác và đường gửi dự kiến.
-- Organization và Datadog site đang kiểm tra.
-- Phạm vi host, container, service hoặc môi trường.
-- Khoảng thời gian, múi giờ và thời điểm cuối còn đúng.
-- Giá trị hoặc nhịp gửi mong đợi, cùng nguồn đối chứng.
-- Query đang dùng: filter, group, function và rollup.
-- Thay đổi gần thời điểm bắt đầu lỗi.
+- Exact metric name and expected delivery path.
+- Organization and Datadog site under inspection.
+- Host, container, service, or environment scope.
+- Time range, timezone, and last known accurate timestamp.
+- Expected values or submission cadence, along with a reference source.
+- Active query: filter, grouping, function, and rollup.
+- Changes near the onset of the issue.
 
-Ví dụ:
+Example:
 
 ```text
 Metric: shop.queue.depth
-Nguồn: tiến trình đọc queue, gửi qua DogStatsD
-Ý nghĩa: số item đang chờ, không phải tổng job đã xử lý
-Kỳ vọng: khoảng 5–20 item trong giai đoạn kiểm tra
+Source: queue reader process, sent via DogStatsD
+Meaning: pending items, not total jobs processed
+Expectation: roughly 5–20 items during the test phase
 Scope: env:lab, service:queue-worker
-Hiện tượng: query không filter có dữ liệu, dashboard không có
-Thời điểm bắt đầu: sau deploy cấu hình tag mới
-Đối chứng: bộ đếm queue tại nguồn trong cùng cửa sổ
+Symptom: unfiltered query has data, dashboard shows none
+Start time: after deploying new tag configuration
+Reference: queue counter at source in the same window
 ```
 
-Mô tả này giúp ưu tiên kiểm tra query và tag trước khi kiểm tra lại toàn bộ đường mạng.
+This description prioritizes checking the query and tags before re-inspecting the entire network path.
 
-Với ghi trùng, cần nói rõ đối tượng bị trùng: cùng event được đếm hai lần, endpoint bị scrape hai tuyến, hay một tài nguyên xuất hiện dưới hai identity. Các tình huống ấy cần bằng chứng khác nhau.
+For duplicate writes, specify what is duplicated: the same event counted twice, an endpoint scraped along two paths, or a single resource appearing under two identities. Those cases require different evidence.
 
-## 2. Vẽ đường đi thực tế của metric
+## 2. Map the actual path of the metric
 
-Một số đường thường gặp:
+Common paths include:
 
 ```text
-Ứng dụng → DogStatsD → Agent hoặc Agent Data Plane → intake → query
-Endpoint metrics → Agent check → forwarder → intake → query
-Ứng dụng → OpenTelemetry SDK → Collector/exporter → intake → query
-Hệ thống riêng → Metrics HTTP API → intake → query
+Application → DogStatsD → Agent or Agent Data Plane → intake → query
+Metrics endpoint → Agent check → forwarder → intake → query
+Application → OpenTelemetry SDK → Collector/exporter → intake → query
+Custom system → Metrics HTTP API → intake → query
 ```
 
-Không phải metric nào cũng qua Agent cục bộ. Agent khỏe không chứng minh request HTTP do ứng dụng gửi trực tiếp đã thành công. Metric sinh từ logs hoặc spans trong Datadog cũng cần bắt đầu điều tra tại nguồn sinh và cấu hình liên quan.
+Not every metric passes through a local Agent. A healthy Agent does not prove an HTTP request sent directly by the application succeeded. Metrics generated from logs or spans inside Datadog also require starting the investigation at the generating source and its configuration.
 
-Đánh dấu ba điểm cần bằng chứng:
+Mark three points requiring evidence:
 
-1. Nguồn đã tạo giá trị gì?
-2. Collector hoặc exporter đã nhận và xử lý gì?
-3. Query đang đọc tập dữ liệu nào?
+1. What value did the source produce?
+2. What did the collector or exporter receive and process?
+3. What dataset is the query reading?
 
-Khoảng giữa hai điểm chưa được chứng minh là nơi kiểm tra tiếp. Giữ nguyên những lớp khác trong lúc thử một giả thuyết để có thể giải thích kết quả.
+The gap between two proven points is where you inspect next. Hold other layers steady while testing one hypothesis so results remain explainable.
 
-## 3. Phân loại nhanh hiện tượng
+## 3. Quick symptom triage
 
-| Biểu hiện | Kiểm tra đầu tiên | Giả thuyết ưu tiên |
+| Symptom | First check | Priority hypothesis |
 | --- | --- | --- |
-| Không thấy metric ở query nào | Tên, site/org, thời gian và nguồn | Chưa phát, sai đích hoặc đường gửi lỗi |
-| Bỏ filter thì có dữ liệu | Tag thực nhận so với filter | Tag đổi, thiếu tag hoặc scope sai |
-| Một host/container bị thiếu | So với một nguồn khỏe | Cấu hình, quyền hoặc kết nối cục bộ |
-| Giá trị nhỏ hơn kỳ vọng | Type, interval và timestamp | Count/rate, va chạm series hoặc mất một phần |
-| Lệch 100 hoặc 1.000 lần | Giá trị thô và đơn vị | Fraction/percent, second/millisecond |
-| Tổng tăng sau khi thêm collector | Liệt kê tuyến và identity | Thu thập hai lần |
-| Zoom biểu đồ làm số thay đổi | Rollup và function | Đang so các bucket khác nhau |
-| Chỉ dashboard hoặc monitor sai | Query đối chứng độc lập | Template variable, công thức hoặc cửa sổ |
+| Metric invisible in every query | Name, site/org, time range, and source | Not emitted, wrong destination, or delivery failure |
+| Removing filters reveals data | Actual received tags vs. filter | Tags changed, missing tags, or wrong scope |
+| One host/container missing | Compare with a healthy source | Local config, permissions, or connectivity |
+| Value smaller than expected | Type, interval, and timestamp | Count/rate semantics, series collision, or partial loss |
+| Off by 100x or 1,000x | Raw value and unit | Fraction/percent or second/millisecond mismatch |
+| Sum jumped after adding collector | Enumerate paths and identities | Double collection |
+| Zooming chart changes numbers | Rollup and function | Comparing different time buckets |
+| Only dashboard or monitor wrong | Independent reference query | Template variable, formula, or window mismatch |
 
-Đây là thứ tự điều tra, không phải kết luận. Một metric có thể vừa thiếu tag vừa bị thu thập hai lần.
+This is an investigation order, not a conclusion. One metric can simultaneously lack a tag and be collected twice.
 
-## 4. Kiểm tra query trước khi sửa đường thu thập
+## 4. Check the query before editing collection
 
-Trong Metrics Explorer, chọn đúng tên và khoảng thời gian bao phủ lúc nguồn gửi. Bắt đầu với query đơn giản:
+In Metrics Explorer, select the exact name and a time range covering when the source emitted. Start with a minimal query:
 
 ```text
 avg:shop.queue.depth{*}
 ```
 
-Sau đó thêm từng điều kiện:
+Then add one condition at a time:
 
 ```text
 avg:shop.queue.depth{env:lab}
@@ -87,65 +87,65 @@ avg:shop.queue.depth{env:lab,service:queue-worker}
 avg:shop.queue.depth{env:lab,service:queue-worker} by {host}
 ```
 
-Metric và tag ở đây là ví dụ giả định đã được xác minh tại nguồn. Chọn aggregator theo ý nghĩa khi phân tích giá trị. Dùng average để tìm sự hiện diện không tự xác định được tổng queue của hệ thống.
+Metric and tags here are hypothetical examples already verified at the source. Choose the aggregator according to semantic meaning when analyzing values. Using `avg` to check presence does not determine the system's total queue depth.
 
-Trình query của Datadog có thông tin type, unit, interval và tags. Filter, tổng hợp theo thời gian, tổng hợp theo không gian và function là các phần riêng của query. [Querying](https://docs.datadoghq.com/dashboards/querying/)
+Datadog's query engine tracks type, unit, interval, and tags. Filtering, time aggregation, space aggregation, and functions are distinct query stages. [Querying](https://docs.datadoghq.com/dashboards/querying/)
 
-Nếu query tối giản có dữ liệu mà dashboard không có, xem:
+If a minimal query has data while the dashboard does not, check:
 
-- Template variable đang chọn giá trị nào.
-- Filter loại trừ có loại nhầm nguồn không.
-- Group có dùng dimension thực sự tồn tại không.
-- Công thức có query thành phần thiếu hoặc mẫu số bằng không không.
-- Cửa sổ có quá ngắn so với nhịp gửi không.
-- Widget đang hiển thị giá trị của khoảng nào.
-- Có interpolation hoặc phép điền dữ liệu làm che khoảng trống không.
+- Which value the template variable is currently selecting.
+- Whether an exclusion filter accidentally filters out the source.
+- Whether `by` grouping references a dimension that actually exists.
+- Whether a formula has a missing sub-query or zero denominator.
+- Whether the window is too short relative to submission cadence.
+- Which time span the widget actually displays.
+- Whether interpolation or fill hides gaps.
 
-Giữ query lỗi và query đối chứng trong cùng cửa sổ. Không sửa nhiều điều kiện đồng thời chỉ để dữ liệu xuất hiện.
+Keep the failing query and reference query on the exact same window. Do not tweak multiple conditions at once just to force data to appear.
 
-## 5. Kiểm tra thời gian, lịch gửi và freshness
+## 5. Check timing, submission cadence, and freshness
 
-Job chạy mỗi giờ có thể không có điểm trong cửa sổ năm phút. Gauge chỉ phát khi trạng thái đổi có nhịp khác gauge phát định kỳ. Trước khi gọi là thiếu, xác định hợp đồng phát sinh của nguồn.
+An hourly job may have no data points inside a five-minute window. A gauge emitted only on state change has a different cadence from a periodic gauge. Before calling data missing, verify the source's emission contract.
 
-Phân biệt ba thời điểm:
+Distinguish three timestamps:
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| Đo | Khi trạng thái hoặc sự kiện được quan sát |
-| Gửi | Khi client/exporter chuyển dữ liệu |
-| Nhìn thấy | Khi query đọc được dữ liệu phù hợp |
+| Measurement | When the state or event was observed |
+| Submission | When the client/exporter transmitted data |
+| Visibility | When a query can read the matching data |
 
-Chênh lệch có thể đến từ buffer, lịch scrape, flush, retry hoặc nguồn ngoài cập nhật trễ. Không áp một thời gian chờ cố định cho mọi integration.
+Differences can arise from buffering, scrape schedules, flushes, retries, or upstream delays from external sources. Do not impose one fixed wait time across all integrations.
 
-Với payload chứa timestamp, kiểm tra schema của đúng endpoint. Unix seconds và milliseconds khác nhau; giao thức khác còn có cách biểu diễn riêng. Không cắt chữ số timestamp trước khi hiểu schema.
+For payloads carrying timestamps, check the exact endpoint schema. Unix seconds and milliseconds differ; other protocols have their own representations. Never truncate timestamp digits before understanding the schema.
 
-Đối chiếu đồng hồ nguồn với UTC. Múi giờ hiển thị không sửa timestamp sai trong payload. Mở rộng query quanh thời điểm đo để phân biệt tới trễ với chưa tới.
+Compare the source clock against UTC. Display timezone does not repair an incorrect payload timestamp. Widen the query around measurement time to distinguish late arrival from non-arrival.
 
-Không thay khoảng trống thành số không chỉ để biểu đồ liên tục. “Không có event” và “không nhận được báo cáo” là hai trạng thái khác nhau. Chỉ xử lý thiếu như không khi hợp đồng nguồn và sức khỏe đường báo cáo cho phép.
+Do not turn gaps into zeros just to keep charts continuous. "No events" and "no report received" are two distinct states. Only treat missing as zero when the source contract and reporting-path health permit it.
 
-## 6. Xác minh giá trị tại nguồn
+## 6. Verify the value at the source
 
-Lấy một phép đo cụ thể:
+Capture one concrete measurement:
 
 ```text
-Tên: shop.queue.depth
-Giá trị: 7
-Đơn vị: item
-Loại quan sát: trạng thái hiện tại
-Tag: env:lab, service:queue-worker
-Thời điểm: một thời điểm UTC đã ghi lại
-Đường gửi: DogStatsD tại địa chỉ đã cấu hình
+Name: shop.queue.depth
+Value: 7
+Unit: item
+Observation type: current state
+Tags: env:lab, service:queue-worker
+Timestamp: a recorded UTC time
+Delivery path: DogStatsD at configured address
 ```
 
-Nếu chưa tạo được giá trị này, điều tra instrumentation hoặc integration: nhánh code chưa chạy, tính năng bị tắt, quyền đọc thiếu, endpoint đổi, xác thực lỗi hoặc đầu vào không hợp lệ.
+If this value was not produced, investigate instrumentation or the integration: unexecuted code branch, disabled feature, missing read permissions, changed endpoint, authentication failure, or invalid input.
 
-Log “metrics client initialized” không chứng minh metric đã được phát. Request ứng dụng thành công cũng không chứng minh instrumentation đã chạy. Cần bằng chứng gần điểm đo: output check, bộ đếm tại nguồn hoặc telemetry của exporter.
+A log stating "metrics client initialized" does not prove a metric was emitted. Application request success also does not prove instrumentation ran. Look for evidence near the measurement point: check output, source counters, or exporter telemetry.
 
-Với lỗi chỉ ở một instance, so với instance khỏe có phiên bản và cấu hình mong đợi tương đương. Khác biệt identity, biến môi trường và endpoint thường giúp thu hẹp nhanh hơn restart toàn bộ.
+If the failure affects only one instance, compare it against a healthy instance with equivalent expected version and config. Differences in identity, environment variables, and endpoints usually narrow the issue faster than restarting everything.
 
-## 7. Đọc Agent status và cấu hình runtime
+## 7. Inspect Agent status and runtime configuration
 
-Trên Linux có Agent cài theo cách hỗ trợ các lệnh sau:
+On Linux with an Agent installed in a supported manner:
 
 ```shell
 sudo datadog-agent status
@@ -153,70 +153,70 @@ sudo datadog-agent configcheck
 sudo datadog-agent hostname
 ```
 
-Status cho biết Agent và integration; configcheck hiển thị cấu hình đã resolve; hostname cho biết identity Agent dùng. Kiểm tra tùy chọn với help của binary đang cài. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+`status` reports Agent and integrations; `configcheck` shows resolved configuration; `hostname` reports the identity used by the Agent. Check flags against `--help` on your installed binary. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-Chỉ trích phần output cần thiết và loại thông tin xác thực trước khi chia sẻ. Cấu hình runtime có thể được sinh từ Autodiscovery hoặc cơ chế triển khai; file nhìn thấy chưa chắc là nguồn đang có hiệu lực.
+Extract only necessary output and strip credentials before sharing. Runtime config may be generated by Autodiscovery or deployment tooling; a file on disk is not necessarily the active effective source.
 
-Agent status có các phần Running Checks, config errors, clocks, hostname, forwarder và DogStatsD, tùy phiên bản. Metric Samples cung cấp bằng chứng tại check; Success, Errors, RetryQueueSize và Dropped giúp đánh giá hoạt động gửi. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
+Agent status includes Running Checks, config errors, clocks, hostname, forwarder, and DogStatsD depending on version. Metric Samples gives evidence at the check level; Success, Errors, RetryQueueSize, and Dropped evaluate delivery. [Agent Status Page](https://docs.datadoghq.com/agent/configuration/agent-status-page/)
 
-Đọc theo câu hỏi:
+Read by question:
 
-1. Check cần thiết có được nạp và chạy không?
-2. Instance đúng endpoint có xuất hiện không?
-3. Lần chạy gần nhất có lấy được sample không?
-4. Forwarder gửi được hay đang retry/drop?
-5. Hostname có đúng nguồn đang tìm không?
-6. Đồng hồ, site và endpoint có phù hợp không?
+1. Is the required check loaded and running?
+2. Does the instance with the right endpoint appear?
+3. Did the latest run collect samples?
+4. Is the Forwarder succeeding or retrying/dropping?
+5. Does the hostname match the source you are searching for?
+6. Are clocks, site, and endpoints consistent?
 
-Agent hoạt động không đồng nghĩa mọi check đều hoạt động. Một số transaction gửi thành công cũng chưa chứng minh metric đang lỗi nằm trong số đó. Theo dõi cùng cửa sổ và đúng đường dữ liệu.
+A running Agent does not mean every check works. Successful forwarder transactions also do not prove the failing metric was inside them. Track the same window and exact data path.
 
-## 8. Chạy check mục tiêu khi cần
+## 8. Run a targeted check when needed
 
-Chọn tên check từ tài liệu integration. Ví dụ Linux:
+Choose the check name from integration documentation. Linux example:
 
 ```shell
 sudo -u dd-agent datadog-agent check <CHECK_NAME>
 ```
 
-Ví dụ PowerShell trên Windows với Agent hỗ trợ đường dẫn này, dùng quyền phù hợp:
+PowerShell example on Windows with an Agent supporting this path, using appropriate privileges:
 
 ```powershell
 & "$env:ProgramFiles\Datadog\Datadog Agent\bin\agent.exe" check <CHECK_NAME>
 ```
 
-Tài liệu có tùy chọn --check-rate khi cần kiểm tra rate metrics. Lệnh check thực hiện thu thập, vì vậy xem xét tác động lên endpoint có giới hạn truy cập. [Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/)
+Documentation includes `--check-rate` when checking rate metrics is needed. Running `check` performs live collection, so evaluate its impact on rate-limited or sensitive endpoints. [Troubleshoot an Agent Check](https://docs.datadoghq.com/agent/troubleshooting/agent_check_status/)
 
-Đối chiếu output: tên metric, tag, giá trị, instance và lỗi. Nếu endpoint đọc được nhưng metric mục tiêu không có, xem mapping, danh sách được thu thập và điều kiện metric xuất hiện.
+Compare the output: metric names, tags, values, instances, and errors. If the endpoint is readable yet the target metric is missing, check mappings, collected metric lists, and emission conditions.
 
-Đọc được một metric của endpoint không chứng minh đã đọc được tất cả. Nếu file cấu hình khác configcheck, tìm đúng nguồn cấu hình trước khi sửa. Không restart Agent để thay cho việc hiểu cấu hình nào có hiệu lực.
+Reading one metric from an endpoint does not prove all metrics were read. If config files differ from `configcheck`, find the true config source before editing. Do not restart the Agent as a substitute for knowing which configuration is effective.
 
-## 9. Điều tra DogStatsD theo từng chặng
+## 9. Investigate DogStatsD hop by hop
 
-DogStatsD hỗ trợ UDP và Unix domain socket. Cổng UDP mặc định của Agent tiêu chuẩn là 8125; client phải khớp địa chỉ và cổng đã cấu hình. UDP không chờ phản hồi xác nhận từ DogStatsD. [DogStatsD](https://docs.datadoghq.com/extend/dogstatsd/)
+DogStatsD supports UDP and Unix domain sockets. The default UDP port for a standard Agent is 8125; clients must match the configured address and port. UDP does not wait for acknowledgment from DogStatsD. [DogStatsD](https://docs.datadoghq.com/extend/dogstatsd/)
 
-| Chặng | Bằng chứng | Chưa chứng minh được |
+| Hop | Evidence | Not yet proven |
 | --- | --- | --- |
-| Code gọi client | Nhánh đo chạy, giá trị hợp lệ | Buffer đã được gửi |
-| Client gửi packet | Telemetry gửi tại client | Listener đã nhận |
-| Listener nhận | Bộ đếm nhận tăng | Packet parse thành metric |
-| Metric được xử lý | Sample hoặc tên tại collector | Backend đã nhận |
-| Pipeline gửi lên | Kết quả gửi liên quan | Query đúng scope |
+| Code calls client | Measurement branch ran, value valid | Buffer flushed |
+| Client sends packet | Client-side send telemetry | Listener received it |
+| Listener receives | Receive counter increments | Packet parsed into metric |
+| Metric processed | Sample or name at collector | Backend accepted it |
+| Upload pipeline | Relevant send outcome | Query scoped properly |
 
-Trong container, loopback thường thuộc network namespace của ứng dụng. Không mặc định 127.0.0.1 là Agent trên node. Kiểm tra topology thực tế: sidecar, host IP, service, socket mount hoặc tuyến đã thiết kế.
+In containers, loopback usually belongs to the application's network namespace. Do not assume `127.0.0.1` is the node Agent. Verify the real topology: sidecar, host IP, service, socket mount, or designed route.
 
-Nếu packet không tới, kiểm tra địa chỉ, nhầm UDP/TCP, port mapping, routing và chính sách mạng. Với socket, kiểm tra đường mount và quyền của tiến trình. Không mở listener rộng hơn topology cần thiết chỉ để thử.
+If packets do not arrive, check address, UDP/TCP mismatch, port mapping, routing, and network policies. For sockets, verify mount path and process permissions. Do not widen listener binding beyond your intended topology just to test.
 
-Nếu listener nhận nhưng parse lỗi, kiểm tra payload và type. Nếu chỉ mất ở tải cao, xem client buffer, hàng đợi và drop ở từng chặng. Tăng mọi buffer cùng lúc không chỉ ra điểm nghẽn và có thể tăng tài nguyên sử dụng.
+If the listener receives packets but parsing fails, inspect payload and type. If drops happen only under high load, examine client buffers, queues, and drops at each hop. Raising every buffer at once hides the bottleneck and increases resource consumption.
 
-Khi Agent Data Plane được bật, nó xử lý DogStatsD thay main Agent, còn checks vẫn ở main Agent. ADP có status/log riêng; một số bộ đếm DogStatsD cũ ở main Agent có thể bằng không. Dùng công cụ tương ứng chế độ đang chạy. [Agent Data Plane](https://docs.datadoghq.com/agent/configuration/agent-data-plane/)
+When Agent Data Plane is enabled, it handles DogStatsD instead of the main Agent while checks stay on the main Agent. ADP has its own status/logs; legacy DogStatsD counters on the main Agent may read zero. Use tools matching the active mode. [Agent Data Plane](https://docs.datadoghq.com/agent/configuration/agent-data-plane/)
 
-Ghi phiên bản và kiến trúc vào hồ sơ. Một lệnh debug của kiến trúc khác trả rỗng không đủ chứng minh mất metric.
+Record version and architecture in your notes. A debug command from the wrong architecture returning empty is insufficient proof of metric loss.
 
-## 10. Dùng probe có phạm vi nhỏ
+## 10. Use a small-scope probe
 
-Nếu môi trường lab đã xác nhận listener UDP ở loopback, có thể gửi gauge thử. Dùng tên riêng và tag hữu hạn.
+If a lab environment confirms a UDP listener on loopback, you can send a test gauge. Use a dedicated metric name and bounded tags.
 
-DogStatsD datagram có tên, giá trị, type và tags; g là gauge, phần tags bắt đầu bằng |#. [Datagram Format](https://docs.datadoghq.com/extend/dogstatsd/datagram_shell/)
+DogStatsD datagrams carry name, value, type, and tags; `g` denotes gauge, and the tag section starts with `|#`. [Datagram Format](https://docs.datadoghq.com/extend/dogstatsd/datagram_shell/)
 
 ```powershell
 $probeClient = [System.Net.Sockets.UdpClient]::new()
@@ -234,290 +234,290 @@ finally {
 }
 ```
 
-Đây là ví dụ cho người học, không phải yêu cầu phát dữ liệu vào production. Thay endpoint theo cấu hình đã xác minh.
+This is a learning example, not a request to emit test data into production. Adjust the endpoint to match verified config.
 
-Tìm lab.metric_path_probe trong đúng organization, ban đầu không filter rồi thêm env:lab và service:metric-check. Ghi thời điểm chạy và dành thời gian cho pipeline.
+Search for `lab.metric_path_probe` in the right organization, unfiltered at first, then add `env:lab` and `service:metric-check`. Record execution timestamps and allow time for pipeline processing.
 
-Ba lần gửi không bảo đảm có đúng ba điểm nguyên vẹn trên mọi biểu đồ vì còn aggregation và rollup. Probe nhằm tìm chặng hoạt động, không đo tỷ lệ mất packet của tải production.
+Sending three times does not guarantee three distinct raw points on every chart due to aggregation and rollup. The probe identifies which hop works, rather than measuring production-load packet loss.
 
-Probe hiện chỉ chứng minh đường thử hoạt động trong phạm vi đó. Nếu metric ứng dụng vẫn thiếu, so network namespace, payload, client và cấu hình của ứng dụng.
+A working probe only proves the test path within that scope. If application metrics are still missing, compare network namespace, payload, client, and application configuration.
 
-## 11. Với HTTP và OTLP, kiểm tra đúng pipeline
+## 11. For HTTP and OTLP, check the right pipeline
 
-Thu thập mã phản hồi, thời điểm, endpoint và thông tin lỗi có liên quan. Không ghi API key vào hồ sơ. Log “export completed” chưa đủ nếu thư viện vẫn có đường báo retry hoặc drop riêng.
+Collect response codes, timestamps, endpoints, and relevant errors. Never record API keys in notes. An "export completed" log is insufficient if the library logs retries or drops separately.
 
-Kiểm tra site/org, endpoint của đúng giao thức, nguồn xác thực, schema, type, interval, timestamp và dimensions. Xem processor có lọc, đổi tên, chuyển đơn vị hoặc bỏ dữ liệu không. Liệt kê exporter để tìm đường gửi trùng.
+Check site/org, protocol-specific endpoint, authentication source, schema, type, interval, timestamp, and dimensions. Check whether processors filter, rename, convert units, or drop data. Enumerate exporters to catch duplicate delivery paths.
 
-Không áp schema HTTP Metrics API cho OTLP, hoặc giả định header và timestamp giống nhau. Đọc lỗi theo đúng endpoint.
+Do not apply the HTTP Metrics API schema to OTLP, or assume identical headers and timestamps. Read errors against the exact endpoint.
 
-Với OTLP cumulative, trạng thái giữa các điểm liên tiếp có ý nghĩa. Datadog lưu ý các điểm cùng series cần đi qua cùng Agent/exporter khi xử lý cumulative; điểm đầu sau restart có thể thiếu nếu chưa xác định được điểm bắt đầu. [OTLP Delta Temporality](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/)
+With OTLP cumulative temporality, state across consecutive points matters. Datadog notes that points of the same series must pass through the same Agent/exporter when handling cumulative metrics; initial points after a restart may be dropped until a baseline start point is established. [OTLP Delta Temporality](https://docs.datadoghq.com/opentelemetry/guide/otlp_delta_temporality/)
 
-Nếu thiếu điểm sau mỗi restart hoặc sau khi phân phối qua nhiều Collector, kiểm tra temporality và định tuyến trước khi tăng timeout. Không đổi mọi instrument sang delta bằng một quy tắc chung; kiểm tra hỗ trợ của SDK và đường nhập cụ thể.
+If points drop after every restart or when load-balancing across Collectors, inspect temporality and routing before raising timeouts. Do not switch every instrument to delta as a blanket rule; verify SDK and intake path support.
 
-## 12. Phân biệt type, unit và aggregation
+## 12. Distinguish type, unit, and aggregation
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Examples |
 | --- | --- | --- |
-| Type | Diễn giải và tổng hợp số đo thế nào? | Gauge, count, rate, distribution |
-| Unit | Giá trị biểu diễn đại lượng gì? | Byte, second, item |
-| Aggregation | Gom nguồn hoặc thời điểm thế nào? | Sum theo nguồn, average theo thời gian |
+| Type | How are measurements interpreted and aggregated? | Gauge, count, rate, distribution |
+| Unit | What physical quantity does the value represent? | Byte, second, item |
+| Aggregation | How are sources or time buckets combined? | Sum across sources, average over time |
 
-Datadog phân biệt gauge là trạng thái, count là lượng trong khoảng và rate chuẩn hóa theo giây. Histogram tổng hợp phía Agent, distribution phục vụ phân bố toàn tập phân tán. Type gửi và type trong ứng dụng có thể khác; đổi type trong metadata có thể ảnh hưởng biểu đồ và monitor hiện có. [Metric Types](https://docs.datadoghq.com/metrics/types/)
+Datadog distinguishes gauge as state, count as amount over an interval, and rate as per-second normalized. Histograms aggregate on the Agent, while distributions provide global statistical aggregations across distributed hosts. Submission type and in-app type can differ; changing type metadata can affect existing charts and monitors. [Metric Types](https://docs.datadoghq.com/metrics/types/)
 
-Không sửa type dùng chung chỉ để làm một biểu đồ hợp mắt. Xác định hợp đồng nguồn trước:
+Do not alter a shared metric's type just to make one chart look appealing. Determine the source contract first:
 
-- Đây là trạng thái hay số event?
-- Nguồn gửi phần tăng hay tổng tích lũy từ khi khởi động?
-- Các instance đo phần độc lập hay cùng tài nguyên?
-- Nguồn đã chuẩn hóa theo thời gian chưa?
-- Đang xem phân bố toàn bộ hay thống kê cục bộ?
+- Is this a state or an event count?
+- Does the source send increments or a cumulative total since startup?
+- Do instances measure independent slices or the same resource?
+- Has the source already normalized by time?
+- Do you need global percentiles or local statistics?
 
-Tên có chữ requests không bảo đảm đơn vị là request. Nó có thể đang thể hiện request/giây hoặc số lần thử, khác số giao dịch thành công.
+Having `requests` in the name does not guarantee the unit is request. It might represent requests/second or retry attempts, differing from successful transactions.
 
-## 13. Count và rate: nhỏ hơn có thể đang đúng
+## 13. Count and rate: smaller numbers can be right
 
-DogStatsD count được lưu dạng rate sau chuẩn hóa theo flush interval, nên có thể có số thập phân. [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
+DogStatsD counts are stored as rates normalized over the flush interval, so decimal values can appear. [Metric Submission: DogStatsD](https://docs.datadoghq.com/metrics/custom_metrics/dogstatsd_metrics_submission/)
 
-Ví dụ giả định một cửa sổ 10 giây có 60 event:
+Hypothetical example of a 10-second window with 60 events:
 
 ```text
-Lượng trong khoảng = 60 event
-Tốc độ trung bình = 60 / 10 = 6 event/giây
+Interval count = 60 events
+Average rate = 60 / 10 = 6 events/second
 ```
 
-Thấy khoảng 6 trên biểu đồ tốc độ không chứng minh mất 54 event. Ngược lại, nguồn đã tính 6 event/giây nhưng gửi như 6 event trong cả khoảng sẽ tạo lỗi khác.
+Seeing around 6 on a rate chart does not prove 54 events were lost. Conversely, if a source already computed 6 events/second yet submits it as a 6-event count for the interval, a different error occurs.
 
-Datadog có as_count() và as_rate() để đổi cách biểu diễn phù hợp. Count phụ thuộc rollup; modifier cũng ảnh hưởng aggregation và interpolation. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
+Datadog provides `.as_count()` and `.as_rate()` to select the appropriate representation. Counts depend on rollup; modifiers also affect aggregation and interpolation. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
 
-Ví dụ sau chỉ dùng khi đã xác minh type và ngữ nghĩa:
+The following example applies only when type and semantics are verified:
 
 ```text
 sum:shop.orders.accepted{env:lab}.as_count()
 ```
 
-Đọc mỗi điểm theo bucket đang dùng. Zoom cửa sổ có thể làm bucket đổi, nên số event trên mỗi điểm có thể đổi.
+Read each point according to the active bucket size. Zooming the time window changes bucket widths, changing the events per displayed point.
 
-Đối chiếu count với bộ đếm nghiệp vụ trong cùng cửa sổ hoàn chỉnh và scope. Số lần thử xử lý, số request HTTP và số đơn hàng thành công không nhất thiết bằng nhau.
+Compare counts against business counters over the exact same complete window and scope. Processing attempts, HTTP requests, and completed orders are not necessarily equal.
 
-## 14. Điều tra sai đơn vị từ số thô
+## 14. Investigate wrong units from the raw number
 
-Metric unit trong Datadog hỗ trợ hiển thị độ lớn và đơn vị. Khi không đặt unit, k, M, G có thể chỉ là ký hiệu độ lớn. Có thể xem và chỉnh unit trong metadata của metric. [Metric Units](https://docs.datadoghq.com/metrics/units/)
+Datadog metric units control scale prefixes and unit labels. When no unit is configured, k, M, and G may simply be magnitude prefixes. Units can be viewed and edited in metric metadata. [Metric Units](https://docs.datadoghq.com/metrics/units/)
 
-Kiểm tra bốn lớp:
+Check four layers:
 
 ```text
-Giá trị tại nguồn → chuyển đổi instrumentation/exporter
-→ unit metadata → công thức và cách hiển thị widget
+Value at source → instrumentation/exporter conversion
+→ unit metadata → widget formulas and formatting
 ```
 
-Một phép đo 250 milliseconds có thể được gửi là 250 millisecond hoặc 0,25 second, miễn hợp đồng nhất quán. Nếu nguồn gửi 250 nhưng consumer coi là second, tiêu đề widget “ms” không sửa được ngữ nghĩa của các monitor khác.
+A 250-millisecond measurement can be submitted as 250 milliseconds or 0.25 seconds, provided the contract stays consistent. If the source sends 250 while consumers assume seconds, setting a widget title to "ms" will not fix downstream monitors.
 
-| Nhầm lẫn | Quan hệ để kiểm tra |
+| Confusion | Ratio to verify |
 | --- | --- |
-| Second/millisecond | 1 second = 1.000 milliseconds |
+| Second/millisecond | 1 second = 1,000 milliseconds |
 | Byte/bit | 1 byte = 8 bits |
-| Fraction/percent | 0,25 tương ứng 25% |
-| Theo giây/theo phút | Tốc độ ổn định 1/giây tương ứng 60/phút |
-| GB/GiB | Quy ước thập phân và nhị phân khác nhau |
+| Fraction/percent | 0.25 corresponds to 25% |
+| Per-second/per-minute | Steady 1/second corresponds to 60/minute |
+| GB/GiB | Decimal vs. binary conventions differ |
 
-Hệ số là đầu mối; lệch 1.000 lần cũng có thể do interval hoặc aggregation.
+A scaling factor is a clue; a 1,000x discrepancy can also stem from interval or aggregation differences.
 
-Lấy một phép đo đối chứng, tìm số thô đã gửi, theo mọi phép chuyển đổi và chọn unit chuẩn. Sửa đúng lớp rồi kiểm tra dashboard, monitor và báo cáo liên quan. Ghi thời điểm chuyển đổi và cách đọc lịch sử.
+Take one reference measurement, inspect the raw submitted number, trace every conversion, and set canonical units. Fix the right layer, then audit linked dashboards, monitors, and reports. Record the change timestamp and how to read historical data.
 
-Nếu tên cũ có đơn vị trái với hợp đồng mới, đánh giá một tên mới và kế hoạch chuyển consumer. Tránh để cùng tên mang hai nghĩa mà người dùng không biết.
+If an existing metric name implies a unit contradicting the new contract, evaluate introducing a new metric name and migration plan for consumers. Avoid silently giving one metric name two incompatible meanings.
 
-## 15. Điều tra tag thực nhận
+## 15. Investigate actual received tags
 
-Tag phải kiểm tra ở đầu nhận, không chỉ trong manifest. Datadog chuẩn hóa metric tags về chữ thường; Agent có thể tập hợp nhiều giá trị cùng key từ các nguồn cấu hình thay vì một giá trị thắng tuyệt đối. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
+Tags must be checked at the receiving end, not only in manifests. Datadog normalizes metric tags to lowercase; the Agent can combine multiple values for the same key across configuration sources rather than letting one value win cleanly. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
 
-| Key | Mong đợi | Thực nhận minh họa | Nguồn cần kiểm tra |
+| Key | Expected | Illustrative received | Source to check |
 | --- | --- | --- | --- |
-| env | prod | production | Cấu hình deploy |
-| service | checkout | checkout và shared-host | Client và tag host |
-| region | ap-southeast-1 | Thiếu | Mapping/enrichment |
-| version | Bản đang chạy | Bản cũ | Runtime và rollout |
+| env | prod | production | Deploy config |
+| service | checkout | checkout and shared-host | Client and host tags |
+| region | ap-southeast-1 | Missing | Mapping/enrichment |
+| version | Running release | Old release | Runtime and rollout |
 
-Các metric không tự có cùng bộ tag chỉ vì nằm trong cùng hệ thống. Logs có service không chứng minh metric có service theo cùng cách.
+Metrics do not automatically share the same tag set simply by coming from the same system. Logs having `service` does not prove metrics carry `service` in the same way.
 
-Quy trình:
+Workflow:
 
-1. Xem metric không filter trong cửa sổ có điểm.
-2. Xem tag của nguồn đang lỗi.
-3. Thêm lại từng filter.
-4. Tìm điều kiện làm dữ liệu biến mất.
-5. Truy nguồn cấu hình tạo key/value đó.
-6. Kiểm tra consumer dùng giá trị cũ trước khi chuẩn hóa.
+1. View the unfiltered metric in a window containing points.
+2. Inspect tags on the failing source.
+3. Re-add filters one by one.
+4. Identify the condition that makes data vanish.
+5. Trace the config source producing that key/value.
+6. Check consumers still querying old values prior to normalization.
 
-env:prod và env:production có thể cùng ý định với con người nhưng vẫn khác giá trị trong query. Một lần đổi tag có thể làm monitor no-data trong khi metric vẫn tới đều.
+`env:prod` and `env:production` may carry the same intent to humans yet remain distinct values in queries. A single tag rename can push a monitor into no-data while metrics keep arriving steadily.
 
-## 16. Kiểm tra kế thừa, origin và tag indexing
+## 16. Check inheritance, origin, and tag indexing
 
-Tag có thể đến từ client, container, host hoặc enrichment. Nếu một container thiếu tag còn container khác có, so đường đi: origin có được nhận diện không, metadata có sẵn không và cấu hình có áp vào workload không?
+Tags can originate from clients, containers, hosts, or enrichment. If one container lacks tags while another has them, compare the paths: is origin detection working, is metadata available, and does config apply to the workload?
 
-Với một key nhiều giá trị, tìm từng nguồn đã đặt key. Ví dụ host dùng service:shared-host còn ứng dụng dùng service:checkout. Thêm giá trị mới không chắc xóa giá trị cũ. Thống nhất key mô tả hạ tầng và key mô tả ứng dụng.
+When one key holds multiple values, locate every source setting that key. For example, the host sets `service:shared-host` while the application sets `service:checkout`. Adding a new value does not necessarily overwrite the old one. Align infrastructure keys separately from application keys.
 
-Metrics without Limits có thể giới hạn tag còn query được. Tag không được index có thể vẫn được gửi nhưng không còn là dimension truy vấn tương ứng. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/)
+Metrics without Limits can restrict which tags remain queryable. Unindexed tags may still be submitted yet no longer act as queryable dimensions. [Metrics without Limits](https://docs.datadoghq.com/metrics/metrics-without-limits/)
 
-Do đó, payload có tag nhưng không group được có thể do tag chưa tới như kỳ vọng hoặc do cấu hình indexing. Xác minh đúng nhánh trước khi sửa.
+Consequently, a payload carrying a tag that cannot be grouped may mean the tag never arrived as expected or was excluded by indexing configuration. Verify which branch applies before changing config.
 
-Không bật lại tất cả tag chỉ để thử. Xác định dimension cần thiết, consumer phụ thuộc và tác động usage. Định danh từng request hoặc người dùng không phải cách sửa mặc định cho lỗi identity.
+Do not re-enable every tag just to test. Identify needed dimensions, dependent consumers, and usage impact. Per-request or per-user identifiers are not the default remedy for identity bugs.
 
-## 17. Phân biệt thu thập trùng với va chạm series
+## 17. Distinguish duplicate collection from series collisions
 
-Mô tả identity đang điều tra bằng:
+Describe the identity under investigation as:
 
 ```text
-Tên metric + identity nguồn/resource/host có liên quan
-+ dimensions thực tế + nguồn telemetry/đường nhập nếu áp dụng
+Metric name + relevant source/resource/host identity
++ actual dimensions + telemetry source/intake path if applicable
 ```
 
-Sau đó theo dõi các điểm theo thời gian. Hai dòng cùng tên metric chưa đủ nói trùng.
+Then trace points across time. Two series sharing a metric name is not sufficient proof of duplication.
 
-Datadog lưu ý điểm cùng timestamp trong cùng series có thể ghi đè theo điểm đến sau. OTLP Metrics Intake mô tả rõ trường hợp cùng timestamp theo giây và cùng dimensions chỉ giữ điểm cuối. [Metrics](https://docs.datadoghq.com/metrics/), [OTLP Metrics Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/)
+Datadog notes that points sharing the same timestamp in the same series can overwrite according to the last-arriving point. OTLP Metrics Intake explicitly documents that identical per-second timestamps and dimensions keep only the last point. [Metrics](https://docs.datadoghq.com/metrics/), [OTLP Metrics Intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/)
 
-| Tình huống | Kết quả có thể thấy | Điều tra |
+| Scenario | Possible visible effect | Investigation |
 | --- | --- | --- |
-| Hai tuyến đo cùng đối tượng dưới hai identity | Tổng tăng | Group và liệt kê tuyến |
-| Hai nguồn độc lập bị ép cùng identity/timestamp | Một số giá trị mất hoặc bị thay | Kiểm tra identity và payload gốc |
-| Event vào bộ cộng hai lần trước khi gửi | Count/rate cao | Kiểm tra instrumentation và collector |
-| Cộng các gauge đo lại cùng tài nguyên | Tổng cao hơn thực tế | Kiểm tra đối tượng và aggregator |
+| Two paths measure one object under two identities | Sum inflates | Group and enumerate paths |
+| Two independent sources forced onto same identity/timestamp | Values lost or overwritten | Check identity and raw payloads |
+| Event hits accumulator twice before send | Inflated count/rate | Inspect instrumentation and collector |
+| Summing gauges that re-measure the same resource | Total exceeds reality | Check measured object and aggregator |
 
-Không dựa vào ghi đè để coi retry hoặc hai collector là an toàn; đây không phải hợp đồng deduplication cho mọi đường gửi.
+Do not rely on overwrites to assume retries or dual collectors are harmless; overwrites are not a guaranteed deduplication contract across all delivery paths.
 
-Không thêm tag ngẫu nhiên mỗi điểm để né va chạm. Phân biệt nguồn bằng identity có ý nghĩa hoặc gom các quan sát đúng cách trước khi gửi. Giữ dimension hữu hạn theo mô hình cần đo.
+Do not attach random tags per point to dodge collisions. Differentiate sources with meaningful identities or aggregate observations properly before submission. Keep dimensions bounded according to the measurement model.
 
-## 18. Lập bản đồ tuyến nghi trùng
+## 18. Map suspected duplicate paths
 
-Các cặp cần xem xét:
+Pairs to examine:
 
-- Integration và OpenMetrics cùng đọc một endpoint.
-- Cấu hình static và cấu hình tự phát hiện cùng nhắm một nguồn.
-- Host Agent và collector workload cùng đo tài nguyên dùng chung.
-- Hai Collector nhận cùng dữ liệu rồi export cùng đích.
-- SDK và code thủ công cùng đếm một sự kiện.
-- Metric sinh từ logs/spans trùng ngữ nghĩa metric ứng dụng.
-- Scrape toàn cluster được thực hiện ở nhiều nơi ngoài dự kiến.
+- An integration and OpenMetrics scraping the same endpoint.
+- Static config and Autodiscovery targeting the same source.
+- Host Agent and workload collector both measuring a shared resource.
+- Two Collectors receiving the same data and exporting to the same destination.
+- SDK auto-instrumentation and manual code counting the same event.
+- Log/span-generated metrics overlapping semantically with application metrics.
+- Cluster-wide scrapes running from multiple unintended locations.
 
-Đây là giả thuyết. Một số cơ chế có thể tránh trùng trong phạm vi nhất định; xác minh cấu hình runtime và phiên bản thực tế.
+These are hypotheses. Some mechanisms avoid duplication within certain scopes; verify actual runtime config and versions.
 
-Với mỗi tuyến, ghi nguồn quan sát, đối tượng đo, collector, cơ chế phát hiện cấu hình, check/receiver, exporter, đích, tên metric, identity/tag, nhịp thu thập và owner.
+For each path, document observation source, measured target, collector, config discovery mechanism, check/receiver, exporter, destination, metric name, identity/tags, cadence, and owner.
 
-Không chỉ đếm file: một file có thể sinh nhiều instance; nhiều file chưa chắc đều được nạp. So configcheck, status và tập series thực nhận.
+Do not just count config files: one file can spawn multiple instances, and multiple files may not all load. Compare `configcheck`, `status`, and the actual series received.
 
-Nếu cần thử bỏ một tuyến, chọn phạm vi nhỏ có owner, giữ tuyến còn lại và có cách khôi phục. Không dừng toàn Agent vì một metric nghi trùng. Một thay đổi tốt phải chứng minh giảm phần đo dư mà vẫn giữ độ bao phủ cần thiết.
+If testing removal of one path, pick a narrow scope with an owner, keep the remaining path, and define rollback. Do not stop the entire Agent over one suspected duplicate metric. A valid fix must prove reduced redundant measurement while preserving required coverage.
 
-## 19. Cộng sai không luôn là gửi trùng
+## 19. Incorrect summation is not always duplicate submission
 
-Hai worker cùng đọc queue chung, mỗi worker báo depth 20. Cộng thành 40 không tạo thêm item. Nếu hai worker sở hữu hai queue độc lập, tổng 40 lại có thể đúng.
+Two workers reading a shared queue each report a depth of 20. Summing them to 40 does not create 40 items. If the two workers own two independent queues, a sum of 40 could be accurate.
 
-Câu hỏi quyết định là: “Mỗi series đo một phần độc lập hay đo lại cùng một phần?”
+The deciding question is: "Does each series measure an independent partition or re-measure the same resource?"
 
-Với count, nếu nguồn đối chứng có 100 lần nhận việc nhưng hai nhánh instrumentation đều cộng cùng 100 lần, kết quả 200 là ghi hai lần trước aggregation. Chia query cho hai che triệu chứng và sẽ sai khi một nhánh thay đổi.
+For counts, if a reference shows 100 job pickups yet two instrumentation branches both increment for those same 100 pickups, 200 is double-counting prior to aggregation. Dividing the query by 2 hides the symptom and breaks whenever one branch changes.
 
-Với distribution, lặp một phần quan sát làm phần đó có trọng số lớn hơn. Đường average tình cờ giống trước không đủ chứng minh không trùng; cần kiểm tra lượng quan sát và tập nguồn.
+For distributions, repeating a subset of observations weights that subset more heavily. An average line coincidentally looking unchanged does not prove absence of duplication; inspect observation counts and source sets.
 
-Đối với thống kê tổng hợp cục bộ, không coi trung bình các percentile của instance là percentile toàn hệ thống. Khi thiếu đủ thông tin về tập quan sát và trọng số, một phép cộng hoặc average đơn giản có thể không trả lời câu hỏi mong muốn.
+For locally computed summaries, never treat the average of instance percentiles as a system-wide percentile. Without full observation-set and weighting context, a simple sum or average may fail to answer the intended question.
 
-## 20. Dùng logs và traces làm đối chứng có điều kiện
+## 20. Use logs and traces as conditional cross-checks
 
-Các tín hiệu có thể khác sampling, retention và filter. Đối chiếu cần cùng thời gian, môi trường, định nghĩa event và hiểu độ bao phủ.
+Signals can differ in sampling, retention, and filters. Cross-checks require matching time windows, environments, event definitions, and coverage awareness.
 
-Log “job started” khác số job hoàn tất. Trace có retry khác số giao dịch thành công. Logs chỉ còn một phần trong index không đại diện mọi event đã phát tại nguồn.
+A "job started" log differs from completed jobs. A trace containing retries differs from successful transactions. Logs remaining in an index after exclusions do not represent every event emitted at the source.
 
-Dùng mốc deploy và log cấu hình để tìm thời điểm thay đổi. So identity giữa metric, log và trace để phát hiện tuyến enrichment khác nhau. Với unit, một thao tác có thời lượng biết trước là đầu mối, sau đó vẫn cần kiểm tra số metric thô.
+Use deploy markers and config logs to pinpoint change timestamps. Compare identities across metrics, logs, and traces to catch divergent enrichment paths. For units, an operation with a known duration provides a clue, though raw metric values must still be verified.
 
-Không thêm dữ liệu nhạy cảm hoặc định danh vô hạn vào metric để nối một log riêng lẻ. Đối chứng theo scope, thời gian và nguồn phù hợp thường đủ để kiểm tra giả thuyết.
+Never inject sensitive data or unbounded identifiers into metric tags just to join a single log. Cross-checking by matching scope, time, and source is usually sufficient to test a hypothesis.
 
-## 21. Ba tình huống điều tra
+## 21. Three investigation scenarios
 
-### A. Dashboard trống sau deploy
+### A. Dashboard empty after deploy
 
-Query shop.queue.depth không filter vẫn có điểm mới; thêm env:prod làm mất dữ liệu. Tag thực là env:production, khớp cấu hình vừa thay.
+Unfiltered query for `shop.queue.depth` still shows fresh points; adding `env:prod` drops data. Actual received tag is `env:production`, matching the newly deployed configuration.
 
-Nguyên nhân nằm ở quy ước tag. Thống nhất giá trị, chuyển cấu hình và consumer liên quan, rồi xác minh nguồn mới. Không cần restart mọi Agent hoặc bỏ mọi filter production.
+The root cause lies in tag convention drift. Standardize the value, migrate config and affected consumers, and verify fresh data. You do not need to restart every Agent or strip all production filters.
 
-Hoàn tất khi tag đúng, dashboard và monitor đúng scope hoạt động, và không vô tình kéo nguồn khác vào.
+Done when tags match, properly scoped dashboards and monitors work, and unrelated sources are not pulled in accidentally.
 
-### B. Latency lệch 1.000 lần
+### B. Latency off by 1,000x
 
-Một thao tác khoảng 200 ms trước đây được gửi là 0,2 second. Bản mới gửi 200 nhưng giữ tên, metadata và ngưỡng cũ. Exporter không có chuyển đổi bù.
+An operation taking ~200 ms previously submitted 0.2 seconds. The new release submits 200 while keeping the old name, metadata, and thresholds. The exporter applies no compensating conversion.
 
-Nguyên nhân là hợp đồng nguồn đổi. Sửa instrumentation hoặc chuyển sang tên mới theo kế hoạch tương thích; không chỉ chia một widget cho 1.000.
+The root cause is a changed source contract. Fix instrumentation or migrate to a new metric name per compatibility plan; do not just divide one widget by 1,000.
 
-Hoàn tất khi source, query và consumer cùng diễn giải đúng, có ghi chú mốc lịch sử và ngưỡng cảnh báo đúng unit.
+Done when source, query, and consumers share a consistent interpretation, historical transition timestamps are documented, and alert thresholds match the unit.
 
-### C. Tổng tăng sau khi thêm collector
+### C. Sum doubled after adding a collector
 
-Queue chung không tăng nhưng dashboard cộng hai nhóm identity cùng dao động. Cấu hình runtime cho thấy hai tuyến đọc cùng endpoint. Thử có phạm vi bỏ một tuyến làm tổng đúng mà độ bao phủ vẫn đủ.
+The shared queue did not grow, yet the dashboard sums two identity groups moving in lockstep. Runtime configuration shows two paths scraping the same endpoint. Scoped removal of one path restores the accurate total while maintaining coverage.
 
-Nguyên nhân là mô hình thu thập và phép cộng quan sát cùng đối tượng. Giữ tuyến có owner rõ, loại cấu hình dư và ghi trách nhiệm đo.
+The root cause is the collection model plus summing observations of the same resource. Keep the clearly owned path, remove redundant config, and document measurement ownership.
 
-Hoàn tất khi tập series đúng dự kiến, giá trị khớp đối chứng, consumer không mất dữ liệu và usage được theo dõi sau đủ cửa sổ.
+Done when series match expectations, values match the reference source, consumers lose no data, and usage is observed over an adequate window.
 
-## 22. Mẫu hồ sơ điều tra và thay đổi
+## 22. Investigation and change record template
 
 ```text
 Metric / site / organization:
-Scope và thời gian:
-Ý nghĩa, type, unit, interval dự kiến:
-Query lỗi:
-Query đối chứng:
-Nguồn và đường gửi:
-Phiên bản Agent/SDK/exporter:
+Scope and time range:
+Intended meaning, type, unit, interval:
+Failing query:
+Reference query:
+Source and delivery path:
+Agent/SDK/exporter versions:
 
-Bằng chứng tại nguồn:
-Bằng chứng collector/check:
-Bằng chứng gửi/intake:
-Tag và identity thực nhận:
-Thay đổi gần thời điểm bắt đầu:
+Source evidence:
+Collector/check evidence:
+Delivery/intake evidence:
+Actual received tags and identity:
+Changes near start time:
 
-Giả thuyết:
-Phép thử có phạm vi:
-Kết quả:
-Nguyên nhân được xác nhận:
-Thay đổi:
+Hypothesis:
+Scoped test:
+Result:
+Confirmed root cause:
+Change:
 Owner:
-Cách khôi phục và điều kiện dừng:
-Kiểm chứng source/query/monitor/usage:
-Hạn chế còn lại:
+Rollback procedure and stop conditions:
+Verification across source/query/monitor/usage:
+Remaining limitations:
 ```
 
-Tách điều quan sát được khỏi suy luận. “Tổng tăng sau deploy” là quan sát; “collector mới gây trùng” còn cần kiểm chứng.
+Separate observations from inferences. "Total jumped after deploy" is an observation; "the new collector caused duplication" still requires verification.
 
-Nếu cần hỗ trợ, chuẩn bị query đã lược bỏ dữ liệu nhạy cảm, timestamps, phiên bản, lỗi có liên quan và các phép thử đã làm. Không tự động gửi flare hoặc toàn bộ cấu hình ra ngoài. Công cụ thu thập chẩn đoán có thể bao gồm thêm dữ liệu; chỉ sử dụng theo phạm vi hỗ trợ đã được thống nhất.
+If escalation is needed, prepare redacted queries, timestamps, versions, relevant errors, and tests already performed. Do not automatically ship flares or full configs externally. Diagnostic bundles may include broader data; use them only within agreed support scope.
 
-## 23. Kiểm chứng sau khi sửa
+## 23. Post-fix verification
 
-| Trục kiểm chứng | Bằng chứng đạt |
+| Verification axis | Passing evidence |
 | --- | --- |
-| Hiện diện | Điểm mới tới trong nhịp dự kiến |
-| Giá trị | Khớp nguồn đối chứng cùng scope/cửa sổ |
-| Type và unit | Phép đo biết trước được đọc nhất quán |
-| Tag | Filter/group cần thiết trả đúng tập nguồn |
-| Identity | Các nguồn độc lập được phân biệt đúng |
-| Thu thập trùng | Mỗi phần cần đo có tuyến chịu trách nhiệm rõ |
-| Consumer | Dashboard, monitor và SLO liên quan còn đúng |
-| Chi phí | Không tăng dimension/volume ngoài dự kiến |
+| Presence | Fresh points arrive on expected cadence |
+| Value | Matches reference source in same scope/window |
+| Type and unit | Known measurement reads consistently |
+| Tags | Required filters/groupings return expected sources |
+| Identity | Independent sources stay properly distinguished |
+| Duplicate collection | Each measured slice has one clearly owned path |
+| Consumers | Linked dashboards, monitors, and SLOs remain accurate |
+| Cost | No unexpected rise in dimensions or volume |
 
-Chờ đủ chu kỳ phát, gửi và tổng hợp của nguồn. Một điểm đúng chưa chứng minh hành vi ổn định qua restart, rollout hoặc thay đổi tải.
+Wait through full emission, submission, and aggregation cycles of the source. One accurate point does not prove stability across restarts, rollouts, or load shifts.
 
-Nếu đổi tag/type/unit của metric dùng chung, kiểm tra consumer và ghi mốc thay đổi. Nếu không có khả năng diễn giải lịch sử nhất quán, nêu giới hạn và dùng kế hoạch chuyển metric phù hợp.
+If changing tags, type, or unit of a shared metric, audit consumers and document the transition timestamp. Where historical data cannot be interpreted uniformly, document the limitation and follow an appropriate metric migration plan.
 
-Monitor xanh không tự chứng minh nguồn khỏe: nó có thể xanh do mất dữ liệu hoặc scope sai. Tiêu chí hoàn tất phải dựa trên hợp đồng metric và bằng chứng đã thống nhất.
+A green monitor alone does not prove the source is healthy: it may be green due to missing data or wrong scope. Completion criteria must rest on the metric contract and agreed evidence.
 
-## 24. Bài thực hành
+## 24. Lab exercise
 
-Trong môi trường lab hoặc trên giấy, chọn một gauge và một count giả định. Với mỗi metric, viết ý nghĩa, type, unit, tag, identity, nhịp gửi và query đối chứng.
+In a lab environment or on paper, pick one hypothetical gauge and one count. For each metric, write its meaning, type, unit, tags, identity, submission cadence, and reference query.
 
-Giải thích cách điều tra lần lượt:
+Explain step by step how to investigate:
 
-1. Query không filter có dữ liệu, filter env thì không.
-2. Nguồn gửi thời lượng 500 nhưng consumer chờ second.
-3. Count trong cửa sổ nhỏ hơn số event vì đang xem rate.
-4. Hai collector đo cùng queue dưới hai identity.
-5. Hai nguồn độc lập gửi vào cùng identity/timestamp.
-6. Metric mất một số điểm ngay sau restart Collector.
+1. Unfiltered query has data; filtering by `env` returns nothing.
+2. Source submits duration 500, while consumers expect seconds.
+3. Count in a window looks smaller than event count because you are viewing a rate.
+4. Two collectors measure the same queue under two identities.
+5. Two independent sources submit under the same identity/timestamp.
+6. Metric drops several points right after Collector restart.
 
-Với mỗi tình huống, ghi một bằng chứng tại nguồn, một phép thử có phạm vi và tiêu chí hoàn tất. Không sửa bằng cách điền zero, chia đôi mọi query hoặc thêm tag ngẫu nhiên.
+For each case, record one piece of source evidence, one scoped test, and completion criteria. Do not fix by filling zeros, halving every query, or adding random tags.
 
-Sản phẩm bài tập là một lập luận nối từ triệu chứng tới điểm lỗi, thay đổi và kiểm chứng. Quy trình này giúp giữ độ tin cậy của dashboard và cảnh báo, đồng thời tránh phát sinh thêm dữ liệu hoặc chi phí chỉ để che một sai sót trong cách đo.
+The deliverable is an argument linking symptom to failure point, change, and verification. This workflow protects dashboard and alert reliability while avoiding extra data or cost just to mask a measurement flaw.

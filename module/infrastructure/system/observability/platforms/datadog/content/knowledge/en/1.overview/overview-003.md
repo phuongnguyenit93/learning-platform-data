@@ -1,37 +1,37 @@
-# Metrics, logs, traces, profiles và sự kiện thay đổi
+# Metrics, Logs, Traces, Profiles, and Change Events
 
-Một yêu cầu thanh toán chậm có thể để lại nhiều dấu vết: biểu đồ độ trễ tăng, một dòng log báo timeout, một trace cho thấy truy vấn cơ sở dữ liệu kéo dài, một profile cho thấy thời gian CPU tập trung vào mã hóa dữ liệu và một sự kiện ghi nhận phiên bản vừa được triển khai. Các tín hiệu này cùng mô tả hệ thống nhưng trả lời những câu hỏi khác nhau.
+A slow payment request can leave multiple trails: a rising latency chart, a log line reporting a timeout, a trace showing a prolonged database query, a profile showing CPU time concentrated in data encryption, and an event recording a newly deployed version. These signals describe the same system yet answer different questions.
 
-Trong phạm vi học Datadog để quan sát hạ tầng và ứng dụng, điều cần nắm là lựa chọn đúng tín hiệu cho từng câu hỏi, nhận biết giới hạn của nó và nối các tín hiệu thành một cuộc điều tra có căn cứ. Thu thập thật nhiều dữ liệu không tự động tạo ra khả năng quan sát tốt; dữ liệu phải có ngữ cảnh chung, đủ chất lượng và được giữ ở mức chi phí phù hợp.
+Within the scope of learning Datadog to observe infrastructure and applications, what matters is choosing the right signal for each question, recognizing its limitations, and connecting signals into an evidence-based investigation. Collecting massive amounts of data does not automatically produce good observability; data must have shared context, sufficient quality, and be kept at an appropriate cost.
 
-## 1. Năm loại tín hiệu và vai trò của chúng
+## 1. Five signal types and their roles
 
-| Tín hiệu | Đơn vị thông tin điển hình | Câu hỏi thường trả lời | Giới hạn cần nhớ |
+| Signal | Typical unit of information | Questions typically answered | Limits to keep in mind |
 | --- | --- | --- | --- |
-| Metrics | Giá trị số theo thời gian, gắn với các chiều phân loại | Hệ thống đang khỏe hay xấu đi? Mức độ và phạm vi ảnh hưởng là bao nhiêu? | Dữ liệu tổng hợp thường không giữ đầy đủ chi tiết của từng yêu cầu |
-| Logs | Bản ghi về một hành động, trạng thái hoặc lỗi tại một thời điểm | Trong yêu cầu hoặc thành phần này đã xảy ra chuyện gì? | Có thể thiếu ngữ cảnh, quá nhiều nhiễu hoặc không được ghi ở nhánh cần điều tra |
-| Traces | Chuỗi span có quan hệ cha con hoặc quan hệ liên kết | Một công việc đi qua những thành phần nào và thời gian nằm ở đâu? | Phụ thuộc instrumentation, truyền ngữ cảnh và chiến lược lấy mẫu |
-| Profiles | Các mẫu thực thi được gom theo hàm hoặc ngăn xếp gọi | Bên trong tiến trình, mã nào tiêu thụ tài nguyên hoặc thời gian? | Chỉ phản ánh tài nguyên, runtime và khoảng thời gian mà profiler thực sự quan sát |
-| Sự kiện thay đổi | Bản ghi triển khai, cấu hình, mở rộng tài nguyên hoặc thay đổi vận hành | Có thay đổi nào gần thời điểm hệ thống bắt đầu khác đi? | Trùng thời điểm chưa chứng minh được quan hệ nhân quả |
+| Metrics | Numerical values over time, tagged with classification dimensions | Is the system healthy or degrading? What is the magnitude and scope of impact? | Aggregated data usually does not retain full details of individual requests |
+| Logs | Records of an action, state, or error at a point in time | What happened in this request or component? | May lack context, contain too much noise, or omit logging in the branch under investigation |
+| Traces | Chains of spans with parent-child or linked relationships | Which components did a unit of work traverse and where did time go? | Depends on instrumentation, context propagation, and sampling strategy |
+| Profiles | Execution samples grouped by function or call stack | Inside the process, which code consumes resources or time? | Reflects only the resources, runtime, and time interval actually observed by the profiler |
+| Change events | Records of deployments, configuration, resource scaling, or operational changes | Did any change occur near the time the system began behaving differently? | Coincidence in time does not prove causality |
 
-Có thể nhớ luồng điều tra phổ biến như sau:
+A common investigative flow to remember is:
 
-> Metrics phát hiện biểu hiện; traces định vị đường đi; logs giải thích tình huống cụ thể; profiles đi sâu vào việc thực thi; sự kiện thay đổi cung cấp bối cảnh vận hành.
+> Metrics detect symptoms; traces locate the path; logs explain the specific situation; profiles drill into execution; change events provide operational context.
 
-Đây là cách phối hợp, không phải thứ tự bắt buộc. Một cảnh báo từ log có thể là điểm bắt đầu. Một thay đổi có rủi ro cao có thể là lý do chủ động mở dashboard trước khi phát sinh cảnh báo.
+This is a coordination pattern, not a mandatory sequence. A log-based alert can be the starting point. A high-risk change can be a reason to proactively open a dashboard before an alert fires.
 
-Trong Datadog, các tín hiệu thường được làm việc qua những khả năng như Metrics, Log Management, APM, Continuous Profiler, dashboard và các góc nhìn sự kiện hoặc triển khai. Việc có thể chuyển từ góc nhìn này sang góc nhìn khác phụ thuộc vào tích hợp, dữ liệu và cấu hình đã bật, không chỉ vào việc chúng cùng nằm trong một sản phẩm.
+In Datadog, signals are typically worked with through capabilities such as Metrics, Log Management, APM, Continuous Profiler, dashboards, and event or deployment views. Being able to pivot from one view to another depends on enabled integrations, data, and configuration—not merely on residing within the same product.
 
-## 2. Metrics: mô tả trạng thái và xu hướng bằng số
+## 2. Metrics: describing state and trends numerically
 
-### 2.1. Một metric có ý nghĩa khi có đủ ngữ cảnh
+### 2.1. A metric is meaningful with sufficient context
 
-Một điểm dữ liệu có thể được hình dung như sau:
+A data point can be visualized as follows:
 
 ```text
 metric: shop.checkout.requests
 value: 420
-interval: 60 giây
+interval: 60 seconds
 unit: request
 labels/tags:
   env:prod
@@ -40,63 +40,63 @@ labels/tags:
   outcome:success
 ```
 
-Điểm dữ liệu cho biết có 420 yêu cầu thành công trong khoảng thu thập được mô tả. Nó không tương đương với “420 request mỗi giây”. Đơn vị, khoảng tổng hợp và cách metric được gửi quyết định cách diễn giải giá trị.
+The data point indicates there were 420 successful requests during the described collection interval. It is not equivalent to "420 requests per second." The unit, aggregation interval, and how the metric is submitted determine how the value is interpreted.
 
-Tên metric mô tả đại lượng; tag tạo ra các lát cắt để so sánh. Một metric độ trễ tổng thể có thể chưa chỉ ra vấn đề, nhưng tách theo service, region hoặc phiên bản có thể cho thấy một nhóm đang xấu đi. Ngược lại, thêm mọi thông tin vào tag có thể tạo ra quá nhiều chuỗi thời gian.
+The metric name describes the quantity; tags create slices for comparison. An overall latency metric may not reveal a problem, whereas splitting by service, region, or version may show one cohort degrading. Conversely, adding every detail into tags can generate excessive time series.
 
-### 2.2. Phân biệt các kiểu đại lượng
+### 2.2. Distinguishing metric types
 
-| Kiểu đại lượng | Ý nghĩa | Ví dụ | Lưu ý khi đọc |
+| Metric type | Meaning | Example | Notes when reading |
 | --- | --- | --- | --- |
-| Gauge | Giá trị tại thời điểm quan sát | Dung lượng bộ nhớ, số kết nối đang mở | Tổng hoặc trung bình có hợp nghĩa hay không phụ thuộc đại lượng |
-| Count | Số lần xảy ra trong một khoảng | Số request, số lỗi, số job hoàn thành | Cần biết khoảng đếm và cách dữ liệu được gửi |
-| Rate | Số lần trên một đơn vị thời gian | Request/giây, byte/giây | Không tiếp tục chia cho thời gian nếu giá trị đã là rate |
-| Phân bố giá trị | Tập quan sát của một đại lượng | Độ trễ request, kích thước payload | Có thể dùng percentile để thấy phần đuôi phân bố |
+| Gauge | Value at the time of observation | Memory usage, open connections | Whether sum or average makes sense depends on the quantity |
+| Count | Number of occurrences in an interval | Request count, error count, completed jobs | Must know the counting interval and how data is submitted |
+| Rate | Occurrences per unit of time | Requests/sec, bytes/sec | Do not divide by time again if the value is already a rate |
+| Value distribution | Set of observations of a quantity | Request latency, payload size | Percentiles can be used to see the tail of the distribution |
 
-Trong Datadog có các kiểu metric và cơ chế tổng hợp như histogram và distribution. Khi dùng chúng, cần kiểm tra phạm vi tổng hợp và khả năng truy vấn của kiểu dữ liệu được chọn. Không giả định hai biểu đồ cùng tên “p95” đều được tính trên cùng tập quan sát.
+In Datadog, there are metric types and aggregation mechanisms such as histograms and distributions. When using them, verify the aggregation scope and query capabilities of the selected data type. Do not assume two charts both labeled "p95" are computed over the exact same set of observations.
 
-Giả sử có 100 request: 95 request mất 100 ms, còn 5 request mất 5 giây. Trung bình là 345 ms. Chỉ nhìn trung bình có thể che khuất trải nghiệm rất chậm của một nhóm người dùng. Các percentile như p95 hoặc p99 giúp quan sát phần đuôi, nhưng vẫn phải đọc cùng lưu lượng và kích thước mẫu.
+Suppose there are 100 requests: 95 requests take 100 ms, while 5 requests take 5 seconds. The average is 345 ms. Looking only at the average can hide a very slow experience for a group of users. Percentiles like p95 or p99 help observe the tail, yet they must still be read alongside throughput and sample size.
 
-**Không lấy trung bình các p95 của từng máy để gọi đó là p95 toàn hệ thống.** Percentile của tập hợp gộp cần được tính từ thông tin phân bố phù hợp. Tương tự, tỷ lệ lỗi toàn hệ thống phải dựa trên tổng số lỗi và tổng số yêu cầu trong cùng phạm vi, thay vì trung bình không trọng số tỷ lệ của các máy có lưu lượng khác nhau.
+**Do not average the p95 values of individual hosts and call that the system-wide p95.** The percentile of a combined set must be computed from appropriate distribution information. Similarly, a system-wide error rate must be derived from total errors and total requests within the same scope, rather than an unweighted average of rates across hosts carrying different traffic volumes.
 
 ```text
 error_ratio = failed_requests / total_requests
 error_percent = error_ratio × 100
 ```
 
-Khi xây biểu đồ hoặc cảnh báo, hai vế phải dùng cùng cửa sổ thời gian, cùng môi trường, cùng định nghĩa request và cùng phạm vi dịch vụ. Nếu không có request, cần xác định rõ cách xử lý mẫu số bằng 0 thay vì coi kết quả là tỷ lệ lỗi bằng 0.
+When building charts or alerts, both numerator and denominator must share the same time window, environment, request definition, and service scope. If there are zero requests, explicitly define how a zero denominator is handled instead of treating the result as a 0% error rate.
 
-### 2.3. Metrics phù hợp với việc gì?
+### 2.3. What are metrics suited for?
 
-Các nhóm câu hỏi điển hình gồm:
+Typical groups of questions include:
 
-- Lưu lượng tăng hay giảm, bắt đầu từ lúc nào và ở đâu?
-- Tỷ lệ lỗi và độ trễ có vượt mức chấp nhận được không?
-- CPU, bộ nhớ, I/O, kết nối hoặc hàng đợi có tiến gần giới hạn không?
-- Một phiên bản mới có khác phiên bản trước không?
-- Tác động có xuất hiện ở nhiều service hay chỉ một vùng triển khai?
+- Is traffic rising or falling, when did it start, and where?
+- Do error rates and latency exceed acceptable levels?
+- Are CPU, memory, I/O, connections, or queues approaching limits?
+- Does a new version differ from the previous version?
+- Does the impact appear across multiple services or only one deployment region?
 
-Metrics thường là điểm xuất phát tốt cho dashboard, theo dõi xu hướng và cảnh báo. Tuy nhiên, biểu đồ CPU tăng chỉ cho biết một biểu hiện. Nó chưa chỉ ra hàm nào dùng CPU, request nào kích hoạt nó hoặc thay đổi nào gây ra tình trạng đó.
+Metrics are usually a good starting point for dashboards, trend tracking, and alerts. However, a rising CPU chart only indicates a symptom. It does not yet reveal which function consumes CPU, which request triggers it, or which change caused the state.
 
-### 2.4. Tần suất và phép tổng hợp có thể làm thay đổi câu chuyện
+### 2.4. Frequency and aggregation can change the story
 
-Một đợt lỗi kéo dài 10 giây có thể bị làm phẳng nếu nhìn dữ liệu theo trung bình 5 phút. Giá trị lớn nhất có thể làm nổi bật đỉnh nhưng không thể hiện thời lượng tác động. Tổng phù hợp với số lượng trong khoảng, nhưng thường không phù hợp để cộng các tỷ lệ phần trăm giữa những máy độc lập.
+A 10-second spike of errors can be smoothed out when viewed as a 5-minute average. Maximum values highlight peaks but do not show the duration of impact. Sum works for counts over an interval, yet is generally inappropriate for summing percentages across independent hosts.
 
-Khi đọc một widget, hãy kiểm tra cả:
+When reading a widget, check all of the following:
 
-1. Phạm vi tag được lọc.
-2. Đại lượng và đơn vị đang hiển thị.
-3. Phép tổng hợp giữa các chuỗi dữ liệu.
-4. Phép tổng hợp theo thời gian và độ rộng cửa sổ.
-5. Ý nghĩa của khoảng trống dữ liệu.
+1. Filtered tag scope.
+2. Quantity and unit being displayed.
+3. Aggregation across series.
+4. Time aggregation and window width.
+5. Meaning of data gaps.
 
-Không có điểm dữ liệu có thể là mất thu thập, thành phần đã dừng, không phát sinh hoạt động hoặc metric không được phát ở khoảng đó. Nó không mặc nhiên có nghĩa là giá trị bằng 0.
+Missing data points can mean lost collection, a stopped component, no activity occurring, or the metric not being emitted during that interval. It does not automatically mean the value is 0.
 
-## 3. Logs: ghi lại chi tiết của một tình huống
+## 3. Logs: recording details of a situation
 
-### 3.1. Log có cấu trúc giúp truy vấn và kết nối
+### 3.1. Structured logs enable querying and correlation
 
-Một dòng văn bản như `checkout failed` giúp biết có lỗi nhưng chưa đủ để điều tra. Log có cấu trúc có thể giữ các thuộc tính cần thiết một cách nhất quán:
+A plain text line like `checkout failed` tells you an error occurred, but is not enough to investigate. Structured logs can preserve required attributes consistently:
 
 ```json
 {
@@ -114,119 +114,119 @@ Một dòng văn bản như `checkout failed` giúp biết có lỗi nhưng chư
 }
 ```
 
-Đây là ví dụ thiết kế nội dung log, không phải cấu hình tự động bảo đảm Datadog nhận dạng mọi trường. Pipeline tiếp nhận và phân tích cần diễn giải đúng timestamp, mức độ lỗi, service và các thuộc tính liên quan.
+This is an example of log content design, not an automatic configuration guaranteeing Datadog recognizes every field. Ingestion and parsing pipelines must properly interpret the timestamp, severity level, service, and related attributes.
 
-Trong Datadog, việc lọc log theo service, môi trường, phiên bản hoặc thuộc tính lỗi có ý nghĩa khi dữ liệu đã được phân tích đúng. Một trường có mặt trong chuỗi JSON nhưng chưa được phân tích theo cách mong muốn có thể không hoạt động như thuộc tính có thể tìm kiếm, phân nhóm hoặc liên kết mà người vận hành kỳ vọng.
+In Datadog, filtering logs by service, environment, version, or error attributes is meaningful once the data has been parsed properly. A field present inside a JSON string that has not been parsed as intended may not behave as a searchable, groupable, or correlatable attribute as operators expect.
 
-### 3.2. Mức độ log cần phản ánh hành động vận hành
+### 3.2. Log levels should reflect operational action
 
-- `DEBUG`: chi tiết phục vụ chẩn đoán, thường có khối lượng lớn.
-- `INFO`: các mốc hoạt động có giá trị, như job hoàn tất hoặc trạng thái quan trọng đã thay đổi.
-- `WARN`: điều kiện bất thường hoặc suy giảm nhưng thao tác có thể vẫn hoàn thành.
-- `ERROR`: một thao tác thất bại, cần có thông tin để hiểu và xử lý.
+- `DEBUG`: diagnostic details, typically high volume.
+- `INFO`: valuable operational milestones, such as job completion or significant state changes.
+- `WARN`: abnormal or degraded conditions where the operation may still complete.
+- `ERROR`: a failed operation requiring information to understand and address.
 
-Nếu mọi lần thử lại đều được ghi `ERROR`, cảnh báo có thể phản ánh cả lỗi trung gian đã phục hồi. Nếu chỉ ghi log cuối cùng mà bỏ hết nguyên nhân trước đó, cuộc điều tra có thể thiếu bằng chứng. Chính sách log cần thống nhất về vòng đời thao tác, retry và ý nghĩa của lỗi đối với người dùng.
+If every retry attempt is logged as `ERROR`, alerts may reflect transient errors that recovered. If only the final failure is logged while discarding earlier causes, the investigation may lack evidence. Logging policies must align on operation lifecycles, retries, and what errors mean to users.
 
-### 3.3. Nối log với trace
+### 3.3. Connecting logs to traces
 
-Log thường là nơi chứa thông báo lỗi, mã trả về, trạng thái nghiệp vụ và stack trace. Để đi từ một trace sang đúng log, ứng dụng cần đưa ngữ cảnh trace vào log và pipeline cần nhận diện đúng các trường tương quan. Với cách tích hợp phù hợp, Datadog có thể dùng các định danh trace và span để tạo đường dẫn qua lại.
+Logs often hold error messages, return codes, business state, and stack traces. To go from a trace to the exact log, the application must inject trace context into logs and the pipeline must recognize the correlation fields. With proper integration, Datadog can use trace and span identifiers to build cross-navigation links.
 
-Các điểm cần kiểm tra gồm:
+Points to verify include:
 
-- Log được ghi trong đúng ngữ cảnh của request hoặc tác vụ.
-- Thư viện logging có nhận ngữ cảnh từ tracer hay chưa.
-- Tên trường, kiểu biểu diễn và định dạng ID tương thích với tích hợp đang dùng.
-- Thông tin service và môi trường nhất quán giữa log và trace.
-- Trace hoặc log liên quan còn nằm trong phạm vi lưu giữ và truy cập.
+- The log is written within the right request or task context.
+- The logging library receives context from the tracer.
+- Field names, representations, and ID formats are compatible with the integration in use.
+- Service and environment metadata are consistent between logs and traces.
+- Related traces or logs remain within retention and access scope.
 
-`request_id` do ứng dụng tạo có ích cho truy vết nội bộ, nhưng nó không tự trở thành trace ID. Không chuyển đổi hoặc cắt ngắn ID tùy ý chỉ để hai trường trông giống nhau.
+An application-generated `request_id` is useful for internal tracing, but it does not automatically become a trace ID. Do not arbitrarily transform or truncate IDs just to make two fields look alike.
 
-### 3.4. Giới hạn của bằng chứng từ log
+### 3.4. Limits of log evidence
 
-Không tìm thấy log không chứng minh rằng thao tác không xảy ra. Có thể nhánh đó không ghi log, mức log bị lọc, agent hoặc đường truyền gặp vấn đề, timestamp sai, dữ liệu chưa đến hoặc bộ lọc tìm kiếm không khớp.
+Not finding a log does not prove an operation did not happen. That branch might not log, the log level may be filtered, the agent or transport may have issues, timestamps may be wrong, data may not have arrived yet, or search filters may not match.
 
-Khối lượng log cũng có thể tăng vì logging thay đổi mà không có thay đổi tương ứng về lưu lượng thực tế. Vì vậy, số dòng log chỉ nên được dùng làm đại diện cho số request khi có quy ước rõ ràng và biết các trường hợp phát sinh nhiều hoặc thiếu dòng.
+Log volume can also rise because logging changed without a corresponding change in real traffic. Therefore, log line counts should only be used as a proxy for request counts when there is a clear convention and known edge cases that generate extra or missing lines.
 
-Tránh ghi mật khẩu, token, khóa bí mật, nội dung thanh toán hoặc dữ liệu cá nhân không cần thiết. Các định danh chi tiết có thể cần cho điều tra, nhưng phải lựa chọn có chủ đích, giới hạn truy cập và tuân theo chính sách lưu giữ dữ liệu.
+Avoid logging passwords, tokens, secret keys, payment payloads, or unnecessary personal data. Detailed identifiers may be needed for investigations, but must be chosen intentionally, access-controlled, and governed by data retention policies.
 
-## 4. Traces: theo dõi một công việc qua nhiều thành phần
+## 4. Traces: following a unit of work across components
 
-### 4.1. Trace và span là gì?
+### 4.1. What are traces and spans?
 
-Một trace mô tả việc thực thi của một request hoặc một công việc được theo dõi. Trace gồm các span. Mỗi span thường đại diện cho một thao tác có thời điểm bắt đầu, thời lượng, thuộc tính và quan hệ với các span khác.
+A trace describes the execution of a monitored request or job. A trace consists of spans. Each span typically represents an operation with a start time, duration, attributes, and relationships with other spans.
 
 ```text
-Trace: một lần gọi POST /checkout
-└─ checkout-api: xử lý yêu cầu
-   ├─ kiểm tra giỏ hàng
-   ├─ gọi inventory-api
-   │  └─ truy vấn kho hàng
-   ├─ gọi payment-gateway
-   └─ ghi đơn hàng
-      └─ truy vấn cơ sở dữ liệu
+Trace: one POST /checkout call
+└─ checkout-api: handle request
+   ├─ validate cart
+   ├─ call inventory-api
+   │  └─ query inventory
+   ├─ call payment-gateway
+   └─ write order
+      └─ database query
 ```
 
-Trace phân tán có thể đi qua nhiều tiến trình và service. Để giữ được liên kết, ngữ cảnh cần được truyền qua HTTP, RPC, hàng đợi hoặc cơ chế giao tiếp khác bằng phương thức phù hợp với thư viện và giao thức đang dùng.
+A distributed trace can cross multiple processes and services. To preserve linkage, context must be propagated over HTTP, RPC, queues, or other communication mechanisms using methods suitable for the libraries and protocols in use.
 
-Với xử lý bất đồng bộ, tác vụ nền có thể không nằm gọn trong thời gian sống của request ban đầu. Quan hệ cha con hoặc liên kết giữa các công việc cần phản ánh ngữ nghĩa thực thi, thay vì ép mọi tác vụ thành một chuỗi đồng bộ.
+For asynchronous processing, background tasks may not fit inside the lifetime of the initial request. Parent-child or linked relationships between units of work should reflect execution semantics rather than forcing every task into a synchronous chain.
 
-### 4.2. Đọc trace để định vị thời gian
+### 4.2. Reading traces to locate time
 
-Trong APM, một trace có thể giúp trả lời:
+In APM, a trace can help answer:
 
-- Request chậm nằm ở service nào?
-- Lời gọi cơ sở dữ liệu hoặc dịch vụ bên ngoài chiếm bao nhiêu thời gian?
-- Có retry, gọi lặp hoặc quá nhiều lời gọi nhỏ không?
-- Lỗi bắt đầu ở đâu và truyền lên những lớp nào?
-- Các span thiếu có làm mất một đoạn quan trọng của đường đi không?
+- Which service is the slow request in?
+- How much time do database or external service calls take?
+- Are there retries, repeated calls, or too many small calls?
+- Where did the error originate and which layers did it propagate through?
+- Do missing spans leave a blind spot in an important segment of the path?
 
-Không cộng đơn giản thời lượng của mọi span để suy ra tổng độ trễ. Span cha có thể bao gồm thời gian của span con; nhiều span con cũng có thể chạy song song. Phần ảnh hưởng đến thời gian hoàn thành phụ thuộc đường thực thi và những thao tác đang chặn kết quả.
+Do not simply sum the durations of all spans to infer total latency. A parent span may include the duration of child spans; multiple child spans may also run in parallel. What impacts completion time depends on the execution path and operations blocking the result.
 
-Ví dụ, hai lời gọi song song mất 300 ms và 500 ms thường không khiến request chờ tổng cộng 800 ms chỉ vì hai con số cộng lại bằng 800. Cần đọc vị trí bắt đầu, kết thúc và quan hệ chờ giữa các thao tác.
+For example, two parallel calls taking 300 ms and 500 ms usually do not make the request wait 800 ms in total just because the two numbers add up to 800. You must read start times, end times, and waiting dependencies between operations.
 
-### 4.3. Instrumentation quyết định điều gì có thể thấy
+### 4.3. Instrumentation determines what can be seen
 
-Instrumentation tự động có thể tạo span cho các thư viện và framework được hỗ trợ. Span tùy chỉnh có thể làm rõ những đoạn nghiệp vụ mà instrumentation mặc định chưa thể hiện, như tính giá, tổng hợp dữ liệu hoặc chờ một nguồn lực nội bộ.
+Automatic instrumentation can generate spans for supported libraries and frameworks. Custom spans can clarify business logic segments that default instrumentation does not expose, such as pricing calculations, data aggregation, or waiting on an internal resource.
 
-Tuy nhiên, một span bao ngoài dài 3 giây chỉ cho biết đoạn đó mất 3 giây. Nếu không có thông tin bên trong, không thể khẳng định nguyên nhân là CPU, khóa, I/O hay dịch vụ phụ thuộc.
+However, a 3-second wrapper span only reveals that the segment took 3 seconds. Without internal details, you cannot conclude whether the cause is CPU, locks, I/O, or a downstream service.
 
-Chọn tên thao tác và resource ổn định. Chẳng hạn, tuyến `/orders/{order_id}` có tính khái quát hơn `/orders/983724`. Định danh đơn hàng có thể là thuộc tính phục vụ điều tra theo chính sách dữ liệu, nhưng không nên làm cho mỗi request trở thành một tên resource hoàn toàn mới.
+Choose stable operation and resource names. For example, the route `/orders/{order_id}` is more general than `/orders/983724`. Order identifiers can serve as investigative attributes per data policy, but should not turn every request into a brand-new resource name.
 
-### 4.4. Lấy mẫu trace và cách diễn giải
+### 4.4. Trace sampling and interpretation
 
-Tracing có thể tạo ra lượng dữ liệu lớn. Hệ thống có thể áp dụng các cơ chế lấy mẫu hoặc lựa chọn trace để tiếp nhận, lập chỉ mục hay lưu giữ. Cơ chế cụ thể phụ thuộc cấu hình và đường thu thập.
+Tracing can generate large data volumes. Systems may apply sampling or selection mechanisms to ingest, index, or retain traces. Specific mechanisms depend on configuration and collection paths.
 
-Hệ quả vận hành cần nhớ:
+Operational consequences to keep in mind:
 
-- Không thấy trace của một request không đủ để kết luận request không tồn tại.
-- Một vài trace chậm minh họa được tình huống, nhưng chưa cho biết bao nhiêu phần trăm request bị ảnh hưởng.
-- Tỷ lệ lỗi tính từ danh sách trace được giữ có thể bị lệch nếu tập trace ưu tiên giữ lỗi hoặc request chậm.
-- Metrics được tạo từ tracing và danh sách trace có thể được tính ở các giai đoạn xử lý khác nhau; phải kiểm tra nguồn dữ liệu trước khi đối chiếu số lượng.
+- Not seeing a trace for a request is insufficient to conclude the request did not exist.
+- A few slow traces illustrate a scenario, but do not tell what percentage of requests are affected.
+- Error rates calculated from retained traces may be skewed if the trace set prioritizes retaining errors or slow requests.
+- Metrics generated from tracing and trace lists may be computed at different processing stages; check the data source before reconciling counts.
 
-Dùng metrics phù hợp để đánh giá quy mô ảnh hưởng; dùng các trace đại diện để hiểu đường thực thi. Hai vai trò này bổ sung cho nhau.
+Use appropriate metrics to gauge impact scale; use representative traces to understand execution paths. These two roles complement each other.
 
-## 5. Profiles: nhìn vào hoạt động bên trong tiến trình
+## 5. Profiles: looking inside process activity
 
-### 5.1. Profile quan sát điều gì?
+### 5.1. What do profiles observe?
 
-Profiler thu thập các mẫu về quá trình thực thi trong một khoảng thời gian rồi tổng hợp theo hàm hoặc stack gọi. Tùy runtime, bộ thu thập và cấu hình, dữ liệu có thể liên quan đến CPU, thời gian thực trôi qua, cấp phát bộ nhớ, tranh chấp khóa hoặc các loại tài nguyên khác.
+A profiler collects execution samples over a period of time and aggregates them by function or call stack. Depending on the runtime, collector, and configuration, data may relate to CPU, wall-clock time, memory allocations, lock contention, or other resource types.
 
-Continuous Profiler của Datadog giúp quan sát profile theo thời gian đối với các môi trường và runtime được hỗ trợ. Không nên giả định mọi ngôn ngữ đều có cùng loại profile hoặc mọi loại profile đều được bật mặc định.
+Datadog Continuous Profiler enables observing profiles over time for supported environments and runtimes. Do not assume every language supports the same profile types or that all profile types are enabled by default.
 
-Profile có thể trả lời những câu hỏi như:
+Profiles can answer questions such as:
 
-- Hàm nào chiếm phần lớn CPU trong khoảng sự cố?
-- Mã nào cấp phát nhiều bộ nhớ?
-- Một thay đổi có làm tăng việc chuyển đổi hoặc sao chép dữ liệu không?
-- Phần thời gian thực thi được quan sát tập trung ở những stack nào?
+- Which functions consumed most CPU during the incident window?
+- Which code allocated large amounts of memory?
+- Did a change increase data serialization or copying?
+- Which stacks concentrated the observed execution time?
 
-### 5.2. Hiểu flame graph
+### 5.2. Understanding flame graphs
 
-Flame graph thường biểu diễn các stack đã được tổng hợp. Chiều rộng biểu thị trọng số mẫu hoặc đại lượng đang xem; chiều cao thể hiện độ sâu stack. Nó thường không phải một dòng thời gian từ trái sang phải.
+Flame graphs typically represent aggregated call stacks. Width represents sample weight or the metric being viewed; height represents stack depth. It is usually not a left-to-right timeline.
 
-Một khối rộng không tự nói rằng hàm đó chậm với từng lần gọi. Nó có thể được gọi rất nhiều, hoặc bao gồm phần công việc của các hàm con. Khi đọc cần phân biệt chi phí tổng cộng bao gồm hàm con với chi phí chỉ thuộc chính hàm đó.
+A wide block alone does not mean that function is slow per single call. It could be called very frequently, or include work done by child functions. When reading, distinguish inclusive cost (including callees) from self cost (belonging strictly to that function).
 
-Giả sử một profile CPU cho thấy phần lớn mẫu nằm dưới stack:
+Suppose a CPU profile shows most samples under the stack:
 
 ```text
 handleCheckout
@@ -235,64 +235,64 @@ handleCheckout
         └─ encodeString
 ```
 
-Đây là bằng chứng đáng chú ý về CPU cho việc tạo phản hồi trong tập dữ liệu quan sát. Nó chưa đủ để kết luận rằng toàn bộ độ trễ của request đều do đoạn này, vì request có thể còn mất nhiều thời gian chờ một dịch vụ ngoài.
+This is notable CPU evidence for response construction within the observed dataset. It is not sufficient to conclude that the entire request latency comes from this segment, because the request could also spend substantial time waiting on an external service.
 
-### 5.3. CPU time và thời gian chờ khác nhau
+### 5.3. CPU time and wait time are different
 
-Một request mất 2 giây nhưng chỉ dùng 30 ms CPU có thể chủ yếu đang chờ. Profile CPU khi đó có thể không làm lộ nguyên nhân chính của độ trễ. Trace có thể giúp phát hiện lời gọi phụ thuộc kéo dài; loại profile đo thời gian thực hoặc chờ có thể giúp thêm nếu runtime và cấu hình hỗ trợ.
+A request taking 2 seconds while using only 30 ms of CPU may mostly be waiting. A CPU profile in that case may not expose the primary cause of latency. Traces can help detect prolonged dependency calls; wall-clock or wait-time profile types can provide additional help if supported by the runtime and configuration.
 
-Ngược lại, trace chỉ thể hiện một span xử lý dài có thể chưa chỉ ra hàm tốn CPU bên trong. Profile có thể bổ sung đúng lớp thông tin này.
+Conversely, a trace showing only a long processing span may not pinpoint the CPU-intensive function inside. Profiles can supply that exact layer of detail.
 
-Khi Datadog và instrumentation hỗ trợ liên kết trace với profile, có thể thu hẹp từ một thao tác sang phần thực thi liên quan. Cần xác nhận phạm vi liên kết: profile của một service trong cả khoảng thời gian không mặc nhiên là profile chỉ của một request.
+When Datadog and instrumentation support linking traces to profiles, you can narrow down from an operation to relevant execution activity. Verify the linkage scope: a service's profile over a whole interval is not automatically the profile of a single request alone.
 
-### 5.4. Dùng profile để so sánh có kiểm soát
+### 5.4. Using profiles for controlled comparisons
 
-So sánh trước và sau thay đổi cần chọn các khoảng có lưu lượng, loại request và tài nguyên tương đương. Nếu lưu lượng tăng gấp đôi, tổng CPU tăng chưa chứng minh mỗi request tốn CPU hơn. Có thể cần đối chiếu thêm CPU trên đơn vị công việc, tỷ lệ loại request và độ trễ.
+Before-and-after comparisons require selecting intervals with comparable traffic, request types, and resources. If traffic doubles, higher total CPU does not prove each request costs more CPU. You may need to compare CPU per unit of work, request-type ratios, and latency.
 
-Profile dựa trên lấy mẫu có độ phân giải và sai số của nó. Những hàm rất ngắn hoặc hiếm xảy ra có thể ít xuất hiện. Không coi một ảnh profile đơn lẻ là bản ghi hoàn chỉnh của mọi lần thực thi.
+Sampling-based profiles have their own resolution and error margins. Very short or rare functions may appear infrequently. Do not treat a single profile snapshot as a complete record of every execution.
 
-## 6. Sự kiện thay đổi: đặt dữ liệu vào bối cảnh vận hành
+## 6. Change events: placing data in operational context
 
-Các thay đổi đáng ghi nhận gồm:
+Notable changes include:
 
-- Triển khai một phiên bản ứng dụng hoặc hoàn nguyên phiên bản.
-- Thay đổi cấu hình, feature flag hoặc giới hạn tài nguyên.
-- Mở rộng hoặc thu hẹp số lượng instance, pod hay worker.
-- Thay đổi hạ tầng, mạng hoặc thành phần phụ thuộc.
-- Tác vụ bảo trì và hành động vận hành có thể ảnh hưởng hệ thống.
+- Deploying an application version or rolling back a version.
+- Changing configuration, feature flags, or resource limits.
+- Scaling up or down the number of instances, pods, or workers.
+- Infrastructure, network, or dependency changes.
+- Maintenance tasks and operational actions that may affect the system.
 
-Trong Datadog, thông tin này có thể đến từ tích hợp, hệ thống triển khai hoặc cơ chế gửi sự kiện phù hợp. Chúng giúp đặt mốc thay đổi cạnh metrics, logs và traces trong quá trình điều tra. Một thay đổi chỉ hiện ra nếu đường cung cấp dữ liệu tương ứng đã được thiết lập.
+In Datadog, this information can come from integrations, deployment systems, or appropriate event-submission mechanisms. They help place change markers next to metrics, logs, and traces during investigations. A change only appears if the corresponding data feed has been set up.
 
-### 6.1. Một bản ghi thay đổi hữu ích cần gì?
+### 6.1. What does a useful change record need?
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Thời điểm bắt đầu và kết thúc, nếu có | Phân biệt thời gian triển khai với thời gian phát sinh tác động |
-| Service và môi trường | Xác định đúng phạm vi thay đổi |
-| Phiên bản hoặc định danh thay đổi | So sánh trước và sau, nối với dữ liệu ứng dụng |
-| Loại thay đổi | Phân biệt deploy, config, scale, maintenance |
-| Nguồn thực hiện hoặc hệ thống thực hiện | Truy ra quy trình đã phát sinh thay đổi |
-| Kết quả và liên kết tham chiếu | Xem chi tiết, xác nhận thành công hoặc thất bại |
+| Start and end times, if available | Distinguish deployment duration from when impact occurred |
+| Service and environment | Identify the exact scope of the change |
+| Version or change identifier | Compare before and after, correlate with application data |
+| Change type | Distinguish deploy, config, scale, and maintenance |
+| Actor or executing system | Trace back to the workflow that triggered the change |
+| Outcome and reference link | Inspect details, confirm success or failure |
 
-Tránh chỉ gửi một thông báo “deploy completed” mà thiếu service, môi trường và phiên bản. Khi nhiều nhóm triển khai cùng lúc, thông báo đó khó liên hệ với dữ liệu bị ảnh hưởng.
+Avoid sending only a "deploy completed" message lacking service, environment, and version. When multiple teams deploy concurrently, such a message is hard to correlate with affected data.
 
-### 6.2. Tương quan theo thời gian là điểm bắt đầu
+### 6.2. Time correlation is a starting point
 
-Nếu độ trễ tăng ngay sau một deployment, deployment là một giả thuyết đáng kiểm tra. Cần tìm thêm bằng chứng:
+If latency increases immediately after a deployment, the deployment is a hypothesis worth testing. Additional evidence must be gathered:
 
-1. Độ trễ có bắt đầu thay đổi sau khi phiên bản thực sự nhận traffic không?
-2. Nhóm chạy phiên bản mới có khác nhóm chạy phiên bản cũ không?
-3. Tác động có khớp service và chức năng đã thay đổi không?
-4. Có thay đổi đồng thời về traffic, cơ sở dữ liệu hay dịch vụ bên ngoài không?
-5. Kết quả sau rollback hoặc một thử nghiệm kiểm soát có phù hợp giả thuyết không?
+1. Did latency begin changing after the new version actually started receiving traffic?
+2. Does the cohort running the new version differ from the cohort running the old version?
+3. Does the impact match the service and functionality that changed?
+4. Were there concurrent changes in traffic, databases, or external services?
+5. Do results after a rollback or controlled test align with the hypothesis?
 
-Ngay cả khi rollback giúp hệ thống hồi phục, vẫn cần đọc đúng bối cảnh: traffic có thể cũng giảm hoặc một phụ thuộc vừa hồi phục. Mức độ chắc chắn của kết luận nên tương ứng với bằng chứng.
+Even when a rollback restores the system, read the context carefully: traffic might also have dropped or a dependency might have just recovered. The confidence of a conclusion should match the evidence.
 
-## 7. Ngữ cảnh chung giúp nối năm tín hiệu
+## 7. Shared context connects all five signals
 
-### 7.1. Thống nhất service, môi trường và phiên bản
+### 7.1. Standardizing service, environment, and version
 
-Datadog sử dụng cách gắn tag thống nhất với các khóa `service`, `env` và `version` để hỗ trợ tương quan dữ liệu. Một quy ước nhất quán có thể là:
+Datadog uses unified tagging with `service`, `env`, and `version` keys to support data correlation. A consistent convention might be:
 
 ```text
 service:checkout-api
@@ -300,129 +300,129 @@ env:prod
 version:2026.11.29.1
 ```
 
-Các chiều khác như region, cluster hoặc team có thể bổ sung theo nhu cầu. Chọn quy ước phù hợp với tích hợp đang dùng và áp dụng ổn định trên các tín hiệu.
+Other dimensions such as region, cluster, or team can be added as needed. Choose conventions compatible with the integrations in use and apply them consistently across signals.
 
-Nếu metrics dùng `service:checkout-api` nhưng logs dùng `service:checkout`, người điều tra có thể lọc sai dữ liệu hoặc mất đường liên kết. Nếu `version` được gán là một giá trị thay đổi ngẫu nhiên ở mỗi lần khởi động, việc so sánh giữa các phiên bản triển khai cũng khó có ý nghĩa.
+If metrics use `service:checkout-api` while logs use `service:checkout`, investigators may filter the wrong data or lose correlation links. If `version` is assigned a random value on every startup, comparing across deployment versions also becomes meaningless.
 
-Không phải mọi tín hiệu đều có toàn bộ ngữ cảnh. Một metric hạ tầng ở cấp host có thể phục vụ nhiều service; một log hệ thống có thể không thuộc request nào. Chỉ gán service khi quan hệ đó có cơ sở, tránh tạo ra liên kết sai.
+Not every signal carries full context. A host-level infrastructure metric may serve multiple services; a system log may not belong to any request. Assign service only when that relationship has a solid basis, avoiding false associations.
 
-### 7.2. Đồng hồ và timestamp phải đủ tin cậy
+### 7.2. Clocks and timestamps must be sufficiently reliable
 
-Các tiến trình có thể dùng múi giờ khác nhau hoặc lệch đồng hồ. Thời điểm dữ liệu được tạo, thời điểm được agent tiếp nhận và thời điểm có thể tìm kiếm cũng không nhất thiết trùng nhau.
+Processes may use different time zones or suffer clock skew. The time data is created, the time it is received by the agent, and the time it becomes searchable do not necessarily coincide.
 
-Cần phân biệt timestamp của sự kiện với thời điểm tiếp nhận. Khi nối tín hiệu, chọn cùng khoảng thời gian và mở rộng cửa sổ một cách có kiểm soát nếu có độ trễ vận chuyển. Với sự cố cần thứ tự chính xác, kiểm tra đồng bộ thời gian và cách pipeline phân tích timestamp.
+Distinguish event timestamps from ingestion timestamps. When correlating signals, select the same time range and expand the window in a controlled manner if transport lag exists. For incidents requiring exact ordering, check time synchronization and how the pipeline parses timestamps.
 
-Một deployment lúc 10:00 và lỗi lúc 09:59 chưa chắc có thứ tự như vậy trong thực tế nếu hai nguồn lệch đồng hồ. Không dùng độ lệch nhỏ để kết luận nhân quả khi chất lượng thời gian chưa được kiểm chứng.
+A deployment at 10:00 and an error at 09:59 might not have occurred in that actual order if the two sources have clock skew. Do not use small time offsets to conclude causality without verifying time quality.
 
-### 7.3. Một mô hình liên kết thực tế
+### 7.3. A practical correlation model
 
 ```mermaid
 flowchart TD
-    M[Metrics: độ trễ và tỷ lệ lỗi] --> T[Traces: đường đi và thao tác chậm]
-    T --> L[Logs: lỗi và ngữ cảnh thao tác]
-    T --> P[Profiles: hoạt động trong tiến trình]
-    E[Sự kiện thay đổi: deploy, config, scale] --> M
+    M[Metrics: latency and error rate] --> T[Traces: path and slow operations]
+    T --> L[Logs: errors and operation context]
+    T --> P[Profiles: in-process execution]
+    E[Change events: deploy, config, scale] --> M
     E --> T
-    C[Ngữ cảnh chung: service, env, version, thời gian] --> M
+    C[Shared context: service, env, version, time] --> M
     C --> L
     C --> T
     C --> P
     C --> E
 ```
 
-Mũi tên mô tả hướng điều tra và chia sẻ ngữ cảnh; không có nghĩa mọi liên kết đều được tạo tự động. Những liên kết đến một request cụ thể còn cần định danh và instrumentation phù hợp.
+Arrows depict investigative direction and context sharing; they do not imply every link is generated automatically. Links to a specific request still require appropriate identifiers and instrumentation.
 
-## 8. Ví dụ điều tra: checkout chậm sau triển khai
+## 8. Investigation example: slow checkout after deployment
 
-Giả sử nhóm vận hành nhận thấy khách hàng mất nhiều thời gian hoàn thành thanh toán. Các dữ liệu dưới đây là tình huống minh họa.
+Suppose the operations team notices customers are taking much longer to complete checkout. The data below is an illustrative scenario.
 
-### Bước 1: Xác nhận biểu hiện và phạm vi bằng metrics
+### Step 1: Confirm symptoms and scope with metrics
 
-Trong 10 phút gần nhất, p95 của checkout tăng từ khoảng 400 ms lên 2,5 giây. Lưu lượng gần như không đổi; tỷ lệ lỗi tăng nhẹ. Lọc theo môi trường để xác nhận đây là `prod`, sau đó so sánh theo region và version.
+Over the past 10 minutes, checkout p95 rose from about 400 ms to 2.5 seconds. Traffic is nearly unchanged; the error rate increased slightly. Filter by environment to confirm this is `prod`, then compare by region and version.
 
-Phiên bản mới có độ trễ cao hơn rõ rệt, nhưng chưa nên kết luận do code mới. Hãy kiểm tra số request và tỷ lệ phân phối traffic ở mỗi nhóm, tránh so sánh một nhóm có vài request với nhóm có hàng nghìn request.
+The new version shows noticeably higher latency, though you should not yet conclude the new code caused it. Check request counts and traffic distribution across each group, avoiding comparing a group with a few requests against one with thousands of requests.
 
-### Bước 2: Đối chiếu sự kiện thay đổi
+### Step 2: Cross-check change events
 
-Một sự kiện triển khai cho thấy phiên bản mới bắt đầu nhận traffic ngay trước khi độ trễ tăng. Sự kiện cung cấp mốc và phạm vi để thu hẹp khoảng điều tra. Đây là bằng chứng bối cảnh, chưa phải bằng chứng về cơ chế gây lỗi.
+A deployment event shows the new version began receiving traffic right before latency increased. The event provides a marker and scope to narrow the investigation window. This is contextual evidence, not proof of the failure mechanism.
 
-### Bước 3: Xem trace đại diện
+### Step 3: Inspect representative traces
 
-Một số trace chậm cho thấy span gọi `payment-gateway` kéo dài, trong khi truy vấn cơ sở dữ liệu vẫn gần mức thông thường. Tiếp tục kiểm tra nhiều trace và các nhóm request để biết mẫu này có lặp lại hay chỉ là trường hợp riêng lẻ.
+Several slow traces show the `payment-gateway` call span is prolonged, while database queries remain near normal levels. Continue inspecting more traces and request groups to determine whether this pattern repeats or is an isolated case.
 
-Nếu span chứa retry, tổng thời gian có thể đến từ nhiều lần gọi nối tiếp. Cần đọc quan hệ và thời gian của từng thao tác trước khi quy toàn bộ độ trễ cho một lần gọi duy nhất.
+If a span contains retries, total time may come from multiple sequential attempts. Read the relationship and timing of each operation before attributing all latency to a single call.
 
-### Bước 4: Dùng logs để hiểu điều kiện cụ thể
+### Step 4: Use logs to understand specific conditions
 
-Từ ngữ cảnh trace, tìm log cùng request. Log cho thấy timeout ở lần gọi đầu tiên và thành công ở lần retry. Đối chiếu với phiên bản, cấu hình timeout và đích gọi để hình thành giả thuyết: thay đổi cấu hình kết nối hoặc retry làm tăng thời gian chờ.
+From the trace context, search logs for the same request. Logs show a timeout on the first call and success on the retry. Cross-check against version, timeout settings, and call target to form a hypothesis: a connection or retry configuration change increased wait times.
 
-Số log timeout có thể lớn hơn số request thất bại cuối cùng vì retry đã phục hồi. Do đó, không dùng số log timeout làm trực tiếp tỷ lệ thất bại của người dùng.
+The count of timeout logs can exceed the count of final failed requests because retries recovered. Therefore, do not use timeout log counts directly as the user-facing failure rate.
 
-### Bước 5: Dùng profile khi còn câu hỏi về mã bên trong
+### Step 5: Use profiles when internal code questions remain
 
-Nếu metrics cho thấy CPU cũng tăng mạnh và trace có một đoạn xử lý nội bộ kéo dài, xem profile cùng service, version và khoảng thời gian để tìm stack tiêu thụ CPU. Nếu CPU không tăng và trace chỉ rõ phần chờ phụ thuộc, profile CPU có thể cung cấp ít thông tin cho giả thuyết chính.
+If metrics show CPU also spiked and traces show a prolonged internal processing segment, check profiles for the same service, version, and time window to locate CPU-consuming stacks. If CPU did not rise and traces clearly point to waiting on a dependency, a CPU profile may add little to the primary hypothesis.
 
-Không cần mở mọi loại tín hiệu cho mọi sự cố. Chọn tín hiệu có thể kiểm tra câu hỏi chưa được giải đáp.
+You do not need to open every signal type for every incident. Select signals capable of testing unanswered questions.
 
-### Bước 6: Kiểm chứng giả thuyết bằng hành động phù hợp
+### Step 6: Verify the hypothesis with appropriate action
 
-Sau khi sửa cấu hình hoặc hoàn nguyên theo quy trình vận hành, theo dõi lại độ trễ, tỷ lệ lỗi và lưu lượng. Dùng trace và log mới để xác nhận cơ chế nghi ngờ đã thay đổi. Ghi lại cả bằng chứng ủng hộ lẫn giới hạn của kết luận.
+After fixing configuration or rolling back per operational procedures, monitor latency, error rate, and traffic again. Use new traces and logs to confirm the suspected mechanism has changed. Document both supporting evidence and limitations of the conclusion.
 
-Một kết luận có ích có dạng: “Sau khi phiên bản mới nhận traffic, số lần retry đến payment tăng; trace cho thấy retry kéo dài request, log xác nhận timeout lần đầu; khi hoàn nguyên cấu hình, cả số retry và độ trễ giảm trong điều kiện lưu lượng tương đương.” Cách viết này rõ hơn nhận định chỉ dựa trên một biểu đồ trùng thời điểm.
+A useful conclusion takes the form: "After the new version received traffic, retries to payment increased; traces showed retries prolonged requests, logs confirmed first-attempt timeouts; upon reverting the configuration, both retry counts and latency dropped under comparable traffic." This phrasing is clearer than an assertion based solely on a single coinciding chart.
 
-## 9. Thiết kế thu thập để có dữ liệu hữu ích với chi phí phù hợp
+## 9. Designing collection for useful data at an appropriate cost
 
-### 9.1. Quản lý cardinality của tag
+### 9.1. Managing tag cardinality
 
-Cardinality là số lượng giá trị phân biệt của một thuộc tính; với metrics, số tổ hợp tag thực sự xuất hiện góp phần tạo nên số chuỗi thời gian. Chẳng hạn, 3 môi trường × 10 service × 4 region × 5 outcome có thể tạo tối đa 600 tổ hợp nếu mọi tổ hợp đều xuất hiện. Thêm một chiều có hàng triệu định danh request có thể làm số tổ hợp tăng rất mạnh.
+Cardinality is the number of distinct values of an attribute; for metrics, the number of tag combinations that actually occur contributes to the number of time series. For instance, 3 environments × 10 services × 4 regions × 5 outcomes can create up to 600 combinations if all combinations appear. Adding a dimension with millions of request identifiers can cause the combination count to surge dramatically.
 
-Các chiều có tập giá trị ổn định như environment, service hoặc region thường phù hợp để phân nhóm metric. Các giá trị chi tiết như request ID, email, URL chứa tham số riêng hoặc mã đơn hàng cần được cân nhắc theo loại tín hiệu và mục đích sử dụng.
+Dimensions with stable value sets like environment, service, or region are usually suitable for metric grouping. Granular values like request IDs, emails, URLs with unique parameters, or order IDs should be weighed by signal type and intended use.
 
-Một trường có giá trị điều tra trong log hoặc trace không có nghĩa là nó nên trở thành tag của mọi metric. Việc lập chỉ mục, tạo facet hoặc cho phép phân tích theo trường cũng cần dựa trên câu hỏi sử dụng cụ thể.
+Just because a field is valuable for investigating in logs or traces does not mean it should become a tag on every metric. Indexing, creating facets, or enabling analytics on fields should also be based on specific usage questions.
 
-### 9.2. Chọn chính sách theo từng loại tín hiệu
+### 9.2. Choosing policies per signal type
 
-| Tín hiệu | Quyết định cần làm rõ | Ví dụ kiểm soát |
+| Signal | Decisions to clarify | Control examples |
 | --- | --- | --- |
-| Metrics | Đại lượng nào cần theo dõi, độ phân giải và chiều phân nhóm | Tránh định danh request trong tag, bỏ metric trùng hoặc không có người dùng |
-| Logs | Nội dung nào cần ghi, nơi tìm kiếm và thời gian lưu giữ | Giảm log lặp, lấy mẫu có chủ đích đối với log khối lượng lớn khi phù hợp |
-| Traces | Phạm vi instrumentation, cơ chế lấy mẫu và lưu giữ | Giữ đủ đại diện cho điều tra; kiểm tra cách ưu tiên lỗi và request chậm |
-| Profiles | Runtime, loại profile và tiến trình cần quan sát | Bật loại dữ liệu phục vụ câu hỏi thực tế, theo dõi overhead |
-| Sự kiện thay đổi | Thay đổi nào có ý nghĩa vận hành và cách ghi nhận | Gửi deploy/config/scale với service, môi trường và tham chiếu rõ ràng |
+| Metrics | Which quantities to track, resolution, and grouping dimensions | Avoid request identifiers in tags, drop duplicate or unused metrics |
+| Logs | What to record, where to search, and retention duration | Reduce repetitive logs, apply intentional sampling to high-volume logs when appropriate |
+| Traces | Instrumentation scope, sampling, and retention mechanisms | Retain enough samples for investigation; check how errors and slow requests are prioritized |
+| Profiles | Runtimes, profile types, and processes to observe | Enable data types serving real questions, monitor overhead |
+| Change events | Which changes are operationally meaningful and how to record them | Send deploy/config/scale events with clear service, environment, and references |
 
-Chi phí phụ thuộc sản phẩm, lượng dữ liệu và cấu hình sử dụng thực tế. Không đánh đồng dữ liệu được thu thập, được tiếp nhận, được lập chỉ mục và được lưu giữ; các giai đoạn này có thể có chính sách khác nhau.
+Cost depends on products, data volume, and actual usage configuration. Do not equate data collected, ingested, indexed, and retained; these stages may carry different policies.
 
-Giảm dữ liệu cần giữ lại khả năng trả lời câu hỏi vận hành. Nếu loại bỏ toàn bộ thông tin về một lỗi hiếm nhưng nghiêm trọng, biểu đồ chi phí có thể đẹp hơn trong khi khả năng điều tra xấu đi.
+Data reduction must preserve the ability to answer operational questions. Stripping all information about a rare yet severe error may make cost charts look better while degrading investigative capability.
 
-### 9.3. Chất lượng thu thập cũng cần được theo dõi
+### 9.3. Collection quality must also be monitored
 
-Một dashboard xanh có thể do hệ thống khỏe, cũng có thể do mất dữ liệu. Theo dõi tình trạng agent, lỗi vận chuyển, dữ liệu bị loại, độ trễ tiếp nhận và các nguồn không còn phát tín hiệu giúp phân biệt hai tình huống.
+A green dashboard can mean a healthy system, or it can mean lost data. Monitoring agent health, transport errors, dropped data, ingestion latency, and silent sources helps distinguish the two cases.
 
-Khi một đường tương quan không hoạt động, hãy kiểm tra từ nguồn đến đích: ứng dụng có phát dữ liệu, ngữ cảnh có được truyền, pipeline có phân tích đúng, bộ lọc có khớp và dữ liệu có còn trong thời gian lưu giữ hay không.
+When a correlation link does not work, check from source to destination: is the application emitting data, is context propagated, is the pipeline parsing properly, do filters match, and is the data still within retention?
 
-## 10. Những cách đọc sai thường gặp
+## 10. Common misreadings
 
-| Cách đọc sai | Vì sao dễ dẫn đến kết luận sai | Cách xử lý phù hợp |
+| Misreading | Why it easily misleads | Appropriate handling |
 | --- | --- | --- |
-| CPU cao đồng nghĩa người dùng đang bị ảnh hưởng | Có thể là công việc nền hoặc vẫn còn đủ tài nguyên | Đối chiếu độ trễ, lỗi, throughput và phạm vi service |
-| Không có log lỗi nghĩa là không có lỗi | Logging có thể thiếu, bị lọc hoặc dữ liệu chưa tới | Kiểm tra thu thập và đối chiếu metrics, traces |
-| Trace chậm nhất đại diện cho mọi request | Trace đó có thể là trường hợp hiếm hoặc được ưu tiên giữ | Dùng phân bố metric để đo mức phổ biến |
-| Cộng mọi span để lấy tổng độ trễ | Có span lồng nhau và span chạy song song | Đọc quan hệ thời gian và thao tác chặn hoàn thành |
-| Flame graph là timeline | Thường là các stack được tổng hợp theo trọng số | Đọc loại profile, ý nghĩa chiều rộng và phạm vi thời gian |
-| Deployment gần sự cố chắc chắn là nguyên nhân | Có thể có thay đổi đồng thời hoặc lệch đồng hồ | Kiểm tra phạm vi, cơ chế và kết quả đối chứng |
-| Mọi dữ liệu có cùng service sẽ tự liên kết | Có thể thiếu ID, khác môi trường hoặc sai định dạng | Xác minh tag chung, timestamp và ngữ cảnh request |
-| Lấy trung bình p95 sẽ ra p95 tổng | Percentile không cộng gộp theo cách đó | Dùng dữ liệu phân bố và phép tổng hợp phù hợp |
+| High CPU equals user impact | Could be background work or sufficient headroom remains | Cross-check latency, errors, throughput, and service scope |
+| No error logs means no errors | Logging may be missing, filtered, or delayed | Check collection and cross-reference metrics and traces |
+| Slowest trace represents all requests | That trace may be rare or prioritized for retention | Use metric distributions to measure prevalence |
+| Sum all spans to get total latency | Spans can be nested or execute in parallel | Read timing relationships and blocking operations |
+| Flame graph is a timeline | Usually stacks aggregated by sample weight | Read profile type, width meaning, and time scope |
+| Deployment near incident is definitely the cause | Concurrent changes or clock skew may exist | Verify scope, mechanism, and corroborating results |
+| All data with the same service auto-links | Missing IDs, mismatched environments, or format errors may occur | Verify shared tags, timestamps, and request context |
+| Averaging p95 gives overall p95 | Percentiles do not aggregate that way | Use distribution data and proper aggregation |
 
-## 11. Bài thực hành định hướng trong Datadog
+## 11. Guided practice in Datadog
 
-Chọn một service thử nghiệm có quyền quan sát và một khoảng thời gian ngắn, có lưu lượng đã biết. Ghi lại câu trả lời cho từng nhiệm vụ:
+Select a test service you have permission to observe and a short time window with known traffic. Record your answers for each task:
 
-1. **Metrics:** xác định một metric lưu lượng, một metric lỗi và một metric độ trễ. Ghi rõ đơn vị, cửa sổ thời gian, phạm vi tag và phép tổng hợp đang xem.
-2. **Logs:** tìm một log của thao tác đã chọn. Xác định timestamp, service, env, mức độ và thuộc tính giúp hiểu thao tác. Kiểm tra nội dung có đủ cấu trúc để lọc hay chưa.
-3. **Traces:** tìm một trace liên quan nếu dữ liệu có sẵn. Vẽ lại các span chính, chỉ ra thao tác dài và giải thích tại sao không cộng mọi span.
-4. **Profiles:** nếu profiler được hỗ trợ và đã bật, chọn đúng service, version, khoảng thời gian rồi xác định loại profile. Nêu một stack nổi bật và giới hạn của kết luận từ profile đó.
-5. **Thay đổi:** tìm một sự kiện deploy hoặc cấu hình trong cùng khoảng quan sát. Xác định các thuộc tính đủ để nối nó với service và phiên bản.
-6. **Tương quan:** thử chuyển giữa hai tín hiệu của cùng thao tác. Nếu không nối được, ghi chính xác mắt xích thiếu: ID, tag, instrumentation, timestamp, dữ liệu lưu giữ hay quyền truy cập.
-7. **Chi phí và chất lượng:** chọn một trường có cardinality cao và giải thích nên dùng nó ở đâu. Xác định một tín hiệu cho biết quá trình thu thập vẫn hoạt động.
+1. **Metrics:** identify one traffic metric, one error metric, and one latency metric. Note the unit, time window, tag scope, and aggregation being viewed.
+2. **Logs:** find a log from the chosen operation. Identify timestamp, service, env, level, and attributes that help explain the operation. Check whether the content is structured enough for filtering.
+3. **Traces:** find a related trace if data is available. Sketch the main spans, point out the long operation, and explain why you should not sum all spans.
+4. **Profiles:** if the profiler is supported and enabled, select the matching service, version, and time range, then identify the profile type. Name one prominent stack and the limits of conclusions drawn from that profile.
+5. **Changes:** find a deploy or configuration event in the same observation window. Identify attributes sufficient to tie it to the service and version.
+6. **Correlation:** try pivoting between two signals for the same operation. If linking fails, note the exact missing link: ID, tag, instrumentation, timestamp, retained data, or access permission.
+7. **Cost and quality:** pick one high-cardinality field and explain where it should be used. Identify one signal showing that collection is still working.
 
-Kết quả đạt yêu cầu không phải là mở đủ năm màn hình. Người học cần giải thích được mỗi tín hiệu bổ sung bằng chứng gì, dữ liệu nào chưa có và kết luận nào vẫn chỉ là giả thuyết. Khi nắm được cách phối hợp này, dashboard và cảnh báo trong Datadog sẽ trở thành điểm vào của một quá trình điều tra có phương pháp, thay vì những màn hình dữ liệu rời rạc.
+A satisfactory outcome is not simply opening all five screens. Learners must be able to explain what evidence each signal adds, what data is still missing, and which conclusions remain hypotheses. Once this coordination is mastered, dashboards and alerts in Datadog become entry points to a methodical investigation rather than disconnected data screens.

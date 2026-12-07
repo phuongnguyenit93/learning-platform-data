@@ -1,59 +1,59 @@
-# Xác minh host và system metrics xuất hiện trên Datadog
+# Verifying Host and System Metrics Appear in Datadog
 
-Sau khi cài Agent, bước tiếp theo là chứng minh dữ liệu từ đúng máy đã đến đúng nơi. Một host có tên trong giao diện hoặc một metric xuất hiện trong danh sách gợi ý chưa đủ: đó có thể là dữ liệu lịch sử, một host khác có tên gần giống hoặc dữ liệu đang bị tổng hợp từ nhiều nguồn.
+After installing the Agent, the next step is proving that data from the right machine has arrived at the right place. Seeing a host name in the UI or a metric appearing in an autocomplete list is not enough: it could be historical data, another host with a similar name, or data aggregated from multiple sources.
 
-Bài học này xây dựng quy trình kiểm chứng host, danh tính nguồn, độ mới và ý nghĩa của một số system metrics. Kết quả mong đợi là bằng chứng có thể tái hiện rằng đường thu thập cơ bản đang hoạt động, trước khi tiếp tục với logs, APM traces và integrations khác.
+This lesson builds a procedure to verify the host, source identity, freshness, and meaning of several system metrics. The expected outcome is reproducible evidence that the basic collection path is working, before continuing with logs, APM traces, and other integrations.
 
-## 1. Tiêu chí hoàn thành
+## 1. Completion Criteria
 
-Một lần kiểm chứng đạt yêu cầu cần xác nhận:
+A satisfactory verification pass must confirm:
 
-1. Agent trên máy được giao đang hoạt động.
-2. Danh tính host được xác định từ chính Agent.
-3. Dữ liệu đến đúng site và organization.
-4. Host có metadata và tag phù hợp.
-5. Có điểm dữ liệu mới sau thời điểm cài hoặc thay đổi.
-6. Truy vấn metrics chỉ bao gồm phạm vi mong đợi.
-7. Giá trị và đơn vị hợp lý với nguồn.
+1. The Agent on the assigned machine is running.
+2. Host identity is determined from the Agent itself.
+3. Data arrives at the correct site and organization.
+4. The host has appropriate metadata and tags.
+5. New data points exist after the installation or change timestamp.
+6. Metric queries include only the expected scope.
+7. Values and units make sense for the source.
 
-Đây là tiêu chí thực hành của bài học. Nó giúp tách “có gì đó trên màn hình” khỏi “đúng tuyến dữ liệu đã được xác minh”.
+These are the practical criteria for this lesson. They help separate "something is on the screen" from "the right data pipeline has been verified".
 
-## 2. Chuẩn bị một hồ sơ nguồn
+## 2. Preparing a Source Profile
 
-Trước khi mở nhiều trang, ghi lại:
+Before opening multiple pages, record:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 |---|---|
-| Máy đích | Máy thực hành được cấp |
-| Hệ điều hành | Giá trị thực tế |
-| Phiên bản Agent | Giá trị từ bản cài |
-| Hostname Agent sử dụng | learning-lab-01 |
-| Site và organization | Phạm vi được giao |
-| Môi trường | staging |
-| Chủ sở hữu | learning-platform |
-| Thời điểm bắt đầu kiểm chứng | Mốc có múi giờ |
-| Thay đổi vừa thực hiện | Cài mới hoặc sửa cấu hình cụ thể |
+| Target machine | Assigned lab machine |
+| Operating system | Actual value |
+| Agent version | Value from installation |
+| Hostname used by Agent | learning-lab-01 |
+| Site and organization | Assigned scope |
+| Environment | staging |
+| Owner | learning-platform |
+| Verification start time | Timestamp with timezone |
+| Recent change made | Fresh install or specific config edit |
 
-Tên host và tag trong bài là dữ liệu giả. Khi thực hành, dùng giá trị thực đã xác minh và không ghi khóa hoặc thông tin xác thực vào hồ sơ.
+The host names and tags in this lesson are dummy data. During hands-on practice, use verified real values and do not record keys or credentials in the profile.
 
-Nếu không có quyền xem organization đích, cần xử lý phạm vi truy cập trước khi kết luận dữ liệu bị mất.
+If you do not have permission to view the target organization, resolve access scope before concluding that data is missing.
 
-## 3. Lấy danh tính host từ Agent
+## 3. Obtaining Host Identity from the Agent
 
-### 3.1. Không chỉ đoán theo tên máy
+### 3.1. Do Not Guess by Machine Name Alone
 
-Agent có thể nhận diện nhiều tên từ hệ điều hành, cấu hình và môi trường cloud, rồi chọn một tên dùng để nhận diện host với Datadog. Vì thế, tên hiển thị trong công cụ quản lý máy không phải lúc nào cũng là chuỗi bạn nên đoán để lọc dữ liệu. [How Datadog Determines the Agent Hostname](https://docs.datadoghq.com/agent/faq/how-datadog-agent-determines-the-hostname/)
+The Agent can detect multiple names from the operating system, configuration, and cloud environment, then choose one name to identify the host to Datadog. Therefore, the name shown in a machine management tool is not always the string you should guess when filtering data. [How Datadog Determines the Agent Hostname](https://docs.datadoghq.com/agent/faq/how-datadog-agent-determines-the-hostname/)
 
-Hãy lấy giá trị từ Agent đang chạy.
+Retrieve the value from the running Agent.
 
-Trên Linux:
+On Linux:
 
 ```bash
 sudo datadog-agent hostname
 sudo datadog-agent status
 ```
 
-Trên Windows, với vị trí cài mặc định:
+On Windows, with the default installation location:
 
 ```powershell
 $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
@@ -61,325 +61,325 @@ $agentBinary = Join-Path $env:ProgramFiles 'Datadog\Datadog Agent\bin\agent.exe'
 & $agentBinary status
 ```
 
-CLI có các subcommand để in hostname, phiên bản và trạng thái. Điều chỉnh cách gọi theo nền tảng và vị trí cài thực tế. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
+The CLI provides subcommands to print the hostname, version, and status. Adjust the invocation according to your actual platform and installation path. [Agent Commands](https://docs.datadoghq.com/agent/configuration/agent-commands/)
 
-### 3.2. Xác nhận đúng tiến trình và thời điểm
+### 3.2. Confirming the Right Process and Timestamp
 
-Trong status, xem thông tin liên quan đến:
+In status, inspect information related to:
 
-- Agent và thời điểm đang kiểm tra.
-- Hostname được báo.
-- Collector và các checks hệ thống.
-- Lỗi cấu hình hoặc nạp check.
-- Chặng xuất dữ liệu và lỗi liên quan.
+- The Agent and the timestamp being checked.
+- The reported hostname.
+- The Collector and system checks.
+- Configuration or check loading errors.
+- The data export stage and related errors.
 
-Không cần mọi thành phần tùy chọn đều được bật để hoàn thành kiểm chứng system metrics. Chỉ đánh giá những tuyến thuộc phạm vi được triển khai.
+Not every optional component needs to be enabled to complete system metrics verification. Only evaluate the paths within the deployed scope.
 
-Nếu Agent vừa khởi động lại, ghi nhận mốc đó khi so sánh các số đếm và dữ liệu ở giao diện.
+If the Agent was recently restarted, note that timestamp when comparing counters and UI data.
 
-## 4. Tìm host trong khu vực hạ tầng
+## 4. Finding the Host in the Infrastructure Area
 
-Host Map cung cấp góc nhìn hạ tầng với khả năng chọn loại tài nguyên, lọc, nhóm và dùng tín hiệu như CPU để trình bày tài nguyên. Giao diện có thể thay đổi theo phiên bản và quyền. [Host Map](https://docs.datadoghq.com/infrastructure/hostmap/)
+Host Map provides an infrastructure view with the ability to choose resource types, filter, group, and use signals such as CPU to represent resources. The UI may vary by version and permissions. [Host Map](https://docs.datadoghq.com/infrastructure/hostmap/)
 
-Quy trình kiểm chứng đề xuất:
+Suggested verification workflow:
 
-1. Mở đúng site và organization.
-2. Vào khu vực hạ tầng để xem host.
-3. Tìm bằng danh tính đã lấy từ Agent.
-4. Mở chi tiết của đúng host.
-5. Đối chiếu metadata và tag.
-6. Chuyển sang biểu đồ có điểm dữ liệu mới.
+1. Open the correct site and organization.
+2. Navigate to the infrastructure section to view hosts.
+3. Search using the identity obtained from the Agent.
+4. Open the details of the exact host.
+5. Cross-check metadata and tags.
+6. Switch to charts that have recent data points.
 
-Nếu dùng Host Map có nhiều loại tài nguyên, xác nhận bạn đang xem host. Một container hoặc pod có tên gần giống không thay thế bằng chứng của host cần kiểm tra.
+If using Host Map with multiple resource types, confirm you are viewing hosts. A container or pod with a similar name does not substitute for evidence of the host being checked.
 
-### 4.1. Đối chiếu nhiều dấu hiệu
+### 4.1. Cross-Checking Multiple Signals
 
-Không chỉ so sánh tên. Tùy dữ liệu có sẵn, kiểm tra thêm:
+Do not compare only the name. Depending on available data, check additionally:
 
-| Dấu hiệu | Giá trị kiểm chứng |
+| Signal | Verification Question |
 |---|---|
-| Hệ điều hành | Có phù hợp máy đích không? |
-| Thông tin cloud hoặc instance | Có đúng tài nguyên được giao không? |
-| Phiên bản Agent | Có phù hợp bản vừa triển khai không? |
-| Môi trường | Có phân biệt đúng staging và production không? |
-| Chủ sở hữu | Có đúng nhóm cần quản lý không? |
-| Dữ liệu gần hiện tại | Host có đang tạo dữ liệu mới không? |
+| Operating system | Does it match the target machine? |
+| Cloud or instance info | Is it the exact assigned resource? |
+| Agent version | Does it match the recently deployed build? |
+| Environment | Does it properly distinguish staging and production? |
+| Owner | Is it the correct managing team? |
+| Near-current data | Is the host actively producing fresh data? |
 
-Một phần metadata có thể được cung cấp qua nguồn khác. Nếu host xuất hiện nhưng chưa có system metrics từ Agent, cần tiếp tục kiểm chứng; sự tồn tại của tài nguyên chưa đủ để khẳng định mọi nguồn dữ liệu đã hoạt động.
+Some metadata may be supplied through another source. If the host appears without system metrics from the Agent, continue verifying; the existence of the resource is not enough to claim all data sources are working.
 
-### 4.2. Tránh nhầm do tên trùng
+### 4.2. Avoiding Confusion from Duplicate Names
 
-Nếu hai máy dùng cùng một cấu hình hostname không phù hợp, việc phân biệt nguồn có thể khó khăn. Nếu hostname thay đổi ngoài dự định, lịch sử cũng có thể khó đối chiếu.
+If two machines share an inappropriate hostname configuration, distinguishing sources can be difficult. If the hostname changes unexpectedly, history can also be hard to correlate.
 
-Trước khi tự đặt lại hostname, cần xem quy ước và cơ chế nhận diện đang dùng. Không đổi danh tính host chỉ để một truy vấn tìm thấy kết quả, vì điều đó có thể tạo vấn đề mới cho việc theo dõi lâu dài.
+Before manually overriding the hostname, review the conventions and detection mechanisms in use. Do not change host identity just to make a query return results, as that can create new long-term tracking issues.
 
-## 5. Chọn một nhóm system metrics cơ bản
+## 5. Selecting a Basic Group of System Metrics
 
-System check đi kèm Agent và cung cấp dữ liệu hệ thống. Một số metric hữu ích cho kiểm chứng đầu tiên:
+The System check comes bundled with the Agent and provides system data. Several useful metrics for initial verification:
 
-| Metric | Ý nghĩa cơ bản | Đơn vị |
+| Metric | Basic Meaning | Unit |
 |---|---|---|
-| system.cpu.user | Thời gian CPU ở user space | Phần trăm |
-| system.cpu.system | Thời gian CPU ở kernel | Phần trăm |
-| system.cpu.idle | Thời gian CPU nhàn rỗi | Phần trăm |
-| system.mem.used | RAM đang được dùng theo cách đo của hệ thống | Byte |
-| system.mem.total | Tổng RAM vật lý | Byte |
+| system.cpu.user | CPU time in user space | Percent |
+| system.cpu.system | CPU time in kernel | Percent |
+| system.cpu.idle | Idle CPU time | Percent |
+| system.mem.used | RAM currently used as measured by the OS | Byte |
+| system.mem.total | Total physical RAM | Byte |
 
-Không phải mọi metric hệ thống đều có trên mọi hệ điều hành. Hãy kiểm tra mô tả của metric cần dùng. [System Check](https://docs.datadoghq.com/integrations/system/)
+Not every system metric is available on every operating system. Check the description of the metrics you intend to use. [System Check](https://docs.datadoghq.com/integrations/system/)
 
-Chọn CPU và bộ nhớ giúp kiểm tra hai nhóm tín hiệu khác nhau. Không cần bắt đầu bằng hàng chục biểu đồ khi mục tiêu còn là xác nhận tuyến đầu tiên.
+Choosing CPU and memory helps test two different signal groups. You do not need to start with dozens of charts when the goal is still confirming the first path.
 
-## 6. Xem metrics bằng truy vấn có phạm vi rõ
+## 6. Viewing Metrics with Clearly Scoped Queries
 
-Metrics Explorer cho phép chọn metric, giới hạn phạm vi theo tag và xác định cách tổng hợp. Nó phù hợp để kiểm tra dữ liệu trước khi tạo một dashboard cố định. [Metrics Explorer](https://docs.datadoghq.com/metrics/explorer/)
+Metrics Explorer lets you select metrics, restrict scope by tags, and define aggregation. It is suitable for inspecting data before creating a permanent dashboard. [Metrics Explorer](https://docs.datadoghq.com/metrics/explorer/)
 
-### 6.1. Truy vấn một host
+### 6.1. Querying a Single Host
 
-Với hostname minh họa `learning-lab-01`:
+With the illustrative hostname `learning-lab-01`:
 
 ```text
 avg:system.cpu.user{host:learning-lab-01}
 ```
 
-Sau đó kiểm tra bộ nhớ bằng hai truy vấn riêng:
+Then check memory with two separate queries:
 
 ```text
 avg:system.mem.used{host:learning-lab-01}
 avg:system.mem.total{host:learning-lab-01}
 ```
 
-Thay hostname bằng giá trị thật. Đây là truy vấn metrics, không phải cú pháp dùng để tìm mọi loại đối tượng trên giao diện.
+Replace the hostname with the real value. This is a metrics query, not syntax for searching every object type in the UI.
 
-Cách đọc:
+How to read it:
 
-- Tên sau dấu hai chấm là metric.
-- Phần trong ngoặc nhọn giới hạn nguồn dữ liệu.
-- `avg` là phép tổng hợp được chọn cho các chuỗi phù hợp.
+- The name after the colon is the metric.
+- The part inside curly braces restricts the data source.
+- `avg` is the aggregation chosen for matching series.
 
-Ở bước kiểm chứng đầu tiên, giữ truy vấn đơn giản và ghi lại phạm vi.
+In the first verification step, keep queries simple and record the scope.
 
-### 6.2. Không bỏ lọc host quá sớm
+### 6.2. Do Not Drop the Host Filter Too Early
 
-Truy vấn sau có phạm vi rộng:
+The following query has a broad scope:
 
 ```text
 avg:system.cpu.user{*}
 ```
 
-Nó có thể hiển thị dữ liệu từ nhiều nguồn mà bạn có quyền xem. Biểu đồ có dữ liệu không chứng minh máy mới cài đã đóng góp.
+It can display data from many sources you have permission to view. A chart containing data does not prove the newly installed machine has contributed.
 
-Để xem nhiều host mà vẫn phân biệt từng nguồn:
+To view multiple hosts while still distinguishing each source:
 
 ```text
 avg:system.cpu.user{env:staging} by {host}
 ```
 
-Lọc và nhóm là hai thao tác khác nhau: lọc chọn dữ liệu, còn nhóm quyết định cách tách hoặc tổng hợp các chuỗi kết quả. [Querying](https://docs.datadoghq.com/dashboards/querying/)
+Filtering and grouping are two different operations: filtering selects data, while grouping determines how resulting series are split or aggregated. [Querying](https://docs.datadoghq.com/dashboards/querying/)
 
-### 6.3. Thêm tag từng bước
+### 6.3. Adding Tags Step by Step
 
-Một cách kiểm chứng hữu ích:
+A useful verification approach:
 
-1. Truy vấn chỉ theo host.
-2. Xác nhận có dữ liệu mới.
-3. Bổ sung tag môi trường.
-4. Kiểm tra kết quả còn đúng.
-5. Bổ sung tag chủ sở hữu nếu cần.
+1. Query by host only.
+2. Confirm new data exists.
+3. Add the environment tag.
+4. Check that the result still holds.
+5. Add the owner tag if needed.
 
-Nếu dữ liệu biến mất sau khi thêm một tag, đó là bằng chứng cần xem tag trên metric hoặc cấu hình gắn tag. Không nên ngay lập tức kết luận Agent ngừng thu.
+If data disappears after adding a tag, that is evidence to inspect tags on the metric or tagging configuration. Do not immediately conclude the Agent stopped collecting.
 
-Cú pháp ở Host Map và truy vấn metrics có thể khác nhau. Dùng bộ chọn trường hoặc tài liệu của đúng công cụ thay vì sao chép bộ lọc giữa mọi trang.
+Syntax in Host Map and metrics queries may differ. Use the field picker or documentation for the specific tool instead of copying filters across every page.
 
-## 7. Chứng minh dữ liệu là mới
+## 7. Proving Data Is Fresh
 
-### 7.1. Chọn đúng khoảng thời gian
+### 7.1. Choosing the Right Timeframe
 
-Chọn một khoảng gần hiện tại đủ bao quát thời điểm Agent bắt đầu gửi. Ghi múi giờ khi lưu mốc.
+Select a near-current range that covers when the Agent started sending. Record the timezone when saving timestamps.
 
-Ví dụ:
+Example:
 
 ```text
-Bắt đầu kiểm chứng: 2026-11-29 09:00 UTC+07:00
-Phạm vi xem: 2026-11-29 08:55–09:20 UTC+07:00
+Verification start: 2026-11-29 09:00 UTC+07:00
+View range: 2026-11-29 08:55–09:20 UTC+07:00
 ```
 
-Khoảng này cho phép nhìn cả trước và sau mốc kiểm chứng. Nếu trang đang giữ một khoảng lịch sử từ lần điều tra trước, host mới có thể không xuất hiện trong biểu đồ.
+This range lets you see both before and after the verification mark. If the page retains a historical range from a previous investigation, the new host may not appear on the chart.
 
-### 7.2. Nhìn dấu thời gian, không chỉ hình dạng
+### 7.2. Look at Timestamps, Not Just Shape
 
-Một metric có giá trị không đổi vẫn có thể đang được gửi đều. Tổng RAM là ví dụ dễ thấy: đường biểu đồ phẳng không tự có nghĩa dữ liệu bị đóng băng.
+A metric with a constant value can still be sent steadily. Total RAM is an obvious example: a flat chart line does not automatically mean data is frozen.
 
-Ngược lại, một đường còn nằm trên màn hình không tự chứng minh nguồn đang gửi. Cần xem điểm dữ liệu, thời gian và cách biểu đồ xử lý phần không có dữ liệu.
+Conversely, a line still visible on screen does not automatically prove the source is sending. Inspect the data points, timestamps, and how the chart handles missing data.
 
-Tránh dùng cách hiển thị điền giá trị mặc định để chứng minh độ mới. Giá trị được biểu đồ suy ra không tương đương một phép đo mới từ nguồn.
+Avoid using default value-filling display modes to prove freshness. Values inferred by the chart are not equivalent to a new measurement from the source.
 
-### 7.3. Quan sát ít nhất hai thời điểm
+### 7.3. Observing at Least Two Points in Time
 
-Một kiểm chứng đơn giản:
+A simple verification:
 
-1. Ghi thời điểm điểm dữ liệu mới nhất có thể xác định.
-2. Cho hệ thống tiếp tục hoạt động bình thường.
-3. Cập nhật phạm vi theo thời gian phù hợp.
-4. Xác nhận có dữ liệu tiến lên sau mốc trước.
+1. Note the timestamp of the latest identifiable data point.
+2. Let the system continue operating normally.
+3. Update the timeframe appropriately.
+4. Confirm data has advanced past the previous mark.
 
-Không cần cố ý làm CPU bão hòa hoặc tiêu thụ nhiều bộ nhớ chỉ để tạo một đỉnh. Hoạt động bình thường của host đủ để kiểm chứng đường gửi khi có dấu thời gian rõ.
+There is no need to intentionally saturate CPU or consume large amounts of memory just to create a spike. Normal host activity is enough to verify the delivery path when timestamps are clear.
 
-### 7.4. Không áp đặt thời gian chờ tuyệt đối
+### 7.4. Do Not Impose Absolute Wait Times
 
-Dữ liệu đi qua thu thập, gửi, xử lý và truy vấn. Thời gian xuất hiện có thể bị ảnh hưởng bởi trạng thái hệ thống và cấu hình.
+Data goes through collection, sending, processing, and querying. Time to appear can be affected by system state and configuration.
 
-Nếu chưa thấy dữ liệu, dùng bằng chứng từng chặng để điều tra. Không coi một số giây cố định trong một bài thực hành là cam kết thời gian xuất hiện cho mọi môi trường.
+If data is not yet visible, use stage-by-stage evidence to investigate. Do not treat a fixed number of seconds in a lab exercise as a guaranteed appearance time for all environments.
 
-## 8. Kiểm tra giá trị và đơn vị
+## 8. Checking Values and Units
 
-### 8.1. CPU user là một phần của bức tranh CPU
+### 8.1. User CPU Is Part of the CPU Picture
 
-`system.cpu.user` mô tả phần thời gian user space, nên không đọc riêng nó như mọi hoạt động CPU.
+`system.cpu.user` describes the user-space time share, so do not read it alone as all CPU activity.
 
-Ở bước kiểm chứng, có thể đặt các metric CPU cạnh nhau để xem ý nghĩa của từng thành phần. Không cộng hoặc biến đổi tùy ý khi chưa hiểu cách metric được đo trên nền tảng.
+During verification, you can place CPU metrics side by side to see the meaning of each component. Do not arbitrarily sum or transform them without understanding how the metrics are measured on the platform.
 
-### 8.2. Byte và đơn vị hiển thị
+### 8.2. Bytes and Display Units
 
-Metric bộ nhớ có thể được trình bày bằng đơn vị lớn hơn như GiB để dễ đọc. Khi đối chiếu công cụ cục bộ, cần biết hai phía dùng byte, GB hay GiB.
+Memory metrics may be presented in larger units such as GiB for readability. When comparing against local tools, know whether both sides use bytes, GB, or GiB.
 
-Một giá trị lệch nhẹ hoặc khác cách trình bày chưa đủ để kết luận dữ liệu sai. Hãy kiểm tra:
+A slight difference or different presentation is not enough to conclude data is wrong. Check:
 
-- Thời điểm đo.
-- Khoảng tổng hợp.
-- Phạm vi host.
-- Cách định nghĩa bộ nhớ dùng, trống hoặc khả dụng.
-- Đơn vị quy đổi.
+- Measurement timestamp.
+- Aggregation interval.
+- Host scope.
+- How used, free, or available memory is defined.
+- Unit conversion.
 
-### 8.3. Không yêu cầu số liệu tức thời trùng tuyệt đối
+### 8.3. Do Not Require Instantaneous Values to Match Exactly
 
-Một công cụ cục bộ có thể hiển thị trạng thái gần thời điểm hiện tại, trong khi biểu đồ là dữ liệu đã được thu và tổng hợp qua một khoảng.
+A local tool may display near-instantaneous state, while the chart shows data collected and aggregated over an interval.
 
-Mục tiêu kiểm chứng ban đầu là giá trị hợp lý và đúng nguồn. Nếu cần đánh giá một sai lệch cụ thể, phải đồng bộ cách đo và phạm vi trước khi so sánh.
+The initial verification goal is reasonable values from the right source. If you need to evaluate a specific discrepancy, synchronize measurement methods and scope before comparing.
 
-## 9. Chẩn đoán khi host hoặc metrics chưa xuất hiện
+## 9. Diagnosing When Host or Metrics Do Not Appear
 
 ```mermaid
 flowchart TB
-    A[Không thấy dữ liệu mong đợi] --> B[Xác nhận site, organization và thời gian]
-    B --> C[Xác nhận hostname từ Agent]
-    C --> D[Kiểm tra trạng thái Agent]
-    D --> E{Collector có dữ liệu?}
-    E -->|Chưa| F[Kiểm tra checks, cấu hình và quyền]
-    E -->|Có| G[Kiểm tra đường gửi và xác thực]
-    G --> H[Truy vấn trực tiếp theo host]
-    H --> I[Kiểm tra tag và cách tổng hợp]
+    A[Expected data not visible] --> B[Confirm site, organization, and timeframe]
+    B --> C[Confirm hostname from Agent]
+    C --> D[Check Agent status]
+    D --> E{Does Collector have data?}
+    E -->|No| F[Check checks, config, and permissions]
+    E -->|Yes| G[Check delivery path and authentication]
+    G --> H[Query directly by host]
+    H --> I[Check tags and aggregation]
 ```
 
-### 9.1. Không thấy host
+### 9.1. Host Not Visible
 
-Kiểm tra đúng site, organization, quyền xem, khoảng thời gian và danh tính host. Sau đó xem Agent có hoạt động và có lỗi chặn thu hoặc gửi không.
+Verify the correct site, organization, viewing permissions, timeframe, and host identity. Then check whether the Agent is running and whether errors are blocking collection or sending.
 
-Không cài lại ngay khi chưa biết đang hỏng ở phạm vi xem hay tại máy.
+Do not immediately reinstall before knowing whether the failure is in the viewing scope or on the machine.
 
-### 9.2. Có host nhưng thiếu system metrics
+### 9.2. Host Present but Missing System Metrics
 
-Host có thể được nhận diện qua một nguồn khác hoặc còn trong lịch sử. Cần tìm bằng chứng mới của collector hệ thống và đường xuất.
+The host may have been identified through another source or remain from history. Look for fresh evidence of the system collector and export path.
 
-Đối chiếu loại metric với hệ điều hành. Một metric không được hỗ trợ trên nền tảng không phải bằng chứng mọi thu thập hệ thống đều lỗi.
+Cross-check the metric type against the operating system. A metric unsupported on a platform is not evidence that all system collection is broken.
 
-### 9.3. Có metric ở phạm vi rộng nhưng không có ở host đích
+### 9.3. Metric Exists Broadly but Missing on Target Host
 
-Kiểm tra giá trị host và những tag thực sự có trên chuỗi dữ liệu. Một biểu đồ chung có thể chỉ đang hiển thị host cũ.
+Check the host value and which tags actually exist on the data series. A broad chart might only be displaying older hosts.
 
-Giảm bộ lọc từng bước có chủ đích, rồi ghi lại điều kiện nào làm dữ liệu biến mất.
+Narrow or remove filters step by step intentionally, then note which condition causes the data to disappear.
 
-### 9.4. Có CPU nhưng không thấy bộ nhớ
+### 9.4. CPU Visible but Memory Missing
 
-Kiểm tra metric, bộ lọc và trạng thái check liên quan. Đừng suy ra rằng một loại tín hiệu có dữ liệu thì mọi check khác chắc chắn đã thành công.
+Check the metric, filter, and status of the relevant check. Do not infer that because one signal type has data, every other check has necessarily succeeded.
 
-### 9.5. Dữ liệu ngừng sau một khoảng
+### 9.5. Data Stops After a Period
 
-Đối chiếu với trạng thái máy, restart Agent, thay khóa, thay cấu hình, ngủ máy, mạng hoặc thời điểm tài nguyên bị loại bỏ. Chọn những đầu mối có bằng chứng thay vì mặc định một nguyên nhân.
+Cross-check against machine state, Agent restarts, key changes, configuration edits, machine sleep, network, or when the resource was decommissioned. Follow clues backed by evidence rather than assuming a single cause.
 
-## 10. Những điều chưa thể kết luận sau bước này
+## 10. What Cannot Yet Be Concluded After This Step
 
-Xác minh host và system metrics là một cột mốc quan trọng, nhưng phạm vi còn giới hạn.
+Verifying the host and system metrics is an important milestone, but its scope remains limited.
 
-| Đã xác nhận | Chưa tự động xác nhận |
+| Confirmed | Not Automatically Confirmed |
 |---|---|
-| Agent có thể đưa một số metrics host vào Datadog | Mọi log ứng dụng đã được thu |
-| CPU và bộ nhớ có dữ liệu mới | APM đã instrument đúng |
-| Tag host đúng | Tất cả traces và logs có cùng tag |
-| Dữ liệu của một host xuất hiện | Mọi host khác đều hoạt động |
-| Có một biểu đồ tài nguyên | Monitor có ngưỡng và người nhận phù hợp |
-| Đường thu thập đang tốt ở thời điểm kiểm tra | Tuyến sẽ không có gián đoạn trong tương lai |
+| Agent can deliver some host metrics to Datadog | All application logs are collected |
+| CPU and memory have fresh data | APM is properly instrumented |
+| Host tags are correct | All traces and logs share the same tags |
+| One host's data appears | All other hosts are working |
+| A resource chart exists | Monitors have appropriate thresholds and recipients |
+| Collection path is healthy at check time | Path will have no future interruptions |
 
-Đây là lý do nên kiểm chứng riêng từng loại tín hiệu và từng phạm vi triển khai.
+This is why each signal type and deployment scope should be verified separately.
 
-## 11. Lưu bằng chứng có thể tái hiện
+## 11. Recording Reproducible Evidence
 
-Một báo cáo ngắn nên chứa:
+A short report should contain:
 
 ```text
-Máy và danh tính Agent:
-Phiên bản Agent:
-Site và organization:
-Môi trường và chủ sở hữu:
-Khoảng thời gian, múi giờ:
-Metric đã kiểm tra:
-Bộ lọc host:
-Điểm dữ liệu mới đã xác nhận:
-Metadata hoặc tag đã đối chiếu:
-Lỗi còn tồn tại:
-Giới hạn của kết luận:
+Machine and Agent identity:
+Agent version:
+Site and organization:
+Environment and owner:
+Timeframe, timezone:
+Metrics checked:
+Host filter:
+Fresh data points confirmed:
+Metadata or tags cross-checked:
+Remaining errors:
+Scope limits of conclusion:
 ```
 
-Nếu dùng liên kết biểu đồ, mở lại để xác nhận thời gian và bộ lọc được giữ đúng. Người nhận vẫn cần quyền tương ứng.
+If using a chart link, reopen it to confirm the timeframe and filters are preserved properly. Recipients still need corresponding permissions.
 
-Một ảnh chụp chỉ có đường biểu đồ nhưng thiếu host và thời gian không đủ để người khác xác định nguồn. Nên ghi những thông tin đó cùng bằng chứng.
+A screenshot containing only a chart line without the host and timeframe is insufficient for others to identify the source. Record those details alongside the evidence.
 
-Không đưa API key hoặc toàn bộ đầu ra chẩn đoán chưa được kiểm tra vào báo cáo.
+Do not include API keys or unreviewed full diagnostic output in the report.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-### Bối cảnh
+### Context
 
-Bạn được giao một host có Agent đã cài, trong organization học tập.
+You are assigned a host with the Agent installed, in a learning organization.
 
-### Yêu cầu 1: Xác định danh tính
+### Requirement 1: Identify Identity
 
-Lấy hostname từ Agent và đối chiếu với tài nguyên được giao. Ghi sự khác biệt nếu có giữa tên máy được người dùng gọi và danh tính Agent báo.
+Obtain the hostname from the Agent and match it against the assigned resource. Note any difference between what users call the machine and the identity reported by the Agent.
 
-### Yêu cầu 2: Xác nhận host
+### Requirement 2: Confirm the Host
 
-Tìm host trong khu vực hạ tầng, kiểm tra hệ điều hành và những tag mong đợi. Nếu có nhiều kết quả gần giống, dùng thêm metadata để phân biệt.
+Find the host in the infrastructure section, verify the operating system and expected tags. If there are multiple similar results, use additional metadata to distinguish them.
 
-### Yêu cầu 3: Truy vấn CPU
+### Requirement 3: Query CPU
 
-Dùng metric CPU có hỗ trợ trên nền tảng và lọc đúng host. Xác nhận đơn vị, phạm vi và thời gian.
+Use a CPU metric supported on the platform and filter by the correct host. Verify units, scope, and timestamps.
 
-### Yêu cầu 4: Truy vấn bộ nhớ
+### Requirement 4: Query Memory
 
-Xem bộ nhớ dùng và tổng bộ nhớ. Đánh giá tính hợp lý về đơn vị; không yêu cầu đường tổng RAM phải biến động mới coi là có dữ liệu.
+Inspect used memory and total memory. Assess unit plausibility; do not require the total RAM line to fluctuate to count as having data.
 
-### Yêu cầu 5: Chứng minh độ mới
+### Requirement 5: Prove Freshness
 
-Quan sát dữ liệu ở hai thời điểm và xác nhận mốc dữ liệu tiến lên. Ghi cách bạn phân biệt điểm đo mới với dữ liệu lịch sử hoặc giá trị được biểu đồ điền.
+Observe the data at two points in time and confirm the data timestamp advances. Record how you distinguish new measurements from historical data or chart-filled values.
 
-### Yêu cầu 6: Kiểm tra tag
+### Requirement 6: Check Tags
 
-Thêm bộ lọc môi trường và chủ sở hữu theo từng bước. Nếu một bộ lọc loại dữ liệu ngoài dự định, ghi nguyên nhân cần điều tra.
+Add environment and owner filters step by step. If a filter excludes data unexpectedly, note the cause to investigate.
 
-### Yêu cầu 7: Báo cáo kết quả
+### Requirement 7: Report Results
 
-Kết luận đạt hoặc chưa đạt theo các tiêu chí ở đầu bài, kèm bằng chứng và giới hạn. Không đổi phạm vi từ một host sang toàn organization chỉ để báo rằng đã có dữ liệu.
+Conclude pass or fail against the criteria at the beginning of the lesson, along with evidence and limitations. Do not broaden scope from one host to the entire organization just to report that data exists.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-1. Vì sao thấy tên host chưa đủ để xác nhận Agent đang gửi system metrics?
-2. Tại sao nên lấy hostname từ Agent thay vì chỉ đoán theo tên máy?
-3. Một truy vấn metrics không lọc host có thể gây nhầm lẫn gì?
-4. Lọc theo môi trường và nhóm theo host khác nhau ra sao?
-5. Vì sao đường tổng RAM phẳng vẫn có thể là dữ liệu mới?
-6. Cần xem những gì để chứng minh độ mới?
-7. CPU user có đại diện cho toàn bộ hoạt động CPU không?
-8. Vì sao công cụ cục bộ và biểu đồ có thể cho giá trị khác nhau?
-9. Nếu dữ liệu biến mất khi thêm tag môi trường, cần kiểm tra điều gì?
-10. Những phần nào của logs, APM và cảnh báo vẫn cần kiểm chứng riêng?
+1. Why is seeing the host name insufficient to confirm the Agent is sending system metrics?
+2. Why should you obtain the hostname from the Agent instead of just guessing from the machine name?
+3. What confusion can a metrics query without a host filter cause?
+4. How does filtering by environment differ from grouping by host?
+5. Why can a flat total RAM line still be fresh data?
+6. What should you inspect to prove freshness?
+7. Does user CPU represent all CPU activity?
+8. Why can local tools and charts show different values?
+9. If data disappears when adding the environment tag, what should you check?
+10. Which parts of logs, APM, and alerting still need separate verification?
 
-Một tuyến thu thập đầu tiên được xác minh tốt sẽ có danh tính nguồn rõ, dữ liệu mới, đơn vị hợp lý và truy vấn có thể tái hiện. Đó là nền tảng để mở rộng quan sát mà vẫn biết chính xác mỗi kết luận dựa trên bằng chứng nào.
+A well-verified initial collection path has a clear source identity, fresh data, reasonable units, and reproducible queries. That is the foundation for expanding observability while still knowing exactly what evidence each conclusion relies on.

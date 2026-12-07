@@ -1,312 +1,312 @@
-# Đọc trang dịch vụ và các chỉ số request, error, duration
+# Reading the Service Page and Request, Error, and Duration Metrics
 
-Một dịch vụ có thể xử lý ít request hơn nhưng tỷ lệ lỗi cao hơn. Độ trễ trung bình có thể gần như không đổi trong khi một nhóm nhỏ request rất chậm. Một biểu đồ error giảm cũng có thể là hệ quả người dùng không còn gửi được yêu cầu vào dịch vụ.
+A service can handle fewer requests yet experience a higher error rate. Average latency can remain nearly unchanged while a small group of requests becomes very slow. A drop in an error chart can also be the consequence of users no longer being able to send requests to the service.
 
-Trang dịch vụ trong Datadog APM tập hợp những góc nhìn để đọc hành vi của một service. Ba nhóm chỉ số quan trọng là **request**, **error** và **duration**: lượng công việc, kết quả lỗi theo định nghĩa instrumentation, và thời gian xử lý được đo.
+The service page in Datadog APM brings together views for reading a service's behavior. Three key metric groups are **request**, **error**, and **duration**: the volume of work, error outcomes as defined by instrumentation, and measured processing time.
 
-Bài học hướng dẫn đọc ba nhóm cùng nhau, giữ đúng phạm vi và dùng traces để kiểm tra giả thuyết. Bố cục, lựa chọn thao tác cùng dữ liệu hiển thị có thể khác theo sản phẩm, quyền, runtime và phiên bản; mục tiêu là hiểu ý nghĩa thay vì ghi nhớ một vị trí nút cố định.
+This lesson guides you through reading the three groups together, maintaining the right scope, and using traces to verify hypotheses. Layout, action options, and displayed data may differ by product, permissions, runtime, and version; the goal is to understand the meaning rather than memorize a fixed button position.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác nhận service, env, thời gian và operation trước khi đọc số liệu.
-- Phân biệt request count với request rate.
-- Phân biệt error count, error rate và thất bại nghiệp vụ.
-- Đọc duration, đơn vị, trung bình cùng các percentile.
-- Nhận diện ảnh hưởng của rollup, bucket chưa đầy và dữ liệu thiếu.
-- Phân tách theo resource, version hoặc nhóm nguồn có ý nghĩa.
-- Dùng traces cùng tín hiệu phụ thuộc để kiểm chứng một nhận định.
+- Confirm service, env, time range, and operation before reading metrics.
+- Distinguish request count from request rate.
+- Distinguish error count, error rate, and business failures.
+- Read duration, units, averages, and percentiles.
+- Identify the impact of rollups, incomplete buckets, and missing data.
+- Break down by resource, version, or meaningful source groups.
+- Use traces and dependency signals to verify an observation.
 
-Bạn nên hiểu tracer tạo spans cho các thao tác được instrument, còn những dữ liệu được giữ có chính sách thu thập và thời gian lưu riêng.
+You should understand that a tracer generates spans for instrumented operations, while retained data has its own collection policies and retention periods.
 
-## 2. Trang dịch vụ đại diện cho phạm vi nào?
+## 2. What scope does the service page represent?
 
-Service là danh tính logic của một thành phần, chẳng hạn `checkout-api`. Một service có thể có nhiều instance, version và loại thao tác.
+A service is the logical identity of a component, such as `checkout-api`. A single service can have multiple instances, versions, and operation types.
 
-Trước khi đọc một con số, xác định:
+Before reading a number, identify:
 
 ```text
-Organization và site.
+Organization and site.
 Environment.
 Service.
-Khoảng thời gian và múi giờ.
-Operation hoặc loại thao tác đang được thống kê.
-Các filter hoặc nhóm khác đang áp dụng.
+Time range and timezone.
+Operation or operation type being aggregated.
+Other filters or groupings currently applied.
 ```
 
-Chỉ cần một chiều sai, biểu đồ có thể trả lời một câu hỏi khác.
+Getting just one dimension wrong can make a chart answer a different question.
 
-### Ví dụ phạm vi đúng
+### Example of a proper scope
 
 ```text
 Production.
 Service checkout-api.
-HTTP server operation theo instrumentation của ứng dụng.
-09:00–09:15 UTC trong ngày điều tra.
-Tất cả instance của service thuộc các filter đã chọn.
+HTTP server operation as instrumented by the application.
+09:00–09:15 UTC on the day of investigation.
+All instances of the service matching the selected filters.
 ```
 
-Không mặc định một service chỉ chứa HTTP request. Nó có thể gồm công việc nền, thao tác messaging hoặc nhiều operation. Từ “request” trên một góc nhìn cần được đọc theo đơn vị công việc của dữ liệu đang dùng.
+Do not assume a service only contains HTTP requests. It can include background jobs, messaging operations, or multiple operations. The word "request" on a view should be read according to the unit of work of the underlying data.
 
-### Tên dịch vụ chưa chắc giống tên Deployment
+### Service name may not match Deployment name
 
-Service được quyết định bởi instrumentation cùng cấu hình như `env`, `service`, `version` theo cơ chế hỗ trợ. Một tên repository hoặc pod không tự chứng minh giá trị trong APM.
+Service is determined by instrumentation and configurations such as `env`, `service`, and `version` per supported mechanisms. A repository or pod name does not automatically prove the value used in APM.
 
-Nếu tên thay qua triển khai, lưu lượng có thể chuyển sang danh tính mới. Kiểm tra dữ liệu thực tế trước khi gọi service cũ đã ngừng hoạt động.
+If the name changes across a deployment, traffic may shift to the new identity. Check the actual data before claiming the old service has stopped running.
 
-## 3. Xem cấu trúc trang như những câu hỏi liên tiếp
+## 3. View the page structure as sequential questions
 
-Một cách đọc hữu ích:
+A useful way to read it:
 
 ```mermaid
 flowchart TD
-    A[Phạm vi service / env / time / operation] --> B[Request: công việc vào nhiều hay ít?]
-    B --> C[Error: lỗi bao nhiêu và theo tỷ lệ nào?]
-    C --> D[Duration: thời gian xử lý thay đổi ra sao?]
-    D --> E[Resource / version / nhóm nguồn nào khác biệt?]
-    E --> F[Trace cùng logs và phụ thuộc để kiểm chứng]
+    A[Scope: service / env / time / operation] --> B[Request: is incoming work higher or lower?]
+    B --> C[Error: how many errors and at what rate?]
+    C --> D[Duration: how is processing time changing?]
+    D --> E[Which resource / version / source group differs?]
+    E --> F[Traces along with logs and dependencies to verify]
 ```
 
-Những phần bổ sung như tài nguyên hạ tầng, dependency, bản đồ dịch vụ hoặc mốc triển khai giúp đặt bối cảnh nếu được tích hợp và có dữ liệu.
+Additional sections such as infrastructure resources, dependencies, service maps, or deployment markers provide context if integrated and data is available.
 
-Không phải section trống nào cũng là trạng thái khỏe. Nó có thể chưa có instrumentation, thiếu quyền, không khớp filter hoặc không thuộc khả năng đang bật.
+An empty section does not automatically indicate a healthy state. It may lack instrumentation, lack permissions, fail to match filters, or belong to a capability that is not enabled.
 
-## 4. Request count: số thao tác trong tập được đo
+## 4. Request count: number of operations in the measured set
 
-Request count nói về số lần thực thi được dữ liệu thống kê theo một phạm vi và khoảng thời gian.
+Request count refers to the number of executions aggregated in the data for a given scope and time range.
 
-Cần biết một lần được đếm là gì:
+You need to know what counts as one execution:
 
-- Một HTTP request phía server?
-- Một lần gọi client tới phụ thuộc?
-- Một message được xử lý?
-- Một span của loại operation khác?
+- An incoming server-side HTTP request?
+- A client call to a dependency?
+- A processed message?
+- A span of another operation type?
 
-Một request đầu vào có thể tạo nhiều span. Không đếm mọi span trong trace rồi gọi đó là số HTTP request đã tới service.
+A single incoming request can generate multiple spans. Do not count every span in a trace and call that the number of HTTP requests that reached the service.
 
-### Những ranh giới có thể làm số đếm khác nhau
+### Boundaries that can cause counts to differ
 
-API gateway có thể nhận request mà ứng dụng không bao giờ thấy. Một lời gọi có retry tạo nhiều attempts tới phụ thuộc. Một batch có thể chứa nhiều phần tử nhưng được instrument bằng một thao tác batch.
+An API gateway may receive requests that the application never sees. A call with retries creates multiple attempts to a dependency. A batch may contain multiple items yet be instrumented as a single batch operation.
 
-Số request APM không tự là số người dùng, số đơn hàng hoặc số giao dịch đã hoàn tất. Những đại lượng nghiệp vụ cần định nghĩa và dữ liệu riêng phù hợp.
+APM request count is not automatically the number of users, orders, or completed transactions. Business quantities require their own appropriate definitions and data.
 
-### Traces tìm được khác số liệu tổng hợp
+### Found traces differ from aggregated metrics
 
-Trang dịch vụ có thể sử dụng dữ liệu metrics hoặc thống kê APM, trong khi danh sách trace được tìm là tập dữ liệu được thu thập và giữ theo cơ chế khác.
+The service page may use APM metrics or statistics, whereas the list of found traces is a dataset collected and retained under different mechanisms.
 
-Không mặc định đếm trace đang hiển thị bằng tổng request. Sampling, retention và cách chọn span có thể làm hai tập khác nhau.
+Do not assume the count of displayed traces equals total requests. Sampling, retention, and span selection rules can make the two sets different.
 
-Cũng không khẳng định mọi dữ liệu APM luôn độc lập mọi lựa chọn sampling. Xác định nguồn cùng phạm vi của chỉ số cụ thể đang dùng.
+Nor should you claim that all APM data is always independent of every sampling choice. Identify the source and scope of the specific metric in use.
 
-## 5. Request rate: cường độ công việc theo thời gian
+## 5. Request rate: work intensity over time
 
-Rate thường biểu diễn số thao tác mỗi đơn vị thời gian, chẳng hạn request/giây.
+Rate usually expresses the number of operations per unit of time, such as requests/second.
 
-Ví dụ trong một cửa sổ năm phút có 60.000 request theo dữ liệu đầy đủ của bài toán:
+For example, in a five-minute window with 60,000 requests according to complete problem data:
 
 ```text
-Năm phút = 300 giây.
-Rate trung bình = 60.000 / 300 = 200 request/giây.
+Five minutes = 300 seconds.
+Average rate = 60,000 / 300 = 200 requests/second.
 ```
 
-60.000 là số lượng trong cửa sổ. 200 là cường độ trung bình theo giây. Chúng không thể đọc thay nhau.
+60,000 is the count within the window. 200 is the average intensity per second. They cannot be read interchangeably.
 
-### Tổng số và hình dạng lưu lượng
+### Total count vs. traffic shape
 
-Hai cửa sổ cùng có 60.000 request có thể khác:
+Two windows that both have 60,000 requests can still differ:
 
-- Một cửa sổ đều khoảng 200 request/giây.
-- Một cửa sổ có đợt burst cao rồi ít hoạt động.
+- One window steady at around 200 requests/second.
+- One window with a high burst followed by low activity.
 
-Mức tải cực đại và tính phân bố theo thời gian có thể ảnh hưởng queue, pool và tài nguyên. Đừng chỉ nhìn tổng số.
+Peak load and distribution over time can affect queues, pools, and resources. Do not look only at the total count.
 
-### Khi thấy request giảm
+### When you see requests drop
 
-Cần kiểm tra:
+Check:
 
-- Người dùng thực sự ít hoạt động hơn không?
-- Có gateway, mạng hoặc frontend lỗi trước khi tới service không?
-- Traffic được chuyển sang version hoặc service khác không?
-- Một phần instrumentation hoặc nguồn đã mất dữ liệu không?
-- Cửa sổ cuối có còn đang mở không?
+- Are users actually less active?
+- Is a gateway, network, or frontend failing before reaching the service?
+- Was traffic shifted to another version or service?
+- Did part of instrumentation or a source lose data?
+- Is the final bucket still open?
 
-Request giảm không tự là cải thiện. Nó cũng không tự là sự cố nếu dịch vụ có giờ hoạt động hoặc lưu lượng theo lịch đã biết.
+A drop in requests is not automatically an improvement. Nor is it automatically an incident if the service has known operating hours or scheduled traffic.
 
-## 6. Error count: lỗi theo ngữ nghĩa instrumentation
+## 6. Error count: errors according to instrumentation semantics
 
-Error count liên quan những thao tác được ghi nhận lỗi trong dữ liệu APM theo integration cùng cấu hình. Cách xác định có thể dựa vào exception, trạng thái phản hồi hoặc thông tin được instrumentation đặt.
+Error count relates to operations recorded with an error in APM data according to the integration and configuration. Determination may be based on exceptions, response status, or information set by instrumentation.
 
-Cần biết:
+You need to know:
 
 ```text
-Loại operation đang đo.
-Điều kiện đánh dấu error của instrumentation.
-Những lỗi được mã xử lý hoặc chuyển thành kết quả khác.
-Các cấu hình thay đổi phân loại nếu có.
+The operation type being measured.
+The condition under which instrumentation marks an error.
+Errors caught by code or converted into another outcome.
+Configurations that alter classification, if any.
 ```
 
-Không tự suy error count là mọi HTTP 5xx, mọi exception trong tiến trình hoặc mọi thất bại nghiệp vụ mà không kiểm tra hợp đồng.
+Do not assume error count equals all HTTP 5xx responses, all in-process exceptions, or all business failures without checking the contract.
 
-### Lỗi span con khác kết quả request cha
+### Child span errors differ from parent request outcomes
 
-Một lần gọi phụ thuộc có thể lỗi rồi được retry thành công. Span client của attempt lỗi có thông tin lỗi, nhưng request đầu vào cuối cùng có thể thành công.
+A dependency call may fail and then succeed on retry. The client span of the failed attempt carries error information, yet the incoming request may ultimately succeed.
 
-Nếu đếm cả error spans của phụ thuộc và request cha rồi gọi đó là số request đầu vào lỗi, bạn đã trộn nhiều đơn vị.
+If you count both dependency error spans and parent requests and call that the number of failed incoming requests, you are mixing multiple units.
 
-Chọn đúng operation và kết quả cần theo dõi. Trace giúp đọc chuỗi retry, fallback và tác động cuối.
+Select the right operation and outcome to track. Traces help read retry chains, fallbacks, and final impact.
 
-### Lỗi nghiệp vụ có thể không được đánh dấu như lỗi hệ thống
+### Business errors may not be marked as system errors
 
-“Không đủ hàng” có thể là một kết quả dự kiến và được trả có chủ đích. Một response HTTP thành công cũng có thể chứa kết quả nghiệp vụ không đạt mục tiêu.
+"Out of stock" can be an expected outcome returned intentionally. A successful HTTP response can also contain a business result that fails to meet its goal.
 
-Cần bổ sung dữ liệu kết quả nghiệp vụ khi câu hỏi vận hành yêu cầu. Không dùng màu trạng thái APM để thay mọi định nghĩa thành công của sản phẩm.
+Supplement with business outcome data when operational questions require it. Do not use APM status colors to replace every product definition of success.
 
-## 7. Error rate: luôn đọc cùng mẫu số
+## 7. Error rate: always read with the denominator
 
-Một mô hình tỷ lệ:
+A rate model:
 
 ```text
-Error rate = số thao tác lỗi / tổng số thao tác × 100%.
+Error rate = number of failed operations / total operations × 100%.
 ```
 
-Ví dụ cùng service, operation, filter và cửa sổ:
+Example with the same service, operation, filter, and window:
 
 ```text
-1.200 thao tác lỗi / 60.000 thao tác = 2%.
+1,200 failed operations / 60,000 operations = 2%.
 ```
 
-Tử số và mẫu số phải cùng định nghĩa. Không lấy số lỗi của client span chia cho tổng request server rồi coi đó là tỷ lệ lỗi request.
+The numerator and denominator must share the same definition. Do not divide client span error counts by total server requests and treat that as the request error rate.
 
-### Số lượng và tỷ lệ bổ sung cho nhau
+### Count and rate complement each other
 
-| Nhóm minh họa | Request | Error | Error rate |
+| Illustrative group | Requests | Errors | Error rate |
 | --- | --- | --- | --- |
 | A | 1 | 1 | 100% |
-| B | 10.000 | 20 | 0,2% |
+| B | 10,000 | 20 | 0.2% |
 
-Nhóm A có tỷ lệ cao nhưng ít mẫu. Nhóm B có nhiều lỗi tuyệt đối hơn. Mức ưu tiên còn cần tác động của thao tác, người dùng và yêu cầu dịch vụ.
+Group A has a high rate but a small sample. Group B has more absolute errors. Prioritization also depends on the impact of the operation, users affected, and service requirements.
 
-### Tổng hợp đúng qua nhiều nhóm
+### Aggregating properly across multiple groups
 
-Giả sử:
-
-```text
-Nhóm 1: 10 lỗi / 1.000 request = 1%.
-Nhóm 2: 5 lỗi / 10 request = 50%.
-```
-
-Tỷ lệ lỗi trên toàn bộ request:
+Suppose:
 
 ```text
-(10 + 5) / (1.000 + 10) ≈ 1,49%.
+Group 1: 10 errors / 1,000 requests = 1%.
+Group 2: 5 errors / 10 requests = 50%.
 ```
 
-Trung bình hai tỷ lệ là 25,5%, một câu hỏi khác. Kiểm tra cách trang hoặc truy vấn tổng hợp, không tự lấy trung bình những tỷ lệ nhóm rồi gọi là toàn service.
-
-### Zero và missing cần xử lý riêng
-
-Không có lỗi trong 100 request đã được bao phủ khác với không có request hoặc không có dữ liệu. Phép chia 0/0 không tự là error rate 0%.
-
-Khi số liệu trống hoặc bằng zero, xem lưu lượng cùng freshness trước khi kết luận dịch vụ khỏe.
-
-## 8. Duration: thời gian trong ranh giới được instrument
-
-Duration của một span đo khoảng từ bắt đầu tới kết thúc theo cơ chế tracer. Trên trang service, cần biết loại span hoặc thống kê đang được tổng hợp.
-
-HTTP server duration có thể bao phủ phần xử lý trong ứng dụng, nhưng không tự bằng mọi phần thời gian người dùng cảm nhận:
+Error rate across all requests:
 
 ```text
-DNS, kết nối và truyền dữ liệu.
-Chờ ở gateway hoặc một chặng trước ứng dụng.
-Xử lý backend được instrument.
-Truyền response về.
-Xử lý và hiển thị phía client.
+(10 + 5) / (1,000 + 10) ≈ 1.49%.
 ```
 
-Phạm vi có thể khác theo stack. Đọc tên cùng đơn vị và hợp đồng instrumentation, không chỉ chữ duration.
+The average of the two rates is 25.5%, which answers a different question. Check how the page or query aggregates, and do not average group rates yourself and call that the service-wide rate.
 
-### Elapsed time khác CPU time
+### Zero and missing need separate handling
 
-Một span dài có thể do chờ mạng, pool, khóa, I/O hoặc retry. CPU thấp không loại trừ request đang chờ lâu.
+Having no errors across 100 covered requests is different from having no requests or no data. Dividing 0/0 does not automatically yield a 0% error rate.
 
-CPU cao cũng chưa tự chứng minh là nguyên nhân nếu lưu lượng tăng và duration vẫn phù hợp.
+When metrics are empty or zero, check traffic and freshness before concluding the service is healthy.
 
-### Một request chưa kết thúc có thể chưa vào tập duration hoàn tất
+## 8. Duration: time within the instrumented boundary
 
-Nếu dữ liệu được tạo khi thao tác kết thúc, những request đang bị kẹt có thể chưa đóng góp đầy đủ vào thống kê hiện tại.
+A span's duration measures the interval from start to end according to the tracer mechanism. On the service page, you need to know which span type or statistic is being aggregated.
 
-Kết hợp in-flight, queue, timeout và kiểm tra độc lập khi cần. Một chỉ số latency tạm tốt không tự loại trừ công việc đang chờ chưa kết thúc.
+HTTP server duration may cover processing inside the application, but it does not automatically equal all the time a user perceives:
 
-## 9. Trung bình và percentile trả lời khác nhau
+```text
+DNS, connection establishment, and data transfer.
+Waiting at a gateway or a hop before the application.
+Instrumented backend processing.
+Sending the response back.
+Client-side processing and rendering.
+```
 
-| Chỉ số | Cách đọc khái niệm | Giới hạn |
+Boundaries can vary by stack. Read the metric name, units, and instrumentation contract, not just the word duration.
+
+### Elapsed time differs from CPU time
+
+A long span can result from waiting on the network, a pool, a lock, I/O, or retries. Low CPU does not rule out requests waiting for a long time.
+
+High CPU also does not prove itself as the cause if traffic increased and duration remains appropriate.
+
+### An unfinished request may not yet enter the completed duration set
+
+If data is emitted when an operation finishes, stuck requests may not yet contribute fully to current statistics.
+
+Combine in-flight, queue, timeout, and independent checks when needed. Temporarily good latency metrics do not rule out pending work that has not yet finished.
+
+## 9. Averages and percentiles answer different questions
+
+| Metric | Conceptual reading | Limitation |
 | --- | --- | --- |
-| Trung bình | Tổng thời lượng chia số quan sát phù hợp | Có thể che phần đuôi và bị ảnh hưởng bởi các giá trị lớn |
-| P50 | Vị trí giữa tập quan sát theo cách tính | Chưa nói đầy đủ về nhóm chậm |
-| P95 | Khoảng 95% giá trị bằng hoặc thấp hơn mốc đó theo tập và phương pháp | Không phải mọi request cùng thời lượng |
-| P99 | Góc nhìn sâu hơn vào phần đuôi | Cần đọc số mẫu và tính biến thiên |
+| Average | Total duration divided by matching observations | Can hide the tail and be skewed by large values |
+| P50 | Middle position of the observation set by calculation method | Does not fully describe the slow group |
+| P95 | Roughly 95% of values are at or below this mark per set and method | Not all requests have the same duration |
+| P99 | Deeper view into the tail | Requires checking sample count and variability |
 
-Những lựa chọn có sẵn phụ thuộc dữ liệu và chức năng đang dùng. Phân vị có thể được tính xấp xỉ theo cơ chế hệ thống; không coi nhiều chữ số hiển thị là đảm bảo chính xác tuyệt đối.
+Available options depend on the data and feature in use. Percentiles may be approximated by system mechanisms; do not treat many displayed digits as a guarantee of exact precision.
 
-### Ví dụ một nhóm nhỏ request chậm
+### Example of a small group of slow requests
 
-Nếu 95 request khoảng 100 ms và 5 request khoảng 2.000 ms, trung bình là:
+If 95 requests take around 100 ms and 5 requests take around 2,000 ms, the average is:
 
 ```text
-(95 × 100 + 5 × 2.000) / 100 = 195 ms.
+(95 × 100 + 5 × 2,000) / 100 = 195 ms.
 ```
 
-Theo quy ước nearest rank của ví dụ tính tay, P95 là 100 ms, còn một phân vị cao hơn có thể rơi vào nhóm chậm. Điều đó cho thấy cần đọc nhiều góc cùng tác động, không chỉ một con số.
+Under the nearest-rank convention of this hand-calculated example, P95 is 100 ms, while a higher percentile can fall into the slow group. That shows why you need to read multiple angles together with impact, not just one number.
 
-Phân vị của tập dữ liệu thực tế còn theo quy ước và cách tổng hợp của hệ thống. Nêu rõ phạm vi khi so sánh.
+Percentiles on real datasets also follow the system's conventions and aggregation methods. State the scope clearly when comparing.
 
-### Không trung bình phân vị từng nguồn
+### Do not average per-source percentiles
 
-Avg các P95 của nhiều instance không tự là P95 của mọi request service. Cần dữ liệu cùng phép tổng hợp phân bố được hỗ trợ cho câu hỏi toàn cục.
+Averaging the P95 values of multiple instances is not automatically the P95 of all requests to the service. A global question requires appropriate distribution data and supported aggregations.
 
-## 10. Đơn vị, rollup và bucket cuối
+## 10. Units, rollup, and the final bucket
 
-Trước khi so hai biểu đồ, kiểm tra duration dùng giây, ms hay đơn vị khác. Một giá trị 0,2 giây là 200 ms, không phải 0,2 ms.
+Before comparing two charts, check whether duration uses seconds, ms, or another unit. A value of 0.2 seconds is 200 ms, not 0.2 ms.
 
-Khoảng xem dài có thể làm độ phân giải thay đổi. Một đỉnh ngắn có thể bớt nổi bật khi được tổng hợp theo khoảng lớn hơn.
+Longer viewing windows can change resolution. A short spike may become less prominent when aggregated over larger intervals.
 
-Cần ghi:
+Note:
 
-- Khoảng thời gian tuyệt đối và timezone.
-- Rate hay count trong cửa sổ.
-- Phép tổng hợp theo nguồn cùng theo thời gian.
-- Bucket mới nhất đã đủ thời gian chưa.
-- Có dữ liệu trễ hoặc nguồn vắng mặt không.
+- Absolute time range and timezone.
+- Rate or count within the window.
+- Aggregation across sources and over time.
+- Whether the latest bucket has completed its full interval.
+- Whether there is late-arriving data or absent sources.
 
-Không so tổng request của 10 giây đầu bucket một phút với một phút đầy đủ rồi kết luận traffic giảm mạnh.
+Do not compare the total requests of the first 10 seconds of a one-minute bucket against a full minute and conclude traffic dropped sharply.
 
-### Missing có thể làm hình dạng thay đổi
+### Missing data can change the shape
 
-Một nhóm instance chậm ngừng gửi dữ liệu có thể làm duration tổng quan sát được giảm. Một đường được giữ giá trị hoặc nội suy có thể che khoảng trống.
+A group of slow instances stopping data emission can cause observed overall duration to drop. A line that carries forward values or interpolates can hide gaps.
 
-Đối chiếu số nguồn, lỗi collector và tập request. Dữ liệu quan sát tốt hơn chỉ có ý nghĩa khi độ bao phủ còn phù hợp.
+Cross-check source counts, collector errors, and the request set. Better-looking observed metrics only matter when coverage remains intact.
 
-## 11. Đọc ba nhóm chỉ số cùng nhau
+## 11. Reading the three metric groups together
 
-| Mẫu quan sát | Những giả thuyết cần kiểm tra |
+| Observed pattern | Hypotheses to verify |
 | --- | --- |
-| Request tăng, duration tăng, error tăng | Năng lực hoặc phụ thuộc chịu áp lực; cần kiểm chứng |
-| Request gần ổn định, duration tăng, error chưa tăng rõ | Chờ phụ thuộc, pool, khóa hoặc thao tác chậm mà vẫn hoàn tất |
-| Request giảm mạnh, error count giảm | Có thể ít tải hơn, lỗi trước service hoặc mất telemetry |
-| Error rate tăng trong khi request rất thấp | Tập nhỏ, thao tác đặc biệt hoặc lỗi thật cần đánh giá tác động |
-| Duration giảm nhưng error tăng | Request có thể thất bại nhanh, timeout/cấu hình đổi hoặc tập công việc thay đổi |
-| Mọi số liệu cùng biến mất | Nguồn ngừng, routing đổi, filter hoặc đường thu thập có vấn đề |
+| Requests up, duration up, errors up | Capacity or a dependency is under pressure; needs verification |
+| Requests nearly steady, duration up, errors not clearly up | Waiting on dependency, pool, lock, or slow operation that still completes |
+| Requests drop sharply, error count drops | Could be lower load, failure before the service, or lost telemetry |
+| Error rate rises while requests are very low | Small sample, special operation, or real error needing impact assessment |
+| Duration drops while errors rise | Requests may be failing fast, timeouts/configs changed, or workload mix changed |
+| All metrics disappear together | Sources stopped, routing changed, filter issue, or collection pipeline problem |
 
-Bảng là hướng đặt giả thuyết, không ánh xạ chắc chắn một hình dạng sang một nguyên nhân.
+This table guides hypothesis generation; it does not deterministically map one shape to a single cause.
 
-Ví dụ fail-fast có thể làm latency thấp hơn trong khi trải nghiệm xấu hơn. Không đánh giá hiệu quả vận hành chỉ từ duration giảm.
+For example, fail-fast behavior can lower latency while worsening user experience. Do not judge operational health solely by falling duration.
 
-## 12. Từ service tới resource
+## 12. From service to resource
 
-Một service có thể có nhiều route với chi phí khác nhau. Sau khi phát hiện thay đổi, xem những resource liên quan theo chức năng được cung cấp.
+A service can have many routes with different costs. After detecting a change, inspect the relevant resources using the provided features.
 
-Ví dụ:
+For example:
 
 ```text
 GET /products
@@ -314,183 +314,183 @@ POST /orders
 GET /orders/{order_id}
 ```
 
-Cần kiểm tra:
+Check:
 
-- Resource nào chiếm lưu lượng lớn?
-- Resource nào có error rate hoặc duration thay đổi?
-- Resource quan trọng ít lưu lượng có bị số tổng che không?
-- Tên có được chuẩn hóa hay đang chứa ID động không?
+- Which resources account for the largest traffic?
+- Which resources show changed error rate or duration?
+- Are low-traffic critical resources hidden by totals?
+- Are names normalized, or do they contain dynamic IDs?
 
-Một danh mục quá nhiều URL thực làm dữ liệu chia vụn. Một tên duy nhất cho mọi endpoint lại có thể quá thô. Dùng resource có ý nghĩa công việc.
+A catalog with too many raw URLs fragments the data. A single name for all endpoints can be too coarse. Use resources with meaningful work units.
 
-### Thay thành phần request làm số tổng đổi
+### Request composition changes alter totals
 
-Nếu hôm nay có nhiều request thuộc route vốn chậm hơn, duration toàn service có thể tăng dù từng route không thay đổi. Đây là thay đổi traffic mix cần phân biệt với một regression trong route.
+If today brings more requests to a route that is inherently slower, service-wide duration can rise even if each individual route did not change. This is a traffic mix change that must be distinguished from a regression in a route.
 
-So trong cùng resource hoặc tập công việc khi muốn kiểm tra hiệu năng bản triển khai.
+Compare within the same resource or workload when evaluating deployment performance.
 
-## 13. So sánh version, vùng hoặc nhóm instance
+## 13. Comparing versions, regions, or instance groups
 
-Các chiều như version, vùng và metadata hạ tầng có thể giúp thu hẹp nếu dữ liệu đã được gắn đúng và giao diện hỗ trợ.
+Dimensions like version, region, and infrastructure metadata can help narrow down issues if properly tagged and supported by the UI.
 
-Giữ những điều kiện:
+Keep these conditions steady:
 
 ```text
-Cùng service và env.
-Cùng loại operation hoặc resource logic.
-Khoảng thời gian phù hợp.
-Số lượng mẫu được xem.
-Đơn vị và định nghĩa error/duration.
-Độ bao phủ của những nhóm so sánh.
+Same service and env.
+Same operation type or logical resource.
+Comparable time range.
+Sample count inspected.
+Units and error/duration definitions.
+Coverage of the compared groups.
 ```
 
-Version mới có P95 cao hơn chưa tự chứng minh mã mới gây chậm. Canary có thể nhận loại request khác hoặc nằm trên một nhóm tài nguyên khác.
+A higher P95 on a new version does not automatically prove new code caused a slowdown. A canary may receive a different mix of requests or run on a different resource group.
 
-Một instance có ít request nhưng duration cao cần được kiểm tra theo tác động. Không lấy trung bình những thống kê nhóm không tương đương để thay số tổng.
+An instance with few requests yet high duration needs to be evaluated by impact. Do not average non-equivalent group statistics to replace totals.
 
-### Mốc triển khai là manh mối
+### Deployment markers are clues
 
-Độ trễ tăng sau rollout là một liên hệ thời gian đáng kiểm tra. Cần đối chiếu version, route, phụ thuộc và những thay đổi cùng lúc trước khi kết luận nguyên nhân.
+A latency increase after a rollout is a temporal correlation worth checking. Cross-check version, route, dependencies, and concurrent changes before concluding a cause.
 
-Nếu thay tên service hoặc operation qua nâng tracer, hình dạng dữ liệu có thể bị chia vì danh tính thay đổi. Kiểm tra hợp đồng telemetry cùng thay đổi ứng dụng.
+If a tracer upgrade changes service or operation names, the data shape can split due to identity changes. Check telemetry contracts alongside application changes.
 
-## 14. Dùng dependency và hạ tầng làm bối cảnh
+## 14. Using dependencies and infrastructure as context
 
-Những tín hiệu bổ sung có thể giúp đặt câu hỏi:
+Additional signals can help frame questions:
 
-- Thời gian cùng lỗi khi gọi phụ thuộc.
-- Pool kết nối, queue và thời gian chờ theo dữ liệu được thu.
-- CPU, bộ nhớ, restart hoặc giới hạn tài nguyên.
-- Mốc triển khai và cấu hình.
-- Quan hệ service quan sát được.
+- Time and errors when calling dependencies.
+- Connection pools, queues, and wait times per collected data.
+- CPU, memory, restarts, or resource limits.
+- Deployment and configuration markers.
+- Observed service relationships.
 
-Một đường phụ thuộc không xuất hiện trên bản đồ không tự chứng minh không có lời gọi. Nó có thể chưa được instrument hoặc không thuộc dữ liệu trong cửa sổ.
+A missing dependency edge on a map does not prove no calls occurred. It may be uninstrumented or absent from the window's data.
 
-CPU trung bình toàn nhóm bình thường không loại trừ một instance quá tải. Cũng không loại trừ một lời gọi chờ I/O hoặc mạng.
+Normal group-average CPU does not rule out a single overloaded instance. Nor does it rule out a call waiting on I/O or the network.
 
-Chỉ ra dữ liệu nào đang ủng hộ hoặc làm yếu giả thuyết. Đặt hai biểu đồ cạnh nhau chưa tự chứng minh quan hệ nhân quả.
+State which data supports or weakens each hypothesis. Placing two charts side by side does not prove causality.
 
-## 15. Đi từ biểu đồ tới trace mẫu
+## 15. Moving from charts to sample traces
 
-Khi duration tăng ở `POST /orders`, chọn trace trong đúng khoảng và phạm vi. Tập trace tìm được chịu chính sách giữ, nên dùng nó để điều tra mẫu cụ thể.
+When duration rises on `POST /orders`, select traces within the exact time range and scope. Found traces are subject to retention policies, so use them to investigate concrete examples.
 
-Đọc:
+Check:
 
-- Span đầu vào thuộc đúng service cùng env không?
-- Resource, version và thời điểm có đúng không?
-- Thao tác nào chiếm thời gian quan sát được?
-- Có retry, exception hoặc khoảng chưa instrument không?
-- Các thao tác có chạy song song hoặc lồng nhau không?
-- Log hay metadata liên quan còn sẵn theo cơ chế correlation không?
+- Does the entry span belong to the right service and env?
+- Are the resource, version, and timestamp accurate?
+- Which operations consume the observed time?
+- Are there retries, exceptions, or uninstrumented gaps?
+- Do operations run in parallel or nested?
+- Are related logs or metadata available via correlation mechanisms?
 
-Không cộng mọi duration span để gọi đó là tổng thời gian request. Không lấy một trace chậm làm đại diện mọi request mà chưa đối chiếu thống kê.
+Do not sum all span durations and call that the total request time. Do not treat a single slow trace as representative of all requests without cross-checking statistics.
 
-### Một span chậm chỉ ra nơi cần kiểm tra
+### A slow span points to where to inspect
 
-Span gọi database dài có thể gồm chờ kết nối, truyền request hoặc xử lý theo ranh giới instrumentation. Cần biết nó đo phần nào trước khi khẳng định database server là nguyên nhân.
+A long database call span may include waiting for a connection, sending the request, or processing depending on instrumentation boundaries. Know what it measures before claiming the database server is the cause.
 
-Tương tự, một span HTTP client dài có thể liên quan bên gọi, mạng hoặc đích. Kết hợp dữ liệu phù hợp ở hai phía nếu đã thu thập.
+Similarly, a long HTTP client span may involve the caller, network, or target. Combine appropriate data from both sides if collected.
 
-## 16. Tình huống minh họa: request ổn định, phần đuôi chậm hơn
+## 16. Illustrative scenario: steady requests, slower tail
 
-Giả sử cùng cửa sổ năm phút và cùng operation HTTP server:
+Suppose the same five-minute window and the same HTTP server operation:
 
-| Chỉ số | Trước triển khai | Sau triển khai |
+| Metric | Before deploy | After deploy |
 | --- | --- | --- |
-| Request count | 60.000 | 61.500 |
-| Request rate trung bình | 200/giây | 205/giây |
-| Error rate | 0,5% | 2,5% |
+| Request count | 60,000 | 61,500 |
+| Average request rate | 200/second | 205/second |
+| Error rate | 0.5% | 2.5% |
 | P50 duration | 80 ms | 85 ms |
-| P95 duration | 400 ms | 2.200 ms |
+| P95 duration | 400 ms | 2,200 ms |
 
-Các giá trị chỉ minh họa một hướng đọc.
+These values merely illustrate a reading approach.
 
-### Điều có thể nhận xét
+### Observations that can be made
 
-Lưu lượng gần mức trước, tỷ lệ lỗi tăng và phần đuôi duration xấu đi rõ hơn P50. Có tác động đáng điều tra dù phần giữa tập request chỉ đổi nhẹ.
+Traffic is near the previous level, error rate rose, and tail duration degraded much more sharply than P50. There is an impact worth investigating even though the middle of the request distribution shifted only slightly.
 
-### Điều cần kiểm tra tiếp
+### Next checks to perform
 
-1. Dữ liệu mới còn đủ nguồn và cùng ngữ nghĩa không?
-2. Thay đổi tập trung ở route nào?
-3. Nhóm version mới và cũ có traffic tương đương không?
-4. Phụ thuộc nào có lỗi hoặc chờ tăng?
-5. Traces chậm và lỗi có chỉ ra một cơ chế chung không?
-6. Những thay đổi triển khai, cấu hình hoặc nguồn tải nào trùng thời gian?
+1. Does the new data still have full source coverage and the same semantics?
+2. Which routes concentrate the change?
+3. Do the new and old version groups have comparable traffic?
+4. Which dependencies show increased errors or waiting?
+5. Do slow and error traces point to a common mechanism?
+6. Which deployments, configuration changes, or load sources coincide in time?
 
-Không thể từ bảng kết luận chắc chắn do CPU, database hoặc phiên bản mới. Bảng xác định mức thay đổi và ưu tiên điều tra.
+You cannot definitively conclude from the table alone that CPU, the database, or the new version is to blame. The table quantifies the change and prioritizes investigation.
 
-### Sau hành động
+### After action
 
-Kiểm tra lại request, error và duration cùng độ bao phủ. Nếu error giảm vì request không còn tới, chưa thể gọi là phục hồi.
+Re-check requests, errors, duration, and coverage. If errors drop because requests no longer arrive, you cannot call it a recovery.
 
-Nếu latency trở lại nhưng queue tồn đọng còn lớn, cần đánh giá hệ quả còn tiếp diễn. Phục hồi phải gắn với tác động cùng công việc đang xử lý.
+If latency returns to normal while a large queue backlog remains, assess the ongoing consequences. Recovery must be tied to user impact and active workload.
 
-## 17. Những lỗi diễn giải thường gặp
+## 17. Common misinterpretation errors
 
-| Nhận định | Vấn đề | Cách đọc có căn cứ |
+| Claim | Problem | Grounded reading |
 | --- | --- | --- |
-| Service có traffic nên mọi route khỏe | Số tổng có thể che một thao tác lỗi | Phân tách resource quan trọng |
-| Error count giảm nên tốt hơn | Mẫu số hoặc nguồn có thể giảm | Xem count, rate và request cùng nhau |
-| P50 ổn nên không có người dùng chậm | Phần đuôi có thể xấu | Xem phân bố, phân vị và tác động |
-| Duration giảm nên bản mới nhanh hơn | Có thể fail-fast hoặc traffic mix đổi | Đối chiếu error cùng tập công việc |
-| CPU thấp nên ứng dụng không nghẽn | Có thể chờ tài nguyên hoặc phụ thuộc | Xem traces và tín hiệu chờ |
-| Đếm trace trong danh sách là tổng request | Tập tìm kiếm có chính sách giữ | Xác nhận nguồn thống kê APM |
-| Trung bình error rate/P95 của mọi nhóm là số toàn service | Phép tổng hợp không tương đương | Dùng số đếm hoặc phân bố phù hợp |
-| Không có dữ liệu nghĩa zero | Missing khác giá trị đo bằng 0 | Kiểm tra nguồn, freshness và filter |
+| Service has traffic so every route is healthy | Totals can hide a failing operation | Break down critical resources |
+| Error count dropped so things improved | Denominator or sources may have dropped | Read count, rate, and requests together |
+| P50 is steady so no users are slow | The tail can be degraded | Check distributions, percentiles, and impact |
+| Duration dropped so the new version is faster | May be fail-fast or changed traffic mix | Cross-check errors and workload |
+| CPU is low so the app is not bottlenecked | May be waiting on resources or dependencies | Inspect traces and wait signals |
+| Counting traces in the list equals total requests | Search results are subject to retention policies | Confirm the APM statistics source |
+| Averaging error rate/P95 across groups equals service total | Non-equivalent aggregations | Use counts or appropriate distributions |
+| No data means zero | Missing differs from a measured value of 0 | Check sources, freshness, and filters |
 
-## 18. Mẫu ghi nhận một lần đọc trang dịch vụ
+## 18. Template for recording a service page reading
 
 ```text
-Câu hỏi hoặc tác động đang kiểm tra:
+Question or impact under investigation:
 Organization / site:
 Service / env / operation:
-Khoảng thời gian và múi giờ:
-Filter và nhóm khác:
+Time range and timezone:
+Other filters and groupings:
 
-Request: count hay rate, đơn vị và giá trị:
-Error: định nghĩa, count, rate và mẫu số:
-Duration: ranh giới đo, đơn vị, avg/percentile:
-Rollup và bucket cuối:
-Độ bao phủ, missing hoặc dữ liệu muộn:
+Request: count or rate, unit and value:
+Error: definition, count, rate, and denominator:
+Duration: measurement boundary, unit, avg/percentiles:
+Rollup and final bucket:
+Coverage, missing, or late data:
 
-Resource / version / nhóm nguồn khác biệt:
-Tín hiệu phụ thuộc và hạ tầng:
-Trace hoặc log mẫu được phép:
-Điều đã quan sát:
-Giả thuyết còn mở:
-Bước kiểm tra tiếp theo:
-Kết quả sau hành động nếu có:
+Resource / version / source group differences:
+Dependency and infrastructure signals:
+Authorized sample traces or logs:
+Observations made:
+Open hypotheses:
+Next verification step:
+Outcome after action, if any:
 ```
 
-Không đưa API key, token hoặc payload nhạy cảm vào ghi chú. Dùng mã tham chiếu trace cùng quyền phù hợp, ghi đủ phạm vi để người khác tái hiện.
+Do not put API keys, tokens, or sensitive payloads into notes. Use trace reference IDs with appropriate permissions and record enough scope for others to reproduce.
 
-## 19. Bài tập thực hành tư duy
+## 19. Thinking exercise
 
-Một service có 10.000 request trong năm phút trước thay đổi và 1.000 request trong năm phút sau. Error count giảm từ 100 xuống 50. Duration trung bình cũng giảm. Một số người kết luận bản mới khỏe hơn.
+A service had 10,000 requests in the five minutes before a change and 1,000 requests in the five minutes after. Error count dropped from 100 to 50. Average duration also decreased. Some people concluded the new version is healthier.
 
-Hãy trả lời:
+Answer:
 
-1. Error rate trước và sau là bao nhiêu theo giả định cùng định nghĩa cùng độ bao phủ?
-2. Request rate trung bình thay đổi thế nào?
-3. Vì sao error count và duration giảm chưa đủ chứng minh cải thiện?
-4. Có thể có lỗi trước service hoặc fail-fast nào cần kiểm tra?
-5. Cần giữ những điều kiện nào khi xem theo resource cùng version?
-6. Trace mẫu có thể giúp kiểm chứng điều gì và chưa đại diện được điều gì?
-7. Cần bằng chứng nào để xác nhận đã phục hồi trải nghiệm?
+1. What are the error rates before and after, assuming the same definition and coverage?
+2. How did the average request rate change?
+3. Why are dropping error count and duration insufficient to prove improvement?
+4. What upstream failures or fail-fast behaviors might need checking?
+5. What conditions must be held steady when inspecting by resource and version?
+6. What can sample traces verify, and what can they not represent?
+7. What evidence is required to confirm user experience has recovered?
 
-Bài làm đạt yêu cầu khi đọc mẫu số, tập công việc và độ bao phủ, không chỉ chọn những con số giảm để kết luận.
+A satisfactory answer examines denominators, workloads, and coverage rather than cherry-picking declining numbers to draw conclusions.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Những chiều nào phải xác nhận trước khi đọc trang dịch vụ?
-2. Một request, một attempt phụ thuộc và một span khác nhau ra sao?
-3. Count và rate cần được đọc theo những đơn vị thời gian nào?
-4. Error APM khác log severity và lỗi nghiệp vụ ở điều kiện nào?
-5. Vì sao error rate cần tử số cùng mẫu số tương đương?
-6. Duration của backend không tự bao phủ mọi thời gian người dùng chờ như thế nào?
-7. Avg, P50, P95 và P99 có những giới hạn nào khi đọc riêng?
-8. Traffic mix, missing cùng bucket chưa đầy có thể làm số liệu đổi ra sao?
-9. Những bằng chứng nào nối được biểu đồ tổng quan với một giả thuyết có thể kiểm tra?
+1. Which dimensions must be confirmed before reading the service page?
+2. How do a request, a dependency attempt, and a span differ?
+3. Which time units should count and rate be read in?
+4. Under what conditions do APM errors differ from log severity and business errors?
+5. Why does error rate require an equivalent numerator and denominator?
+6. How does backend duration fail to automatically cover all user wait time?
+7. What are the limitations of avg, P50, P95, and P99 when read in isolation?
+8. How can traffic mix, missing data, and incomplete buckets alter metrics?
+9. What evidence links overview charts to a testable hypothesis?
 
-Hãy trả lời bằng một service, loại thao tác và khoảng thời gian cụ thể. Trang dịch vụ có giá trị khi request, error và duration được đọc cùng nhau, rồi được dùng để chọn đúng dữ liệu điều tra tiếp theo.
+Answer using a specific service, operation type, and time range. The service page is valuable when request, error, and duration are read together and then used to select the right data for further investigation.

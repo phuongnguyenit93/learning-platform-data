@@ -1,83 +1,83 @@
-# Kafka Console và quan hệ giữa topic, broker, schema, service
+# Kafka Console and Relationships Across Topics, Brokers, Schemas, and Services
 
-Một topic bị lag không tự nói broker hỏng. Consumer có thể không giải mã được một schema mới, một partition có tải lệch hoặc dịch vụ downstream làm xử lý chậm. Ngược lại, broker/replication bất ổn có thể ảnh hưởng nhiều service cùng lúc dù code ứng dụng không đổi.
+A lagging topic does not automatically mean the broker is broken. A consumer might fail to decode a new schema, one partition might carry skewed load, or a downstream service might slow down processing. Conversely, broker or replication instability can impact multiple services simultaneously even when application code has not changed.
 
-Bài học thuộc chương **Luồng dữ liệu**, sử dụng Datadog Kafka Console để nối sức khỏe Kafka với producer/consumer, schema và dữ liệu ứng dụng. Trọng tâm là đọc quan hệ và chọn hướng điều tra. Các cluster, topic, offset, schema và số liệu dưới đây là ví dụ tự dựng; không có thao tác trên cluster Kafka thật.
+This lesson in the **Data Flow** chapter uses Datadog Kafka Console to connect Kafka health with producers/consumers, schemas, and application telemetry. The focus is on reading relationships and choosing investigation paths. Clusters, topics, offsets, schemas, and figures below are constructed examples; no actions are performed on a real Kafka cluster.
 
-## 1. Kafka Console là góc nhìn gì trong Datadog?
+## 1. What Perspective Does Kafka Console Provide in Datadog?
 
-Kafka Console thuộc Data Streams Monitoring, tập hợp góc nhìn cluster, broker, topic và partition cùng khả năng liên hệ producer/consumer, cấu hình và schema khi dữ liệu được thu phù hợp. Nó giúp bắt đầu từ tài nguyên Kafka rồi đi tới dịch vụ bị ảnh hưởng. [Datadog: Kafka Console](https://docs.datadoghq.com/data_streams/kafka/).
+Kafka Console is part of Data Streams Monitoring, bringing together cluster, broker, topic, and partition views alongside producer/consumer linkage, configurations, and schemas when collected appropriately. It helps you start from Kafka resources and navigate to impacted services. [Datadog: Kafka Console](https://docs.datadoghq.com/data_streams/kafka/).
 
-Phân biệt ba phần:
+Distinguish three parts:
 
-| Phần | Câu hỏi chính | Điều cần xác nhận |
+| Part | Primary question | What to verify |
 | --- | --- | --- |
-| Sức khỏe cluster/topic/broker | Tài nguyên Kafka đang vận hành ra sao? | Check/integration, quyền và dữ liệu cần thiết |
-| Luồng dịch vụ và schema | Ai phát/đọc, dữ liệu nào liên quan? | Instrumentation, registry hoặc nguồn metadata |
-| Actions tùy quyền | Có thể đọc message hoặc quản lý topic không? | Thiết lập và quyền riêng, không suy từ quyền xem |
+| Cluster/topic/broker health | How are Kafka resources operating? | Checks/integrations, permissions, and required data |
+| Service flows and schemas | Who produces/reads, and what data is involved? | Instrumentation, registry, or metadata sources |
+| Permission-gated actions | Can messages be read or topics managed? | Explicit setup and permissions, never inferred from view access |
 
-Bài học dùng phần quan sát làm nền. Việc một giao diện hiển thị nút hành động không đồng nghĩa người xem được phép thay đổi cluster hoặc cần bật chức năng ấy để điều tra metrics.
+This lesson builds on the observation features. A UI displaying action buttons does not mean viewers are authorized to modify clusters or must enable those features to investigate metrics.
 
-## 2. Mô hình quan hệ cần nhớ
+## 2. Relationship Model to Keep in Mind
 
 ```mermaid
 flowchart LR
     P[Producer service] --> T[Topic]
-    T --> C[Consumer service qua consumer group]
-    T --> PT[Các partition]
-    PT --> B[Replica trên các broker]
-    P --> S[Serializer và schema]
-    C --> D[Deserializer và contract xử lý]
-    S --- R[Schema Registry nếu sử dụng]
+    T --> C[Consumer service via consumer group]
+    T --> PT[Partitions]
+    PT --> B[Replicas across brokers]
+    P --> S[Serializer and schema]
+    C --> D[Deserializer and processing contract]
+    S --- R[Schema Registry if used]
     D --- R
 ```
 
-Topic là tên luồng dữ liệu logic. Partition là đơn vị log/phân phối; các replica của partition nằm trên broker. Producer và consumer là chương trình/service tương tác qua client. Schema mô tả cấu trúc dữ liệu theo format và hệ sinh thái dùng kèm, không phải một broker chứa riêng “logic nghiệp vụ của topic”.
+A topic is a logical stream name. A partition is the log/distribution unit; partition replicas reside on brokers. Producers and consumers are programs/services interacting through clients. Schemas describe data structure per format and companion ecosystem—not a broker storing "topic business logic" internally.
 
-Một service có thể dùng nhiều topic; một topic có nhiều producer và nhiều nhóm consumer. Một schema có thể liên quan nhiều topic tùy naming strategy và contract. Những quan hệ này cần được xác nhận, không ghép một-một chỉ vì tên gần giống.
+One service can use many topics; one topic can have multiple producers and multiple consumer groups. One schema can relate to multiple topics depending on naming strategies and contracts. Verify these relationships rather than assuming one-to-one mapping from similar names.
 
-Kafka lưu và vận chuyển record dưới dạng dữ liệu client trao đổi. Cách ứng dụng serialize/deserialize cùng cơ chế schema enforcement của hệ thống cần được xem riêng; không mặc định Kafka broker tự bảo đảm mọi message đúng schema nghiệp vụ. [Apache Kafka: Introduction](https://kafka.apache.org/41/getting-started/introduction/).
+Kafka stores and transports records as bytes exchanged by clients. How applications serialize/deserialize and enforce schemas must be inspected separately; never assume Kafka brokers automatically validate every message against business schemas. [Apache Kafka: Introduction](https://kafka.apache.org/41/getting-started/introduction/).
 
-## 3. Topic khác partition và khác replica
+## 3. Topics Differ from Partitions and Replicas
 
-Giả sử topic `orders.created` có sáu partition và replication factor ba. Trong mô hình ví dụ, có sáu log partition logic và mười tám bản replica được đặt trên các broker, không phải mười tám partition độc lập cho consumer group.
+Suppose topic `orders.created` has six partitions and replication factor three. In this model, there are six logical partition logs and eighteen replicas distributed across brokers—not eighteen independent partitions for consumer groups.
 
-Một phần placement giả định:
+Hypothetical placement subset:
 
-| Partition | Leader tại thời điểm quan sát | Broker có replica |
+| Partition | Leader at observation time | Brokers holding replicas |
 | --- | --- | --- |
 | 0 | broker-1 | broker-1, broker-2, broker-3 |
 | 1 | broker-2 | broker-2, broker-3, broker-1 |
 | 2 | broker-3 | broker-3, broker-1, broker-2 |
 
-Leader có thể thay đổi theo thời gian và topology. Topic không “thuộc vĩnh viễn” một broker duy nhất. Một broker có thể giữ replica/leader của nhiều partition từ nhiều topic.
+Leaders can shift over time and topology changes. A topic does not "belong permanently" to a single broker. One broker can hold leaders or replicas for many partitions across many topics.
 
-Ordering gắn với partition và cách producer gửi, không có một thứ tự toàn cục tự động cho mọi record trong topic nhiều partition. Key/partitioner và thay đổi số partition có thể ảnh hưởng phân bố mà ứng dụng dựa vào.
+Ordering is tied to partitions and how producers send records, with no automatic global ordering across all records in a multi-partition topic. Keys/partitioners and partition count changes affect data distribution that applications rely upon.
 
-Khi đọc topic health, đi xuống partition để biết trung bình có che một điểm lệch không. Một partition nóng có thể giới hạn throughput dù tổng broker CPU còn thấp.
+When reading topic health, drill down to partitions to see whether an average hides a skewed shard. One hot partition can cap throughput even when aggregate broker CPU looks low.
 
-## 4. Broker health khác sức khỏe consumer
+## 4. Broker Health Differs from Consumer Health
 
-Broker phản ánh năng lực lưu/đọc/replicate và xử lý request ở tầng Kafka. Consumer còn có poll, deserialize, business processing, downstream, commit và chính sách retry.
+Brokers reflect storage, read, replication, and request handling at the Kafka layer. Consumers additionally involve polling, deserialization, business logic, downstream calls, commits, and retry policies.
 
-Các nguồn cần tách:
+Sources to separate:
 
-- Metrics broker/topic/partition cho replication, request, throughput và tài nguyên tương ứng.
-- Offset/lag của consumer group để biết vị trí tiến triển theo định nghĩa nguồn.
-- DSM/APM/logs để nối với service và xử lý message.
-- Registry/schema metadata để đọc contract dữ liệu nếu được cấu hình.
+- Broker/topic/partition metrics for replication, requests, throughput, and corresponding resources.
+- Consumer group offsets/lag to track progress per source definition.
+- DSM/APM/logs to link with services and message processing.
+- Registry/schema metadata to read data contracts if configured.
 
-Kafka Broker integration của Datadog thu các metric JMX phù hợp nhánh triển khai; Kafka Consumer integration thu offset và tính lag. Managed Kafka có thể dùng integration/provider path khác. Đừng mặc định một check thay toàn bộ những nguồn còn lại. [Datadog: Kafka Broker](https://docs.datadoghq.com/integrations/kafka/), [Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
+Datadog's Kafka Broker integration collects JMX metrics matching your deployment; the Kafka Consumer integration collects offsets and computes lag. Managed Kafka may use a different integration/provider path. Never assume one check replaces all other sources. [Datadog: Kafka Broker](https://docs.datadoghq.com/integrations/kafka/), [Kafka Consumer](https://docs.datadoghq.com/integrations/kafka-consumer/).
 
-Broker khỏe không chứng minh handler thành công. Consumer lag cao cũng không tự chứng minh broker thiếu tài nguyên. Luôn xác định tầng có bằng chứng trước khi đề xuất tăng broker, partition hay consumer.
+Healthy brokers do not prove handlers are succeeding. High consumer lag also does not prove brokers lack resources. Always identify which layer holds the evidence before proposing to scale brokers, partitions, or consumers.
 
-## 5. Consumer group không đồng nhất với service
+## 5. Consumer Groups Are Not Identical to Services
 
-Trong mô hình consumer group thông thường được dùng trong ví dụ này, các thành viên chia nhau partition của subscription để xử lý; group có trạng thái offset theo partition. Service là định danh ứng dụng/ownership trong observability.
+In the standard consumer group model used in this lesson, group members divide subscribed partitions to process; the group maintains offset state per partition. A service is an application/ownership identity in observability.
 
-Một service có thể chạy nhiều replica cùng group. Một ứng dụng có thể dùng nhiều group hoặc nhiều client. Hai service dùng group khác nhau có thể cùng đọc toàn bộ topic cho hai mục đích độc lập. Kafka còn có các mô hình/khả năng tiêu thụ khác theo phiên bản; không áp quy tắc group truyền thống cho mọi API mới mà chưa kiểm tra.
+One service may run many replicas in the same group. One application may use multiple groups or multiple clients. Two services using different groups can both read the full topic for two independent purposes. Kafka also has additional consumption models/features by version; do not apply traditional group rules to newer APIs without checking.
 
-Ví dụ:
+Example:
 
 ```text
 orders.created
@@ -85,126 +85,126 @@ orders.created
   -> group analytics-v2  -> analytics-worker replicas
 ```
 
-Lag của billing không mô tả tiến độ analytics. Nếu cả hai group có cùng topic nhưng một group bị lỗi schema, trung bình toàn topic có thể che phạm vi ảnh hưởng.
+`billing` lag does not describe `analytics` progress. If both groups read the same topic and only one hits a schema error, topic-wide averages can obscure the actual blast radius.
 
-Ghi cả `service`, group, cluster, topic và partition trong hồ sơ điều tra. Không đổi tên service theo group ngắn hạn chỉ để ghép metric; cần mapping ổn định theo cấu hình thực và dữ liệu được thu.
+Record `service`, group, cluster, topic, and partition in investigation logs. Never rename services after temporary groups just to force metrics together; maintain stable mappings grounded in actual config and collected data.
 
-## 6. Đọc offset và lag với đúng đơn vị
+## 6. Read Offsets and Lag with Exact Units
 
-Một cách hình dung lag là khoảng cách giữa vị trí mới của log và vị trí consumer group được nguồn quan sát. Tuy nhiên, cần đọc chính xác integration đang dùng end/high-watermark, committed offset hay vị trí nào, cùng thời điểm lấy mẫu.
+One way to picture lag is the gap between the latest position of the log and the consumer group position observed by the metric source. However, check precisely whether the integration uses log-end/high-watermark, committed offset, or another position, along with sample timing.
 
-Ví dụ mô hình đơn giản, các offset biểu diễn vị trí kế tiếp tương thích:
+Simple-model example where offsets use compatible next-position semantics:
 
 ```text
 Partition 0: end position 12000, committed position 11800
-Khoảng cách offset: 200
+Offset gap: 200
 ```
 
-Đó không tự là “200 giao dịch nghiệp vụ chưa thành công”. Offset có thể gắn với commit policy, transaction, filtering và các đặc tính log khác. Consumer có thể commit trước khi công việc ngoài Kafka hoàn tất hoặc chỉ commit theo batch sau nhiều xử lý.
+That does not automatically mean "200 failed business transactions." Offsets interact with commit policies, transactions, filtering, and log properties. A consumer might commit before work outside Kafka finishes, or commit only in batches after many items.
 
-Tách lag theo offset và lag theo thời gian. Ước lượng lag thời gian cần hiểu cơ chế nguồn, không lấy mọi offset gap chia một rate tức thời rồi coi là thời gian đợi chính xác. Đối chiếu xu hướng, worst partition/group và mục tiêu độ tươi dữ liệu.
+Separate offset lag from time lag. Estimating time lag requires understanding the metric's underlying mechanism rather than dividing any offset gap by an instantaneous rate and calling it exact wait time. Cross-check trends, worst partition/group, and data freshness targets.
 
-Kafka thiết kế cách lưu log, offset và consumer độc lập theo các ràng buộc của hệ thống; dùng định nghĩa engine/client và integration khi suy kết quả xử lý. [Apache Kafka: Design](https://kafka.apache.org/41/design/design/).
+Kafka designs log storage, offsets, and consumers independently under system constraints; rely on engine/client and integration definitions when inferring processing outcomes. [Apache Kafka: Design](https://kafka.apache.org/41/design/design/).
 
-## 7. Replication health: under-replicated khác offline
+## 7. Replication Health: Under-Replicated Differs from Offline
 
-Under-replicated partition cho biết bộ replica in-sync chưa đạt trạng thái kỳ vọng theo nguồn đo. Nó là dấu hiệu cần điều tra độ bền/khả năng chịu lỗi và nguyên nhân replication, không đồng nghĩa mọi đọc/ghi của partition đã dừng.
+An under-replicated partition indicates the in-sync replica set is below expected state per the measurement source. It signals the need to investigate durability/fault tolerance and replication causes—not that all reads/writes on that partition stopped.
 
-Offline/unavailable partition là tình huống khác, cần kiểm tra leadership và khả năng phục vụ. Chỉ số cụ thể cùng điều kiện sinh phải được đọc theo phiên bản/integration. Không gộp hai trạng thái thành một nhãn “broker down”.
+Offline/unavailable partitions are a different situation requiring inspection of leadership and serving capability. Specific metrics and trigger conditions must be read per version/integration. Do not collapse both states into a single "broker down" label.
 
-Khi có bất thường, xem partition nào, leader/replica ở broker nào, thời gian, tài nguyên và sự kiện thay đổi. Nếu nhiều topic cùng có replica chậm trên một broker, phạm vi broker/storage/network có thể đáng ưu tiên hơn từng service.
+When anomalies appear, identify which partitions, which brokers hold leader/replicas, timestamps, resources, and change events. If multiple topics show slow replicas on one broker, broker/storage/network scope likely takes priority over individual services.
 
-Các thiết lập như replication factor, `min.insync.replicas`, producer acknowledgment và chính sách election tương tác với yêu cầu độ bền/khả dụng. Không giảm replication hoặc bỏ ràng buộc acknowledgment để làm health chart đẹp mà chưa đánh giá hợp đồng dữ liệu. [Apache Kafka: Topic Configs](https://kafka.apache.org/41/configuration/topic-configs/).
+Settings such as replication factor, `min.insync.replicas`, producer acknowledgments, and election policies interact with durability and availability requirements. Never lower replication or drop ack guarantees just to make health charts green without evaluating the data contract. [Apache Kafka: Topic Configs](https://kafka.apache.org/41/configuration/topic-configs/).
 
-## 8. Điều kiện để Kafka Console có dữ liệu
+## 8. Prerequisites for Kafka Console Data
 
-Tài liệu Datadog hiện hành yêu cầu Agent phù hợp và bật `enable_cluster_monitoring: true` trong Kafka Consumer integration để sử dụng Kafka Console. Quyền mô tả cluster/topic/config/group và đường truy cập phải theo môi trường. [Datadog: Kafka Console Setup](https://docs.datadoghq.com/data_streams/kafka/setup/).
+Current Datadog documentation requires a compatible Agent and enabling `enable_cluster_monitoring: true` in the Kafka Consumer integration to use Kafka Console. Cluster/topic/config/group describe permissions and network access must match your environment. [Datadog: Kafka Console Setup](https://docs.datadoghq.com/data_streams/kafka/setup/).
 
-Trước khi dùng view để ra quyết định, xác nhận:
+Before relying on the view for decisions, verify:
 
 ```text
-Cluster ID/name, environment và bootstrap endpoint:
-Agent/check version và cấu hình hiệu lực:
-Network, TLS/SASL và principal giám sát:
-Quyền metadata/config/group cần thiết:
-Nguồn broker metrics, DSM service và schema metadata:
-Dữ liệu mới nhất cùng khoảng trống đã biết:
+Cluster ID/name, environment, and bootstrap endpoint:
+Agent/check version and effective configuration:
+Network, TLS/SASL, and monitoring principal:
+Required metadata/config/group permissions:
+Sources of broker metrics, DSM services, and schema metadata:
+Freshest data timestamp and known coverage gaps:
 ```
 
-Bootstrap server là điểm ban đầu để lấy metadata, không có nghĩa mọi traffic Kafka chỉ tới một địa chỉ. Collector/client cần truy cập các endpoint liên quan theo topology và cấu hình advertised phù hợp. Đăng nhập được một endpoint chưa chứng minh toàn bộ check hoạt động.
+A bootstrap server is only the initial endpoint for fetching metadata; it does not mean all Kafka traffic goes to a single address. Collectors/clients must reach relevant broker endpoints per topology and proper advertised listeners. Authenticating to one endpoint does not prove every check works.
 
-Không cần copy credential vào tài liệu bàn giao. Lưu secret reference và owner; kiểm tra lỗi quyền/mạng cụ thể trước khi mở rộng principal hoặc dùng quyền quản trị toàn cluster.
+Never copy credentials into handoff docs. Record secret references and owners; troubleshoot specific permission or network errors before broadening principals or granting cluster-wide admin rights.
 
-## 9. Đi từ cluster xuống topic, partition và broker
+## 9. Navigate from Cluster to Topic, Partition, and Broker
 
-Một quy trình đọc có thứ tự:
+An ordered reading workflow:
 
-1. Chọn đúng cluster và thời gian, tránh topic cùng tên ở cluster khác.
-2. Xem có bất thường diện rộng hay tập trung một topic.
-3. Mở topic để kiểm tra throughput, group lag và partition health.
-4. Nếu lệch một partition, đối chiếu leader/replica và phân bố tải.
-5. Mở broker liên quan để xem tài nguyên/request/replication và các topic khác.
-6. Nối service/schema khi bằng chứng hướng tới producer hoặc consumer.
+1. Select the right cluster and time window, avoiding same-named topics on other clusters.
+2. Check whether the anomaly is broad or isolated to one topic.
+3. Open the topic to inspect throughput, group lag, and partition health.
+4. If skewed to one partition, check leader/replicas and load distribution.
+5. Open the involved broker to check resources/requests/replication and co-located topics.
+6. Pivot to services/schemas when evidence points to producers or consumers.
 
-Đây là quy trình điều tra, không phải thứ tự bắt buộc của UI. Tên tab và trường hiển thị có thể thay đổi; giữ cùng định danh khi chuyển màn hình.
+This is an investigative flow, not a rigid UI sequence. Tab names and visible fields can evolve; hold the same identifiers constant when switching screens.
 
-Ví dụ một partition có lag cao không đủ để tăng số consumer. Nếu partition ấy chỉ được một thành viên xử lý trong group truyền thống, thêm replica app có thể không chia nhỏ công việc đó. Cần xem key distribution, tốc độ xử lý, lỗi và thiết kế partition trước.
+For example, high lag on one partition is not enough reason to add consumer instances. If that partition is assigned to only one member in a traditional group, adding app replicas may not split that work. Inspect key distribution, processing speed, errors, and partition design first.
 
-Ngược lại, một broker giữ nhiều leader nóng có thể làm nhiều topic chậm. Chỉ xem service logs từng topic có thể bỏ sót tài nguyên chung ấy.
+Conversely, one broker hosting many hot leaders can slow multiple topics at once. Reading only per-topic service logs can miss that shared resource bottleneck.
 
-## 10. Schema mô tả dữ liệu, không mô tả nơi lưu vật lý
+## 10. Schemas Describe Data, Not Physical Storage Location
 
-Schema mô tả cấu trúc key/value theo định dạng và hệ sinh thái serialization. Broker/partition mô tả cách log được phân phối/lưu/replicate. Một schema không “nằm trên broker-2” theo nghĩa chỉ broker đó mới đọc được dữ liệu có schema ấy.
+A schema describes key/value structure per serialization format and ecosystem. Brokers/partitions describe how logs are distributed, stored, and replicated. A schema does not "live on broker-2" such that only that broker can read records with that schema.
 
-Key schema và value schema cần phân biệt. Key còn có thể liên quan partitioning/compaction theo ứng dụng và cấu hình, nên đổi key không chỉ là thay một field trong payload.
+Distinguish key schema and value schema. Keys can also drive partitioning and compaction per application and config, so changing a key is more than editing a payload field.
 
-Schema Registry là thành phần riêng khi hệ thống sử dụng nó; consumer cần serializer/deserializer và cách truy cập/resolve schema phù hợp. Có thể gặp lỗi registry hoặc thiếu schema ID dù Kafka đọc record thành công.
+Schema Registry is a separate component when used; consumers need compatible serializers/deserializers and access to resolve schemas. Registry errors or missing schema IDs can occur even when Kafka reads records cleanly.
 
-Confluent Schema Registry có các subject naming strategies như theo topic hoặc theo record, nên quan hệ topic–subject–schema không luôn một-một. [Confluent: Formats, Serializers, and Deserializers](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html).
+Confluent Schema Registry supports subject naming strategies such as topic-based or record-based, so the topic–subject–schema mapping is not always one-to-one. [Confluent: Formats, Serializers, and Deserializers](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html).
 
-Đừng áp tên subject `<topic>-value` như chân lý cho mọi hệ thống. Kiểm tra registry, format, key/value và strategy thực trước khi nói topic đang dùng schema nào.
+Never treat `<topic>-value` as an absolute truth across all systems. Verify the actual registry, format, key/value, and naming strategy before stating which schema a topic uses.
 
-## 11. Schema ID, subject version và app version khác nhau
+## 11. Schema ID, Subject Version, and App Version Differ
 
-| Định danh | Đại diện cho | Lỗi suy diễn thường gặp |
+| Identifier | Represents | Common mistaken assumption |
 | --- | --- | --- |
-| App version | Bản code/config ứng dụng | Mặc định bằng schema version |
-| Subject | Phạm vi quản lý/version/compatibility trong registry | Mặc định bằng tên topic |
-| Schema version | Thứ tự phiên bản trong subject tương ứng | So số version giữa subject như cùng một chuỗi |
-| Schema ID | Định danh schema theo registry/context cụ thể | Dùng riêng ID xuyên mọi registry để nhận diện toàn cầu |
-| Offset | Vị trí trong một partition | Dùng làm event ID xuyên mọi topic |
+| App version | Code/configuration release of the application | Equating with schema version |
+| Subject | Management/versioning/compatibility scope in the registry | Equating with topic name |
+| Schema version | Version sequence within a given subject | Comparing version numbers across subjects as one series |
+| Schema ID | Schema identifier scoped to a specific registry/context | Using raw ID across registries as globally unique |
+| Offset | Position within one partition | Using as an event ID across topics |
 
-Ví dụ app B vẫn có thể phát schema cũ; app A nâng cấu hình có thể chọn schema khác. Một topic có thể chứa record cũ và mới trong retention, nên consumer mới cần đọc lịch sử phù hợp khi replay.
+For example, app B might still emit an older schema while upgraded app A picks a newer schema. A single topic can retain both old and new records within retention, requiring new consumers to handle history during replays.
 
-Ghi registry/subject/key-value/version cùng thời gian khi bàn giao. Nếu UI chỉ hiển thị schema hiện tại, đừng suy record ở một offset cũ chắc chắn có schema đó. Đối chiếu metadata/serialization và dữ liệu sample được phép xem.
+Record registry, subject, key/value, and version alongside timestamps during handoffs. If a UI displays only the latest schema, do not assume a record at an older offset uses that schema. Cross-check serialization metadata and approved sample data.
 
-Một schema giống về cấu trúc vẫn có thể thay ý nghĩa nghiệp vụ. Field `amount` giữ kiểu số nhưng đổi đơn vị từ cent sang đồng tiền chính là thay đổi ngữ nghĩa, không tự được mọi kiểm tra schema phát hiện.
+A structurally identical schema can still change business semantics. Keeping field `amount` numeric while changing units from cents to major currency is a semantic breaking change that schema checks do not automatically catch.
 
-## 12. Đọc schema và thay đổi cấu hình trong ngữ cảnh
+## 12. Read Schemas and Config Changes in Context
 
-Kafka Console có góc nhìn schema key/value và lịch sử/so sánh theo dữ liệu được cấu hình, đồng thời hỗ trợ liên hệ các thay đổi với health metrics. Cần xác nhận nguồn schema registry và mức bao phủ của môi trường thật. [Datadog: Kafka Console workflows](https://docs.datadoghq.com/data_streams/kafka/).
+Kafka Console provides key/value schema views and history/comparison where configured, and helps correlate changes with health metrics. Verify the schema registry source and real environment coverage. [Datadog: Kafka Console workflows](https://docs.datadoghq.com/data_streams/kafka/).
 
-Khi thấy lag tăng sau một thay đổi, lưu hai loại thông tin: thay đổi cụ thể và tác động theo thời gian. Một mốc nằm trước spike chưa chứng minh nó là nguyên nhân. Có thể cùng lúc producer traffic tăng hoặc broker bảo trì.
+When lag rises after a change, record two facts: the exact change and the timing of impact. A change preceding a spike does not prove causation. Producer traffic may have surged or broker maintenance occurred at the same time.
 
-Đọc config diff trong phạm vi topic/broker đúng. Một thay đổi retention có ý nghĩa khác đổi producer serialization hoặc consumer concurrency. Ghi lúc cấu hình có hiệu lực, không chỉ lúc pipeline bắt đầu.
+Inspect config diffs within the exact topic/broker scope. A retention change means something very different from changing producer serialization or consumer concurrency. Record when configs took effect, not merely when a deploy pipeline started.
 
-Với schema, kiểm tra field thêm/bỏ, type, default/optional và phiên bản consumer thật đang chạy. Tính compatible phụ thuộc format, mode và lịch sử được kiểm tra, không chỉ “có thêm field nên chắc an toàn”. [Confluent: Schema Evolution and Compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html).
+For schemas, review added/removed fields, types, defaults/optionality, and the actual consumer versions running. Compatibility depends on format, compatibility mode, and checked history—not simply "we only added a field so it must be safe." [Confluent: Schema Evolution and Compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html).
 
-## 13. Nối topic với producer và consumer service
+## 13. Connect Topics to Producer and Consumer Services
 
-Trong topic detail, xác nhận các service được nhận diện là producer hay consumer. Đối chiếu với inventory ứng dụng và DSM instrumentation thay vì coi danh sách đang thấy là mọi client từng dùng topic.
+In topic details, check which services are identified as producers or consumers. Cross-check against application inventories and DSM instrumentation rather than treating the visible list as every client that ever touched the topic.
 
-Một producer có thể serialize lỗi trước khi gửi, nên topic không tăng incoming dù request app vẫn tới. Consumer có thể đọc record nhưng deserialize lỗi trước business handler. Trong hai trường hợp, cần app/tracer/logs ở đúng giai đoạn.
+A producer might fail serialization before sending, so incoming topic traffic does not rise even while app requests arrive. A consumer might read records and fail deserialization before reaching the business handler. In both cases, check app/tracer/logs at the right stage.
 
-Service identity nên ổn định và phân biệt environment. Group ID và `client.id` có thể hỗ trợ kiểm tra nhưng không mặc định là tên owner/service chuẩn trong mọi ứng dụng.
+Service identity should be stable and environment-scoped. Group ID and `client.id` help cross-checking, yet should not be assumed to be standard owner/service names across every app.
 
-Nếu có Catalog ownership, dùng để tìm team, repository hoặc on-call theo dữ liệu đã được tổ chức cấu hình. Metadata owner có thể thiếu/cũ; đừng suy tên topic đủ xác định người chịu trách nhiệm.
+Where Catalog ownership exists, use it to locate teams, repositories, or on-call rotations per org configuration. Owner metadata can be missing or stale; never assume a topic name alone identifies who is accountable.
 
-Việc chuyển sang team hoặc tool tiếp theo nên mang theo cluster, topic, group, partition, schema/change và thời gian. Một thông báo “Kafka lag cao” không có phạm vi sẽ làm nhiều nhóm cùng tìm lại từ đầu.
+Escalating to the next team or tool should carry cluster, topic, group, partition, schema/change, and timestamps. A bare "high Kafka lag" notice forces multiple teams to rediscover scope from scratch.
 
-## 14. Ví dụ mô hình quan hệ cho một pipeline
+## 14. Example Relationship Model for a Pipeline
 
-Hồ sơ giả định:
+Hypothetical profile:
 
 ```yaml
 cluster: staging-orders
@@ -223,144 +223,144 @@ consumers:
 schema:
   registry: staging-registry
   subject_example: orders.created-value
-  note: ten_subject_chi_dung_khi_strategy_thuc_te_khop
+  note: subject_name_only_valid_when_actual_strategy_matches
 ```
 
-YAML là mẫu ghi chép, không phải payload API Datadog hoặc cấu hình Kafka có thể apply. Nó nối tài nguyên với các thực thể liên quan mà không gộp chúng thành một tên.
+This YAML is a note template, not a Datadog API payload or an applyable Kafka config. It ties resources to related entities without collapsing them into one name.
 
-Từ hồ sơ ấy, một broker lỗi có thể ảnh hưởng một số replica/partition; một schema không tương thích có thể chỉ làm billing-main lỗi; analytics có thể vẫn đọc bình thường. Cần xem metric theo đúng nhóm để phân biệt.
+From this profile, a broker fault can impact specific replicas/partitions; an incompatible schema can break only `billing-main` while `analytics` keeps reading normally. Check metrics per group to tell them apart.
 
-Nếu producer đổi partition key, lag lệch có thể xuất hiện mà schema value không đổi. Nếu consumer gọi database chậm, Kafka/registry khỏe nhưng completion vẫn chậm. Những quan hệ này giúp chọn nguồn kiểm chứng tiếp theo.
+If the producer changes partition keys, skewed lag can appear while value schemas remain unchanged. If the consumer calls a slow database, Kafka and the registry remain healthy while completions lag. These relationships point to the right next verification source.
 
-## 15. Tình huống: lag tăng do lỗi deserialize
+## 15. Scenario: Lag Rises Due to Deserialization Errors
 
-Giả sử billing-main tăng lag sau deploy producer, analytics-main vẫn theo kịp. Broker/replication không có bất thường tương ứng trong phạm vi đã thu. Logs billing ghi lỗi deserialize ở một schema mới.
+Suppose `billing-main` builds lag after a producer deploy while `analytics-main` keeps up. Brokers and replication show no matching anomalies in collected telemetry. Billing logs record deserialization failures on a new schema.
 
-Quy trình điều tra:
+Investigation sequence:
 
-1. Khóa cluster/topic/group và thời gian; xem partition bị ảnh hưởng.
-2. Xác nhận message/schema liên quan bằng nguồn được phép, không suy từ schema mới nhất chung.
-3. So producer app version và schema/serializer đổi lúc nào.
-4. Kiểm tra consumer version, deserializer và contract mà billing hỗ trợ.
-5. Xác nhận commit/retry policy và trạng thái nghiệp vụ của các record liên quan.
+1. Lock cluster/topic/group and time range; locate affected partitions.
+2. Confirm the involved message/schema via approved sources rather than guessing from the latest global schema.
+3. Compare when producer app version and schema/serializer changed.
+4. Check consumer version, deserializer, and supported contract in billing.
+5. Verify commit/retry policy and business state of affected records.
 
-Điều này hỗ trợ giả thuyết consumer không đọc được dữ liệu mới. Nó không tự nói cần thêm broker hoặc tăng partition. Nếu một poison record giữ tiến độ partition, cách xử lý phải bảo toàn dữ liệu/hợp đồng nghiệp vụ.
+This supports the hypothesis that the consumer cannot decode new records. It does not justify adding brokers or increasing partitions. If a poison record stalls partition progress, remediation must preserve data and business contracts.
 
-Không dùng reset offset, bỏ record hoặc xóa topic như bước làm sạch cảnh báo. Đó là quyết định vận hành có thể thay kết quả dữ liệu, cần quy trình riêng và bằng chứng đủ về hậu quả.
+Never reset offsets, drop records, or delete topics as an alert-clearing step. Those are data-altering operational decisions requiring dedicated workflows and clear understanding of consequences.
 
-## 16. Tình huống: nhiều topic ảnh hưởng cùng một broker
+## 16. Scenario: Multiple Topics Affected on One Broker
 
-Một broker có replication/request bất thường, nhiều partition leader hoặc replica ở đó bị tác động và nhiều group lag tăng cùng cửa sổ. Schema không đổi hoặc chưa có bằng chứng liên quan.
+One broker shows replication/request anomalies, multiple leader or replica partitions hosted there are impacted, and several groups' lag rises in the same window. Schemas did not change or show no relevant evidence.
 
-Ưu tiên đối chiếu broker resources, storage/network, request metrics, ISR/leadership và mốc bảo trì. Các service dùng nhiều topic khác nhau có thể cùng chịu tác động tài nguyên chung; không cần giả định tất cả cùng có bug code.
+Prioritize checking broker resources, storage/network, request metrics, ISR/leadership, and maintenance windows. Services using different topics can share a common resource bottleneck; do not assume all of them hit code bugs simultaneously.
 
-Vẫn cần kiểm tra khối lượng: một producer mới hoặc payload lớn có thể làm broker bận, còn một broker đang chậm có thể làm client retry tăng. Timeline giúp phân biệt đầu mối và vòng khuếch đại.
+Still inspect volume: a new producer or oversized payloads can saturate a broker, while a slowing broker can trigger client retries. Timelines help separate the initial trigger from amplification loops.
 
-Không kết luận một broker CPU cao là root cause chỉ từ một điểm. Tài nguyên cao có thể là phản ứng với workload; cần cơ chế giải thích và phép kiểm chứng phù hợp. Một biến động leadership dự kiến trong bảo trì cũng cần được đặt cạnh tác động thực tế.
+Do not declare high broker CPU the root cause from a single data point. High resource usage can be a symptom of workload; confirm the mechanism and verification checks. Expected leadership moves during maintenance must also be weighed against real impact.
 
-## 17. Tình huống: lag tập trung một partition
+## 17. Scenario: Lag Concentrates on One Partition
 
-Trong một topic sáu partition, năm partition gần bắt kịp còn partition 2 tăng lag. Có thể key skew làm phần lớn message vào partition 2, consumer xử lý dữ liệu nhóm đó chậm, một poison payload hoặc replica/leader của partition có vấn đề.
+In a six-partition topic, five partitions stay caught up while partition 2 accumulates lag. Possible causes include key skew routing most messages to partition 2, slow consumer handling for that subset, a poison payload, or issues with that partition's leader/replicas.
 
-Xem traffic và lag theo partition, leader/broker liên quan, consumer assignment và logs của xử lý. So payload/schema của phần được phép kiểm tra, không chỉ volume topic tổng.
+Inspect per-partition traffic and lag, involved leader/brokers, consumer assignments, and processing logs. Compare payloads/schemas where inspection is permitted, not just aggregate topic volume.
 
-Tăng consumer replicas không chắc giúp một partition được xử lý song song hơn trong group truyền thống. Đổi partition count/key cũng có tác động tới phân bố và ordering mà ứng dụng dựa vào. Đề xuất sau khi biết cơ chế, không chỉ sau khi thấy một đường lag.
+Adding consumer replicas may not parallelize a single partition in a traditional consumer group. Changing partition count or keys also affects distribution and ordering guarantees relied upon by applications. Propose changes only after confirming the mechanism, not merely from seeing a lag spike.
 
-Nếu một partition có payload lớn hơn hoặc xử lý nghiệp vụ khác, cùng số record vẫn có thể khác đáng kể về byte và thời gian. Kết hợp DSM payload/throughput với app metrics theo phạm vi tương ứng nếu nguồn hỗ trợ.
+If one partition holds larger payloads or heavier business logic, identical record counts can still differ dramatically in bytes and processing time. Combine DSM payload/throughput with app metrics at matching scope where supported.
 
-## 18. Retention là ràng buộc phục hồi cần đọc theo chính sách
+## 18. Retention Is a Recovery Constraint Determined by Policy
 
-Consumer lag gần thời gian dữ liệu còn được giữ là dấu hiệu rủi ro cần xem sớm. Nhưng retention có thể phụ thuộc thời gian, kích thước, cleanup policy, segment và loại dữ liệu; không chỉ một con số “giữ bảy ngày”.
+Consumer lag approaching data retention duration is an early warning sign requiring attention. However, retention can depend on time, size, cleanup policy, segments, and data characteristics—not merely a simple "kept for seven days" rule.
 
-Với topic compacted, offset gap và dữ liệu còn tồn tại có đặc tính khác log chỉ xóa theo thời gian. Consumer không bắt kịp có thể cần kế hoạch phục hồi phù hợp contract; không mặc định mọi offset cũ luôn còn đọc được.
+For compacted topics, offset gaps and retained records behave differently than purely time-deleted logs. Falling-behind consumers may need a contract-appropriate recovery plan; never assume every old offset remains readable indefinitely.
 
-Kiểm tra config có hiệu lực ở topic và các giá trị kế thừa liên quan. Một thay đổi retention không tạo lại record đã bị xóa. Một monitor ước lượng đang gần retention giúp ưu tiên, không bảo đảm số phút còn lại chính xác cho mọi partition.
+Inspect effective topic-level config and inherited defaults. Raising retention does not resurrect records already deleted. A monitor estimating proximity to retention helps prioritize, without guaranteeing exact remaining minutes for every partition.
 
-Datadog có template về consumer lag, incoming rate và replication/partition health. Chọn ngưỡng theo mục tiêu độ tươi, thời gian phản ứng và chính sách dữ liệu của pipeline. [Datadog: Kafka monitors and automation](https://docs.datadoghq.com/data_streams/kafka/monitors_and_automation/).
+Datadog provides templates for consumer lag, incoming rate, and replication/partition health. Set thresholds from data-freshness targets, response times, and pipeline data policies. [Datadog: Kafka monitors and automation](https://docs.datadoghq.com/data_streams/kafka/monitors_and_automation/).
 
-## 19. Message inspection là quyền đọc dữ liệu riêng
+## 19. Message Inspection Is a Separate Data-Read Privilege
 
-Kafka Console có khả năng đọc message theo partition/offset khi được bật và cấp quyền phù hợp; nó không phải điều kiện bắt buộc để xem monitoring. Remote Configuration, Agent ACL và quyền người dùng Datadog cần được đáp ứng theo action. [Datadog: Enable Kafka actions](https://docs.datadoghq.com/data_streams/kafka/setup/#enable-kafka-actions).
+Kafka Console can read messages by partition/offset when enabled and properly authorized; it is not required just for monitoring. Remote Configuration, Agent ACLs, and Datadog user permissions must all be satisfied per action. [Datadog: Enable Kafka actions](https://docs.datadoghq.com/data_streams/kafka/setup/#enable-kafka-actions).
 
-Message có thể chứa dữ liệu nghiệp vụ nhạy cảm. Ưu tiên schema/metadata và lỗi đã được giảm dữ liệu trước, chỉ xem payload khi có mục đích cùng phạm vi được phép. Không đính kèm payload thật vào chat/ticket ngoài quy định để minh họa lỗi serializer.
+Messages can hold sensitive business data. Prefer schema/metadata and redacted errors first, inspecting payloads only for approved purposes and scopes. Never paste real payloads into chats or tickets outside policy just to illustrate a serializer bug.
 
-Khi kiểm tra record, ghi cluster, topic, partition, offset và thời điểm. Offset một mình không xác định duy nhất record xuyên nhiều partition/topic. Record mẫu cũng không đại diện toàn topic.
+When inspecting a record, log cluster, topic, partition, offset, and timestamp. Offset alone does not uniquely identify a record across partitions or topics. Sample records also do not represent the entire topic.
 
-Đừng suy message inspection là thao tác consume của group nghiệp vụ hoặc rằng nó tự thay commit của group đó. Đọc semantics action hiện hành và bảo toàn group/offset trong mọi bài thử; không dùng một công cụ consumer tạm tùy ý để “xem nhanh” nếu nó có thể tác động tiến độ nhóm thật.
+Do not mistake message inspection for a business group's consume operation or assume it alters that group's commits. Read current action semantics and protect production groups/offsets in all exercises; never spin up an ad-hoc temporary consumer for a "quick peek" if it can interfere with a live group's progress.
 
-## 20. Quyền quan sát và quyền quản lý topic cần tách
+## 20. Observation Permissions and Topic Management Permissions Must Stay Separate
 
-Tài liệu hiện hành của Kafka Console có các action đọc message, tạo topic và xóa topic với ACL/quyền bổ sung. Không mô tả Console như công cụ vĩnh viễn chỉ đọc, cũng không cấp tất cả action chỉ để hoàn tất monitoring.
+Current Kafka Console documentation covers reading messages, creating topics, and deleting topics under additional ACLs/permissions. Do not describe Console as permanently read-only, nor grant every action merely to finish monitoring setup.
 
-Một principal giám sát và một người xem metrics có thể có phạm vi khác. API key/Agent dùng chạy action ở cluster, trong khi người dùng Datadog cần quyền tương ứng để yêu cầu action. Review cả hai phía, không chỉ role ở UI.
+A monitoring principal and a metrics viewer may hold different scopes. The Agent/API key executes cluster actions, while Datadog users need matching permissions to request actions. Review both sides, not only UI roles.
 
-Bài học tập trung đọc quan hệ nên không cần tạo/xóa topic hay reset offset để nghiệm thu. Nếu bài tập riêng yêu cầu thay đổi, chuẩn bị đích lab cụ thể, nội dung thay đổi và cách xác nhận hậu quả trước.
+This lesson focuses on reading relationships, so no topic creation, deletion, or offset resets are needed. If a separate exercise requires mutations, prepare a dedicated lab target, explicit change plan, and post-change verification criteria first.
 
-Một workflow tự động khi lag cao cũng là hành động khác quan sát. Không tự động tăng partition, xóa consumer state hoặc bỏ message từ một ngưỡng đơn lẻ nếu chưa có thiết kế và quyền rõ cho thao tác ấy.
+Automated workflows triggered on high lag are also actions distinct from observation. Never automate partition increases, consumer state deletion, or message skipping from a single threshold without explicit design and authorization.
 
-## 21. Nối Console với DSM, APM, logs và hạ tầng
+## 21. Connect Console with DSM, APM, Logs, and Infrastructure
 
-Kafka Console giúp chọn tài nguyên, còn DSM cho đường dữ liệu theo instrumentation. APM có thể cho thời gian xử lý/downstream của một số message; logs xác nhận deserialize, retry, commit hoặc kết quả nghiệp vụ; hạ tầng giải thích tài nguyên.
+Kafka Console selects resources, while DSM traces instrumented data paths. APM provides execution/downstream timing for sampled messages; logs confirm deserialization, retries, commits, or business outcomes; infrastructure telemetry explains resource behavior.
 
-Giữ cùng identity/time khi chuyển: cluster/topic/group, service/version, pod/host và partition nếu nguồn có. Metric broker tổng có thể bao gồm nhiều service; trace một consumer không đại diện mọi group đọc cùng topic.
+Keep identities and timestamps aligned when pivoting: cluster/topic/group, service/version, pod/host, and partition where available. Aggregate broker metrics may span multiple services; one consumer's traces do not represent every group reading the same topic.
 
-Một trace dài trong consumer có thể do database downstream, không phải đợi Kafka. Một broker metric đến trễ cần được đọc với thời gian của dữ liệu chứ không chỉ lúc xuất hiện trên UI. Không gộp các độ trễ thành một số nếu ranh giới khác nhau.
+A long trace inside a consumer may point to a downstream database rather than Kafka waits. Delayed broker metrics must be read by data timestamps rather than UI arrival times. Do not combine latencies across mismatched boundaries into one figure.
 
-Schema Tracking của DSM còn có phạm vi hỗ trợ riêng theo ngôn ngữ/format. Có schema registry metadata trong Console và có schema được quan sát ở service là hai nguồn liên quan nhưng không nên tự coi luôn đầy đủ như nhau. [Datadog: Schema Tracking](https://docs.datadoghq.com/data_streams/schema_tracking/).
+DSM Schema Tracking also has its own language/format support scope. Having schema registry metadata in Console and observed schemas on services are related sources that should not be assumed equally complete. [Datadog: Schema Tracking](https://docs.datadoghq.com/data_streams/schema_tracking/).
 
-## 22. Thực hành đọc quan hệ trong lab
+## 22. Hands-On Practice Reading Relationships in a Lab
 
-Chuẩn bị cluster/topic lab hoặc dữ liệu minh họa nếu chưa có quyền cluster. Có Console/integration đã được người phụ trách cấu hình, producer/consumer dùng dữ liệu giả và hạn mức rõ. Không thực hiện action quản lý trên cluster thật trong bài tập đọc dữ liệu.
+Prepare a lab cluster/topic or illustrative dataset if cluster permissions are unavailable. Have Console/integrations configured by an administrator, with synthetic-data producers/consumers and clear limits. Never run management actions on real clusters during a read-only exercise.
 
-### Bước 1: Ghi bản đồ thực thể
+### Step 1: Record the Entity Map
 
-Điền cluster, topic, partition count, replication factor, broker placement được quan sát, producer service và từng consumer group. Ghi key/value format, registry/subject nếu có và version app.
+Fill in cluster, topic, partition count, replication factor, observed broker placement, producer service, and each consumer group. Record key/value formats, registry/subject if used, and app versions.
 
-### Bước 2: Kiểm tra đường cơ sở
+### Step 2: Check the Baseline
 
-Gửi số message nhỏ trong lab, xem incoming/consume/lag và trạng thái partition. Ghi nguồn metric và đơn vị. Đừng yêu cầu mọi count bằng nhau nếu có batch, fan-out, filter hoặc retry theo hợp đồng.
+Send a small batch in the lab; inspect incoming rate, consume rate, lag, and partition health. Record metric sources and units. Do not demand every count match if contracts involve batching, fan-out, filtering, or retries.
 
-### Bước 3: Đọc schema và config
+### Step 3: Inspect Schemas and Configs
 
-Mở metadata được phép; xác nhận key/value, version và thời điểm thu. So với contract ứng dụng và schema dùng thực. Nếu dữ liệu schema chưa có, ghi thiếu nguồn thay vì suy topic không có cấu trúc.
+Open authorized metadata; confirm key/value, versions, and collection timestamps. Compare against app contracts and schemas in use. If schema data is absent, record the missing source rather than assuming the topic is unstructured.
 
-### Bước 4: Tìm owner và dữ liệu ứng dụng
+### Step 4: Locate Owners and Application Telemetry
 
-Từ topic chuyển tới producer/consumer đã nhận diện, kiểm tra owner và log/trace đại diện. Xác nhận service/group mapping và version bằng cấu hình/dữ liệu thật của lab.
+From the topic, navigate to identified producers/consumers, verify owners, and inspect representative logs/traces. Confirm service/group mappings and versions against real lab configs and data.
 
-### Bước 5: Phân tích một tình huống giả định
+### Step 5: Analyze a Hypothetical Scenario
 
-Chọn một trong ba mẫu: schema lỗi ở một group, broker chung ảnh hưởng nhiều topic hoặc lag lệch một partition. Viết bằng chứng cần có và phản chứng, không cần gây hỏng cluster để hoàn thành bài.
+Pick one of three patterns: schema error in one group, shared broker affecting multiple topics, or lag skewed to one partition. Write down confirming evidence and disconfirming evidence without needing to break a cluster.
 
-### Bước 6: Kết thúc
+### Step 6: Conclude
 
-Dừng producer thử và debug bổ sung; giữ dữ liệu theo quy trình lab. Không purge topic hoặc reset group để làm biểu đồ trở về zero. Bàn giao bảng định danh, kết quả và phần chưa có dữ liệu.
+Stop the test producer and extra debug logging; maintain data per lab procedures. Never purge topics or reset groups just to zero out charts. Hand over the identifier table, findings, and undocumented gaps.
 
-## 23. Mẫu điều tra xuyên topic–broker–schema–service
+## 23. Cross-Layer Topic–Broker–Schema–Service Investigation Template
 
 ```text
-Phạm vi:
-  Cluster ID/name, environment, thời gian và múi giờ:
-  Topic, partition và consumer group:
+Scope:
+  Cluster ID/name, environment, time window, and time zone:
+  Topic, partitions, and consumer groups:
 
 Kafka:
-  Throughput/lag và định nghĩa đơn vị:
-  Leader/replica/broker liên quan tại thời điểm ấy:
-  Replication/partition health và config hiệu lực:
+  Throughput/lag and unit definitions:
+  Involved leader/replicas/brokers at that time:
+  Replication/partition health and effective configs:
 
-Dữ liệu:
+Data:
   Key/value format, registry, subject, schema ID/version:
-  Record reference được phép xem nếu cần:
-  Config/schema change và mốc có hiệu lực:
+  Authorized record reference if needed:
+  Config/schema changes and effective timestamps:
 
-Ứng dụng:
-  Producer/consumer service, app version và owner:
-  Logs/traces, deserialize/processing/commit evidence:
-  Trạng thái nghiệp vụ và phần chưa xác nhận:
+Application:
+  Producer/consumer services, app versions, and owners:
+  Logs/traces, deserialization/processing/commit evidence:
+  Business status and unverified portions:
 
-Kết luận:
-  Điều đã biết, giả thuyết, phản chứng và nguồn thiếu:
-  Bước kiểm chứng tiếp, người phụ trách và phạm vi quyền:
+Conclusion:
+  Known facts, hypotheses, counter-evidence, and missing sources:
+  Next verification step, assignee, and permission scope:
 ```
 
-Đọc Kafka Console hiệu quả là giữ được quan hệ nhiều-nhiều: topic chia thành partition, partition có replica trên broker, schema/serialization mô tả dữ liệu và service thực thi nghiệp vụ qua các client/group. Khi đi từ triệu chứng sang đúng thực thể và nguồn bằng chứng, có thể phân biệt sự cố hạ tầng Kafka, hợp đồng dữ liệu và xử lý ứng dụng mà không dùng một chỉ số lag để giải thích mọi vấn đề.
+Using Kafka Console effectively means preserving many-to-many relationships: topics divide into partitions, partitions have replicas on brokers, schemas/serialization describe data, and services execute business logic via clients/groups. Moving from symptoms to exact entities and evidence sources separates Kafka infrastructure faults, data contract issues, and application processing bottlenecks without forcing a single lag number to explain everything.

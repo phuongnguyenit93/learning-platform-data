@@ -1,33 +1,33 @@
-# ObservationFilter để bổ sung hoặc loại thông tin theo vòng đời
+# ObservationFilter to Enrich or Remove Information Across the Lifecycle
 
-## Mục tiêu
+## Objectives
 
-Micrometer Observation cho phép instrumentation tạo một Observation với Context chứa trạng thái và metadata. Trong một ứng dụng lớn, nhiều thư viện có thể tạo Observation theo những quy ước riêng. Có những thông tin cần được bổ sung đồng nhất cho mọi Observation, chẳng hạn vùng triển khai; cũng có những key-value cần được chuẩn hóa hoặc loại bỏ trước khi handler xử lý kết quả cuối cùng.
+Micrometer Observation lets instrumentation create an Observation with a Context containing state and metadata. In a large application, multiple libraries may create Observations following their own conventions. Some details need to be added uniformly to every Observation—such as deployment region—while certain key-values may need to be normalized or removed before handlers process the final result.
 
-ObservationFilter là extension point để biến đổi Observation.Context ở giai đoạn Observation dừng. Filter được gọi sau các callback lifecycle trước đó và ngay trước các callback onStop của ObservationHandler. Vì vậy, nó phù hợp để bổ sung hoặc loại metadata cho bước xử lý cuối, đồng thời có một giới hạn quan trọng: filter không thể sửa ngược thông tin mà handler đã tiêu thụ ở onStart hoặc khi event xảy ra.
+`ObservationFilter` is an extension point for transforming `Observation.Context` when an Observation stops. Filters are called after earlier lifecycle callbacks and right before `ObservationHandler.onStop()` callbacks. Therefore, they are well suited for enriching or removing metadata for final processing, while carrying one important limitation: a filter cannot retroactively modify information that a handler already consumed at `onStart` or when an event occurred.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đăng ký ObservationFilter trên ObservationRegistry.
-- Bổ sung low-cardinality hoặc high-cardinality key-value.
-- Loại bỏ key-value không còn phù hợp.
-- Chuyển một key-value từ high cardinality sang low cardinality khi giá trị đã được giới hạn.
-- Phân biệt ObservationFilter với ObservationConvention, ObservationPredicate và ObservationHandler.
-- Kiểm thử metadata trước và sau filter, kể cả ảnh hưởng đến Timer.
+- Register an `ObservationFilter` on `ObservationRegistry`.
+- Add low-cardinality or high-cardinality key-values.
+- Remove key-values that are no longer appropriate.
+- Promote a key-value from high cardinality to low cardinality once values are bounded.
+- Distinguish `ObservationFilter` from `ObservationConvention`, `ObservationPredicate`, and `ObservationHandler`.
+- Test metadata before and after filtering, including impacts on `Timer`.
 
-## ObservationFilter nằm ở đâu trong vòng đời?
+## Where Does ObservationFilter Fit in the Lifecycle?
 
-Một Observation đi qua các giai đoạn chính:
+An Observation goes through these main stages:
 
-1. Tạo Observation và Context.
-2. Chọn convention để xác định tên và key-value mặc định.
-3. Chạy ObservationPredicate để quyết định tạo Observation thật hay no-op.
-4. Bắt đầu Observation và gọi ObservationHandler.onStart().
-5. Trong quá trình thực thi, handler có thể nhận scope, event hoặc error.
-6. Khi Observation.stop() được gọi, ObservationFilter biến đổi Context.
-7. Sau filter, ObservationHandler.onStop() nhận Context đã được biến đổi.
+1. Create the Observation and Context.
+2. Select a convention to determine the name and default key-values.
+3. Run `ObservationPredicate` to decide whether to create a real Observation or a no-op.
+4. Start the Observation and invoke `ObservationHandler.onStart()`.
+5. During execution, handlers may receive scope, event, or error callbacks.
+6. When `Observation.stop()` is called, `ObservationFilter` transforms the Context.
+7. After filtering, `ObservationHandler.onStop()` receives the transformed Context.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Create Observation + Context
@@ -62,43 +62,43 @@ ObservationHandler.onStop()
 Timer / Span / Log output
 ~~~
 
-ObservationFilter chỉ tham gia ở bước stop. Nó không chạy thay cho mọi callback và không quyết định Observation có được tạo hay không.
+`ObservationFilter` participates only at the stop step. It does not run for every callback and does not decide whether the Observation is created.
 
-### Vì sao thời điểm áp dụng quan trọng?
+### Why Application Timing Matters
 
-DefaultMeterObservationHandler minh họa rõ sự khác biệt giữa các callback:
+`DefaultMeterObservationHandler` clearly illustrates the difference between callbacks:
 
-- Timer được tạo trong onStop và sử dụng low-cardinality key-value có tại thời điểm đó.
-- Counter cho Observation event được cập nhật tại thời điểm event xảy ra, dùng low-cardinality key-value có sẵn lúc event.
-- LongTaskTimer theo dõi Observation đang chạy được tạo ở onStart và chỉ có low-cardinality key-value có sẵn lúc start.
+- The `Timer` is created in `onStop` and uses low-cardinality key-values present at that time.
+- The `Counter` for an Observation event is updated when the event occurs, using low-cardinality key-values available at event time.
+- The `LongTaskTimer` tracking an active Observation is created in `onStart` and receives only low-cardinality key-values available at start time.
 
-Do đó, một low-cardinality key được thêm bởi ObservationFilter có thể xuất hiện trên Timer cuối cùng, nhưng không thể xuất hiện ngược vào Counter đã được ghi ở event trước đó hoặc LongTaskTimer đã tạo khi start.
+Consequently, a low-cardinality key added by an `ObservationFilter` can appear on the final `Timer`, but cannot retroactively appear on a `Counter` recorded by an earlier event or a `LongTaskTimer` created at start.
 
-Nếu metadata phải có mặt từ đầu vòng đời, hãy thêm nó trước start bằng ObservationConvention hoặc khi tạo Observation. Dùng filter cho phần hậu xử lý trước onStop.
+If metadata must be present from the start of the lifecycle, add it before start via `ObservationConvention` or when creating the Observation. Use filters for post-processing before `onStop`.
 
-## Observation.Context chứa những loại thông tin nào?
+## What Kinds of Information Does Observation.Context Hold?
 
-Observation.Context là một cấu trúc mutable, dạng map, được gắn với Observation. Nó truyền dữ liệu giữa instrumentation và các ObservationHandler.
+`Observation.Context` is a mutable, map-like structure attached to an Observation. It carries data between instrumentation and `ObservationHandler` instances.
 
-Có hai nhóm thông tin cần phân biệt:
+Two groups of information must be distinguished:
 
-| API | Mục đích | Có tự trở thành tag không? |
+| API | Purpose | Automatically Becomes a Tag? |
 |---|---|---|
-| context.put(key, value) | Lưu dữ liệu nội bộ hoặc trạng thái tùy chỉnh | Không |
-| addLowCardinalityKeyValue(...) | Thêm metadata có tập giá trị hữu hạn | Có thể thành tag của metrics và tracing |
-| addHighCardinalityKeyValue(...) | Thêm metadata có nhiều giá trị hoặc gần như không giới hạn | Dùng cho tracing; không dùng làm tag metrics mặc định |
-| removeLowCardinalityKeyValue(key) | Loại low-cardinality key-value khỏi phần metadata trong Context | Không còn được cung cấp từ phần Context đã loại |
-| removeHighCardinalityKeyValue(key) | Loại high-cardinality key-value khỏi phần metadata trong Context | Không còn được cung cấp từ phần Context đã loại |
+| `context.put(key, value)` | Stores internal data or custom state | No |
+| `addLowCardinalityKeyValue(...)` | Adds metadata with a bounded set of values | Can become a metrics and tracing tag |
+| `addHighCardinalityKeyValue(...)` | Adds metadata with many or virtually unbounded values | Used for tracing; excluded from default metric tags |
+| `removeLowCardinalityKeyValue(key)` | Removes a low-cardinality key-value from Context metadata | No longer exposed from the removed Context entry |
+| `removeHighCardinalityKeyValue(key)` | Removes a high-cardinality key-value from Context metadata | No longer exposed from the removed Context entry |
 
-Low cardinality là các giá trị có tập hữu hạn, được kiểm soát, ví dụ region, operation, result hoặc loại message. High cardinality là các giá trị có thể thay đổi gần như theo từng request, ví dụ request ID, user ID hoặc message ID.
+Low cardinality covers values with a bounded, controlled set—such as region, operation, result, or message type. High cardinality covers values that can vary almost per request—such as request ID, user ID, or message ID.
 
-Các phương thức removeLowCardinalityKeyValue() và removeHighCardinalityKeyValue() có từ Micrometer 1.10.1. Nếu dự án dùng phiên bản cũ hơn, hãy kiểm tra API theo BOM đang sử dụng trước khi áp dụng ví dụ.
+The `removeLowCardinalityKeyValue()` and `removeHighCardinalityKeyValue()` methods were introduced in Micrometer 1.10.1. If your project uses an older version, check the API against your BOM before applying these examples.
 
-Không dùng context.remove("request.id") để xóa một tag. remove() thao tác trên dữ liệu map nội bộ; hãy dùng removeLowCardinalityKeyValue() hoặc removeHighCardinalityKeyValue() cho metadata tương ứng.
+Do not use `context.remove("request.id")` to delete a tag. `remove()` operates on the internal state map; use `removeLowCardinalityKeyValue()` or `removeHighCardinalityKeyValue()` for the corresponding metadata.
 
-## Bổ sung metadata dùng chung cho mọi Observation
+## Adding Shared Metadata Across All Observations
 
-Một trường hợp phổ biến là gắn region hoặc deployment zone cho tất cả Observation. Tạo một filter bất biến, lấy cấu hình một lần và thêm key-value khi Context đi qua filter:
+A common use case is attaching a region or deployment zone to all Observations. Create an immutable filter that captures configuration once and adds the key-value as Context passes through:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -122,7 +122,7 @@ public final class DeploymentObservationFilter implements ObservationFilter {
 }
 ~~~
 
-Với ứng dụng Spring Boot, có thể khai báo filter thành bean:
+In a Spring Boot application, you can declare the filter as a bean:
 
 ~~~java
 import io.micrometer.observation.ObservationFilter;
@@ -142,9 +142,9 @@ public class ObservationConfiguration {
 }
 ~~~
 
-Spring Boot tự đăng ký các bean ObservationFilter vào ObservationRegistry được auto-configure. Vì vậy, bean filter ở trên sẽ áp dụng cho những Observation dùng registry đó.
+Spring Boot automatically registers `ObservationFilter` beans on the auto-configured `ObservationRegistry`. Thus, the filter bean above applies to Observations using that registry.
 
-Với ứng dụng không dùng Spring Boot, đăng ký trực tiếp:
+In applications without Spring Boot, register it directly:
 
 ~~~java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -152,11 +152,11 @@ registry.observationConfig()
         .observationFilter(new DeploymentObservationFilter("ap-southeast-1"));
 ~~~
 
-Hãy dùng tên key có namespace rõ ràng như deployment.region để tránh trùng với key do instrumentation hoặc thư viện khác cung cấp.
+Use clearly namespaced key names like `deployment.region` to avoid colliding with keys provided by other instrumentations or libraries.
 
-## Loại bỏ key-value không còn phù hợp
+## Removing Key-Values That Are No Longer Appropriate
 
-Filter có thể loại metadata khỏi Context trước khi các handler nhận onStop. Ví dụ, một instrumentation đã gắn request ID để tracing có thể quyết định không chuyển key đó tới các handler xử lý kết thúc:
+A filter can strip metadata from the Context before handlers receive `onStop`. For example, an instrumentation that attached a request ID for tracing might decide not to forward that key to stop-phase handlers:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -173,25 +173,25 @@ public final class RequestMetadataFilter implements ObservationFilter {
 }
 ~~~
 
-Có thể loại một low-cardinality key nếu nó không còn hữu ích cho output cuối:
+You can remove a low-cardinality key if it is no longer useful for final output:
 
 ~~~java
 context.removeLowCardinalityKeyValue("debug.mode");
 ~~~
 
-Chỉ loại key khi đã xác định rõ handler downstream không cần nó. Xóa một dimension đang được dashboard hoặc alert sử dụng có thể làm mất khả năng phân tích theo chiều đó.
+Remove keys only after verifying downstream handlers do not need them. Removing a dimension used by dashboards or alerts can break breakdowns along that dimension.
 
-### Filter không phải ranh giới bảo mật
+### Filters Are Not a Security Boundary
 
-Filter chỉ chạy trước onStop. Một ObservationHandler đã nhận Context ở onStart, onError hoặc event có thể đã đọc, ghi log hoặc đưa dữ liệu vào span trước khi filter chạy. Vì vậy, không đưa mật khẩu, access token, thông tin thanh toán hoặc dữ liệu cá nhân vào Context với hy vọng sẽ xóa chúng ở cuối vòng đời.
+Filters run only before `onStop`. An `ObservationHandler` that already received the Context in `onStart`, `onError`, or `onEvent` may have read, logged, or added the data to a span before the filter ran. Therefore, never put passwords, access tokens, payment details, or personal data into the Context hoping to strip them at the end of the lifecycle.
 
-Nếu một giá trị tuyệt đối không được phép xuất hiện trong telemetry, hãy loại hoặc biến đổi nó trước khi thêm vào Observation. Filter chỉ là lớp hậu xử lý bổ sung.
+If a value must never appear in telemetry, remove or sanitize it before adding it to the Observation. A filter is only a supplementary post-processing layer.
 
-## Chuyển high cardinality thành low cardinality có kiểm soát
+## Controlled Promotion from High Cardinality to Low Cardinality
 
-Một số integration đưa destination name vào high-cardinality key vì destination có thể là temporary queue với tên thay đổi liên tục. Trong hệ thống chỉ dùng một tập queue cố định, destination có thể hữu ích như dimension của metrics.
+Some integrations place destination names in a high-cardinality key because a destination might be a temporary queue with constantly changing names. In systems using only a fixed set of queues, the destination can be valuable as a metric dimension.
 
-Chỉ chuyển key sang low cardinality khi giá trị đã được kiểm tra với allow-list:
+Only promote a key to low cardinality after checking its value against an allowlist:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -220,19 +220,19 @@ public final class MessagingDestinationFilter implements ObservationFilter {
 }
 ~~~
 
-Kết quả:
+Result:
 
-- orders, payments và dead-letter được đưa vào low-cardinality metadata.
-- Destination không nằm trong allow-list vẫn là high-cardinality metadata.
-- Temporary queue hoặc destination động không tạo thêm metric series.
+- `orders`, `payments`, and `dead-letter` are moved into low-cardinality metadata.
+- Destinations outside the allowlist remain high-cardinality metadata.
+- Temporary queues or dynamic destinations do not create extra metric series.
 
-Không chuyển tất cả destination thành low cardinality chỉ vì hiện tại số lượng queue còn nhỏ. Hãy kiểm tra quy trình tạo queue, khả năng xuất hiện tên mới và giới hạn số giá trị trong vận hành.
+Do not promote all destinations to low cardinality merely because the current queue count happens to be small. Review queue creation workflows, the likelihood of new names appearing, and operational value limits.
 
-## Chuẩn hóa thông tin theo loại Context
+## Normalizing Information by Context Type
 
-ObservationRegistry có thể nhận Observation từ HTTP server, database, messaging và code nghiệp vụ. Filter toàn cục nên kiểm tra kiểu Context trước khi truy cập dữ liệu riêng của một instrumentation.
+`ObservationRegistry` can receive Observations from HTTP servers, databases, messaging, and business code. Global filters should check the Context type before accessing data specific to one instrumentation.
 
-Ví dụ với custom Context:
+Example with a custom Context:
 
 ~~~java
 public final class PaymentObservationContext extends Observation.Context {
@@ -254,7 +254,7 @@ public final class PaymentObservationContext extends Observation.Context {
 }
 ~~~
 
-Filter chỉ chuẩn hóa metadata cho loại Context này:
+A filter normalizing metadata only for this Context type:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -308,50 +308,50 @@ public final class PaymentObservationFilter implements ObservationFilter {
 }
 ~~~
 
-Giá trị đầu ra payment.result có tập cố định gồm approved, rejected, timeout và other; payment.method cũng được giới hạn thành card, bank_transfer, wallet và other. Không đưa rawResult hoặc paymentMethod tùy ý vào metric tag vì chúng có thể chứa mã lỗi, thông điệp hoặc dữ liệu từ hệ thống ngoài.
+The output values for `payment.result` form a fixed set (`approved`, `rejected`, `timeout`, and `other`), and `payment.method` is likewise constrained to `card`, `bank_transfer`, `wallet`, and `other`. Do not put arbitrary `rawResult` or `paymentMethod` values into metric tags because they may contain external error codes, messages, or uncontrolled data.
 
-Nếu filter cần thay đổi field của custom Context, hãy giữ nguyên object Context gốc và trả về chính nó. Không thay bằng một Observation.Context mới vì handler có thể cần các field hoặc kiểu Context cụ thể của instrumentation.
+If a filter needs to modify fields of a custom Context, preserve and return the original Context instance itself. Do not replace it with a brand-new `Observation.Context`, as handlers may depend on instrumentation-specific Context types or fields.
 
-## Phân biệt ObservationFilter với các extension point khác
+## Distinguishing ObservationFilter from Other Extension Points
 
-Các thành phần Observation có trách nhiệm riêng:
+Observation components have distinct responsibilities:
 
-| Thành phần | Thời điểm | Trách nhiệm | Kết quả |
+| Component | Timing | Responsibility | Output |
 |---|---|---|---|
-| ObservationConvention | Khi tạo Observation | Định nghĩa tên, contextual name và key-values mặc định | Quy ước metadata |
-| ObservationPredicate | Khi quyết định tạo Observation | Cho phép hoặc từ chối tạo Observation | Observation thật hoặc no-op |
-| ObservationHandler | Trong các callback lifecycle | Tạo metrics, span, log hoặc hành vi tùy chỉnh | Telemetry output |
-| ObservationFilter | Khi stop, trước onStop | Biến đổi Context cuối vòng đời | Context đã hậu xử lý |
+| `ObservationConvention` | When creating Observation | Defines default name, contextual name, and key-values | Metadata convention |
+| `ObservationPredicate` | When deciding to create Observation | Permits or rejects Observation creation | Real Observation or no-op |
+| `ObservationHandler` | During lifecycle callbacks | Produces metrics, spans, logs, or custom behavior | Telemetry output |
+| `ObservationFilter` | At stop, before `onStop` | Transforms Context at the end of the lifecycle | Post-processed Context |
 
-Ví dụ:
+Examples:
 
-- Muốn đổi tên http.server.requests thành tên riêng: dùng convention.
-- Muốn bỏ qua Observation của một endpoint theo điều kiện: dùng predicate.
-- Muốn tạo Timer hoặc Span từ lifecycle: dùng handler.
-- Muốn gắn deployment.region cho mọi Observation bất kể convention nào: dùng filter.
-- Muốn loại một high-cardinality key trước onStop: dùng filter.
+- To rename `http.server.requests` to a custom name: use a convention.
+- To conditionally skip an endpoint's Observation: use a predicate.
+- To produce a Timer or Span from lifecycle events: use a handler.
+- To attach `deployment.region` to every Observation regardless of convention: use a filter.
+- To drop a high-cardinality key before `onStop`: use a filter.
 
-ObservationFilter không thay thế convention. Convention vẫn chịu trách nhiệm định nghĩa metadata chuẩn cho instrumentation; filter bổ sung quy tắc hậu xử lý chung sau khi Observation đã chạy.
+`ObservationFilter` does not replace conventions. Conventions remain responsible for defining standard metadata for instrumentation; filters apply shared post-processing rules after the Observation has executed.
 
-ObservationPredicate cũng không phải filter. Predicate trả về boolean và có thể khiến Observation trở thành no-op. ObservationFilter luôn trả về Context đã biến đổi; nó không quyết định có tạo Observation hay không.
+`ObservationPredicate` is not a filter either. A predicate returns a boolean and can turn an Observation into a no-op. `ObservationFilter` always returns a transformed Context; it does not decide whether an Observation is created.
 
-## Tác động đến metrics và tracing
+## Impact on Metrics and Tracing
 
-DefaultMeterObservationHandler sử dụng low-cardinality key-values làm meter tags. High-cardinality key-values không được thêm vào meter mặc định vì có thể gây bùng nổ cardinality.
+`DefaultMeterObservationHandler` uses low-cardinality key-values as meter tags. High-cardinality key-values are excluded from meters by default to prevent cardinality explosion.
 
-Khi filter thêm low-cardinality key-value trước onStop:
+When a filter adds a low-cardinality key-value before `onStop`:
 
-- Timer được tạo ở onStop có thể nhận key-value mới.
-- Counter của event đã ghi trước đó không được cập nhật ngược.
-- LongTaskTimer được tạo ở onStart không nhận key-value chỉ được thêm khi stop.
+- The `Timer` created in `onStop` can receive the new key-value.
+- Counters for previously recorded events are not updated retroactively.
+- A `LongTaskTimer` created in `onStart` does not receive key-values added only at stop.
 
-Tracing handler có lifecycle riêng. Một handler có thể đọc metadata ở onStart, event hoặc onStop. Filter chỉ bảo đảm Context đã biến đổi khi handler nhận onStop; không thể xóa ngược attribute mà handler đã ghi trước đó.
+Tracing handlers have their own lifecycle handling. A handler may read metadata at `onStart`, on events, or at `onStop`. A filter guarantees only that the Context is transformed when the handler receives `onStop`; it cannot erase attributes a handler already recorded earlier.
 
-Đây là lý do cần quyết định metadata nào phải có từ đầu, metadata nào chỉ cần ở kết quả cuối và metadata nào không nên đưa vào telemetry.
+This is why you should decide upfront which metadata must exist from the beginning, which is needed only in the final outcome, and which should never enter telemetry.
 
-## Đăng ký nhiều filter và lưu ý concurrency
+## Registering Multiple Filters and Concurrency Considerations
 
-Có thể đăng ký nhiều ObservationFilter:
+Multiple `ObservationFilter` instances can be registered:
 
 ~~~java
 registry.observationConfig()
@@ -360,21 +360,21 @@ registry.observationConfig()
         .observationFilter(new MessagingDestinationFilter());
 ~~~
 
-Mỗi filter nên có một trách nhiệm rõ ràng. Nếu filter sau phụ thuộc kết quả của filter trước, hãy kiểm thử thứ tự áp dụng trên đúng phiên bản Micrometer của ứng dụng. Với một quy trình biến đổi phức tạp, một filter điều phối duy nhất có thể dễ hiểu hơn nhiều filter cùng sửa một key.
+Each filter should have a clear single responsibility. If a later filter depends on the output of an earlier filter, test the application order on your exact Micrometer version. For complex transformations, a single coordinating filter can be easier to reason about than multiple filters mutating the same key.
 
-ObservationRegistry thường được dùng chung giữa nhiều thread. Filter phải an toàn khi được gọi đồng thời:
+`ObservationRegistry` is typically shared across multiple threads. Filters must be safe for concurrent invocation:
 
-- Ưu tiên field final và cấu hình bất biến.
-- Không lưu Context hiện tại vào field dùng chung.
-- Không giữ dữ liệu của một request để dùng cho Observation tiếp theo.
-- Tránh gọi dịch vụ mạng hoặc thao tác blocking trong map().
-- Không thay đổi cấu hình registry sau khi ứng dụng đã bắt đầu xử lý tải nếu không có lý do rõ ràng.
+- Prefer `final` fields and immutable configuration.
+- Never store the current Context in a shared field.
+- Never retain data from one request for use in a subsequent Observation.
+- Avoid network calls or blocking operations inside `map()`.
+- Do not mutate registry configuration once the application starts handling load without a clear reason.
 
-map() chạy ở đường kết thúc Observation. Logic chậm ở đây có thể làm tăng latency của luồng kết thúc request hoặc task.
+`map()` executes on the Observation completion path. Slow logic here increases latency on the request- or task-completion path.
 
-## Kiểm thử ObservationFilter
+## Testing ObservationFilter
 
-Nên kiểm thử hai hành vi: Context được biến đổi trước onStop và low-cardinality metadata được dùng để tạo Timer.
+Two behaviors should be tested: that the Context is transformed before `onStop`, and that low-cardinality metadata is used when creating the Timer.
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -467,68 +467,68 @@ class ObservationFilterTest {
 }
 ~~~
 
-Test chứng minh:
+This test proves:
 
-1. Handler onStart đã nhìn thấy request.id trước khi filter chạy.
-2. Filter thêm deployment.region vào low-cardinality metadata.
-3. Filter loại request.id trước onStop.
-4. Timer được tạo với payment.method và deployment.region.
+1. The `onStart` handler already saw `request.id` before the filter ran.
+2. The filter added `deployment.region` to low-cardinality metadata.
+3. The filter removed `request.id` before `onStop`.
+4. The Timer was created with `payment.method` and `deployment.region`.
 
-Đây cũng là bằng chứng filter không phải cơ chế bảo mật để xóa dữ liệu khỏi mọi handler: handler onStart đã có thể đọc giá trị trước khi filter chạy.
+This is also evidence that a filter is not a security control to scrub data from all handlers: `onStart` handlers can read values before the filter ever runs.
 
-### Kiểm thử chuyển high sang low
+### Testing High-to-Low Promotion
 
-Với MessagingDestinationFilter, hãy kiểm thử ít nhất hai trường hợp:
+For `MessagingDestinationFilter`, test at least two cases:
 
-- Destination nằm trong allow-list được chuyển sang low cardinality và bị loại khỏi high cardinality.
-- Destination động không nằm trong allow-list vẫn giữ ở high cardinality.
+- A destination in the allowlist is moved to low cardinality and removed from high cardinality.
+- A dynamic destination not in the allowlist remains in high cardinality.
 
-Không chỉ kiểm thử một queue cố định rồi giả định mọi destination trong production đều có cardinality thấp.
+Do not test only a single fixed queue and assume every destination in production has low cardinality.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Dùng ObservationFilter để đặt metadata cần cho onStart.** Filter chỉ chạy khi stop. Hãy dùng convention hoặc thêm key-value trước start.
+**Using `ObservationFilter` to set metadata needed by `onStart`.** Filters run only at stop. Use a convention or attach key-values before start.
 
-**Dùng filter để tắt Observation.** Filter không trả quyết định allow/deny. Dùng ObservationPredicate nếu muốn tạo no-op Observation.
+**Using a filter to disable an Observation.** Filters do not return an allow/deny decision. Use `ObservationPredicate` if you want a no-op Observation.
 
-**Nhầm context.put() với metric tag.** put() lưu state nội bộ; dùng addLowCardinalityKeyValue() hoặc addHighCardinalityKeyValue() cho metadata.
+**Confusing `context.put()` with metric tags.** `put()` stores internal state; use `addLowCardinalityKeyValue()` or `addHighCardinalityKeyValue()` for metadata.
 
-**Đưa ID riêng vào low cardinality.** Request ID, user ID và message ID không phải metric tag. Giữ chúng ở high cardinality cho tracing nếu chính sách cho phép, hoặc không đưa vào telemetry.
+**Putting unique IDs into low cardinality.** Request IDs, user IDs, and message IDs are not metric tags. Keep them in high cardinality for tracing if policy permits, or omit them from telemetry.
 
-**Chuyển mọi high-cardinality key thành low-cardinality.** Chỉ chuyển khi có allow-list và giới hạn số giá trị rõ ràng.
+**Promoting every high-cardinality key to low cardinality.** Promote only with an explicit allowlist and clear value bounds.
 
-**Cho rằng remove ở onStop xóa dữ liệu đã phát trước đó.** Handler có thể đã đọc Context ở onStart hoặc event. Loại dữ liệu nhạy cảm trước khi đưa vào Observation.
+**Assuming `remove` at `onStop` erases previously emitted data.** Handlers may already have read the Context during `onStart` or events. Strip sensitive data before adding it to the Observation.
 
-**Thay Context bằng một object mới.** Việc này có thể làm mất field riêng của instrumentation. Hãy biến đổi Context gốc và trả lại chính nó.
+**Replacing the Context with a new object.** Doing so can discard instrumentation-specific fields. Mutate and return the original Context.
 
-**Gọi API bên ngoài trong map().** Filter chạy khi stop; logic blocking sẽ kéo dài luồng kết thúc Observation.
+**Calling external APIs inside `map()`.** Filters execute at stop time; blocking logic delays the Observation completion path.
 
-**Tạo state dùng chung trong filter.** Context của nhiều Observation có thể đi qua cùng filter đồng thời. Không lưu request data trong field dùng chung.
+**Storing shared mutable state in a filter.** Contexts from many Observations pass through the same filter concurrently. Never store request data in shared fields.
 
-**Để nhiều filter ghi đè cùng key mà không có quy ước.** Chọn ownership rõ ràng cho từng key và kiểm thử thứ tự khi có phụ thuộc.
+**Allowing multiple filters to overwrite the same key without conventions.** Establish clear ownership per key and test ordering when dependencies exist.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. Xác định metadata cần bổ sung hoặc loại bỏ.
-2. Xác định metadata phải có ở onStart, event hay chỉ cần ở onStop.
-3. Dùng ObservationConvention cho tên và key-value mặc định.
-4. Dùng ObservationPredicate để bỏ qua Observation.
-5. Dùng ObservationFilter cho hậu xử lý Context trước onStop.
-6. Phân biệt dữ liệu nội bộ trong Context với low/high-cardinality key-values.
-7. Giữ low-cardinality values trong tập hữu hạn.
-8. Chỉ chuyển high sang low khi đã có allow-list.
-9. Không dựa vào filter để xóa dữ liệu nhạy cảm đã được handler tiêu thụ.
-10. Giữ filter bất biến, nhanh và thread-safe.
-11. Kiểm thử cả onStart, onStop, Timer tags và các key-value đã bị loại.
-12. Xác minh LongTaskTimer và event counters không cần metadata chỉ được thêm ở stop.
+1. Identify the metadata to enrich or remove.
+2. Determine whether metadata is needed at `onStart`, on events, or only at `onStop`.
+3. Use `ObservationConvention` for default names and key-values.
+4. Use `ObservationPredicate` to skip Observations.
+5. Use `ObservationFilter` for Context post-processing before `onStop`.
+6. Distinguish internal Context data from low/high-cardinality key-values.
+7. Keep low-cardinality values within a bounded set.
+8. Promote high cardinality to low cardinality only with an allowlist.
+9. Do not rely on filters to scrub sensitive data already consumed by handlers.
+10. Keep filters immutable, fast, and thread-safe.
+11. Test `onStart`, `onStop`, Timer tags, and removed key-values.
+12. Verify `LongTaskTimer` and event counters do not depend on metadata added only at stop.
 
-## Kết luận
+## Conclusion
 
-ObservationFilter là bước hậu xử lý cho Observation.Context khi Observation dừng, ngay trước các callback onStop của handler. Nó có thể thêm low/high-cardinality key-values, loại metadata hoặc chuẩn hóa Context theo loại instrumentation. Hãy dùng convention để định nghĩa metadata mặc định, predicate để quyết định có tạo Observation và handler để tạo telemetry; dùng filter cho chính sách chung ở cuối vòng đời. Vì filter chạy muộn, nó không sửa ngược thông tin đã được handler tiêu thụ ở onStart hoặc event và không thay thế việc loại dữ liệu nhạy cảm ngay tại nguồn.
+`ObservationFilter` is a post-processing step for `Observation.Context` when an Observation stops, right before handler `onStop` callbacks. It can add low/high-cardinality key-values, remove metadata, or normalize Contexts by instrumentation type. Use conventions to define default metadata, predicates to decide whether Observations are created, and handlers to emit telemetry; use filters for shared policies at the end of the lifecycle. Because filters run late, they cannot retroactively alter data already consumed at `onStart` or on events, nor do they replace removing sensitive data at the source.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): vòng đời Observation, Context, Handler, Convention, Predicate và Filter.
-- [Micrometer - Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high-cardinality key-values và cách Observation truyền Context.
-- [Spring Boot - Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tự động đăng ký ObservationFilter beans và ObservationRegistryCustomizer.
-- [Micrometer - JMS Instrumentation](https://docs.micrometer.io/micrometer/reference/reference/jms.html): ví dụ chuyển destination name từ high sang low cardinality khi destination được giới hạn.
+- [Micrometer - Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Observation lifecycle, Context, Handler, Convention, Predicate, and Filter.
+- [Micrometer - Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high-cardinality key-values and how Observations carry Context.
+- [Spring Boot - Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): auto-registering `ObservationFilter` beans and `ObservationRegistryCustomizer`.
+- [Micrometer - JMS Instrumentation](https://docs.micrometer.io/micrometer/reference/reference/jms.html): example of promoting destination names from high to low cardinality when destinations are bounded.

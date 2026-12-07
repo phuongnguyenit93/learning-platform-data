@@ -1,21 +1,21 @@
-# Bổ sung dữ liệu bằng lookup và bảng tham chiếu
+# Enriching Data with Lookups and Reference Tables
 
-Một log có thể chứa mã service hoặc mã tài nguyên nhưng chưa có nhóm phụ trách, mức quan trọng hay thông tin phân loại cần cho điều tra. Lookup dùng một khóa trong log để tra dữ liệu đã được quản lý ở nơi khác, rồi thêm thuộc tính tương ứng.
+A log may contain a service code or resource ID yet lack the owning team, criticality tier, or classification details needed for investigation. A lookup uses a key in the log to look up data managed elsewhere, then adds corresponding attributes.
 
-Trong Datadog, có thể sử dụng khả năng lookup hoặc bảng tham chiếu mà tài khoản và đường xử lý hỗ trợ. Một mapping nhỏ có thể nằm trong cấu hình processor; một danh mục lớn hoặc được cập nhật độc lập có thể phù hợp với cơ chế reference table tương ứng.
+In Datadog, you can use lookup or reference table capabilities supported by your account and processing path. A small mapping can live inside processor configuration; a larger catalog or one updated independently may suit the corresponding reference table mechanism.
 
-Giá trị của lookup nằm ở tính nhất quán: nhiều nguồn dùng chung một định nghĩa. Rủi ro cũng nằm ở đó: khóa sai hoặc bảng cũ có thể làm nhiều log cùng mang metadata sai. Bài học hướng dẫn thiết kế khóa, xử lý không khớp và quản lý vòng đời bảng để dữ liệu làm giàu có thể kiểm chứng.
+The value of lookups lies in consistency: multiple sources share one definition. The risk lies there too: a wrong key or stale table can attach wrong metadata to many logs at once. This lesson covers key design, mismatch handling, and table lifecycle management so enriched data remains verifiable.
 
-## 1. Mô hình lookup
+## 1. The Lookup Model
 
 ```text
-Khóa từ log
-  + bảng ánh xạ được quản lý
-  → tìm một dòng phù hợp
-  → thêm giá trị vào thuộc tính đích
+Key from log
+  + managed mapping table
+  → find a matching row
+  → add values to target attributes
 ```
 
-Ví dụ log nguồn:
+Example source log:
 
 ```json
 {
@@ -29,7 +29,7 @@ Ví dụ log nguồn:
 }
 ```
 
-Bảng tham chiếu khái niệm:
+Conceptual reference table:
 
 | Service code | Owner team | Tier | Runbook key |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Bảng tham chiếu khái niệm:
 | `svc-inventory` | `inventory` | `standard` | `inventory-api` |
 | `svc-catalog` | `catalog` | `standard` | `catalog-api` |
 
-Kết quả mong muốn có thể thêm:
+Desired outcome may add:
 
 ```json
 {
@@ -49,115 +49,115 @@ Kết quả mong muốn có thể thêm:
 }
 ```
 
-Những trường nào có thể được lấy cùng một thao tác và cách chỉ định cột phụ thuộc công cụ hỗ trợ. Không mặc định một processor mapping đơn giản có thể tự đọc mọi cột của một bảng nhiều thuộc tính.
+Which fields can be fetched in a single operation and how columns are specified depend on the supporting tool. Do not assume a simple mapping processor can automatically read all columns of a multi-attribute table.
 
-## 2. Lookup bổ sung ngữ cảnh, không thay việc đo sự kiện
+## 2. Lookups Add Context, Not Event Measurement
 
-Bảng có thể nói service thuộc nhóm nào, nhưng không chứng minh request đã thành công. Log nguồn vẫn phải cung cấp sự kiện, thời gian, trạng thái và dữ liệu thực thi phù hợp.
+A table can tell which team owns a service, but it does not prove a request succeeded. Source logs must still supply the event, timestamp, status, and execution data appropriately.
 
-| Dữ liệu | Nguồn phù hợp về ý nghĩa |
+| Data | Semantically appropriate source |
 | --- | --- |
-| Request kết thúc lúc nào | Ứng dụng hoặc nguồn sự kiện |
-| Status/error của thao tác | Dữ liệu thực thi |
-| Service code | Danh tính nguồn hoặc cấu hình workload |
-| Nhóm phụ trách | Danh mục sở hữu được quản lý |
-| Tier hoặc runbook key | Danh mục vận hành theo quy ước |
+| When the request finished | Application or event source |
+| Operation status/error | Execution data |
+| Service code | Source identity or workload config |
+| Owning team | Managed ownership catalog |
+| Tier or runbook key | Standardized operational catalog |
 
-Không lấy một bảng tĩnh “service thường khỏe” để gán kết quả khỏe cho mọi log. Lookup nên thể hiện thông tin tham chiếu, không bịa thêm bằng chứng runtime.
+Do not take a static table saying "service is usually healthy" to assign a healthy outcome to every log. Lookups should reflect reference information, not fabricate runtime evidence.
 
-## 3. Chọn mapping inline hay bảng tham chiếu
+## 3. Choosing Inline Mapping vs. a Reference Table
 
-### 3.1. Mapping nhỏ trong processor
+### 3.1. Small Mapping Inside a Processor
 
-Phù hợp với danh mục ít giá trị, ổn định và dễ xem xét cùng pipeline. Ví dụ ánh xạ ba mã service sang team.
+Suited for catalogs with few values that are stable and easy to review alongside the pipeline—for example, mapping three service codes to teams.
 
-Điểm thuận tiện là nhìn thấy quy tắc trong cùng cấu hình. Đổi mapping có thể cần quy trình thay đổi pipeline và dễ bị sao chép lệch nếu nhiều nơi cùng giữ một danh sách.
+The convenience is seeing the rule in the same configuration. Changing the mapping may require pipeline change procedures and can easily drift into duplicate copies if multiple places maintain the same list.
 
-### 3.2. Bảng tham chiếu được quản lý riêng
+### 3.2. Separately Managed Reference Table
 
-Phù hợp khi danh mục lớn hơn, có nguồn chuẩn riêng hoặc cần cập nhật theo một vòng đời độc lập. Khả năng import, đồng bộ, refresh, chọn cột và quyền phụ thuộc tính năng đang dùng.
+Suited when the catalog is larger, has its own canonical source, or needs updates on an independent lifecycle. Import, sync, refresh, column selection, and permissions depend on the feature in use.
 
-Cần xác nhận:
+Confirm:
 
-- Bảng được tạo từ nguồn nào.
-- Ai được cập nhật.
-- Khóa nào dùng để tra.
-- Những cột nào được đưa vào log.
-- Khi nào thay đổi có hiệu lực.
-- Có thông tin phiên bản/lần cập nhật để đối chiếu không.
-- Hành vi khi bảng chưa sẵn sàng hoặc dữ liệu không hợp lệ.
+- Which source generates the table.
+- Who is permitted to update it.
+- Which key is used for lookups.
+- Which columns are added to logs.
+- When changes take effect.
+- Whether version/update info exists for cross-checking.
+- Behavior when the table is not ready or data is invalid.
 
-### 3.3. Dùng cùng hợp đồng dữ liệu
+### 3.3. Use the Same Data Contract
 
-Dù ở dạng nào, mapping phải giữ một nghĩa cho key và target. Không để mapping inline nói `svc-checkout → checkout` còn bảng tập trung nói cùng khóa thuộc nhóm khác mà không có kế hoạch chuyển đổi.
+In either form, mappings must keep one meaning for keys and targets. Do not let an inline mapping say `svc-checkout → checkout` while a centralized table says the same key belongs to another team without a transition plan.
 
-## 4. Thiết kế khóa lookup
+## 4. Designing Lookup Keys
 
-### 4.1. Khóa phải tồn tại trước bước lookup
+### 4.1. The Key Must Exist Before the Lookup Step
 
-Nếu service code nằm trong message, cần parse thành thuộc tính trước. Một pipeline filter cũng phải chọn được nguồn bằng dữ liệu có sẵn tại thời điểm đó.
+If service code sits inside message, parse it into an attribute first. A pipeline filter must also be able to select the source using data available at that moment.
 
 ```mermaid
 flowchart LR
-    L[Log nguồn] --> P[Parse trường khóa]
-    P --> N[Chuẩn hóa khóa theo hợp đồng]
+    L[Source log] --> P[Parse key field]
+    P --> N[Normalize key per contract]
     N --> K[Lookup]
-    K --> E[Thuộc tính được bổ sung]
-    E --> Q[Truy vấn, nhóm và đối tượng vận hành]
+    K --> E[Enriched attributes]
+    E --> Q[Queries, grouping, and operational assets]
 ```
 
-Lookup không tự hiểu chuỗi `service_code=...` trong mọi định dạng message.
+Lookup does not automatically understand `service_code=...` strings in arbitrary message formats.
 
-### 4.2. Chọn khóa ổn định
+### 4.2. Choose Stable Keys
 
-Mã service được quản lý thường phù hợp hơn message tự do hoặc tên container ngẫu nhiên. Một tên hiển thị có thể đổi trong khi danh tính logic vẫn giữ nguyên.
+Managed service codes are usually better than free-form messages or random container names. Display names can change while logical identity stays the same.
 
-Nếu dùng service name làm khóa, ghi cách quản lý đổi tên. Nếu dùng mã riêng, bảo đảm nguồn và bảng cùng sử dụng một danh mục.
+If using service name as the key, document how renames are managed. If using a dedicated code, ensure both source and table use the same catalog.
 
-### 4.3. Chuẩn hóa có chủ đích
+### 4.3. Normalize Intentionally
 
-Các khác biệt thường gặp:
+Common differences:
 
 ```text
 svc-checkout
 SVC-CHECKOUT
-svc-checkout<khoảng trắng cuối>
+svc-checkout<trailing whitespace>
 ```
 
-Có thể cần trim hoặc chuẩn hóa case theo cơ chế được hỗ trợ, nhưng chỉ khi hợp đồng nói các giá trị đó cùng một danh tính.
+Trimming or case normalization may be needed via supported mechanisms, but only when the contract states those values share one identity.
 
-Không chuyển mọi khóa về lowercase nếu case thực sự phân biệt các đối tượng. Chuẩn hóa sai có thể làm hai khóa khác nhau va vào cùng một giá trị.
+Do not lowercase every key if case genuinely distinguishes entities. Wrong normalization can cause two distinct keys to collide on the same value.
 
-### 4.4. Giữ đúng kiểu
+### 4.4. Preserve Right Data Types
 
-Khóa `001` dưới dạng string khác một giá trị numeric 1 nếu số 0 đầu có nghĩa. CSV, parser hoặc công cụ import có thể tự đổi kiểu nếu không được kiểm soát.
+Key `001` as a string differs from numeric value `1` if leading zeros carry meaning. CSVs, parsers, or import tools can silently alter types unless controlled.
 
-Kiểm tra biểu diễn thực tế của field nguồn và cột khóa, không chỉ cách nó trông trong một bảng hiển thị.
+Inspect the actual representation of both the source field and key column, not only how it looks in a display table.
 
-## 5. Khóa ghép khi một chiều chưa đủ
+## 5. Composite Keys When One Dimension Is Not Enough
 
-Cùng service code có thể có chủ sở hữu hoặc phân loại khác theo môi trường/đơn vị. Khi đó khóa đơn không đủ.
+The same service code may have different owners or classifications by environment/unit. In that case, a single key is insufficient.
 
-Một bảng khái niệm:
+Conceptual table:
 
 | Environment | Service | Owner team |
 | --- | --- | --- |
 | `lab` | `checkout-api` | `learning` |
 | `prod` | `checkout-api` | `checkout` |
 
-Có thể cần cơ chế khóa ghép được hỗ trợ. Nếu phải tạo chuỗi như:
+A supported composite-key mechanism may be needed. If you must build a string such as:
 
 ```text
 prod|checkout-api
 ```
 
-hãy định nghĩa thứ tự, dấu phân cách và quy tắc escape. Nếu thành phần có thể chứa dấu `|`, nối chuỗi tùy ý có thể tạo va chạm.
+define order, delimiter, and escaping rules. If components can contain `|`, naive string concatenation can create collisions.
 
-Không thêm môi trường vào khóa chỉ vì có sẵn nếu ownership thực sự không thay đổi theo môi trường. Mỗi chiều thêm vào đều tăng nhu cầu đồng bộ bảng và nguồn.
+Do not add environment into the key merely because it is available if ownership does not actually vary by environment. Every added dimension increases table-source synchronization requirements.
 
-## 6. Ví dụ lookup processor nhỏ
+## 6. Small Lookup Processor Example
 
-Với mapping inline đơn giản, một processor minh họa theo schema tương ứng có dạng:
+For a simple inline mapping, an illustrative processor matching the corresponding schema looks like:
 
 ```json
 {
@@ -175,34 +175,34 @@ Với mapping inline đơn giản, một processor minh họa theo schema tươn
 }
 ```
 
-Đây là ví dụ một processor, không phải request đầy đủ tạo pipeline. Cần dùng schema và khả năng thực tế của công cụ đang triển khai.
+This is an example of one processor, not a full pipeline creation request. Use the actual schema and capabilities of the tool being deployed.
 
-Ý nghĩa:
+Meaning:
 
-| Mục | Vai trò |
+| Item | Role |
 | --- | --- |
-| Source | Thuộc tính chứa khóa đã được parse |
-| Target | Thuộc tính nhận giá trị tra được |
-| Lookup table | Những cặp khóa–giá trị nhỏ của ví dụ |
-| Default | Giá trị thay thế theo cấu hình khi không tìm được mapping phù hợp |
+| Source | Attribute containing the already parsed key |
+| Target | Attribute receiving the looked-up value |
+| Lookup table | Small key–value pairs in this example |
+| Default | Configured fallback value when no matching mapping is found |
 
-Các giá trị cặp trong ví dụ đơn giản, không có dấu phân cách bên trong. Không suy rằng mọi CSV phức tạp hoặc bảng nhiều cột dùng nguyên cùng cách biểu diễn.
+The pair values in the example are simple, with no internal delimiters. Do not assume every complex CSV or multi-column table uses the exact same representation.
 
-### 6.1. Vì sao đặt vào enrichment.owner_team?
+### 6.1. Why Place Under `enrichment.owner_team`?
 
-Tách trường làm giàu giúp phân biệt với giá trị do nguồn tự gửi. Nó cũng giúp kiểm chứng trước khi đưa dữ liệu đó vào một trường chuẩn hoặc quy tắc downstream.
+Separating enrichment fields distinguishes them from values emitted by the source itself. It also aids verification before promoting that data into a canonical field or downstream rule.
 
-Nếu sau đó muốn dùng tag `team` cho báo cáo hay định tuyến, cần bước chuẩn hóa và hợp đồng rõ. Không tự ghi đè mọi field team của nguồn mà chưa biết chúng có cùng nghĩa.
+If you later want to use a `team` tag for reporting or routing, an explicit normalization step and contract are needed. Do not blindly overwrite every source `team` field without confirming they share the same meaning.
 
-### 6.2. Source không dùng cú pháp truy vấn
+### 6.2. Source Does Not Use Query Syntax
 
-`app.service_code` là tên attribute. Một truy vấn như `@app.service_code:svc-checkout` có vai trò khác; không dùng toàn truy vấn làm tên field source.
+`app.service_code` is an attribute name. A query like `@app.service_code:svc-checkout` serves a different role; do not pass the entire query as the source field name.
 
-Nếu field chưa parse, sửa phụ thuộc parser trước khi thêm nhiều dòng mapping để chữa một vấn đề không phải thiếu khóa.
+If the field is unparsed, fix the parser dependency rather than adding more mapping lines to cure a problem that is not a missing key.
 
-## 7. Chuẩn bị bảng tham chiếu có cấu trúc
+## 7. Preparing Structured Reference Tables
 
-Một bảng CSV khái niệm có thể là:
+A conceptual CSV table might be:
 
 ```csv
 service_code,owner_team,tier,runbook_key
@@ -211,36 +211,36 @@ svc-inventory,inventory,standard,inventory-api
 svc-catalog,catalog,standard,catalog-api
 ```
 
-Trước khi đưa vào cơ chế reference table hỗ trợ, cần kiểm tra:
+Before loading into a supported reference table mechanism, verify:
 
-1. Header đúng schema, không có khóa gần giống do lỗi gõ.
-2. Cột khóa có kiểu/biểu diễn thống nhất.
-3. Không có dòng khóa rỗng ngoài chính sách.
-4. Khóa đủ duy nhất cho quan hệ lookup mong muốn.
-5. Giá trị có nghĩa và không chứa bí mật không cần thiết.
-6. Encoding, dấu phân cách và quote đúng với công cụ nhập.
-7. Nguồn chuẩn và người cập nhật đã được xác định.
+1. Headers match the schema, with no near-duplicate keys from typos.
+2. The key column has consistent type/representation.
+3. No empty key rows outside policy.
+4. Keys are sufficiently unique for the desired lookup relationship.
+5. Values are meaningful and contain no unnecessary secrets.
+6. Encoding, delimiter, and quoting match the import tool.
+7. Canonical source and updater are identified.
 
-Khả năng cập nhật từ nơi lưu trữ hoặc làm mới tự động phụ thuộc tính năng/tài khoản. Không giả định một file đổi ngoài hệ thống sẽ tự làm bảng đã nhập cập nhật tức thời.
+Update capabilities from external storage or automatic refresh depend on the feature/account. Do not assume editing a file outside the system updates the imported table instantaneously.
 
-## 8. Khóa trùng và quan hệ một–nhiều
+## 8. Duplicate Keys and One-to-Many Relationships
 
-### 8.1. Một khóa có hai giá trị mâu thuẫn
+### 8.1. One Key with Two Conflicting Values
 
-Ví dụ:
+Example:
 
 ```text
 svc-checkout → checkout
 svc-checkout → platform
 ```
 
-Nếu mục tiêu là một owner chính, đây là lỗi dữ liệu. Không dựa vào một giả định “dòng đầu thắng” hoặc “dòng cuối thắng” để giải quyết ngữ nghĩa.
+If the goal is one primary owner, this is a data error. Do not rely on an assumption that "first row wins" or "last row wins" to resolve semantics.
 
-Kiểm tra trùng trước khi cập nhật và dùng hành vi mà công cụ hỗ trợ một cách rõ ràng.
+Check for duplicates before updating and rely on tool-supported behavior explicitly.
 
-### 8.2. Nhiều vai trò sở hữu thật sự
+### 8.2. Genuinely Multiple Ownership Roles
 
-Một service có thể có chủ phát triển, chủ hạ tầng và nhóm trực khác nhau. Khi đó, hai giá trị không nhất thiết là lỗi nhưng chúng cần các cột/khóa có nghĩa riêng.
+A service may have an application dev owner, infrastructure owner, and support group. In that case, two values are not necessarily an error, yet they need separate meaningful columns/keys:
 
 ```text
 application_owner_team
@@ -248,164 +248,164 @@ infrastructure_owner_team
 support_group
 ```
 
-Chọn tên theo schema tổ chức. Không nhét mọi vai trò vào một field không rõ thứ tự rồi để báo cáo hoặc thông báo đoán ý nghĩa.
+Name columns per organizational schema. Do not cram multiple roles into one orderless field and leave reports or notifications guessing what it means.
 
-### 8.3. Không coi lookup là một database join tùy ý
+### 8.3. Do Not Treat Lookup as an Arbitrary Database Join
 
-Một processor có thể chỉ hỗ trợ ánh xạ một khóa sang một giá trị hoặc có giới hạn về cột/kích thước/cập nhật. Không mặc định có mọi khả năng one-to-many, temporal join hoặc truy vấn động của một cơ sở dữ liệu.
+A processor may only support mapping one key to one value, or have limits on columns, size, or updates. Do not assume all one-to-many, temporal join, or dynamic query capabilities of a database.
 
-Nếu nhu cầu vượt khả năng, cần chọn nơi làm giàu hoặc kiến trúc dữ liệu phù hợp, thay vì tạo nhiều bước phụ khó duy trì trong log pipeline.
+If requirements exceed capabilities, choose an appropriate enrichment point or data architecture instead of building fragile workaround steps inside log pipelines.
 
-## 9. Không khớp, thiếu khóa và bảng không sẵn sàng
+## 9. Mismatches, Missing Keys, and Table Unavailability
 
-Ba tình huống khác nhau:
+Three distinct situations:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Thiếu khóa | Log không có thuộc tính để tra |
-| Không tìm thấy | Có khóa nhưng không có dòng phù hợp |
-| Lookup không thực hiện được | Bảng/cấu hình/thành phần chưa sẵn sàng hoặc lỗi theo cơ chế sử dụng |
+| Missing key | Log lacks the attribute to look up |
+| Not found | Key exists, yet no matching row |
+| Lookup could not execute | Table/config/component unavailable or errored per mechanism |
 
-Không phải công cụ nào cũng tự tạo ba trạng thái riêng. Cần thiết kế khả năng quan sát tương ứng và hiểu default value đang bao phủ những trường hợp nào.
+Not every tool generates three separate states automatically. Design observability accordingly and understand which cases the default value covers.
 
-### 9.1. Unknown giúp nhìn thấy khoảng trống
+### 9.1. `unknown` Makes Gaps Visible
 
-Một giá trị `unknown` có thể gom những log chưa xác định owner. Nó không sửa được khóa hoặc bảng.
+An `unknown` value can group logs with undetermined owners. It does not fix the key or the table.
 
-Nên có người xử lý và cách phân biệt nguyên nhân: source mới, case sai, lỗi parser, bảng cũ hoặc thiếu cấu hình. Tránh gán mọi trường hợp không rõ thành một team thật chỉ để báo cáo hết trống.
+Assign an owner and a way to distinguish causes: new source, wrong case, parser bug, stale table, or missing configuration. Avoid assigning all unknown cases to a real team just so reports have no blanks.
 
-### 9.2. Đừng để fallback vô tình đổi phạm vi quan trọng
+### 9.2. Do Not Let Fallbacks Accidentally Alter Critical Scopes
 
-Nếu dữ liệu làm giàu dùng để định tuyến hoặc tham gia chính sách truy cập được hỗ trợ, default phải được thiết kế cùng cơ chế đó. Một nhóm mặc định có quyền rộng không nên xuất hiện chỉ vì lookup không khớp.
+If enriched data is used for routing or participates in supported access policies, defaults must be designed alongside that mechanism. A broad-privilege default group should not appear merely because a lookup missed.
 
-Tag hoặc field có mặt không tự thực thi quyền. Cần kiểm chứng chính sách thật bằng danh tính và dữ liệu đại diện nếu phạm vi truy cập dựa vào kết quả này.
+The presence of a tag or field does not by itself enforce permissions. Verify real policies using identities and representative data if access scope depends on this output.
 
-## 10. Thời gian hiệu lực của dữ liệu tham chiếu
+## 10. Effective Time of Reference Data
 
-### 10.1. Lookup tại ingest dùng bảng nào?
+### 10.1. Which Table Does Ingest-Time Lookup Use?
 
-Trong mô hình làm giàu tại pipeline, log mới được bổ sung theo dữ liệu bảng mà bước lookup sử dụng tại thời điểm xử lý. Nếu bảng đổi owner, logs đến sau có thể mang owner mới.
+In a pipeline enrichment model, new logs are enriched using the table data active at processing time. If the table changes owner, logs arriving afterward can carry the new owner.
 
-Điều đó không tự có nghĩa owner tại thời điểm sự kiện cũ cũng là owner mới. Một log đến muộn cần được diễn giải cùng mô hình thời gian này.
+That does not automatically mean the owner at the time of an old event was the new owner. Late-arriving logs must be interpreted with this timing model.
 
-### 10.2. Không mặc định có as-of join
+### 10.2. Do Not Assume As-Of Joins by Default
 
-Muốn biết “nhóm sở hữu tại thời điểm sự kiện”, cần một thiết kế có lịch sử/hiệu lực thời gian và khả năng tra phù hợp. Lookup hiện tại theo một khóa không tự giữ được điều đó.
+To know "who owned it at event time," you need a design with history/effective dating and suitable lookup capability. Current-state lookup by a single key does not preserve that automatically.
 
-Có thể cần giữ thông tin ownership/version từ nguồn, một bảng có phiên bản hoặc một bước làm giàu khác được thiết kế cho yêu cầu. Chọn theo khả năng thực tế, không giả định processor tự suy từ timestamp.
+You may need to retain ownership/version info from the source, use a versioned table, or perform a separate enrichment step designed for that requirement. Choose per actual capability rather than assuming the processor infers from timestamps.
 
-### 10.3. Đổi bảng không tự viết lại mọi log cũ
+### 10.3. Updating a Table Does Not Rewrite All Old Logs
 
-Kết quả được thêm tại ingest thường thuộc bản ghi sau xử lý. Cập nhật bảng không nên được hiểu là tự sửa mọi thuộc tính đã lưu.
+Results added at ingest typically belong to the processed record. Updating a table should not be understood as retroactively modifying all stored attributes.
 
-Nếu một công cụ hỗ trợ lookup ở query time, semantics có thể khác với làm giàu tại ingest. Cần nói rõ đang dùng mô hình nào khi đọc lịch sử và báo cáo.
+If a tool supports query-time lookup, its semantics may differ from ingest-time enrichment. State explicitly which model is in use when reading history and reports.
 
-## 11. Quản lý cập nhật và tính mới
+## 11. Managing Updates and Freshness
 
-Một quy trình cập nhật có thể gồm:
+An update workflow can include:
 
-1. Lấy dữ liệu từ nguồn sở hữu chuẩn.
-2. Kiểm tra schema, kiểu, trùng và dòng thiếu.
-3. Xem những khóa được thêm, đổi hoặc xóa.
-4. Thử với tập log tổng hợp đại diện.
-5. Áp dụng theo cơ chế bảng được hỗ trợ.
-6. Xác nhận thời điểm/phiên bản hoặc thông tin cập nhật có thể quan sát.
-7. Tạo log mới để kiểm tra giá trị sau thay đổi.
-8. Ghi người chịu trách nhiệm cùng cách phục hồi.
+1. Pull data from the canonical ownership source.
+2. Check schema, types, duplicates, and missing rows.
+3. Review which keys are added, changed, or removed.
+4. Test against a representative synthetic log set.
+5. Apply via the supported table mechanism.
+6. Confirm observable timestamp/version or update metadata.
+7. Generate new logs to verify post-change values.
+8. Document the owner and rollback steps.
 
-Nếu có cache hoặc chu kỳ refresh, cần biết thời gian hiệu lực thực tế. Không đổi liên tục dữ liệu trong khi chưa biết kết quả đang đọc là bản nào.
+If caching or refresh cycles exist, know the effective propagation time. Do not continuously mutate data without knowing which version is currently being read.
 
-### Xóa khóa cũng là một thay đổi
+### Removing a Key Is Also a Change
 
-Khi một service ngừng, xóa dòng có thể làm logs đến muộn chuyển sang unknown. Quyết định giữ danh mục lịch sử hay xóa cần dựa trên vòng đời dữ liệu và ý nghĩa của bảng.
+When a service retires, deleting its row can shift late-arriving logs to `unknown`. Whether to keep historical catalog entries or remove them should follow data lifecycle and table semantics.
 
-## 12. Kiểm chứng bằng ma trận fixture
+## 12. Verify Using a Fixture Matrix
 
-| Fixture | Kỳ vọng cần xác nhận |
+| Fixture | Expectation to confirm |
 | --- | --- |
-| Khóa hợp lệ có dòng | Nhận đúng thuộc tính đích |
-| Khóa không có trong bảng | Hành vi default/không khớp đã được thiết kế |
-| Không có field khóa | Không bịa một mapping hợp lệ |
-| Khác hoa/thường | Theo quy tắc chuẩn hóa, không đoán |
-| Có khoảng trắng thừa | Xử lý theo hợp đồng và thấy nguyên nhân |
-| Mã có số 0 đầu | Giữ đúng danh tính string/numeric |
-| Khóa ghép khác env | Không trả nhầm dòng của môi trường khác |
-| Bảng có khóa trùng | Phát hiện trước hoặc xử lý rõ theo công cụ |
-| Target đã tồn tại | Kiểm tra giữ/ghi đè theo processor thực tế |
-| Bảng vừa đổi | Log mới có kết quả theo bản hiệu lực, lịch sử được hiểu đúng |
+| Valid key with matching row | Receives right target attributes |
+| Key absent from table | Designed default/mismatch behavior |
+| Key field missing | Does not fabricate a valid mapping |
+| Case mismatch | Follows normalization rules, not guesswork |
+| Leading/trailing spaces | Handled per contract with visible cause |
+| Code with leading zeros | Preserves string/numeric identity |
+| Composite key with different env | Does not return another environment's row |
+| Table with duplicate keys | Caught beforehand or handled explicitly per tool |
+| Target already exists | Checks keep/overwrite behavior per actual processor |
+| Table recently updated | New logs reflect active version; history understood properly |
 
-Dùng khả năng thử mẫu của pipeline/processor khi có, sau đó kiểm chứng đầu cuối bằng log mới. Một bảng nhập thành công chưa chứng minh source key đã có trong log ở đúng giai đoạn.
+Use pipeline/processor sample testing when available, then verify end-to-end with new logs. A successful table import does not prove the source key exists in the log at the right stage.
 
-### Tìm kết quả trong Datadog
+### Finding Results in Datadog
 
-Với service và thuộc tính đã nhận diện phù hợp, ví dụ:
+With properly recognized service and attributes, for example:
 
 ```text
 service:checkout-api env:lab @enrichment.owner_team:checkout
 ```
 
-Cú pháp giả định đây là thuộc tính tùy chỉnh được parse/làm giàu như thiết kế. Nếu metadata được đưa thành tag theo cơ chế khác, dùng cú pháp tương ứng.
+This syntax assumes a custom attribute parsed/enriched as designed. If metadata is turned into tags via another mechanism, use the corresponding syntax.
 
-Mở một log cụ thể để đối chiếu cả key nguồn và giá trị đích. Một nhóm kết quả có tên đúng chưa chứng minh mọi log trong nhóm đã map đúng.
+Open a specific log to compare both the source key and target value. Seeing a group with the right name does not prove every log in that group mapped correctly.
 
-## 13. Theo dõi chất lượng lookup
+## 13. Monitoring Lookup Quality
 
-Có thể theo dõi:
+You can monitor:
 
-- Khóa mới chưa có trong bảng.
-- Log thiếu trường khóa.
-- Giá trị default tăng sau một deployment.
-- Bảng không được cập nhật theo vòng đời service.
-- Dữ liệu có giá trị đích mâu thuẫn.
-- Thay đổi số nhóm downstream sau cập nhật.
+- New keys not yet in the table.
+- Logs missing the key field.
+- Default value spikes after a deployment.
+- Tables not updated along the service lifecycle.
+- Data with conflicting target values.
+- Changes in downstream group counts after updates.
 
-Mẫu số cần rõ. Tỷ lệ theo số log có thể bị một service nhiều traffic chi phối; tỷ lệ theo số service/khóa trả lời mức bao phủ danh mục theo cách khác.
+Denominators must be clear. Rates by log count can be dominated by one high-traffic service; rates by unique services/keys measure catalog coverage differently.
 
-Một tỷ lệ unknown nhỏ theo log không chứng minh mọi service quan trọng đều đã được bao phủ. Kiểm tra các khóa và nguồn ưu tiên theo nhu cầu vận hành.
+A small `unknown` percentage by log count does not prove all critical services are covered. Check priority keys and sources per operational needs.
 
-## 14. Bảo vệ dữ liệu và quyền cập nhật bảng
+## 14. Data Protection and Table Update Permissions
 
-Bảng tham chiếu có thể trở thành nguồn ngữ cảnh chung cho nhiều bản ghi. Chỉ đưa vào các cột phục vụ quan sát; không dùng nó làm nơi chứa mật khẩu, token hoặc thông tin cá nhân không cần thiết.
+Reference tables can become a shared context source across many records. Include only columns needed for observability; do not use them to hold passwords, tokens, or unnecessary personal information.
 
-Quyền đọc/cập nhật bảng và quyền đọc logs có thể là các cơ chế riêng. Kết quả lookup được chép vào log có thể mở rộng nơi xuất hiện của dữ liệu tham chiếu. Cần xem phạm vi truy cập thực tế theo tính năng sử dụng.
+Table read/update permissions and log read permissions may be separate mechanisms. Lookup results copied into logs can expand where reference data appears. Inspect effective access scopes for the feature in use.
 
-Một thay đổi owner/tier có thể ảnh hưởng thông báo hoặc báo cáo mà không sửa ứng dụng. Vì vậy, cập nhật bảng cần có trách nhiệm và bằng chứng kiểm tra tương tự một thay đổi cấu hình.
+An owner/tier change can affect notifications or reports without touching application code. Therefore, table updates require accountability and verification evidence similar to configuration changes.
 
-## 15. Tác động lên cardinality và chi phí
+## 15. Impact on Cardinality and Cost
 
-Thêm thuộc tính vào log không tự tạo thêm bản ghi, nhưng những trường được dùng để group, tạo metrics hoặc đưa thành tags có thể làm tăng số tổ hợp dữ liệu downstream.
+Adding attributes to logs does not by itself create extra records, yet fields used for grouping, metrics generation, or tags can increase downstream data combinations.
 
-Một owner team có tập giá trị quản lý thường khác một cột định danh riêng cho từng đối tượng. Không chuyển mọi cột bảng thành tag metric chỉ vì lookup đã có thể lấy được.
+An owner team with a managed value set differs from a per-entity identifier column. Do not convert every table column into metric tags merely because lookup can fetch them.
 
-Cách ghi nhận sử dụng của lookup/reference table và dữ liệu tạo thêm phụ thuộc sản phẩm cùng cấu hình tài khoản. Theo dõi kết quả thực tế sau thay đổi, đồng thời giữ những chiều cần cho điều tra.
+How lookup/reference table usage and generated data are metered depends on product and account configuration. Monitor real outcomes after changes while keeping the dimensions needed for investigation.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Lookup trước parser | Source key chưa có | Sắp đúng phụ thuộc và kiểm tra trạng thái field |
-| Dùng tên hiển thị dễ đổi làm khóa | Mapping mất hiệu lực sau đổi tên | Danh tính ổn định hoặc quy trình chuyển đổi |
-| Chuẩn hóa case tùy ý | Hai danh tính bị gộp | Theo hợp đồng nguồn |
-| CSV tự đổi `001` thành 1 | Không khớp hoặc khớp sai | Kiểu dữ liệu rõ và fixture đại diện |
-| Khóa trùng được bỏ qua | Kết quả phụ thuộc hành vi không hiểu | Kiểm tra tính duy nhất theo quan hệ mong muốn |
-| Một team default cho mọi lỗi lookup | Che khoảng trống và định tuyến sai | Unknown có giám sát và nguyên nhân rõ |
-| Bảng hiện tại được coi là ownership lịch sử | Báo cáo thời gian sai nghĩa | Phân biệt ingest-time, query-time và as-of |
-| Đổi bảng rồi kỳ vọng logs cũ tự đổi | Đọc lịch sử sai | Ghi mô hình cùng thời điểm hiệu lực |
-| Sao chép mọi cột vào tags | Tăng dữ liệu/nhóm không cần thiết | Chọn cột theo câu hỏi và loại tín hiệu |
+| Lookup before parser | Source key absent | Order dependencies properly and check field state |
+| Using volatile display names as keys | Mappings break after renames | Use stable identities or migration procedures |
+| Arbitrary case normalization | Two identities merged | Follow source contract |
+| CSV auto-converting `001` to `1` | Mismatches or wrong matches | Explicit types and representative fixtures |
+| Ignoring duplicate keys | Outcome depends on poorly understood behavior | Check uniqueness per intended relationship |
+| One default team for all lookup errors | Hides gaps and misroutes | Monitored `unknown` with clear causes |
+| Treating current table as historical ownership | Time-based reports lose accuracy | Distinguish ingest-time, query-time, and as-of |
+| Updating table and expecting old logs to change | Misreads history | Document model and effective timestamp |
+| Copying every column into tags | Unnecessary data/group explosion | Select columns per question and signal type |
 
-## 17. Bài thực hành lookup và bảng tham chiếu
+## 17. Lookup and Reference Table Practice Lab
 
-Trong môi trường hoặc công cụ thử được phép:
+In an allowed environment or testing tool:
 
-1. Chọn một khóa tổng hợp như service code và định nghĩa nghĩa của nó.
-2. Tạo bảng nhỏ có owner/tier hoặc thông tin vận hành không nhạy cảm.
-3. Xác định mapping inline hay reference table phù hợp khả năng tài khoản.
-4. Parse/chuẩn hóa khóa trước bước lookup nếu cần.
-5. Chọn target tách rõ dữ liệu làm giàu với nguồn.
-6. Thiết kế hành vi cho thiếu khóa và không khớp.
-7. Thử các fixture đúng, sai case, thiếu và khóa trùng.
-8. Tạo log mới, đối chiếu source key cùng kết quả trong Datadog.
-9. Thay một dòng bảng trong lab, kiểm tra thời điểm hiệu lực và cách đọc log cũ.
-10. Ghi nguồn chuẩn, chủ sở hữu, quy trình cập nhật và tín hiệu chất lượng.
+1. Choose a synthetic key such as service code and define its meaning.
+2. Create a small table with owner/tier or non-sensitive operational info.
+3. Decide whether inline mapping or a reference table suits account capabilities.
+4. Parse/normalize the key before the lookup step if needed.
+5. Choose a target clearly separating enriched data from source fields.
+6. Design behavior for missing keys and mismatches.
+7. Test valid, wrong-case, missing, and duplicate-key fixtures.
+8. Generate new logs and compare source keys with results in Datadog.
+9. Change one row in the lab table, checking effective timing and how old logs read.
+10. Document canonical source, owner, update process, and quality signals.
 
-Bài học hoàn tất khi người học truy được một thuộc tính làm giàu về khóa nguồn cùng bản mapping đã dùng. Lookup có chủ đích giúp logs trong Datadog mang thêm bối cảnh vận hành, trong khi hợp đồng khóa, fallback và thời gian hiệu lực giữ kết quả có thể giải thích và duy trì.
+The lesson is complete when the learner can trace an enriched attribute back to its source key and the mapping version used. Intentional lookups add operational context to Datadog logs, while key contracts, fallbacks, and effective timing keep outcomes explainable and maintainable.

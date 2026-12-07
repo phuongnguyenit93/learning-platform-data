@@ -1,186 +1,186 @@
-# Metric-based SLO và tỷ lệ good events trên total events
+# Metric-Based SLOs and the Good Events over Total Events Ratio
 
-Một service xử lý một triệu request không nên được đánh giá bằng cùng cách đếm như một service chỉ có mười request nếu câu hỏi là “bao nhiêu phần trăm request có kết quả tốt?”. Metric-based SLO giúp đặt mục tiêu dựa trên số event tốt trong tập event hợp lệ đã chọn.
+A service handling one million requests should not be evaluated with the same counting method as a service receiving only ten requests if the question is "what percentage of requests had a good outcome?" Metric-based SLOs help set objectives based on the count of good events within a chosen set of eligible events.
 
-Bài học thuộc chương **SLO và error budget**, tập trung cách định nghĩa good/total, xây query đếm trong Datadog và kiểm chứng ý nghĩa của tỷ lệ. Các metric, service, số liệu và target dưới đây là giả định cho lab. Bài viết không tự gửi telemetry, chạy query/API, tạo SLO hoặc thay đổi cấu hình tài khoản.
+This lesson belongs to the **SLOs and Error Budgets** chapter, focusing on defining good/total, building counting queries in Datadog, and verifying the meaning of the ratio. The metrics, services, figures, and targets below are hypothetical for lab purposes. This article does not itself send telemetry, execute queries/APIs, create SLOs, or modify account configurations.
 
-## 1. Metric-based SLO đo tỷ lệ event
+## 1. Metric-Based SLOs Measure an Event Ratio
 
-Với metric-based SLO, SLI được tính bằng tổng số good events chia tổng số total events trong cửa sổ đánh giá. Đây là cách tính theo lượng event, có trọng số theo volume, khác cách tính phần trăm thời gian khỏe. Xem [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
+With a metric-based SLO, the SLI is calculated as total good events divided by total events within the evaluation window. This is a volume-weighted, event-count calculation, distinct from calculating the percentage of healthy time. See [SLO Type Comparison](https://docs.datadoghq.com/service_level_objectives/guide/slo_types_comparison/).
 
-Ví dụ mục tiêu tự dựng:
+Self-constructed objective example:
 
 ```text
-Trong 30 ngày gần nhất, ít nhất 99,9% request checkout hợp lệ
-trong environment lab có kết quả tốt theo contract đã thống nhất.
+Over the past 30 days, at least 99.9% of valid checkout requests
+in the lab environment have a good outcome under the agreed contract.
 ```
 
-Câu này có bốn thành phần:
+This statement has four components:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Event | Một request, transaction hay một job là đơn vị nào? |
-| Hợp lệ | Event nào thuộc scope của phép đo? |
-| Good | Điều kiện nào làm một event đạt yêu cầu? |
-| Target/window | Tỷ lệ yêu cầu và khoảng thời gian tính là gì? |
+| Event | Is one request, transaction, or job the unit? |
+| Eligible | Which events fall within the measurement scope? |
+| Good | What condition makes an event meet the requirement? |
+| Target/window | What is the required ratio and evaluation period? |
 
-SLI là kết quả đo được; SLO là mục tiêu đặt lên kết quả đó trong một khoảng thời gian. Một SLO không tự là SLA với khách hàng và không tự tạo điều kiện hợp đồng; ở đây chỉ thiết kế mục tiêu vận hành cho lab.
+The SLI is the measured result; the SLO is the target placed on that result over a time period. An SLO is not by itself a customer SLA and does not automatically create contractual terms; here we are only designing operational objectives for a lab.
 
-Một event tốt có thể là request trả kết quả đúng, tác vụ hoàn thành hoặc request hoàn thành đủ nhanh. Không chọn chỉ số chỉ vì đã có sẵn chart; bắt đầu từ trải nghiệm hoặc kết quả cần bảo vệ.
+A good event may be a request returning the right result, a job completing, or a request completing fast enough. Do not choose an indicator simply because a chart already exists; start from the experience or outcome to protect.
 
-## 2. Định nghĩa tập event hợp lệ trước
+## 2. Define the Eligible Event Set First
 
-Total events không nhất thiết là mọi dòng log, mọi span hoặc mọi lần một hàm được gọi. Nó là tập event thuộc mục tiêu đã được xác định.
+Total events do not necessarily mean every log line, every span, or every function call. They are the set of events belonging to the defined objective.
 
-Một contract lab có thể ghi:
+A lab contract might state:
 
 ```text
-Đơn vị: một lần xử lý request checkout tại ranh giới service đã chọn.
-Scope: service checkout, environment lab, route nghiệp vụ được chỉ định.
-Nguồn: một điểm phát metric có khả năng ghi nhận kết quả request.
-Không thuộc scope: health check và traffic bài thử ngoài mục tiêu, theo quy ước lab.
-Retry: ghi rõ đếm từng attempt hay một transaction sau các retry.
-Timeout/cancel: ghi rõ thuộc bad, ngoài scope hợp lệ hay cần phân loại khác.
+Unit: one checkout request execution at the chosen service boundary.
+Scope: service checkout, environment lab, designated business route.
+Source: one metric emission point capable of recording the request outcome.
+Out of scope: health checks and non-target test traffic, per lab convention.
+Retry: specify whether counting each attempt or one transaction across retries.
+Timeout/cancel: specify whether classified as bad, out of eligible scope, or another category.
 ```
 
-Những dòng trên là lựa chọn của ví dụ, không phải quy tắc mặc định cho mọi hệ thống. Với một mục tiêu về giao dịch người dùng, đếm retry như các request độc lập có thể khác đáng kể với đếm một giao dịch cuối cùng.
+These lines are choices for the example, not default rules for all systems. For a user-transaction objective, counting retries as independent requests can differ substantially from counting one final transaction.
 
-Chọn ranh giới đo lường cũng quan trọng. Client, load balancer và ứng dụng có thể quan sát các tập request khác nhau. Nếu request thất bại trước khi tới ứng dụng, một counter chỉ phát khi handler hoàn tất sẽ không nhìn thấy toàn bộ trải nghiệm từ client.
+Choosing the measurement boundary also matters. Clients, load balancers, and the application may observe different sets of requests. If a request fails before reaching the application, a counter emitted only when the handler completes will miss part of the client experience.
 
-Không loại event chỉ vì nó xấu. Nếu timeout thuộc trải nghiệm cần bảo vệ, phải có cách ghi nhận nó trong tập hợp lệ và phân loại theo contract. Loại bỏ mọi lỗi không có HTTP response khỏi mẫu số có thể làm SLI đẹp trong lúc người dùng gặp lỗi thật.
+Do not exclude an event merely because it is bad. If timeouts belong to the experience being protected, there must be a way to record them in the eligible set and classify them per contract. Dropping all failures that lack an HTTP response from the denominator can make the SLI look good while users experience real errors.
 
-HTTP status cũng cần được giải thích theo mục tiêu. Một `4xx` có thể là phản hồi đúng với input không hợp lệ, nhưng cũng có thể phản ánh một luồng xác thực đang hỏng. `2xx` không luôn chứng minh business transaction thành công nếu ứng dụng mã hóa lỗi theo cách khác. Không áp một mapping status chung mà chưa đọc semantics của service.
+HTTP status codes also need interpretation relative to the objective. A `4xx` may be the proper response to invalid input, or it may reflect a broken authentication flow. A `2xx` does not always prove a business transaction succeeded if the application encodes errors differently. Do not apply a generic status mapping without reading the service's semantics.
 
-## 3. Good phải là một tập con của total
+## 3. Good Must Be a Subset of Total
 
-Ký hiệu trong cửa sổ W:
+Notation in window W:
 
 ```text
-T = số event hợp lệ thuộc total.
-G = số event hợp lệ được phân loại good.
-B = số event hợp lệ được phân loại bad.
+T = number of eligible events in total.
+G = number of eligible events classified as good.
+B = number of eligible events classified as bad.
 
-Nếu good và bad chia toàn bộ tập hợp lệ, không chồng lặp:
+If good and bad partition the entire eligible set without overlap:
 T = G + B
-SLI = G / T = G / (G + B), khi T > 0.
+SLI = G / T = G / (G + B), when T > 0.
 SLI (%) = 100 × G / T.
 ```
 
-Điều kiện cần giữ:
+Conditions to maintain:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| `G ≥ 0`, `B ≥ 0`, `T ≥ 0` | Số đếm phù hợp với contract |
-| `G ≤ T` | Good thuộc cùng population với total |
-| Good và bad không chồng lặp | Một event không vừa tốt vừa xấu theo cùng phép đo |
-| Không bỏ phần hợp lệ chưa phân loại | Biết cách xử lý event chưa có kết quả/không rõ |
-| Cùng đơn vị và ranh giới đo | Không chia request cho span hoặc attempt cho transaction |
+| `G ≥ 0`, `B ≥ 0`, `T ≥ 0` | Counts align with contract |
+| `G ≤ T` | Good belongs to the same population as total |
+| Good and bad do not overlap | One event is not both good and bad under the same measure |
+| Do not drop unclassified eligible events | Know how pending/unknown-outcome events are handled |
+| Same unit and measurement boundary | Do not divide requests by spans or attempts by transactions |
 
-Nếu nguồn chỉ đếm event đã hoàn tất, cần nêu phần đang chờ và các ca không bao giờ có kết quả được xử lý ra sao. Một event chưa phân loại không tự biến thành good, bad hoặc event được phép loại khỏi mục tiêu.
+If the source only counts completed events, specify how pending cases and cases that never produce an outcome are handled. An unclassified event does not automatically turn into good, bad, or an event allowed to be dropped from the objective.
 
-Nếu dùng công thức `G = T - B`, phải bảo đảm B là tập con của T. Hai metric tới từ hai nguồn với scope, timestamp hoặc sampling khác nhau có thể làm phép trừ không có ý nghĩa, kể cả khi chart trông hợp lý.
+If using the formula `G = T - B`, ensure B is a subset of T. Two metrics from two sources with different scopes, timestamps, or sampling can make subtraction meaningless, even if the chart looks plausible.
 
-Khi thấy `G > T`, đừng chỉ chặn kết quả ở 100% để bỏ qua vấn đề. Tìm nguyên nhân như scope lệch, duplicate, nguồn đếm khác, loại metric hoặc alignment thời gian. Một tỷ lệ bị ép vào khoảng hợp lệ không tự làm phép đo hợp lệ.
+When seeing `G > T`, do not simply clamp the result at 100% and ignore the issue. Find the cause—such as scope mismatch, duplicates, different counting sources, metric type, or time alignment. Clamping a ratio into a valid range does not make the measurement valid.
 
-## 4. Cộng số đếm trước, chia sau
+## 4. Sum Counts First, Divide Later
 
-Với các bucket hoặc group không chồng lặp và cùng contract:
+Across non-overlapping buckets or groups sharing the same contract:
 
 ```text
-SLI toàn cửa sổ = Σ Gᵢ / Σ Tᵢ
+Window-wide SLI = Σ Gᵢ / Σ Tᵢ
 ```
 
-Không lấy trung bình đều các tỷ lệ riêng nếu muốn đo phần trăm event tốt. Ví dụ tự dựng:
+Do not take an unweighted average of individual ratios when measuring the percentage of good events. Self-constructed example:
 
-| Phần dữ liệu | Good | Total | Tỷ lệ riêng |
+| Data Slice | Good | Total | Individual Ratio |
 |---|---:|---:|---:|
 | A | 9 | 10 | 90% |
 | B | 990 | 990 | 100% |
-| Toàn bộ | 999 | 1.000 | 99,9% |
+| Overall | 999 | 1,000 | 99.9% |
 
-Trung bình của 90% và 100% là 95%, khác 999/1.000 = 99,9%. Với mục tiêu theo request, phần B có nhiều event hơn nên có trọng số lớn hơn.
+The average of 90% and 100% is 95%, different from 999/1,000 = 99.9%. For a per-request objective, slice B has more events and therefore carries greater weight.
 
-Cũng không cộng các phần trăm rồi chia cho số host, số endpoint hoặc số phút để thay thế phép đếm. Nếu mục tiêu thật sự là “mỗi phút tốt hay xấu”, đó là một mô hình SLI theo thời gian cần định nghĩa riêng.
+Likewise, do not sum percentages and divide by the number of hosts, endpoints, or minutes as a substitute for event counting. If the true goal is "whether each minute is good or bad," that is a time-based SLI model requiring its own definition.
 
-Cách tính theo volume có một hệ quả cần hiểu: group ít traffic có thể đang rất xấu trong khi kết quả tổng vẫn đạt. Điều đó không làm phép tính sai; nó cho biết SLO tổng bảo vệ một population khác với mục tiêu riêng của group đó. Nếu group nhỏ là một hành trình quan trọng, cần xem mục tiêu và báo cáo phù hợp thay vì kỳ vọng một tỷ lệ tổng tự bảo đảm mọi nhóm đều đạt.
+Volume-based calculation has a consequence to understand: a low-traffic group can be performing very poorly while the overall result still passes. That does not make the calculation wrong; it shows that the overall SLO protects a different population from a dedicated objective for that group. If the small group is a critical journey, review appropriate objectives and reporting rather than expecting one global ratio to guarantee every group meets target.
 
-Không cộng tùy tiện các group chồng lặp. Nếu cùng request được đếm ở gateway và ở ứng dụng, cộng hai nguồn làm “total” có thể đếm một trải nghiệm nhiều lần.
+Do not arbitrarily sum overlapping groups. If the same request is counted at both the gateway and the application, adding both sources as "total" can count one experience multiple times.
 
-## 5. Good/total trong công thức và good/bad trong giao diện
+## 5. Good/Total in Formula vs. Good/Bad in the UI
 
-Tài liệu Datadog hiện hướng dẫn tạo **By Count** bằng hai phần good events và bad events, với `total = good + bad`. Định nghĩa total-events trực tiếp được đánh dấu legacy; tạo cấu hình kiểu total query qua API, trong khi cấu hình cũ vẫn có thể sửa qua UI/API. Xem [Metric-based SLOs — Define queries](https://docs.datadoghq.com/service_level_objectives/metric/#define-queries).
+Datadog documentation currently guides creating **By Count** SLOs using two queries—good events and bad events—with `total = good + bad`. Direct total-events definitions are marked legacy; creating a total-query style configuration is done via API, while existing legacy configurations can still be edited via UI/API. See [Metric-based SLOs — Define queries](https://docs.datadoghq.com/service_level_objectives/metric/#define-queries).
 
-Hai cách biểu diễn tương đương về toán khi contract đúng:
+The two expressions are mathematically equivalent when the contract is sound:
 
-| Cách khai báo | Mẫu số logic |
+| Declaration Style | Logical Denominator |
 |---|---|
-| Good và bad | `G + B` |
-| Good và total | `T` |
+| Good and bad | `G + B` |
+| Good and total | `T` |
 
-Tên đề bài dùng tỷ lệ good/total để mô tả ý nghĩa SLI. Nó không có nghĩa mọi giao diện tạo mới đều còn một ô tên “Total events” giống các hướng dẫn cũ.
+The lesson title uses the good/total ratio to describe the meaning of the SLI. That does not mean every creation UI still has a field named "Total events" as in older guides.
 
-API hiện có `sli_specification.count` cho công thức good cùng bad hoặc total; chỉ cung cấp một trong hai công thức bad/total theo schema. Trường `query.numerator/denominator` cũ vẫn được giữ để tương thích. Tham khảo [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/).
+The API currently provides `sli_specification.count` for good combined with bad or total formulas; supply only one of the bad or total formulas per schema. The legacy `query.numerator/denominator` fields remain supported for compatibility. Refer to [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/).
 
-Khi đọc cấu hình đang có, xác định nó dùng biểu diễn nào trước khi chỉnh. Không đưa total count vào ô bad events: làm vậy sẽ khiến mẫu số thành `good + total`, đếm phần good thêm lần nữa.
+When reading an existing configuration, identify which representation it uses before editing. Do not put total count into the bad events field: doing so turns the denominator into `good + total`, double-counting the good portion.
 
-## 6. Chọn metric đếm phù hợp
+## 6. Choosing the Right Counting Metric
 
-Datadog yêu cầu nguồn cho metric-based SLO là COUNT, RATE hoặc DISTRIBUTION đã bật percentile theo hướng dẫn tương ứng. Không dùng một gauge phần trăm sẵn có như thể nó là số event; xem [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
+Datadog requires sources for metric-based SLOs to be COUNT, RATE, or percentile-enabled DISTRIBUTION metrics per the corresponding guidance. Do not use an existing percentage gauge as if it were an event count; see [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
 
-COUNT và RATE mô tả lượng biến đổi theo cách khác nhau: COUNT là lượng tuyệt đối theo khoảng; RATE là lượng chuẩn hóa theo giây. Modifier `.as_count()` giúp biểu diễn đếm theo ngữ nghĩa được hỗ trợ của loại metric, không biến bất kỳ gauge nào thành event counter đúng. Xem [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
+COUNT and RATE describe change differently: COUNT is an absolute amount per interval; RATE is normalized per second. The `.as_count()` modifier expresses counts within supported metric-type semantics; it does not turn any arbitrary gauge into an accurate event counter. See [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/).
 
-Ví dụ thiết kế nguồn lab:
+Lab source design examples:
 
-| Nguồn | Cần xác minh |
+| Source | What to Verify |
 |---|---|
-| Counter số request hoàn tất | Mỗi event hợp lệ được ghi mấy lần và outcome được phân loại khi nào? |
-| Rate request từ integration | Khoảng chuẩn hóa, timestamp và cách query thành count có đúng không? |
-| Distribution duration | Mỗi observation đại diện event nào, đơn vị gì và event thất bại có được ghi không? |
-| Metric sinh từ log/span | Tập dữ liệu nguồn, filter, sampling/ingestion và điểm tạo metric là gì? |
+| Completed-request counter | How many times is each eligible event recorded, and when is the outcome classified? |
+| Integration request rate | Are the normalization interval, timestamps, and conversion to count in the query accurate? |
+| Duration distribution | What event does each observation represent, in what unit, and are failed events recorded? |
+| Log/span-derived metric | What are the source dataset, filters, sampling/ingestion, and metric creation point? |
 
-Một cumulative counter thô gửi như gauge có thể chứa tổng từ lúc process khởi động. Cộng các giá trị tuyệt đối đó qua thời gian không bằng số request trong cửa sổ. Cần xử lý loại metric và semantics đúng ở nguồn/query, gồm hành vi reset, thay vì thêm `.as_count()` theo thói quen.
+A raw cumulative counter sent as a gauge can contain the total since process startup. Summing those absolute values over time does not equal the request count in the window. Handle the metric type and semantics properly at the source/query, including reset behavior, rather than adding `.as_count()` out of habit.
 
-Tương tự, đếm số điểm metric nhận được không phải đếm số request. Một điểm có thể đại diện 500 request trong khoảng flush; “count các datapoint” và “tổng event count” là hai phép đo khác nhau.
+Similarly, counting the number of metric datapoints received is not counting requests. One datapoint may represent 500 requests in a flush interval; "count of datapoints" and "sum of event counts" are two different measurements.
 
-## 7. Ví dụ query good và bad từ cùng một metric
+## 7. Example Good and Bad Queries from the Same Metric
 
-Giả sử lab đã có metric COUNT tên `lab.checkout.requests`. Contract quy định mỗi event hợp lệ được ghi đúng một lần, outcome chỉ nhận `good` hoặc `bad`; traffic bị loại hợp lệ không được đưa vào metric này. Cả hai outcome dùng cùng semantics về timestamp và tags.
+Suppose the lab already has a COUNT metric named `lab.checkout.requests`. The contract specifies that each eligible event is recorded exactly once, outcome takes only `good` or `bad`, and legitimately excluded traffic is not emitted to this metric. Both outcomes share the same timestamp and tag semantics.
 
-Query good:
+Good query:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout,outcome:good}.as_count()
 ```
 
-Query bad:
+Bad query:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout,outcome:bad}.as_count()
 ```
 
-Mẫu số logic là tổng good và bad. Nếu metric đúng contract chỉ chứa hai outcome của population này, một query total để đối chiếu có thể là:
+The logical denominator is the sum of good and bad. If the metric obeys the contract and contains only these two outcomes for this population, a total query for cross-checking could be:
 
 ```text
 sum:lab.checkout.requests{env:lab,service:checkout}.as_count()
 ```
 
-Các query là minh họa trên metric giả định, chưa được chạy và không xác nhận dữ liệu đã tồn tại. Cần kiểm tra type, tags và dữ liệu thực trước khi dùng.
+These queries illustrate hypothetical metrics, have not been executed, and do not confirm data exists. Verify types, tags, and actual data before using them.
 
-Ở nguồn, nếu một event đã được ghi good rồi lại ghi bad khi có retry/final outcome, total có thể tăng hai lần. Cần quyết định event là attempt hay transaction và phát số đếm theo quyết định đó.
+At the source, if an event is emitted as good and then also emitted as bad upon retry or final outcome, total can increment twice. Decide whether an event is an attempt or a transaction and emit counts according to that decision.
 
-Nếu dùng hai metric riêng `requests.total` và `requests.errors`, có thể tính good bằng total trừ errors khi errors là tập con cùng scope. Không chỉ dựa vào tên metric: error ở đây phải có cùng đơn vị đếm, không phải số exception bên trong một request có thể lớn hơn số request.
+If using two separate metrics `requests.total` and `requests.errors`, good can be computed as total minus errors when errors are a subset in the same scope. Do not rely solely on metric names: errors here must share the same counting unit, not inner exception counts within a request that could exceed the request count.
 
-Modifier và aggregator không bù được contract sai. Cả tử số lẫn mẫu số cần cùng cách hiểu event, cách xử lý reset/flush và tập dimension cần thiết cho phép đo.
+Modifiers and aggregators cannot compensate for a broken contract. Both numerator and denominator must share the same event definition, reset/flush handling, and dimensions needed for the measurement.
 
-## 8. Cấu trúc API minh họa theo good/bad
+## 8. Illustrative API Structure Using Good/Bad
 
-Đoạn JSON dưới đây minh họa `sli_specification.count` hiện hành trên hai query lab. Đây là nội dung cấu hình để đọc và học, không phải request đã được gửi. Quyền tạo SLO và API/site phải theo môi trường được giao.
+The JSON snippet below illustrates the current `sli_specification.count` over two lab queries. This is configuration content for reading and learning, not a request that has been sent. Permissions to create SLOs and API/site settings must match the assigned environment.
 
 ```json
 {
   "type": "metric",
   "name": "[LAB] Checkout good events",
-  "description": "Good / (good + bad) theo contract checkout lab.",
+  "description": "Good / (good + bad) per checkout lab contract.",
   "sli_specification": {
     "count": {
       "good_events_formula": {
@@ -217,298 +217,298 @@ Modifier và aggregator không bù được contract sai. Cả tử số lẫn m
 }
 ```
 
-Đối chiếu schema chính thức tại [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/). Target 99,9% và 30 ngày chỉ là lựa chọn của ví dụ, không được suy ra tự động từ metric.
+Check the official schema at [Create an SLO object](https://docs.datadoghq.com/api/latest/service-level-objectives/create-an-slo-object/). The 99.9% target and 30-day window are only choices in the example, not inferred automatically from the metric.
 
-Nếu cần biểu diễn good/total qua API, schema cũng có `total_events_formula` làm phương án thay cho `bad_events_formula`. Ví dụ logic khi `query1` là good và `query_total` là total: good formula dùng `query1`, total formula dùng `query_total`; không cộng thêm total như một nguồn bad.
+If you need to express good/total via API, the schema also provides `total_events_formula` as an alternative to `bad_events_formula`. Logical example when `query1` is good and `query_total` is total: the good formula uses `query1`, the total formula uses `query_total`; do not add total as a bad source.
 
-Khi đọc một SLO cũ dùng `query.numerator` và `query.denominator`, hiểu numerator là good và denominator là total hợp lệ. Chỉ chuyển kiểu biểu diễn khi đã kiểm tra tương đương scope và số đếm; đổi tên field không tự bảo đảm hai cấu hình đo cùng population.
+When reading an older SLO using `query.numerator` and `query.denominator`, treat numerator as good and denominator as eligible total. Only convert representation styles after verifying scope and count equivalence; renaming fields does not guarantee both configurations measure the same population.
 
-Không cần đưa API key/token vào bài học hay cấu hình JSON chia sẻ. Danh tính triển khai, nơi lưu secret và nguồn cấu hình chuẩn là trách nhiệm vận hành riêng của môi trường.
+Do not place API keys/tokens in lessons or shared JSON configs. Deployment identity, secret storage, and canonical config sources belong to the environment's operational responsibilities.
 
-## 9. Giữ scope và group nhất quán
+## 9. Keep Scope and Groups Consistent
 
-Một lỗi dễ gặp là tử số đo service A trong lab còn mẫu số gồm cả production hoặc nhiều service. Tỷ lệ vẫn nằm giữa 0 và 100 nhưng đã không còn trả lời câu hỏi ban đầu.
+A common mistake is having the numerator measure service A in lab while the denominator includes production or multiple services. The ratio still sits between 0 and 100, yet no longer answers the original question.
 
-Kiểm tra theo từng lớp:
+Check layer by layer:
 
-| Thành phần | Điều cần khớp |
+| Component | What Must Match |
 |---|---|
-| Service/environment | Good và bad/total cùng tập cần bảo vệ |
-| Region/route/tenant nếu có | Cùng quy tắc đưa vào và loại ra |
-| Group keys | Các phần được so hoặc cộng có cùng ngữ nghĩa, không chồng lặp |
-| Cửa sổ/timestamp | Đang tính trên cùng khoảng và cùng cách gắn event vào khoảng |
-| Loại metric/đơn vị | Event counts tương thích, không trộn request với điểm đo hoặc giây |
-| Correction/exclusion | Biết khoảng hoặc event nào bị loại khỏi phép tính |
+| Service/environment | Good and bad/total cover the exact same set to protect |
+| Region/route/tenant if any | Same inclusion and exclusion rules |
+| Group keys | Parts being compared or summed have the same semantics, without overlap |
+| Window/timestamp | Calculated over the same interval and same event-to-bucket assignment |
+| Metric type/unit | Compatible event counts, not mixing requests with datapoints or seconds |
+| Correction/exclusion | Know which intervals or events are excluded from calculation |
 
-Metadata `env:lab` trên đối tượng SLO giúp quản trị tài nguyên, không tự thay filter trong query. Đặt tên SLO là “checkout production” cũng không làm query hết đếm lab.
+Metadata `env:lab` on the SLO object helps organize resources; it does not automatically change query filters. Naming an SLO "checkout production" likewise does not stop the query from counting lab.
 
-Khi cần xem theo group, cấu hình phân nhóm tương ứng và xác minh group có số liệu ở các thành phần. Group tag thiếu ở một nguồn có thể tạo khoảng hở hoặc phép đối chiếu không tương đương; thêm tag lên đối tượng SLO không tự sửa dữ liệu nguồn.
+When viewing by group, configure grouping accordingly and verify groups have data across components. Missing group tags on one source can create gaps or mismatched comparisons; adding tags onto the SLO object does not fix source data.
 
-Dashboard còn có thể scope kết quả SLO widget bằng filter để hiển thị mà không sửa định nghĩa SLO gốc. Xem [Scope metric-based SLO queries](https://docs.datadoghq.com/dashboards/guide/slo_graph_query/). Vì vậy, trước khi so hai màn hình khác tỷ lệ, đối chiếu filter hiển thị, group và timeframe thay vì kết luận ngay SLO tính sai.
+Dashboards can also scope SLO widget results using filters for display without editing the underlying SLO definition. See [Scope metric-based SLO queries](https://docs.datadoghq.com/dashboards/guide/slo_graph_query/). Therefore, before concluding an SLO calculates wrongly when two screens show different ratios, check display filters, groups, and timeframes.
 
-Một SLO tổng và một hàng group trả lời hai câu hỏi có phạm vi khác nhau. Ghi rõ đang dùng kết quả nào khi thông báo tình trạng service hoặc đọc error budget.
+An overall SLO and a group row answer two questions with different scopes. State clearly which result is being used when communicating service health or reading the error budget.
 
-## 10. Kiểm chứng độ phủ nguồn metric
+## 10. Verifying Metric Source Coverage
 
-Metric-based SLO đo trên event mà hệ thống đếm được. Để coi đó là đại diện cho trải nghiệm cần bảo vệ, phải hiểu những event nào không được ghi nhận hoặc được lấy mẫu.
+A metric-based SLO measures the events the system counts. To treat it as representative of the experience being protected, you must understand which events are not recorded or are sampled.
 
-Với custom counter, kiểm tra vị trí phát metric và các đường lỗi: request bị từ chối sớm, timeout, process crash hoặc retry có xuất hiện theo contract không? Không thể dùng một counter chỉ ghi khi thành công làm bằng chứng duy nhất rằng không có thất bại.
+For custom counters, inspect where the metric is emitted and all error paths: are early rejections, timeouts, process crashes, or retries represented per contract? You cannot use a counter emitted only on success as sole evidence that no failures occurred.
 
-Với APM, tách trace metrics chuẩn khỏi custom metric sinh từ một tập span được chọn. Tài liệu [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/) giải thích nguồn và tương tác với sampling; cần đối chiếu đường instrument/thu thập thực đang dùng thay vì suy độ phủ từ việc có trace trong Explorer.
+For APM, distinguish standard trace metrics from custom metrics generated from a selected set of spans. [Trace Metrics](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/) explains sources and interactions with sampling; verify the actual instrumentation/collection pipeline in use rather than inferring coverage from seeing traces in Explorer.
 
-Với log-derived metric, hiểu tập ingest và filter tạo metric; nó không tự tương đương số log đang thấy trong một index. Xem [Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/). Đồng thời xác minh việc log có bị bỏ trước điểm tạo metric hoặc bị phát trùng theo thiết kế pipeline không.
+For log-derived metrics, understand the ingested set and metric-generation filter; it is not automatically equivalent to logs visible in an index. See [Generate Metrics from Ingested Logs](https://docs.datadoghq.com/logs/log_configuration/logs_to_metrics/). Also verify whether logs can be dropped before the metric-generation point or emitted redundantly by pipeline design.
 
-Ví dụ tự dựng về thiên lệch:
-
-```text
-Nguồn quan sát đầy đủ theo giả định:
-Good = 9.900; Bad = 100; Total = 10.000 → SLI = 99%.
-
-Nếu đường thu thập bỏ mất 90 bad events nhưng giữ đủ good:
-Good quan sát = 9.900; Bad quan sát = 10;
-SLI quan sát = 9.900 / 9.910 ≈ 99,8991%.
-```
-
-Kết quả quan sát cao hơn dù chất lượng thật không đổi. Vì vậy, “cả hai query đều có dữ liệu” chưa đủ chứng minh coverage.
-
-Nếu good và bad cùng được lấy mẫu, tỷ lệ có thể hữu ích cho mục tiêu nhất định nhưng vẫn có bất định và điều kiện về cách lấy mẫu. Không giả định việc sampling bất kỳ luôn giữ tỷ lệ đúng, hoặc áp một hệ số chung để chữa sampling thiên lệch mà chưa hiểu nguồn.
-
-Giữ nguồn kiểm chứng phù hợp, ví dụ bộ đếm tại ranh giới khác hoặc thống kê transaction được phép đọc. Mục tiêu là phát hiện khoảng hở của phép đo, không thu thập thêm mọi dữ liệu không giới hạn.
-
-## 11. SLO độ trễ cần đếm event đạt ngưỡng
-
-Với mục tiêu “99% request nhanh hơn 300 ms”, cần số request đạt điều kiện, không phải lấy giá trị p99 làm tử số. Một percentile có đơn vị thời gian; good/total cần cùng đơn vị event count.
-
-Datadog hỗ trợ threshold queries trên distribution bật percentile: dùng **count values...** với threshold và operator để đếm observation thỏa điều kiện. Xem [Distributions — Threshold Queries](https://docs.datadoghq.com/metrics/distributions/#threshold-queries).
-
-Một thiết kế latency riêng có thể là:
+Self-constructed bias example:
 
 ```text
-Population: mọi observation duration hợp lệ của request theo contract.
-Đơn vị metric: giây.
-Good: duration < 0,300.
-Bad: duration >= 0,300.
-Total: good + bad trong cùng population.
+Hypothetical complete observation source:
+Good = 9,900; Bad = 100; Total = 10,000 → SLI = 99%.
+
+If the ingestion path drops 90 bad events while keeping all good events:
+Observed good = 9,900; Observed bad = 10;
+Observed SLI = 9,900 / 9,910 ≈ 99.8991%.
 ```
 
-Nếu metric dùng giây mà nhập 300 với ý nghĩ mili giây, phép đo đã thành một mục tiêu khác. Cũng cần chốt `<` hay `<=` để những event đúng tại ranh giới được phân loại rõ.
+The observed result is higher even though true quality did not change. Thus, "both queries have data" is not enough to prove coverage.
 
-Latency SLO trên các request có duration quan sát được chưa tự là SLO “request thành công và nhanh”. Ví dụ tự dựng:
+If both good and bad are sampled, the ratio can remain useful for certain objectives, yet still carries uncertainty and conditions around how sampling works. Do not assume arbitrary sampling preserves ratios, or apply a generic multiplier to fix biased sampling without understanding the source.
 
-| Event | Kết quả | Duration quan sát | Good nếu mục tiêu là thành công và < 300 ms? |
+Keep an appropriate verification source, such as counters at another boundary or authorized transaction statistics. The goal is spotting measurement gaps, not collecting all data indiscriminately.
+
+## 11. Latency SLOs Must Count Events Meeting the Threshold
+
+For the goal "99% of requests faster than 300 ms", you need the count of requests meeting the condition, not a p99 value as the numerator. A percentile has time units; good/total need matching event-count units.
+
+Datadog supports threshold queries on percentile-enabled distributions: use **count values...** with a threshold and operator to count observations meeting the condition. See [Distributions — Threshold Queries](https://docs.datadoghq.com/metrics/distributions/#threshold-queries).
+
+A dedicated latency design might look like:
+
+```text
+Population: all valid request duration observations per contract.
+Metric unit: seconds.
+Good: duration < 0.300.
+Bad: duration >= 0.300.
+Total: good + bad in the same population.
+```
+
+If the metric uses seconds and you enter 300 thinking milliseconds, the measurement becomes a different objective. Also lock in `<` vs. `<=` so events right on the boundary are clearly classified.
+
+A latency SLO over requests with observed durations is not automatically a "successful and fast requests" SLO. Self-constructed example:
+
+| Event | Outcome | Observed Duration | Good if goal is successful and < 300 ms? |
 |---|---|---:|---|
-| 1 | Thành công | 100 ms | Có |
-| 2 | Thành công | 400 ms | Không |
-| 3 | Lỗi | 50 ms | Không |
-| 4 | Timeout | Chưa có observation theo nguồn hiện tại | Phải được xử lý theo contract, không tự loại |
+| 1 | Success | 100 ms | Yes |
+| 2 | Success | 400 ms | No |
+| 3 | Error | 50 ms | No |
+| 4 | Timeout | No observation in current source | Must be handled per contract, not silently dropped |
 
-Chỉ đếm duration dưới ngưỡng có thể coi event lỗi nhanh là good và không thấy timeout thiếu observation. Nếu mục tiêu kết hợp, cần phân loại ở nguồn hoặc query với các dimension tương quan đáp ứng đúng cả hai điều kiện cho cùng event.
+Simply counting durations below a threshold can treat fast failures as good and miss timeouts lacking observations. For a combined objective, classify at the source or query with correlated dimensions satisfying both conditions for the same event.
 
-Không nhân tỷ lệ thành công với tỷ lệ nhanh để suy ra tỷ lệ thành công-và-nhanh khi chưa có thông tin về giao của hai tập. Hai event xấu có thể trùng hoặc không trùng; các tỷ lệ biên không xác định duy nhất số event đạt đồng thời.
+Do not multiply the success ratio by the fast ratio to infer the successful-and-fast ratio without information on the intersection of the two sets. Bad events in each may or may not overlap; marginal ratios do not uniquely determine how many events satisfy both simultaneously.
 
-## 12. Phân biệt zero traffic với thiếu dữ liệu
+## 12. Distinguishing Zero Traffic from Missing Data
 
-Về toán học, nếu `T = 0`, tỷ lệ `G/T` không xác định. Không tự gán 100% chỉ vì không quan sát thấy lỗi, cũng không tự gán 0% như đã có request thất bại.
+Mathematically, if `T = 0`, the ratio `G/T` is undefined. Do not assign 100% simply because no errors were observed, nor 0% as if requests had failed.
 
-| Tình huống | Cách hiểu cần giữ |
+| Situation | Interpretation to Maintain |
 |---|---|
-| `T > 0`, `G = 0`, nguồn hợp lệ | Các event được đếm không có event good |
-| `T > 0`, `G = T`, nguồn hợp lệ | Mọi event được đếm trong tập đều good |
-| `T = 0`, có bằng chứng không có traffic | Chưa có event để tính tỷ lệ ở phần dữ liệu đó |
-| Query không có điểm, nguồn chưa được xác minh | Có thể là mất thu thập hoặc scope sai; chưa kết luận không traffic |
-| Chỉ good hoặc bad có dữ liệu theo event-driven contract | Cần xác minh ý nghĩa không phát điểm của phía còn lại |
+| `T > 0`, `G = 0`, valid source | Counted events contain no good events |
+| `T > 0`, `G = T`, valid source | All counted events in the set are good |
+| `T = 0`, confirmed zero traffic | No events yet to compute a ratio for that slice |
+| Query has no points, unverified source | May be collection loss or wrong scope; do not conclude zero traffic yet |
+| Only good or bad has data under event-driven contract | Must verify what no emitted points on the other side means |
 
-Đọc status/calculation error thực tế của SLO ở giao diện/API phù hợp và giữ số đếm để giải thích. Bảng trên mô tả semantics đo lường, không khẳng định mọi loại SLO hay mọi giao diện hiển thị cùng một trạng thái cho mọi trường hợp rỗng.
+Read the SLO's actual status/calculation error in the relevant UI/API and keep counts for explanation. The table above describes measurement semantics, not a claim that every SLO type or UI displays the exact same status for every empty case.
 
-Nếu nguồn chỉ phát bad khi có lỗi, thiếu điểm bad có thể đúng contract. Nếu nguồn đáng lẽ phát đều nhưng dừng, cùng hình dạng thiếu điểm lại là vấn đề coverage. Cần bằng chứng về hoạt động đường thu thập, không chỉ chọn một phép fill làm kết quả có số.
+If a source only emits bad on error, missing bad points may follow the contract. If a source is supposed to emit steadily but stops, the same missing-point pattern is a coverage issue. You need evidence of ingestion-pipeline health, not merely a fill function to make a number appear.
 
-Một cửa sổ 30 ngày còn số liệu cũ có thể vẫn cho ra tỷ lệ dù dữ liệu mới đã mất. Vì vậy, kiểm tra freshness/độ phủ riêng khi cần. Không dùng việc SLI vẫn có giá trị làm bằng chứng duy nhất rằng nguồn đang hoạt động.
+A 30-day window holding older data can still produce a ratio even after recent data stops arriving. Therefore, monitor freshness/coverage separately when needed. Do not use the fact that an SLI still has a value as sole proof that the source is active.
 
-## 13. Target và cửa sổ phải đi cùng ý nghĩa event
+## 13. Target and Window Must Accompany Event Semantics
 
-Datadog hỗ trợ các rolling window SLO như 7, 30 và 90 ngày theo cấu hình. Một target không có timeframe thì thiếu một phần định nghĩa; xem [Service Level Objectives — Configuration](https://docs.datadoghq.com/service_level_objectives/#configuration).
+Datadog supports rolling SLO windows such as 7, 30, and 90 days by configuration. A target without a timeframe is missing part of its definition; see [Service Level Objectives — Configuration](https://docs.datadoghq.com/service_level_objectives/#configuration).
 
-Với ví dụ `99,9% good events trong 30 ngày`, điều cần xét là số event trong cửa sổ đó. Nó không có nghĩa cho phép đúng một số phút downtime cố định bất kể traffic.
+With the example `99.9% good events over 30 days`, what matters is the event count in that window. It does not mean allowing a fixed number of downtime minutes regardless of traffic.
 
-Ví dụ tự dựng: một triệu event hợp lệ với target 99,9% tương ứng tối đa 1.000 bad events để vẫn đạt theo số đếm này. Quy đổi 0,1% của 30 ngày ra phút lại là một phép đo theo thời gian khác; không thay trực tiếp cho event budget.
+Self-constructed example: one million eligible events with a 99.9% target corresponds to at most 1,000 bad events to still meet the target under this count. Converting 0.1% of 30 days into minutes is a different time-based calculation; do not substitute it directly for an event budget.
 
-Rolling window cũng thay đổi liên tục. Khi những event cũ rời cửa sổ và event mới đi vào, SLI có thể thay đổi dù không có thay đổi cấu hình. Một đoạn lỗi cũ hết nằm trong cửa sổ có thể làm tỷ lệ tốt lên; việc đó không tự chứng minh đường request vừa được khắc phục tại thời điểm tỷ lệ đổi.
+Rolling windows also shift continuously. As older events leave the window and new events enter, the SLI can change even without configuration changes. A past error burst aging out can improve the ratio; that does not prove the request path was just fixed at the moment the ratio changed.
 
-Nếu xem nhiều target/window, đọc đúng cặp đang hiển thị. Đừng so tỷ lệ 7 ngày với target 30 ngày mà không nói rõ phép so. Tương tự, một chart được thu hẹp bằng filter dashboard không tự đổi định nghĩa SLO gốc.
+When viewing multiple targets/windows, read the exact pair displayed. Do not compare a 7-day ratio against a 30-day target without stating the comparison explicitly. Likewise, a chart narrowed by a dashboard filter does not alter the underlying SLO definition.
 
-Trong mô tả nên ghi rõ múi giờ hoặc ranh giới thời gian liên quan khi đối chiếu dữ liệu, đặc biệt nếu nhóm còn có báo cáo theo kỳ lịch riêng. Khoảng thời gian của báo cáo thủ công và rolling window hiện tại có thể không trùng nhau.
+In the description, note the relevant timezone or time boundaries when reconciling data, especially if the team also maintains separate calendar-period reports. Manual report periods and the current rolling window may not align.
 
-## 14. Nối good/total với error budget
+## 14. Connecting Good/Total to Error Budget
 
-Gọi target dạng phân số là `p`, với `0 < p < 1`. Với một tập event đã quan sát có `T > 0`:
+Let the target as a fraction be `p`, with `0 < p < 1`. For an observed event set with `T > 0`:
 
 ```text
 Bad events: B = T - G.
-Ngân sách bad theo tập này: E = (1 - p) × T.
-Phần ngân sách còn lại theo số event: E - B.
-Tỷ lệ ngân sách còn lại: (E - B) / E × 100%.
+Bad budget for this set: E = (1 - p) × T.
+Remaining budget in events: E - B.
+Remaining budget percentage: (E - B) / E × 100%.
 ```
 
-Ví dụ tự dựng:
+Self-constructed example:
 
-| Đại lượng | Giá trị |
+| Quantity | Value |
 |---|---:|
-| Total T | 1.000.000 |
-| Good G | 999.200 |
+| Total T | 1,000,000 |
+| Good G | 999,200 |
 | Bad B | 800 |
-| SLI | 99,92% |
-| Target | 99,9% |
-| Bad budget E | 1.000 |
-| Phần còn lại | 200 event, tức 20% budget |
+| SLI | 99.92% |
+| Target | 99.9% |
+| Bad budget E | 1,000 |
+| Remainder | 200 events, or 20% of budget |
 
-Ở đây SLI đạt 99,92%, còn budget 20%. Hai số không cùng mẫu số: SLI chia cho total events; budget còn lại chia cho lượng lỗi được phép theo target.
+Here the SLI is 99.92%, and remaining budget is 20%. The two numbers do not share the same denominator: SLI divides by total events; remaining budget divides by allowed errors under the target.
 
-Dùng phần trăm, Datadog nêu công thức:
+Using percentages, Datadog states the formula:
 
 ```text
 Error budget remaining (%) =
 100 × (SLI% - target%) / (100 - target%).
 ```
 
-Tham khảo [Service Level Objectives — Error budget calculation](https://docs.datadoghq.com/service_level_objectives/#configuration).
+Refer to [Service Level Objectives — Error budget calculation](https://docs.datadoghq.com/service_level_objectives/#configuration).
 
-Budget remaining có thể âm khi đã vượt lượng lỗi cho phép. Target 100% làm budget bằng 0 và gây vấn đề chia cho 0 cho các phép tính/alert budget; vì vậy cần target dưới 100% để dùng cơ chế budget phù hợp theo tài liệu sản phẩm.
+Budget remaining can go negative when allowed errors are exceeded. A 100% target makes the budget 0 and causes division-by-zero issues for budget calculations/alerts; therefore a target under 100% is required to use budget features properly per product docs.
 
-Con số “còn 200 event” trong ví dụ là theo T và cửa sổ hiện đã quan sát. Nó không phải khoản dự trữ cố định cho tương lai: request mới làm T thay đổi, còn rolling window loại event cũ. Không dùng nó để cam kết hệ thống được phép lỗi thêm đúng 200 lần trong mọi hoàn cảnh.
+"200 events remaining" in the example is relative to T and the currently observed window. It is not a fixed reserve for the future: new requests change T, while the rolling window drops old events. Do not use it to promise the system is allowed to fail exactly 200 more times under all circumstances.
 
-Error budget giúp diễn giải reliability so với mục tiêu. Quyết định vận hành khi budget giảm cần quy trình của nhóm và bối cảnh ảnh hưởng; một target lab không tự định ra chính sách deployment hay ngừng phát triển tính năng.
+Error budgets help interpret reliability against the target. Operational decisions when budget drops require team processes and impact context; a lab target does not by itself set deployment policies or freeze feature development.
 
-## 15. Luồng cấu hình trong Datadog
+## 15. Configuration Workflow in Datadog
 
-Khi môi trường đã có metric phù hợp và bài thực hành cho phép tạo SLO, có thể đi theo luồng sau:
+When the environment has suitable metrics and the exercise allows creating an SLO, you can follow this flow:
 
-1. Mở khu vực SLO và chọn tạo mới kiểu **By Count** theo giao diện đang dùng.
-2. Chọn query good và bad của cùng contract, dùng metric type/aggregation phù hợp.
-3. Đối chiếu filters, group và các count hiển thị với kỳ vọng.
-4. Chọn target cùng timeframe, ví dụ của lab là 99,9% trên 30 ngày.
-5. Ghi tên, mô tả population, điều kiện good/bad, đơn vị, owner và liên kết điều tra phù hợp.
-6. Kiểm tra cấu hình trước khi lưu; sau khi lưu đọc lại định nghĩa và số liệu thực sự có.
+1. Open the SLO area and choose to create a **By Count** SLO in the current UI.
+2. Select good and bad queries from the same contract, using appropriate metric types/aggregations.
+3. Cross-check displayed filters, groups, and counts against expectations.
+4. Pick the target and timeframe, e.g., 99.9% over 30 days in the lab.
+5. Write the name, population description, good/bad conditions, unit, owner, and relevant investigation links.
+6. Review the configuration before saving; after saving, inspect the definition and actual numbers.
 
-Đối chiếu thao tác hiện hành tại [Metric-based SLOs — Setup](https://docs.datadoghq.com/service_level_objectives/metric/#setup). Nếu đang sửa SLO legacy dùng total-events query, nhận diện biểu diễn đó thay vì đổi ô theo trí nhớ về một giao diện khác.
+Verify current UI steps at [Metric-based SLOs — Setup](https://docs.datadoghq.com/service_level_objectives/metric/#setup). If editing a legacy SLO using a total-events query, recognize that representation rather than filling fields from memory of a different UI.
 
-Metadata có thể gồm `service:checkout`, `env:lab`, `team:checkout-lab` theo quy ước thực của tổ chức. Metadata phục vụ tìm kiếm/quản lý; filters dữ liệu vẫn nằm trong query như phần trước đã phân biệt.
+Metadata can include `service:checkout`, `env:lab`, `team:checkout-lab` per the organization's actual conventions. Metadata aids search/management; data filters still reside inside the queries as distinguished earlier.
 
-Trong mô tả, ưu tiên thông tin giúp người tiếp quản hiểu semantics:
+In the description, prioritize details that help an on-call or maintainer understand semantics:
 
 ```text
-Đếm một request tại ranh giới nào.
-Event nào thuộc population và bị loại theo quy tắc nào.
-Good/bad được phân loại ra sao, gồm timeout và retry.
-Metric type, đơn vị và query/filter/group.
-Target, timeframe và nguồn kiểm chứng số đếm.
-Owner và các giới hạn coverage còn biết.
+At which boundary a request is counted.
+Which events belong to the population and exclusion rules.
+How good/bad are classified, including timeouts and retries.
+Metric type, unit, and queries/filters/groups.
+Target, timeframe, and count-verification source.
+Owner and known coverage limitations.
 ```
 
-SLO là tài nguyên mục tiêu đo lường, không tự có nghĩa người trực sẽ được paging khi có một request xấu. Nếu cần cảnh báo error budget hoặc burn rate, thiết kế monitor/notification phù hợp như một bước riêng theo mục tiêu phản ứng; bài này tập trung phép đo good/total.
+An SLO is a measurement objective resource, not an automatic page whenever a bad request occurs. If error budget or burn-rate alerting is needed, design suitable monitors/notifications as a separate step based on response goals; this lesson focuses on the good/total measurement.
 
-Khi nguồn metric thay đổi semantics, đừng chỉ giữ nguyên tên SLO rồi coi lịch sử trước/sau tương đương. Ghi phiên bản contract, thời điểm đổi và cách diễn giải dữ liệu trong cửa sổ còn chứa cả hai giai đoạn.
+When a metric source changes semantics, do not simply keep the same SLO name and treat before/after history as equivalent. Record the contract version, effective timestamp, and how to interpret data inside a window spanning both eras.
 
-## 16. Kiểm chứng cả số đếm và ý nghĩa
+## 16. Verifying Both Counts and Semantics
 
-Một kiểm tra tốt bắt đầu từ tập nhỏ có kết quả biết trước và contract rõ. Không chỉ đối chiếu phần trăm cuối cùng, vì hai lỗi có thể tạm bù nhau.
+Good verification starts with a small set with known outcomes and a clear contract. Do not match only the final percentage, because two errors can temporarily cancel each other out.
 
-| Ca kiểm tra | Kỳ vọng toán/semantics |
+| Test Case | Math/Semantics Expectation |
 |---|---|
-| 100 good, 0 bad | T = 100; SLI = 100% trên tập đã đếm |
+| 100 good, 0 bad | T = 100; SLI = 100% over counted set |
 | 0 good, 100 bad | T = 100; SLI = 0% |
 | 99 good, 1 bad | T = 100; SLI = 99% |
-| 0 good, 0 bad, xác nhận không traffic | T = 0; không tự gán một tỷ lệ good |
-| Một event được phát hai lần | Phải nhận ra vi phạm contract nếu chỉ định đếm một lần |
-| Một outcome không được phân loại | Tìm cách xử lý theo contract, không lặng lẽ bỏ qua |
-| Một query đổi environment | Phải nhận ra scope không còn tương đương |
-| Good lớn hơn total | Điều tra dữ liệu/cấu hình trước khi tin tỷ lệ |
+| 0 good, 0 bad, confirmed zero traffic | T = 0; do not assign a good ratio |
+| One event emitted twice | Must detect contract violation if meant to count once |
+| Unclassified outcome | Address per contract, do not silently ignore |
+| One query changes environment | Must catch that scopes are no longer equivalent |
+| Good greater than total | Investigate data/configuration before trusting the ratio |
 
-Với dữ liệu thật được phép đọc, chọn các khoảng đã biết gồm bình thường, có lỗi, low traffic và trường hợp thiếu telemetry. Đối chiếu counts theo cùng thời gian với nguồn kiểm chứng, giữ riêng những đoạn không đủ bằng chứng.
+With real authorized data, pick known intervals including normal, faulty, low traffic, and missing telemetry cases. Compare counts over the same time against a verification source, keeping unverified segments separate.
 
-Một chart trông đúng không tự chứng minh request timeout đã vào mẫu số. Nếu bài thử chỉ gồm response thành công, cần ghi chưa kiểm chứng các đường lỗi.
+A chart that looks right does not prove timed-out requests entered the denominator. If tests only cover successful responses, note that error paths remain unverified.
 
-Các correction cũng cần được thể hiện khi so số liệu. Datadog status corrections có thể loại good và bad events trong khoảng correction khỏi phép tính metric-based SLO; xem [SLO status corrections](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections). Khi hai kết quả khác nhau, kiểm tra cả correction, scope và thời gian. Không dùng correction để che lỗi thu thập hoặc tùy tiện bỏ incident khỏi mục tiêu.
+Corrections must also be surfaced when comparing numbers. Datadog status corrections can exclude good and bad events during a correction window from metric-based SLO calculations; see [SLO status corrections](https://docs.datadoghq.com/service_level_objectives/#slo-status-corrections). When two results differ, check corrections, scope, and time. Do not use corrections to hide collection failures or arbitrarily drop incidents from objectives.
 
-Nếu dùng custom metrics hoặc thêm group/tags, ghi nhu cầu điều tra thực sự trước khi mở rộng độ chi tiết. Theo dõi cấu hình và usage tương ứng của nguồn thu thập; không giả định tạo nhiều dimension đều cần thiết chỉ vì SLO có thể hiển thị nhiều hàng.
+If using custom metrics or adding groups/tags, document actual investigation needs before expanding granularity. Monitor configuration and usage of the collection source; do not assume adding many dimensions is necessary just because an SLO can display many rows.
 
-## 17. Những cách tính dễ làm SLO sai nghĩa
+## 17. Practices That Easily Distort SLO Meaning
 
-| Cách làm | Vấn đề cần sửa |
+| Practice | Issue to Fix |
 |---|---|
-| Lấy trung bình các phần trăm theo phút | Mỗi phút có thể có số event khác nhau; cần ratio của tổng count |
-| Dùng gauge `success_percent` làm good count | Phần trăm không cùng đơn vị với tổng request |
-| Dùng p99 duration làm numerator | Duration không phải số good events |
-| Nhập total count vào ô bad | Mẫu số thành good + total thay vì total |
-| Lọc good theo một scope, total theo scope rộng hơn | Good không đại diện đúng tập cần đánh giá |
-| Loại timeout vì thiếu response code | Có thể bỏ các trải nghiệm xấu thuộc mục tiêu khỏi mẫu số |
-| Cộng mọi span làm total request | Một request có thể sinh nhiều span, khác ranh giới event |
-| Đổi metadata SLO để thay environment | Metadata không tự đổi filter dữ liệu |
-| Coi không có điểm lỗi là chắc chắn không có lỗi | Cần xác minh contract phát và đường thu thập |
-| Chỉ nhìn SLI tổng để bảo đảm mọi group đều tốt | Phép tính có trọng số volume có thể che group ít traffic |
-| Đổi query rồi diễn giải cửa sổ như chưa đổi contract | Cần ghi thời điểm, semantics và khả năng so sánh |
-| Ép mọi kết quả vào 0–100% để bỏ qua bất thường | Có thể che scope lệch, duplicate hoặc count sai |
+| Averaging per-minute percentages | Each minute can have different event counts; need ratio of summed counts |
+| Using a `success_percent` gauge as good count | Percentage does not share units with total requests |
+| Using p99 duration as numerator | Duration is not a good-event count |
+| Entering total count into the bad box | Denominator becomes good + total instead of total |
+| Filtering good by one scope, total by a wider scope | Good does not represent the evaluated population |
+| Excluding timeouts for lacking response codes | Can drop bad in-scope experiences from the denominator |
+| Summing all spans as total requests | One request can emit many spans, mismatched event boundary |
+| Changing SLO metadata to switch environment | Metadata does not change query data filters |
+| Treating no error points as zero errors | Must verify emission contract and ingestion path |
+| Relying only on overall SLI to assure all groups are good | Volume-weighted calculation can hide low-traffic groups |
+| Changing queries and reading the window as unchanged contract | Must record timestamp, semantics, and comparability |
+| Clamping any result to 0–100% to ignore anomalies | Can hide scope mismatches, duplicates, or bad counts |
 
-Không có một phép query “chữa mọi trường hợp” thay cho việc xác định event và nguồn. Khi số liệu bất thường, trở lại G, B, T và các invariants của contract trước khi chỉnh target.
+There is no magic query that fixes everything without defining events and sources. When numbers look strange, go back to G, B, T, and the contract invariants before tuning the target.
 
-## 18. Bài thực hành tính tay và đối chiếu cấu hình
+## 18. Practice Exercise: Manual Calculation and Configuration Check
 
-Bài tập dưới đây dùng hoàn toàn số liệu tự dựng. Chọn một cửa sổ W; giả sử các phần A/B/C không chồng lặp và cùng event contract:
+The exercise below uses completely self-constructed figures. Pick a window W; assume slices A/B/C are non-overlapping and follow the same event contract:
 
-| Phần | Good | Bad | Total | Ghi chú |
+| Slice | Good | Bad | Total | Notes |
 |---|---:|---:|---:|---|
-| A | 990 | 10 | 1.000 | Có dữ liệu hợp lệ |
-| B | 90 | 10 | 100 | Có dữ liệu hợp lệ |
-| C | 0 | 0 | 0 | Đã xác nhận không traffic |
+| A | 990 | 10 | 1,000 | Valid data present |
+| B | 90 | 10 | 100 | Valid data present |
+| C | 0 | 0 | 0 | Confirmed zero traffic |
 
-Kết quả cần tính:
+Results to calculate:
 
 ```text
-G = 990 + 90 = 1.080.
+G = 990 + 90 = 1,080.
 B = 10 + 10 = 20.
-T = 1.000 + 100 = 1.100.
-SLI = 1.080 / 1.100 × 100% ≈ 98,1818%.
+T = 1,000 + 100 = 1,100.
+SLI = 1,080 / 1,100 × 100% ≈ 98.1818%.
 ```
 
-Tỷ lệ A là 99%, B là 90%; trung bình đều là 94,5%, khác SLI theo event. Phần C không thêm event vào tổng và không cần bị gán một phần trăm giả để tham gia trung bình.
+Slice A's ratio is 99%, B's is 90%; the unweighted average is 94.5%, different from the event-based SLI. Slice C adds no events to the total and should not be assigned a fake percentage to enter an average.
 
-Để tập đọc error budget, chọn target giả định 98% chỉ cho bài tính này:
+To practice reading error budgets, pick a hypothetical 98% target solely for this calculation:
 
 ```text
-Budget bad E = (1 - 0,98) × 1.100 = 22 event.
-Bad đã có = 20.
-Còn 2 event theo tập quan sát này.
-Budget remaining = 2 / 22 × 100% ≈ 9,09%.
+Bad budget E = (1 - 0.98) × 1,100 = 22 events.
+Observed bad = 20.
+2 events remaining on this observed set.
+Budget remaining = 2 / 22 × 100% ≈ 9.09%.
 ```
 
-Target 98% ở đây phục vụ số học, không phải khuyến nghị reliability cho checkout production. Nó khác target 99,9% trong ví dụ cấu hình trước; khi so kết quả phải dùng đúng cặp target và window.
+The 98% target here serves arithmetic practice, not a reliability recommendation for production checkout. It differs from the 99.9% target in the earlier configuration example; when comparing results, use the matching target and window pair.
 
-Tiếp theo thêm phần D có query rỗng nhưng chưa biết không traffic hay mất dữ liệu. Không tự điền good/bad của D bằng 0 rồi kết luận SLI của toàn population đã được xác minh. Có thể báo 98,1818% cho phần dữ liệu A/B đã quan sát, đồng thời ghi coverage phần D chưa xác nhận.
+Next, add slice D where the query is empty without knowing whether there was zero traffic or lost data. Do not fill D's good/bad with 0 and conclude the entire population's SLI is verified. You can report 98.1818% for the observed A/B dataset while noting D's coverage is unconfirmed.
 
-Cuối cùng, viết contract và hai query minh họa cho nguồn lab, đối chiếu với JSON good/bad đã trình bày. Nếu có tài khoản và được phép thực hành, đọc số đếm trong cấu hình và so với nguồn kiểm chứng phù hợp; nếu chưa có, dừng ở bản thiết kế có kết quả kỳ vọng rõ.
+Finally, write a contract and two illustrative queries for the lab source, cross-checked against the good/bad JSON shown. If you have an account and permission to practice, read the counts in the configuration and compare against an appropriate verification source; otherwise, stop at a design specification with clear expected outcomes.
 
-Đầu ra của bài tập gồm công thức, counts, target/window, cách xử lý C/D và giới hạn của kết luận. Một phần trăm đứng riêng chưa đủ để người khác đánh giá SLO có phản ánh đúng trải nghiệm cần bảo vệ hay không.
+Exercise outputs include formulas, counts, target/window, handling of C/D, and conclusion limitations. A standalone percentage is not enough for others to evaluate whether the SLO reflects the experience to protect.
 
-## 19. Mẫu hồ sơ một metric-based SLO
+## 19. Documentation Template for a Metric-Based SLO
 
-Có thể dùng mẫu sau để bàn giao phép đo:
+You can use the following template for measurement handoff:
 
 ```text
-Tên SLO / site / owner:
-Trải nghiệm hoặc mục tiêu cần bảo vệ:
-Đơn vị event và ranh giới đo:
-Population hợp lệ và các loại trừ đã thống nhất:
-Retry / timeout / cancel / outcome chưa phân loại:
-Điều kiện good và bad; quy tắc T = G + B:
-Metric name/type, đơn vị và điểm tạo metric:
-Query/filter/group cho từng thành phần:
-Kiểu biểu diễn: good/bad hoặc good/total:
-Độ phủ, sampling, duplicate và freshness cần theo dõi:
-Target và timeframe:
-Số đếm/SLI/budget đã đối chiếu trên tập nào:
-Correction hoặc thay đổi contract trong cửa sổ:
-Nguồn kiểm chứng và các đường lỗi đã/chưa kiểm tra:
-Tài nguyên điều tra metrics, logs, traces liên quan:
-Danh tính/nguồn cấu hình quản lý và giới hạn còn lại:
+SLO name / site / owner:
+Experience or objective to protect:
+Event unit and measurement boundary:
+Eligible population and agreed exclusions:
+Retry / timeout / cancel / unclassified outcomes:
+Good and bad conditions; T = G + B rule:
+Metric name/type, unit, and emission point:
+Query/filter/group for each component:
+Representation style: good/bad or good/total:
+Coverage, sampling, duplicates, and freshness to monitor:
+Target and timeframe:
+Dataset on which counts/SLI/budget were reconciled:
+Corrections or contract changes in window:
+Verification source and error paths tested/untested:
+Related metrics, logs, traces investigation resources:
+Deployment identity/config source of truth and remaining limits:
 ```
 
-Metric-based SLO có ý nghĩa khi good và total cùng nói về một tập event được xác định rõ. Giữ đúng contract, cộng số đếm trước khi chia và kiểm tra độ phủ giúp tỷ lệ Datadog hiển thị trở thành cơ sở hữu ích để thảo luận reliability và error budget.
+A metric-based SLO is meaningful when good and total refer to a clearly defined set of events. Keeping the contract intact, summing counts before dividing, and checking coverage make the ratios Datadog displays a useful basis for discussing reliability and error budgets.

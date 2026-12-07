@@ -1,553 +1,555 @@
-# Tạo postmortem và phân biệt nguyên nhân với tương quan
+# Writing postmortems and separating causation from correlation
 
-Một hệ thống vừa phục hồi không có nghĩa nhóm đã hiểu vì sao nó hỏng. Đường lỗi giảm sau rollback, CPU tăng cùng độ trễ hoặc một deployment xuất hiện ngay trước incident đều là manh mối. Nếu biến các manh mối đó thành kết luận quá sớm, postmortem có thể dẫn tới hành động không ngăn được lần tái diễn tiếp theo.
+A newly recovered system does not mean the team understands why it broke. Error rates dropping after a rollback, CPU rising alongside latency, or a deployment right before an incident are all clues. Turning clues into conclusions too early can make a postmortem prescribe actions that fail to stop the next recurrence.
 
-Bài học thuộc chương **Ứng phó sự cố**, hướng dẫn xây dựng postmortem trong bối cảnh Datadog bằng metrics, logs, APM traces, timeline và bằng chứng thay đổi. Trọng tâm là lập luận có thể kiểm tra: điều gì đã xảy ra, cơ chế nào giải thích được, còn điều gì chưa biết và việc nào sẽ cải thiện hệ thống. Tất cả dữ liệu, service và thời điểm minh họa đều tự dựng cho lab; bài không tạo tài liệu trên tài khoản thật hoặc gửi nội dung cho người khác.
+This lesson belongs to the **Incident Response** chapter, guiding how to write postmortems in a Datadog context using metrics, logs, APM traces, timelines, and change evidence. The focus is testable reasoning: what happened, which mechanism explains it, what stays unknown, and what actions improve the system. All data, services, and timestamps illustrated are fabricated for the lab; this lesson does not create docs on live accounts or send anything externally.
 
-## 1. Postmortem ghi lại sự cố để cải thiện hệ thống
+## 1. Postmortems document outages to improve systems
 
-Postmortem là tài liệu tổng hợp tác động, diễn biến, phân tích và hành động sau sự cố. Nó cần giúp người không tham gia incident hiểu được bối cảnh và lý do của các quyết định.
+A postmortem summarizes impact, progression, analysis, and post-incident actions. It must help readers who missed the incident understand context and decision rationale.
 
-Một tài liệu hữu ích trả lời được:
+A useful document answers:
 
-- Người dùng hoặc nghiệp vụ chịu tác động gì, trong phạm vi nào?
-- Điều gì quan sát được và từ nguồn nào?
-- Những cơ chế hoặc điều kiện nào góp phần tạo ra tác động?
-- Vì sao phát hiện, phối hợp hoặc phục hồi diễn ra như đã thấy?
-- Việc cụ thể nào giúp giảm khả năng tái diễn hoặc giảm hậu quả?
+- What did users or the business suffer, and in what scope?
+- What was observed, and from which sources?
+- Which mechanisms or conditions contributed to the impact?
+- Why did detection, coordination, or recovery unfold as observed?
+- Which concrete actions reduce recurrence risk or limit consequences?
 
-Google SRE khuyến khích postmortem tập trung vào các yếu tố góp phần và điều kiện hệ thống thay vì quy lỗi cá nhân. Cách tiếp cận này giúp thu thập bối cảnh của quyết định tại thời điểm ứng phó. [Google SRE: Postmortem Culture](https://sre.google/sre-book/postmortem-culture/)
+Google SRE encourages blameless postmortems focused on contributing factors and systemic conditions rather than blaming individuals. This approach helps capture real decision context during response. [Google SRE: Postmortem Culture](https://sre.google/sre-book/postmortem-culture/)
 
-Không đổ lỗi không có nghĩa bỏ qua hành động. Cần ghi trung thực ai thực hiện việc gì khi cần truy vết, nhưng giải thích bằng dữ kiện và điều kiện làm việc thay cho phán xét động cơ.
+Blameless does not mean ignoring actions. Record honestly who executed what when traceability requires it, while explaining through facts and operating conditions rather than judging motives.
 
-Ví dụ “người trực làm sai” chưa giúp hệ thống tốt hơn. “Runbook thiếu điều kiện kiểm tra region, giao diện chỉ hiện mặc định toàn bộ service, nên bước giảm tải được áp dụng rộng hơn dự kiến” chỉ ra các điểm có thể xác minh và cải thiện.
+For example, "on-call made a mistake" does not improve the system. "Runbook lacked a region check condition, and the UI defaulted to whole-service scope, so load-shedding applied more broadly than intended" pinpoints verifiable, improvable gaps.
 
-## 2. Chọn cấu trúc trước khi gom mọi biểu đồ
+## 2. Choose structure before dumping every chart
 
-Một cấu trúc tự dựng cho bài học:
+A fabricated lesson structure:
 
-| Phần | Nội dung cần có |
+| Section | Required content |
 |---|---|
-| Tóm tắt | Triệu chứng, tác động, thời gian và tình trạng sau ứng phó |
-| Bối cảnh hệ thống | Luồng chức năng, dependency và điều kiện liên quan |
-| Impact | Đối tượng, đơn vị đo, mẫu số, phạm vi và độ chắc chắn |
-| Timeline | Sự kiện, quan sát, quyết định và bằng chứng theo thời gian |
-| Phân tích | Giả thuyết, cơ chế, bằng chứng ủng hộ/phản bác |
-| Các yếu tố góp phần | Điều kiện làm lỗi xảy ra, lan rộng hoặc khó xử lý |
-| Phản hồi ứng phó | Điều hiệu quả, điều gây chậm, điều còn thiếu |
-| Hành động | Người phụ trách, ưu tiên, mốc xem lại và điều kiện xác minh |
-| Giới hạn | Dữ liệu thiếu, giả định và câu hỏi chưa giải quyết |
+| Summary | Symptoms, impact, duration, and post-response status |
+| System context | Functional flow, dependencies, and relevant conditions |
+| Impact | Audience, unit, denominator, scope, and certainty |
+| Timeline | Events, observations, decisions, and evidence over time |
+| Analysis | Hypotheses, mechanisms, supporting/contradicting evidence |
+| Contributing factors | Conditions letting faults occur, spread, or resist handling |
+| Response review | What worked well, what slowed response, what was missing |
+| Actions | Owner, priority, review milestone, and verification criteria |
+| Limitations | Missing data, assumptions, and unresolved questions |
 
-Bảng là đề xuất viết tài liệu, không phải danh sách field bắt buộc của Datadog.
+This table is a writing recommendation, not a list of mandatory Datadog fields.
 
-Tóm tắt nên đứng vững ngay cả khi người đọc không mở các link. Ví dụ “checkout timeout trong một nhóm request tại region lab-a, đã giảm thiểu và còn việc đối chiếu giao dịch” có ý nghĩa hơn “xem dashboard đính kèm”.
+The summary should stand on its own even if readers never open links. "Checkout timeouts in a request subset in region lab-a, mitigated with transaction reconciliation ongoing" says far more than "see attached dashboard."
 
-Không chép toàn bộ chat vào phần phân tích. Giữ timeline đủ để tái dựng diễn biến và liên kết tới nguồn khi cần, sau đó giải thích các kết luận quan trọng bằng ngôn ngữ rõ ràng.
+Do not paste entire chat logs into analysis. Keep the timeline tight enough to reconstruct progression with links where needed, then explain major conclusions clearly in prose.
 
-## 3. Lập hồ sơ bằng chứng có thể đọc lại
+## 3. Document evidence so it stays re-readable
 
-Một ảnh biểu đồ đẹp chưa đủ để tái lập câu hỏi đã hỏi. Mỗi bằng chứng cần được gắn với phạm vi và cách đo.
+A clean chart screenshot alone cannot reproduce the exact question asked. Every piece of evidence needs scope and measurement details attached.
 
-Mẫu hồ sơ lab:
+Lab evidence template:
 
 ```text
-Mã bằng chứng: E-01
-Nguồn: metric request checkout trong môi trường lab
-Cửa sổ: 2026-11-29 09:00–09:20 +07:00
-Bộ lọc: service=checkout-lab, env=prod, region=lab-a
-Phép tổng hợp và đơn vị: số request timeout / tổng request cùng tập
-Kết quả quan sát: 90 / 600 request trong cửa sổ được chỉ định
-Giới hạn: chưa quy đổi thành người dùng duy nhất hoặc đơn hàng duy nhất
-Liên kết: truy vấn/biểu đồ tương ứng trên môi trường được phép xem
+Evidence ID: E-01
+Source: checkout request metric in lab environment
+Window: 2026-11-29 09:00–09:20 +07:00
+Filters: service=checkout-lab, env=prod, region=lab-a
+Aggregation and unit: timeout requests / total requests in same set
+Observed result: 90 / 600 requests in stated window
+Limits: not yet converted to unique users or unique orders
+Link: matching query/chart in permitted viewing environment
 ```
 
-Tên bộ lọc trong mẫu là mô tả phạm vi, không phải câu query cho một loại dữ liệu cụ thể. Cú pháp thực tế khác nhau giữa metrics, logs và traces.
+Filter names in the template describe scope, not exact query syntax for a specific signal type. Actual syntax differs across metrics, logs, and traces.
 
-Các nhóm nguồn thường hữu ích:
+Commonly useful source groups:
 
-| Nguồn | Câu hỏi có thể hỗ trợ | Giới hạn cần ghi |
+| Source | Questions it can support | Limits to record |
 |---|---|---|
-| Metrics | Mức độ, thời gian và phạm vi suy giảm | Aggregation, đơn vị, khoảng trống và thay đổi mẫu số |
-| Logs | Điều gì xảy ra ở một thành phần | Không phải mọi request đều có log đầy đủ |
-| Traces | Đường đi và thời gian trong request được quan sát | Coverage, sampling, thiếu span hoặc instrumentation |
-| Dữ liệu thay đổi | Version, cấu hình, rollout, thời điểm áp dụng | Thời điểm bắt đầu rollout khác lúc mọi instance có hiệu lực |
-| Nguồn nghiệp vụ | Kết quả đơn hàng/giao dịch trong phạm vi được phép | Độ trễ cập nhật, cách đối chiếu và tính duy nhất |
-| Timeline ứng phó | Nhóm đã biết và đã làm gì | Thời điểm ghi chú có thể sau thời điểm sự kiện |
+| Metrics | Degree, timing, and scope of degradation | Aggregation, unit, gaps, and denominator shifts |
+| Logs | What happened inside a component | Not every request logs fully |
+| Traces | Request path and timing in observed executions | Coverage, sampling, missing spans or instrumentation |
+| Change data | Version, config, rollout, application timing | Rollout start differs from all instances applying it |
+| Business sources | Order/transaction outcomes in permitted scope | Update lag, reconciliation method, uniqueness |
+| Response timeline | What the team knew and did | Note timestamps may lag event timestamps |
 
-Không coi “không tìm thấy log” là “không có lỗi” khi chưa biết nguồn có ghi nhận được trường hợp đó không.
+Never treat "no logs found" as "no error" without confirming the source actually captures that case.
 
-Giữ phần chứng minh tối thiểu cần thiết cho các quyết định; không bật thu thập toàn bộ tín hiệu vô thời hạn để thay cho việc xác định câu hỏi. Khoảng dữ liệu, quyền xem và chi phí thu thập là các điều kiện vận hành cần tính tới khi thiết kế bằng chứng.
+Keep minimum sufficient evidence for decisions; do not turn on full capture indefinitely instead of sharpening questions. Retention windows, viewing rights, and collection cost are operational constraints when designing evidence.
 
-## 4. Timeline phải phân biệt sự kiện và lúc biết sự kiện
+## 4. Timelines must separate events from when they became known
 
-Trong Datadog, timeline chứa diễn biến incident và có thể thêm responder note với timestamp phù hợp. [Tài liệu Incident Timeline](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/)
+In Datadog, timelines hold incident progression and allow responder notes with appropriate timestamps. [Incident Timeline docs](https://docs.datadoghq.com/incident_response/incident_management/investigate/timeline/)
 
-Một timeline phân tích nên cho biết cả điều xảy ra và bằng chứng giúp nhóm biết điều đó. Ví dụ tự dựng:
+An analytical timeline should show both what happened and the evidence informing the team. Fabricated example:
 
-| Thời điểm +07:00 | Sự kiện/quan sát | Khi ghi nhận hoặc xác minh | Nguồn |
+| Time +07:00 | Event/observation | When recorded or verified | Source |
 |---|---|---|---|
-| 09:00 | Rollout version B bắt đầu | Có log thay đổi lúc 09:00 | E-02 |
-| 09:03 | Bắt đầu thấy queue wait tăng trong tập lab | Xác minh sau qua dữ liệu đã lưu | E-03 |
-| 09:07 | Monitor báo checkout timeout | Nhóm biết lúc 09:07 | E-01 |
-| 09:10 | Nhóm nghi ngờ liên quan rollout | Ghi giả thuyết lúc 09:10 | Ghi chú H-01 |
-| 09:15 | Bắt đầu giảm thiểu | Ghi hành động cùng thời điểm | E-04 |
-| 09:20 | Chỉ số trở về mức chấp nhận trong tập kiểm tra | Xác minh qua các nguồn được chỉ định | E-05 |
+| 09:00 | Version B rollout started | Change log existed at 09:00 | E-02 |
+| 09:03 | Queue wait began rising in lab set | Verified later via stored data | E-03 |
+| 09:07 | Monitor alerted checkout timeouts | Team learned at 09:07 | E-01 |
+| 09:10 | Team suspected rollout connection | Hypothesis logged at 09:10 | Note H-01 |
+| 09:15 | Mitigation started | Action logged at same time | E-04 |
+| 09:20 | Metrics returned to acceptable levels in check set | Verified via designated sources | E-05 |
 
-“Nhóm nghi ngờ rollout lúc 09:10” là một sự kiện trong quá trình ứng phó, không tự là kết luận rollout gây lỗi.
+"Team suspected rollout at 09:10" is an event during response, not a conclusion that rollout caused the failure.
 
-Ghi đủ ngày và timezone. Nếu đồng hồ, ingestion hoặc bucket thời gian chỉ cho phép độ chính xác theo phút, không suy ra thứ tự từng giây từ một biểu đồ đã tổng hợp.
+Include full dates and timezones. When clocks, ingestion, or time buckets allow only minute-level precision, do not infer second-by-second ordering from aggregated charts.
 
-Khi sửa lại mốc sau điều tra, giữ căn cứ. Đừng làm timeline trông như người trực đã biết thông tin mà lúc đó chưa thể biết.
+When adjusting timestamps after investigation, keep the rationale. Never rewrite the timeline to look as if on-call knew facts unavailable at the time.
 
-## 5. Tương quan và nguyên nhân trả lời hai câu hỏi khác nhau
+## 5. Correlation and causation answer two different questions
 
-**Tương quan** nói rằng các đại lượng hoặc sự kiện biến đổi cùng nhau theo một mẫu quan sát. **Quan hệ nhân quả** nói về việc thay đổi một yếu tố sẽ tạo khác biệt ở yếu tố khác trong những điều kiện được nêu.
+**Correlation** states that quantities or events move together in observed patterns. **Causation** states that changing one factor produces a difference in another under stated conditions.
 
-Trong vận hành:
+In operations:
 
-- “CPU và latency cùng tăng” mô tả một quan sát.
-- “CPU cao làm request chậm qua cơ chế thiếu thời gian xử lý” là một giả thuyết cơ chế.
-- “Giới hạn CPU là yếu tố gây tăng latency trong tình huống này” là kết luận cần bằng chứng tương ứng.
+- "CPU and latency rose together" describes an observation.
+- "High CPU slowed requests via insufficient processing time" is a mechanism hypothesis.
+- "CPU limits were a causal factor raising latency in this incident" is a conclusion needing matching evidence.
 
-Google SRE lưu ý các tín hiệu cùng biến động có thể có nguyên nhân chung hoặc chỉ trùng hợp. Quy trình troubleshooting cần đặt giả thuyết và tìm bằng chứng kiểm tra, thay vì dừng ở hai đường biểu đồ giống nhau. [Google SRE: Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/)
+Google SRE notes that co-moving signals can share a common cause or merely coincide. Troubleshooting requires forming hypotheses and testing evidence rather than stopping at two matching chart curves. [Google SRE: Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/)
 
-Ví dụ giả thuyết tự dựng:
+Fabricated hypothesis example:
 
 ```mermaid
 flowchart LR
-    T["Traffic tăng"] --> C["CPU tăng"]
-    T --> Q["Hàng đợi dài hơn"]
-    Q --> L["Latency tăng"]
+    T["Traffic rises"] --> C["CPU rises"]
+    T --> Q["Queue lengthens"]
+    Q --> L["Latency rises"]
 ```
 
-Trong mô hình này, traffic có thể giải thích cả CPU và latency. Chỉ nhìn CPU–latency chưa phân biệt được việc CPU là nguyên nhân trực tiếp, một phần cơ chế hoặc chỉ cùng phản ánh tải tăng.
+In this model, traffic can explain both CPU and latency. Looking at CPU–latency alone cannot distinguish whether CPU directly causes latency, participates in the mechanism, or merely reflects higher load.
 
-Sơ đồ là cách ghi giả thuyết, không phải bằng chứng các mũi tên đã đúng. Mỗi mũi tên quan trọng cần cơ chế và dữ liệu hỗ trợ.
+The diagram expresses a hypothesis, not proof the arrows hold. Each critical arrow needs supporting mechanism and data.
 
-Nghiên cứu gốc của Judea Pearl phân biệt câu hỏi quan sát với câu hỏi về can thiệp và nhấn mạnh vai trò của giả định khi suy luận nhân quả. Trong postmortem, điều thực dụng cần giữ là: biểu đồ không tự cung cấp mọi giả định cần để kết luận nguyên nhân. [Pearl: Causal inference in statistics—An overview](https://escholarship.org/uc/item/1sv6k47m)
+Judea Pearl's foundational work separates observational questions from interventional questions and highlights the role of assumptions in causal inference. Practically in postmortems: charts alone never supply all assumptions needed to conclude causation. [Pearl: Causal inference in statistics—An overview](https://escholarship.org/uc/item/1sv6k47m)
 
-## 6. Phân loại quan sát, giả thuyết và kết luận
+## 6. Classify observations, hypotheses, and conclusions
 
-Một cách ghi nhận tự dựng:
+Fabricated recording structure:
 
-| Loại phát biểu | Ví dụ | Cần bổ sung gì? |
+| Statement type | Example | What needs adding? |
 |---|---|---|
-| Quan sát | Timeout tăng sau lúc rollout B bắt đầu | Nguồn, phạm vi, cửa sổ và độ chính xác thời gian |
-| Giả thuyết | B có thể làm pool kết nối nhỏ hơn | Cấu hình thực tế, cơ chế chờ và điều kiện thay thế |
-| Bằng chứng ủng hộ | Instance B có pool nhỏ hơn và queue wait cao | Kiểm tra mức tương đồng của tải và môi trường |
-| Bằng chứng phản bác | Một nhóm B có cấu hình cũ không tăng wait | Xác minh nhóm đó có thực sự so sánh được không |
-| Kết luận có giới hạn | Cấu hình pool là yếu tố góp phần trong điều kiện tải đã tái hiện | Nêu giới hạn tái hiện, yếu tố còn chưa rõ |
-| Chưa xác định | Chưa chứng minh nguồn CPU tăng | Ghi câu hỏi và cách kiểm tra tiếp |
+| Observation | Timeouts rose after rollout B began | Source, scope, window, time precision |
+| Hypothesis | B may shrink the connection pool | Actual config, wait mechanism, alternative conditions |
+| Supporting evidence | Instance B had smaller pool and higher queue wait | Check load and environment comparability |
+| Contradicting evidence | A group of B with old config saw no wait rise | Verify that group is truly comparable |
+| Qualified conclusion | Pool config contributed under reproduced load conditions | State reproduction limits and remaining unknowns |
+| Undetermined | Source of CPU increase not proven | State question and next verification |
 
-Không cần gán phần trăm độ tin cậy nếu không có phương pháp hiệu chỉnh phù hợp. Các nhãn “đã xác nhận trong phạm vi”, “được hỗ trợ nhưng còn giới hạn”, “chưa xác định” thường rõ hơn một con số tự chọn như 97%.
+Do not attach confidence percentages without calibrated methods. Labels like "confirmed within scope," "supported with limitations," and "undetermined" beat arbitrary figures like 97%.
 
-Một kết luận tốt chỉ mạnh tới mức bằng chứng cho phép. Có thể chắc rằng người dùng bị timeout trong một cửa sổ nhưng chưa chắc cơ chế nào tạo ra nó; hai mức chắc chắn này phải được giữ riêng.
+A good conclusion is only as strong as evidence allows. You can be certain users saw timeouts in a window while remaining uncertain of the generating mechanism; keep those two certainties separate.
 
-Khi bằng chứng mới trái với giả thuyết ban đầu, cập nhật phân tích và nêu điều đã thay đổi. Giữ lại giả thuyết bị bác bỏ nếu nó giải thích một quyết định ứng phó hoặc giúp nhóm sau tránh điều tra lặp lại.
-## 7. So sánh cùng loại request trước khi quy cho version
+When new evidence contradicts an initial hypothesis, update analysis and state what shifted. Keep disproven hypotheses when they explain a response decision or help future teams avoid repeating the same dead end.
 
-Một version có tỷ lệ lỗi tổng cao hơn chưa chắc là version đó gây lỗi. Nhóm request có thể khác về route, tenant, region hoặc tải.
+## 7. Compare matching request types before blaming a version
 
-Dữ liệu tự dựng:
+A version with a higher aggregate error rate is not necessarily worse. Request groups can differ by route, tenant, region, or load.
 
-| Version | Nhóm route | Request | Lỗi | Tỷ lệ lỗi |
+Fabricated data:
+
+| Version | Route group | Requests | Errors | Error rate |
 |---|---|---:|---:|---:|
-| A | Route nhẹ | 900 | 9 | 1% |
-| A | Route nặng | 100 | 20 | 20% |
-| B | Route nhẹ | 100 | 1 | 1% |
-| B | Route nặng | 900 | 180 | 20% |
+| A | Light route | 900 | 9 | 1% |
+| A | Heavy route | 100 | 20 | 20% |
+| B | Light route | 100 | 1 | 1% |
+| B | Heavy route | 900 | 180 | 20% |
 
-Tổng của A là 29/1.000 = 2,9%; tổng của B là 181/1.000 = 18,1%. Nhưng trong từng nhóm route, tỷ lệ của A và B giống nhau. Chênh lệch tổng có thể được giải thích bằng cơ cấu request trong dữ liệu lab, chưa chứng minh lỗi do version B.
+Aggregate A is 29/1,000 = 2.9%; aggregate B is 181/1,000 = 18.1%. Yet within each route group, A and B have identical rates. The aggregate difference is explained by request mix in the lab data, not proof version B introduced bugs.
 
-Khi so sánh cohort, ghi điều kiện tương đồng cần thiết: cùng chức năng, environment, region, cửa sổ, loại dữ liệu và cách đếm. Cũng phải hỏi vì sao request được đưa vào từng cohort; việc định tuyến có thể phụ thuộc vào điều đang gây lỗi.
+When comparing cohorts, state necessary comparability conditions: same function, environment, region, window, signal type, and counting method. Also ask why requests routed to each cohort; routing itself can depend on whatever failed.
 
-Không phải cứ chia theo nhiều tag là có một so sánh nhân quả đúng. Có thể còn khác biệt chưa đo, thiếu dữ liệu hoặc điều kiện bị tác động bởi chính sự cố. Cách chia nhóm phải gắn với câu hỏi và hiểu biết hệ thống.
+Simply slicing by many tags does not automatically yield a valid causal comparison. Unmeasured confounders, missing data, or outage-induced routing shifts may exist. Cohort splits must follow system understanding and specific questions.
 
-Phát biểu phù hợp:
+Appropriate phrasing:
 
 ```text
-Trong số request đã ghi nhận, version B có tỷ lệ lỗi tổng cao hơn A.
-Sau khi chia theo loại route trong ví dụ lab, chưa thấy chênh lệch tỷ lệ.
-Cần kiểm tra phân phối tải và cơ chế định tuyến trước khi quy chênh lệch cho version.
+Across recorded requests, version B shows a higher overall error rate than A.
+After stratifying by route type in the lab sample, no rate difference appears.
+Load distribution and routing must be checked before attributing the gap to version B.
 ```
 
-Bảng này là bài toán minh họa, không phải kết quả đo từ Datadog hoặc bằng chứng version mới luôn vô hại.
+This table is an illustrative math example, not Datadog measurement data or proof new versions are harmless.
 
-## 8. Tìm cơ chế, không chỉ tìm thời điểm gần nhau
+## 8. Look for mechanisms, not just nearby timestamps
 
-Một giả thuyết nguyên nhân cần giải thích được đường đi từ thay đổi tới tác động.
+A causal hypothesis must explain the path from change to impact.
 
-Giả thuyết lab:
+Lab hypothesis:
 
 ```mermaid
 flowchart LR
-    V["Cấu hình đi cùng version B"] --> P["Giới hạn pool nhỏ hơn"]
-    P --> W["Request phải chờ connection"]
-    W --> T["Checkout vượt deadline"]
-    T --> R["Retry tăng trong cửa sổ sau"]
-    R --> C["Tải xử lý / CPU tăng thêm"]
+    V["Config shipped with version B"] --> P["Smaller pool limit"]
+    P --> W["Requests wait for connection"]
+    W --> T["Checkout exceeds deadline"]
+    T --> R["Retries spike in next window"]
+    R --> C["Processing load / CPU rises further"]
 ```
 
-Sơ đồ đưa ra các câu hỏi kiểm tra:
+The diagram prompts verification questions:
 
-1. Giá trị pool thực sự được áp dụng là gì, trên instance nào và từ lúc nào?
-2. Trong cùng điều kiện tải, pool có chạm giới hạn và queue wait tăng không?
-3. Timeout xuất hiện ở đoạn chờ phù hợp với cơ chế đó không?
-4. Request không đi qua pool này có cùng triệu chứng không?
-5. Retry có bắt đầu sau timeout và có đủ bằng chứng góp thêm tải không?
+1. What pool value was actually applied, on which instances, and starting when?
+2. Under matching load, did the pool hit its limit and did queue wait rise?
+3. Do timeouts appear in the wait segment matching that mechanism?
+4. Do requests bypassing this pool show the same symptoms?
+5. Did retries start after timeouts with evidence of adding load?
 
-CPU tăng có thể là một phần hậu quả sau retry, không nhất thiết là sự kiện khởi đầu. Một biểu đồ tổng hợp thô có thể làm cả hai trông như xảy ra đồng thời.
+Higher CPU may be a downstream consequence of retries rather than the initiating event. Coarse aggregated charts can make both appear simultaneous.
 
-Mỗi nguồn có vai trò riêng: metrics hỗ trợ mức và diễn biến; logs có thể ghi cấu hình áp dụng; traces hỗ trợ đường đi request được quan sát; dữ liệu thay đổi cho biết phiên bản/cấu hình nào hiện diện. Không có nguồn nào tự trả lời mọi câu hỏi.
+Each source plays a distinct role: metrics show magnitude and trends; logs can capture applied config; traces show observed request paths; change records show which version/config was present. No single source answers everything.
 
-Nếu một span gọi dependency dài, cần xem span đó bao gồm thời gian gì. Đừng tự kết luận database thực thi chậm khi phần lớn thời gian có thể là chờ kết nối hoặc chờ ở phía ứng dụng.
+If a dependency span is long, inspect what duration it includes. Never conclude a slow database execution when most time went to connection waiting or client-side queuing.
 
-Trong postmortem, liên kết từng bước cơ chế với bằng chứng. Bước nào chưa đo được thì giữ như khoảng hở hoặc giả thuyết, thay vì vẽ liền mũi tên rồi gọi toàn bộ là đã chứng minh.
+In the postmortem, tie every mechanism step to evidence. Keep unmeasured steps marked as gaps or hypotheses instead of drawing solid arrows and calling the whole chain proven.
 
-## 9. Rollback thành công giúp giảm thiểu nhưng chưa tách mọi nguyên nhân
+## 9. Successful rollbacks mitigate without isolating every cause
 
-Giả sử lúc 09:15 nhóm cùng làm ba việc:
+Suppose at 09:15 the team did three things together:
 
 ```text
-- Rollback version B.
-- Tăng số worker.
-- Chuyển bớt traffic khỏi region lab-a.
+- Rolled back version B.
+- Increased worker count.
+- Shifted some traffic off region lab-a.
 ```
 
-Sau đó timeout giảm lúc 09:20. Có thể ghi “tác động giảm sau nhóm biện pháp này”. Chưa đủ để ghi “rollback chứng minh B là nguyên nhân duy nhất”.
+Then timeouts dropped at 09:20. You can write "impact decreased following this set of measures." You cannot write "rollback proved B was the sole cause."
 
-Những thay đổi diễn ra cùng nhau khó tách hiệu quả của từng thay đổi. Tải tự giảm, cache ấm dần hoặc một dependency phục hồi cũng có thể góp phần vào kết quả.
+Concurrent changes make individual effects hard to isolate. Natural load drop, warming caches, or an upstream dependency recovering may also contribute.
 
-Can thiệp có kiểm soát là một dạng bằng chứng hữu ích, nhưng vẫn cần nêu điều gì được thay đổi, điều gì giữ ổn định và giới hạn quan sát. Suy luận từ quan sát hoặc can thiệp đều phụ thuộc các giả định phù hợp với câu hỏi. [Pearl: giả định trong suy luận nhân quả](https://escholarship.org/uc/item/1sv6k47m)
+Controlled intervention is useful evidence, yet requires stating what changed, what stayed constant, and observation limits. Observational and interventional inference both rely on assumptions matched to the question. [Pearl: assumptions in causal inference](https://escholarship.org/uc/item/1sv6k47m)
 
-Sau khi ổn định, một kế hoạch lab được phép có thể so sánh cấu hình pool trong môi trường cô lập với tải mô phỏng đã định nghĩa. Không tái tạo lỗi trên production chỉ để có một kết luận mạnh hơn cho tài liệu.
+Once stable, an authorized lab plan can compare pool configs in an isolated environment under defined synthetic load. Never reproduce failures in production just to write a stronger postmortem sentence.
 
-Một phép tái hiện hỗ trợ cơ chế trong điều kiện đã thử; nó không tự chứng minh mọi instance production hoặc mọi khách hàng trải qua đúng cùng cơ chế. Cần đối chiếu với bằng chứng incident.
+Reproduction supports a mechanism under tested conditions; it does not prove every production instance or customer hit the exact same mechanism. Cross-check against incident evidence.
 
-Nếu không thể tách được tác động của từng biện pháp, ghi rõ giới hạn đó. Một kết luận còn điều kiện vẫn tốt hơn một câu chắc chắn vượt bằng chứng.
+If individual measure impacts cannot be separated, record that limitation explicitly. A qualified conclusion beats an overconfident claim exceeding the evidence.
 
-## 10. Giữ nhiều giả thuyết và điều kiện bác bỏ
+## 10. Maintain multiple hypotheses and falsification criteria
 
-Một bảng giả thuyết giúp tránh chọn hết dữ liệu có lợi cho câu chuyện đã thích.
+A hypothesis table avoids cherry-picking data favoring one preferred story.
 
-Ví dụ tự dựng:
+Fabricated example:
 
-| Giả thuyết | Dự đoán cần kiểm tra | Bằng chứng còn thiếu hoặc phản bác |
+| Hypothesis | Testable prediction | Missing or contradicting evidence |
 |---|---|---|
-| H1: cấu hình pool nhỏ gây chờ | Cấu hình hiệu lực thay đổi; queue wait tăng đúng tập chịu tác động | Một nhóm có pool cũ không gặp triệu chứng; cần so tải |
-| H2: traffic thay đổi là yếu tố chính | Lưu lượng hoặc cơ cấu request tăng ở tập liên quan | Có hay không lỗi ở cohort cùng tải/cấu hình cũ? |
-| H3: database thực thi chậm | Có thay đổi thời gian xử lý phù hợp ở database | Trace dài nhưng thời gian thực thi ổn định sẽ làm giả thuyết yếu đi |
-| H4: mất mạng giữa hai thành phần | Có bằng chứng kết nối, retransmit hoặc timeout phù hợp | Dữ liệu mạng chưa đủ bao phủ thì chưa loại trừ được |
-| H5: instrumentation thay đổi | Biến động đo có thể không đi kèm tác động nghiệp vụ | Cần đối chiếu nguồn nghiệp vụ độc lập |
+| H1: small pool config causes wait | Effective config changed; queue wait rose in affected set | One group with old pool lacks symptoms; need load comparison |
+| H2: traffic shift is main factor | Volume or request mix shifted in relevant set | Are there errors in cohort with matching load and old config? |
+| H3: slow database execution | Matching DB execution time increase exists | Long traces with steady DB execution time weaken this |
+| H4: network loss between components | Matching connect errors, retransmits, or timeouts exist | Insufficient network coverage prevents ruling out |
+| H5: instrumentation changed | Measurement shifts without business impact | Needs cross-check against independent business source |
 
-Bảng là kế hoạch kiểm tra, không phải công cụ Datadog đã tự tạo hoặc kết luận H1 đúng.
+The table is a test plan, not an auto-generated Datadog tool or proof H1 is true.
 
-Với mỗi giả thuyết, hỏi: nếu nó sai, dữ kiện nào có thể làm chúng ta nhận ra? Nếu mọi dữ kiện đều được giải thích lại để giữ giả thuyết, lập luận đó khó kiểm tra.
+For each hypothesis, ask: if false, what fact would show it? If every fact gets explained away to preserve a hypothesis, that argument is untestable.
 
-Không xem việc “chưa tìm thấy bằng chứng phản bác” là xác nhận, nhất là khi nguồn cần thiết không được thu thập. Dữ liệu thiếu cần hiện diện trong bảng, không biến mất khỏi tài liệu.
+Never treat "no contradicting evidence found" as confirmation, especially when needed sources aren't collected. Missing data stays visible in the table instead of vanishing from the doc.
 
-Google SRE mô tả troubleshooting như quá trình đề xuất rồi kiểm tra giả thuyết bằng quan sát hoặc thay đổi có kiểm soát. Bảng trên là cách áp dụng riêng cho tình huống bài học. [Google SRE: phương pháp kiểm tra giả thuyết](https://sre.google/sre-book/effective-troubleshooting/)
+Google SRE describes troubleshooting as iteratively proposing and testing hypotheses via observation or controlled changes. The table applies that specifically to the lesson scenario. [Google SRE: hypothesis testing method](https://sre.google/sre-book/effective-troubleshooting/)
 
-## 11. Tách trigger, cơ chế và yếu tố góp phần
+## 11. Separate triggers, mechanisms, and contributing factors
 
-Một incident có thể có nhiều yếu tố cần cải thiện. Chỉ ghi “deployment gây lỗi” thường bỏ qua điều kiện khiến lỗi xảy ra hoặc lan rộng.
+An incident often has multiple areas to improve. Writing only "deployment caused errors" misses conditions allowing the fault to happen or spread.
 
-Phân tích lab có thể tách:
+Lab analysis can separate:
 
-| Thành phần | Ví dụ tự dựng |
+| Element | Fabricated example |
 |---|---|
-| Trigger | Cấu hình mới bắt đầu được áp dụng trong rollout |
-| Cơ chế lỗi | Pool không đủ trong điều kiện tải liên quan, request chờ và vượt deadline |
-| Điều kiện cho phép | Thiếu validation giá trị cấu hình và thử tải cho đường đi trọng yếu |
-| Yếu tố khuếch đại | Retry làm tăng công việc trong cửa sổ sau |
-| Yếu tố kéo dài | Dashboard mặc định không tách queue wait và execution time |
-| Giảm thiểu | Nhóm thay đổi làm giảm tải hoặc thay cấu hình |
-| Phòng ngừa | Kiểm tra cấu hình, giới hạn lan rộng và xác minh dưới tải phù hợp |
+| Trigger | New config started applying during rollout |
+| Failure mechanism | Pool insufficient under relevant load; requests waited past deadline |
+| Enabling condition | Missing validation on config values and load testing on critical path |
+| Amplifying factor | Retries added work in the subsequent window |
+| Prolonging factor | Default dashboard did not separate queue wait from execution time |
+| Mitigation | Group of changes reducing load or changing config |
+| Prevention | Config checks, blast-radius limits, and verification under fitting load |
 
-Đây là cách phân tích khi dữ liệu hỗ trợ từng hàng, không phải mọi sự cố đều phải có đủ bảy hàng.
+This breakdown applies when data supports each row; not every outage needs all seven rows filled.
 
-Cần tránh chuỗi giải thích dừng ở “người A đổi cấu hình”. Hỏi tiếp vì sao thay đổi đó được hệ thống chấp nhận, bằng chứng trước rollout có đủ không, phạm vi áp dụng được giới hạn thế nào và người trực nhìn thấy điều gì.
+Avoid stopping explanations at "person A changed config." Ask why the system accepted that change, whether pre-rollout checks sufficed, how blast radius was bounded, and what responders could see.
 
-Cũng không nhất thiết phải ép toàn bộ incident về một root cause duy nhất. Nếu nhiều điều kiện tương tác, mô tả tương tác và bằng chứng. Nếu nguyên nhân chưa xác định, có thể đề xuất cải thiện phát hiện hoặc giảm hậu quả trong khi tiếp tục điều tra.
+Nor must every incident be forced into one single root cause. When multiple conditions interact, describe interactions and evidence. When cause stays undetermined, propose detection or mitigation improvements while investigation continues.
 
-## 12. Tạo bản nháp postmortem trong Datadog
+## 12. Generate a postmortem draft in Datadog
 
-Theo tài liệu hiện hành, sau khi incident Resolved, mở **Post-Incident**, chọn template rồi **Generate Postmortem**. Tài liệu được tạo ở destination của template và liên kết với incident. Quyền tạo là Incidents Write; xem Notebook cần Notebooks Read. [Tài liệu Incident Postmortems](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/)
+Per current documentation, once an incident is Resolved, open **Post-Incident**, select a template, and click **Generate Postmortem**. The document is created in the template's destination and linked to the incident. Creation requires Incidents Write; viewing a Notebook requires Notebooks Read. [Incident Postmortems docs](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/)
 
-Trước thao tác trên môi trường được phép, chuẩn bị:
+Before acting in a permitted environment, prepare:
 
-1. Incident đúng và các trường tác động đã được xác minh tới mức đang biết.
-2. Timeline có các mốc cần thiết, nêu rõ giả thuyết chưa kết luận.
-3. Template và nơi lưu phù hợp với đối tượng đọc.
-4. Owner hoàn thiện bản nháp và đầu mối cung cấp bằng chứng.
-5. Quyền xem tài liệu đích và các liên kết quan trọng.
+1. Right incident and impact fields verified to current knowledge.
+2. Timeline holding key milestones, explicitly marking inconclusive hypotheses.
+3. Template and storage destination suited to readers.
+4. Owner to finalize the draft and contacts supplying evidence.
+5. Viewing permissions on target doc and critical links.
 
-Đây là bước chuẩn bị nội dung; không chuyển incident sang Resolved chỉ để xuất hiện nút tạo tài liệu nếu điều kiện kết thúc ứng phó chưa đạt.
+This is content prep; do not flip an incident to Resolved just to make the generate button appear if closure criteria aren't met.
 
-Datadog dùng template variables để điền dữ liệu incident vào postmortem. Ví dụ `{{incident.title}}`, `{{incident.severity}}` và `{{incident.commander}}` lấy các thông tin tương ứng; chúng không tự xác minh tính đúng của dữ liệu nguồn. [Tài liệu Postmortem Templates](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#postmortems)
+Datadog uses template variables to populate incident data into postmortems. For instance `{{incident.title}}`, `{{incident.severity}}`, and `{{incident.commander}}` pull corresponding fields; they do not validate source accuracy. [Postmortem Templates docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#postmortems)
 
-Khi bản nháp được tạo, đọc lại các phần tự điền và nguồn. Một mô tả Root Cause được ghi vội trong lúc ứng phó có thể vẫn chỉ là giả thuyết; đừng coi nó thành kết luận chỉ vì đã đi vào template.
+Once generated, review auto-populated sections and sources. A Root Cause typed hurriedly mid-response may still be a hypothesis; do not treat it as proven just because a template rendered it.
 
-## 13. Template hỗ trợ cấu trúc, không thay cho lập luận
+## 13. Templates support structure, not reasoning
 
-Một đoạn template minh họa:
+Illustrative template snippet:
 
 ```text
-Tiêu đề: {{incident.title}}
-Mức nghiêm trọng: {{incident.severity}}
-Đầu mối điều phối: {{incident.commander}}
+Title: {{incident.title}}
+Severity: {{incident.severity}}
+Coordinator: {{incident.commander}}
 
-Tóm tắt tác động:
-Bằng chứng và phạm vi:
+Impact summary:
+Evidence and scope:
 Timeline:
-Giả thuyết và kết quả kiểm tra:
-Cơ chế được hỗ trợ / yếu tố góp phần:
-Giới hạn và câu hỏi mở:
-Hành động và điều kiện xác minh:
+Hypotheses and test results:
+Supported mechanism / contributing factors:
+Limitations and open questions:
+Actions and verification criteria:
 ```
 
-Phần sau các variable là cấu trúc tự dựng, chưa phải template đã lưu. Chọn biến thực tế từ tài liệu và giao diện hiện hành thay vì tự đặt tên biến cho thông tin chưa tồn tại.
+Everything after the variables is a fabricated structure, not a saved template. Pick real variables from current docs and UI rather than inventing variable names for nonexistent data.
 
-Trong Datadog Notebooks, `{{incident.card}}` tạo thẻ tự cập nhật; `{{incident.follow-ups}}` hiển thị danh sách follow-up. Hai khả năng này được tài liệu giới hạn cho Notebook. Vì vậy cần phân biệt phần nội dung có thể thay đổi với bản ghi phân tích tại thời điểm review. [Tài liệu template variables cho postmortem](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#template-variables-for-postmortems)
+In Datadog Notebooks, `{{incident.card}}` embeds a live-updating card; `{{incident.follow-ups}}` displays the follow-up list. Docs limit both capabilities to Notebooks. Thus distinguish live-updating blocks from the static analysis record at review time. [Postmortem template variables docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#template-variables-for-postmortems)
 
-Nếu dùng các biến AI, nội dung là gợi ý để chấp nhận, sửa hoặc loại bỏ. Một câu tóm tắt trôi chảy chưa chứng minh quan hệ nhân quả; đối chiếu với nguồn và giữ câu hỏi còn mở. [Tài liệu AI variables](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#template-variables-for-postmortems)
+If using AI variables, output is a draft to accept, edit, or discard. A fluent summary proves neither causation nor accuracy; cross-check against sources and keep open questions. [AI variables docs](https://docs.datadoghq.com/incident_response/incident_management/setup_and_configuration/templates/#template-variables-for-postmortems)
 
-Tài liệu lưu ý biến AI được điền khi tạo từ Post-Incident; đường Generate postmortem qua Workflow action để các biến này rỗng. Không dùng hai đường tạo như thể nội dung đầu ra luôn giống nhau. [Tài liệu tạo postmortem bằng Workflow](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#generate-a-postmortem-with-workflow-automation)
+Docs note AI variables populate when generated from Post-Incident; generating postmortems via Workflow actions leaves those variables blank. Do not assume both generation paths always produce identical output. [Generate postmortem with Workflow Automation docs](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#generate-a-postmortem-with-workflow-automation)
 
-Bài thực hành chỉ cần bản nháp có cấu trúc và bằng chứng. Không cần bật AI, nối integration hoặc xây workflow để hiểu cách viết postmortem đúng mức kết luận.
-## 14. Chuyển phát hiện thành hành động có thể xác minh
+Practice requires only a structured draft with evidence. No need to turn on AI, wire integrations, or build workflows to learn calibrated postmortem writing.
 
-Mỗi action nên chỉ ra khoảng hở cần cải thiện, người phụ trách và cách biết công việc đã có hiệu quả. Một câu như “cẩn thận hơn khi deploy” khó kiểm tra và vẫn để cùng điều kiện hệ thống tồn tại.
+## 14. Turn findings into verifiable actions
 
-Mẫu action lab:
+Every action should pinpoint a gap to fix, an owner, and how to prove effectiveness. "Be more careful when deploying" is unverifiable and leaves the same system conditions intact.
 
-| Loại | Hành động tự dựng | Điều kiện xác minh dự kiến |
+Lab action examples:
+
+| Type | Fabricated action | Expected verification criterion |
 |---|---|---|
-| Ngăn điều kiện lỗi | Bổ sung validation cấu hình pool theo contract đã thống nhất | Giá trị ngoài phạm vi bị chặn ở đường áp dụng cấu hình liên quan |
-| Phát hiện sớm | Quan sát queue wait và mức dùng pool cho service liên quan | Một tình huống lab đã biết được phát hiện đúng và có đủ ngữ cảnh |
-| Giới hạn hậu quả | Rà soát giới hạn retry và timeout giữa các tầng | Dưới tình huống lỗi mô phỏng được phép, không khuếch đại tải vượt mục tiêu |
-| Hỗ trợ giảm thiểu | Bổ sung runbook kiểm tra phạm vi trước thao tác | Người trực lab thực hiện được với quyền, dữ liệu và giới hạn rõ |
-| Cải thiện bằng chứng | Ghi giá trị cấu hình hiệu lực cùng version phù hợp | Có thể đối chiếu instance/version/cấu hình trong tình huống cần điều tra |
+| Prevent fault condition | Add pool config validation per agreed contract | Out-of-range values rejected in config delivery path |
+| Early detection | Track queue wait and pool usage for relevant service | Known lab scenario detected accurately with sufficient context |
+| Bound consequences | Review cross-layer retry and timeout bounds | Under permitted simulated fault, no retry load amplification past target |
+| Aid mitigation | Add scope checks before execution in runbook | Lab on-call executes cleanly with explicit permissions, data, and bounds |
+| Improve evidence | Log effective config value with matching version | Instance/version/config cross-checkable during investigations |
 
-Các hành động là đề xuất từ mô hình lab, không phải khuyến nghị áp dụng cùng một giá trị pool, retry hay timeout cho mọi hệ thống. Chọn thiết kế theo cơ chế và điều kiện đã xác minh.
+These actions are lab examples, not prescriptions to apply identical pool, retry, or timeout values to every system. Design according to verified mechanisms and conditions.
 
-Mỗi action nên có:
+Each action should specify:
 
 ```text
-Khoảng hở cần giải quyết:
-Chủ sở hữu:
-Ưu tiên và lý do:
-Phạm vi thay đổi:
-Mốc xem lại / hạn dự kiến:
-Điều kiện chấp nhận:
-Bằng chứng xác minh:
-Phụ thuộc hoặc rủi ro cần đánh giá:
-Liên kết công việc:
+Gap to address:
+Owner:
+Priority and reason:
+Change scope:
+Review milestone / target date:
+Acceptance criteria:
+Verification evidence:
+Dependencies or risks to evaluate:
+Work tracking link:
 ```
 
-Hoàn thành một ticket chưa tự chứng minh đạt mục tiêu. Nếu công việc là “thêm metric”, cần biết metric đó giúp trả lời câu hỏi nào và đã xuất hiện đúng ở phạm vi cần theo dõi hay chưa.
+Closing a ticket does not prove the goal was met. If a task is "add metric," confirm which question it answers and whether it appears in the right scope.
 
-Datadog hỗ trợ quản lý incident follow-ups trong Post-Incident và hiển thị chúng trong postmortem Notebook qua biến tương ứng. Có thể dùng khả năng đó để liên kết phân tích với công việc thực tế, theo cấu hình của tổ chức. [Tài liệu Incident Follow-ups](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
+Datadog supports managing incident follow-ups in Post-Incident and displaying them in postmortem Notebooks via matching variables. Use that capability to connect analysis to live work per organizational setup. [Incident Follow-ups docs](https://docs.datadoghq.com/incident_response/incident_management/post_incident/follow-ups/)
 
-Ưu tiên một tập action có giá trị và có người thực hiện. Danh sách dài nhưng không được theo dõi làm tài liệu trông đầy đủ trong khi khoảng hở quan trọng vẫn còn.
+Prioritize a valuable, owned set of actions. A long untracked list makes a doc look thorough while critical gaps stay open.
 
-## 15. Ví dụ kết luận đầy đủ nhưng có giới hạn
+## 15. Example complete yet bounded conclusion
 
-Phần này bổ sung dữ kiện **giả định** cho cùng tình huống checkout; không phải kết quả kiểm thử hoặc điều tra thật.
+This section supplies **hypothetical** facts for the same checkout scenario, not real test or investigation outputs.
 
-### 15.1. Bằng chứng được cung cấp trong lab
+### 15.1. Evidence provided in lab
 
-| Mã | Dữ kiện tự dựng |
+| ID | Fabricated fact |
 |---|---|
-| E-01 | Timeout tăng trong tập request checkout đã xác định |
-| E-02 | Rollout B bắt đầu trước cửa sổ lỗi |
-| E-03 | Giá trị pool hiệu lực ở tập instance liên quan đổi từ cấu hình cũ sang cấu hình nhỏ hơn |
-| E-04 | Queue wait tăng ở đường đi dùng pool đó; chưa thấy tăng tương ứng ở thời gian thực thi database trong tập đã đo |
-| E-05 | Tác động giảm sau rollback, tăng worker và chuyển traffic cùng thời điểm |
-| E-06 | Trong môi trường lab cô lập với tải đã định nghĩa, cấu hình pool nhỏ hơn tái hiện chờ và timeout; cấu hình cũ không tái hiện trong cùng lượt so sánh |
-| E-07 | Độ bao phủ dữ liệu không đủ để định lượng chính xác tác động của retry trên toàn bộ production |
+| E-01 | Timeouts rose in defined checkout request set |
+| E-02 | Rollout B started before error window |
+| E-03 | Effective pool value on relevant instances changed from old config to smaller config |
+| E-04 | Queue wait rose on path using that pool; no matching rise in DB execution time in measured set |
+| E-05 | Impact dropped after simultaneous rollback, worker increase, and traffic shift |
+| E-06 | In isolated lab under defined load, smaller pool reproduced wait and timeouts; old config did not in same comparison |
+| E-07 | Data coverage insufficient to precisely quantify retry impact across all of production |
 
-Những con số hoặc điều kiện trong nguồn thật cần có liên kết, phương pháp và quyền xem tương ứng. Bảng ở đây chỉ cung cấp dữ kiện cho bài tập lập luận.
+Real-world figures or conditions require links, methods, and viewing permissions. This table only supplies data for reasoning practice.
 
-### 15.2. Cách viết vượt bằng chứng
-
-```text
-Version B gây mọi lỗi checkout.
-Rollback đã chứng minh nguyên nhân và giải quyết hoàn toàn.
-CPU tăng là do database chậm.
-Không còn việc cần làm.
-```
-
-Các câu đó bỏ qua nhiều khoảng hở: nhóm biện pháp giảm thiểu không tách riêng, database chưa có bằng chứng chậm trong tập đo, retry chưa định lượng và phạm vi “mọi lỗi” rộng hơn dữ liệu.
-
-### 15.3. Cách viết phù hợp hơn
+### 15.2. Phrasing exceeding evidence
 
 ```text
-Trong phạm vi request và instance đã xác minh, có bằng chứng hỗ trợ rằng
-cấu hình pool nhỏ hơn đi cùng rollout B là một yếu tố góp phần làm queue wait
-tăng và request checkout vượt deadline.
-
-Nhận định dựa trên cấu hình hiệu lực, dữ liệu chờ theo đường request và
-tình huống tái hiện trong lab với tải đã định nghĩa. Chưa đủ bằng chứng
-để quy mọi biến động CPU hoặc mọi lỗi checkout cho cùng cơ chế.
-
-Tác động giảm sau nhóm biện pháp rollback, tăng worker và chuyển traffic.
-Dữ liệu incident không tách được hiệu quả riêng của từng biện pháp.
-
-Retry có thể khuếch đại tải nhưng tác động toàn hệ thống chưa được định lượng.
-Cần cải thiện bằng chứng và giới hạn retry theo công việc tiếp theo.
+Version B caused all checkout errors.
+Rollback proved the cause and completely solved it.
+High CPU was due to a slow database.
+No remaining work needed.
 ```
 
-Đây là một kết luận có thể dùng để quyết định action, đồng thời giữ giới hạn rõ. Nó không yêu cầu tổ chức chờ tới khi giải thích được từng request mới cải thiện khoảng hở đã thấy.
+Those sentences ignore multiple gaps: concurrent mitigations weren't separated, database lacked slowness evidence in measured sets, retries weren't quantified, and "all errors" exceeds data scope.
 
-### 15.4. Hành động gắn với phân tích
-
-Từ kết luận trên, validation cấu hình và khả năng quan sát queue wait có cơ sở hơn việc chỉ tăng CPU. Tuy nhiên, vẫn cần đánh giá thiết kế thay đổi trước khi triển khai.
-
-Nếu E-03 hoặc E-06 không có, kết luận phải yếu hơn. Có thể ghi “cấu hình pool là giả thuyết cần kiểm tra” và tạo công việc thu thập bằng chứng. Đừng giữ nguyên câu kết luận khi bỏ đi bằng chứng quyết định của nó.
-
-## 16. Tổ chức review trước khi coi tài liệu hoàn tất
-
-Review cần có người hiểu hệ thống và người có thể chất vấn đường suy luận. Nhóm tham gia incident giúp bổ sung bối cảnh, nhưng nên có người đọc từ góc nhìn chưa biết câu chuyện để phát hiện bước nhảy lập luận.
-
-Google SRE Workbook nhấn mạnh việc có nhiều người tham gia và quy trình phản hồi trong postmortem để tránh bỏ sót yếu tố góp phần, đồng thời theo dõi hành động cải thiện. [Google SRE Workbook: Postmortem Culture](https://sre.google/workbook/postmortem-culture/)
-
-Các câu hỏi review cho tình huống lab:
-
-- Có tách tác động khách hàng khỏi tín hiệu hạ tầng không?
-- Mỗi kết luận mạnh có bằng chứng và phạm vi tương ứng không?
-- Có giả thuyết thay thế nào chưa được xem xét?
-- Timeline có thể hiện đúng lúc biết thông tin không?
-- Có nhầm thành công của nhóm biện pháp với hiệu quả riêng của rollback không?
-- Action có giải quyết cơ chế hoặc khoảng hở được phân tích không?
-- Phần chưa biết có owner hoặc lý do dừng điều tra phù hợp không?
-
-Đây là hướng dẫn học cách review tài liệu khi dùng quy trình của tổ chức; nó không khẳng định một bài tập đã được hội đồng kỹ thuật thẩm định.
-
-Datadog theo dõi postmortem bằng status Draft, In Review, Completed và owner; owner mặc định là người tạo. Trạng thái này thuộc tài liệu postmortem, không phải trạng thái incident. [Tài liệu Postmortem status and owner](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#postmortem-status-and-owner)
-
-Postmortem Completed cũng không tự có nghĩa mọi follow-up đã được triển khai. Cần thể hiện riêng tiến độ tài liệu và tiến độ cải thiện hệ thống.
-
-Nếu có bất đồng về nguyên nhân, lưu dữ kiện chung và phần còn tranh luận. Mục tiêu review là tạo lời giải thích tốt hơn, không phải buộc mọi người đồng ý một câu kết luận chỉ để đóng trạng thái.
-
-## 17. Giữ bằng chứng đọc được và chia sẻ đúng phạm vi
-
-Datadog Notebooks kết hợp văn bản với graph; từng graph có thể dùng khoảng thời gian riêng hoặc theo thời gian chung của Notebook. Khi trình bày incident, chọn cửa sổ tuyệt đối phù hợp và ghi bộ lọc để người đọc không vô tình xem dữ liệu “15 phút gần đây” vào một ngày khác. [Tài liệu graphs trong Notebooks](https://docs.datadoghq.com/notebooks/#graphs-in-notebooks)
-
-Một hồ sơ bằng chứng nên giữ:
-
-- Khoảng thời gian, timezone, query và phép tổng hợp.
-- Tên metric, đơn vị hoặc định nghĩa trường khi cần giải thích.
-- Phạm vi service/environment/region/version.
-- Kết quả quan trọng cùng giới hạn nguồn.
-- Liên kết tới dữ liệu được phép xem và cách nhận diện khi dữ liệu đã hết retention.
-
-Không mặc định link hoặc graph động là bản sao bất biến. Nếu cần lưu một hình hoặc trích xuất theo chính sách tổ chức, ghi thời điểm và điều kiện tạo; một ảnh vẫn cần đơn vị, filter và mô tả để tránh hiểu sai.
-
-Tài liệu Datadog cảnh báo: postmortem Notebook của private incident có thể được mọi người có Notebooks Read xem, dù họ không có quyền xem incident riêng tư. Cần kiểm tra quyền tài liệu đích trước khi đưa nội dung nhạy cảm vào đó. [Tài liệu quyền xem postmortem](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#permissions)
-
-Không suy ra quyền trên incident, chat và tài liệu bên ngoài luôn giống nhau. Dùng nội dung đủ để giải thích, giữ thông tin bí mật hoặc dữ liệu cá nhân trong nguồn có kiểm soát thay vì sao chép rộng.
-
-Trước chia sẻ theo quy trình, xác minh người đọc phù hợp có thể mở các liên kết chính. Một kết luận quan trọng chỉ có bằng chứng trong tài khoản cá nhân của người viết sẽ khó được kiểm tra hoặc tái sử dụng.
-
-## 18. Bài thực hành: viết postmortem từ dữ liệu chưa đủ
-
-Có thể thực hiện hoàn toàn bằng bản nháp; không cần tạo Notebook hoặc gọi API.
-
-### 18.1. Dữ liệu đầu vào
+### 15.3. More calibrated phrasing
 
 ```text
-10:00 — Rollout version B bắt đầu tại region lab-a.
-10:03 — Tỷ lệ timeout checkout và CPU cùng tăng trong tập đã đo.
-10:05 — Có báo cáo người dùng không nhận được xác nhận đặt hàng.
-10:08 — Nhóm giả thuyết B liên quan; chưa có cấu hình hiệu lực từ mọi instance.
-10:12 — Đồng thời rollback, giảm traffic và tăng worker.
-10:18 — Chỉ số trong tập kiểm tra trở về mức chấp nhận.
-10:25 — Hoàn tất đối chiếu giao dịch thuộc tập lab; incident được xử lý theo quy trình.
+Within verified requests and instances, evidence supports that the smaller pool
+configuration shipped with rollout B was a contributing factor increasing queue wait
+and pushing checkout requests past deadlines.
+
+Assessment rests on effective config, per-path wait data, and lab reproduction
+under defined load. Evidence is insufficient to attribute every CPU spike or
+every checkout error to the same mechanism.
+
+Impact dropped following combined rollback, worker scaling, and traffic shifting.
+Incident data does not isolate individual effects of each measure.
+
+Retries may amplify load, though system-wide impact remains unquantified.
+Evidence and retry bounds need improvement in follow-up work.
 ```
 
-Các dữ kiện chưa nói version B là nguyên nhân, CPU là nguyên nhân hay biện pháp nào quyết định phục hồi.
+This conclusion supports deciding actions while keeping limits clear. It does not force waiting until every single request is explained before fixing clear gaps.
 
-### 18.2. Nhiệm vụ phân tích
+### 15.4. Actions tied to analysis
 
-Viết ba phần riêng:
+From that conclusion, config validation and queue-wait visibility stand on firmer ground than merely adding CPU. Still, evaluate change designs before deploying.
 
-1. **Quan sát đã có:** giữ nguồn, scope và thời gian.
-2. **Giả thuyết cần kiểm tra:** ít nhất hai lời giải thích khác nhau.
-3. **Kết luận hiện có thể viết:** mạnh tới mức nào, giới hạn gì?
+Without E-03 or E-06, conclusions must be weaker. Write "pool config is a hypothesis to test" and create evidence-gathering work. Never keep the same strong conclusion after removing its decisive evidence.
 
-Với giả thuyết “B làm cấu hình pool thay đổi”, nêu điều kiện có thể làm giả thuyết yếu đi. Ví dụ không có thay đổi hiệu lực ở tập lỗi, hoặc khi so sánh đúng điều kiện thì queue wait không phù hợp cơ chế.
+## 16. Organize review before treating the document as done
 
-Không tự thêm các dữ kiện chưa được cung cấp như “database không có lỗi”, “traffic không đổi” hoặc “mọi người dùng đã phục hồi”. Có thể đề xuất nguồn cần kiểm tra, nhưng phải giữ nó là việc cần làm.
+Reviews need people who know the system and reviewers able to challenge reasoning chains. Incident participants supply context, while someone unfamiliar with the story helps spot leaps in logic.
 
-### 18.3. Nhiệm vụ viết tài liệu
+Google SRE Workbook emphasizes multiple reviewers and feedback loops in postmortems to catch missed contributing factors and track improvement actions. [Google SRE Workbook: Postmortem Culture](https://sre.google/workbook/postmortem-culture/)
 
-Soạn tóm tắt, impact, timeline, bảng giả thuyết, phân tích, giới hạn và hai action có owner cùng điều kiện chấp nhận.
+Review questions for the lab scenario:
 
-Một action có thể thu thập cấu hình hiệu lực theo version để kiểm tra giả thuyết; một action khác có thể cải thiện khả năng phát hiện queue wait. Chọn action theo câu hỏi còn mở và rủi ro, không ghi sẵn một kết luận để hợp thức hóa công việc đã muốn làm.
+- Is customer impact separated from infrastructure signals?
+- Does every strong claim have matching evidence and scope?
+- Are alternative hypotheses left unexamined?
+- Does the timeline show accurately when info became known?
+- Was group mitigation success mistaken for rollback's isolated effect?
+- Do actions address analyzed mechanisms or gaps?
+- Do unknowns have owners or valid stopping reasons?
 
-### 18.4. Nhiệm vụ tạo bản nháp Datadog
+This teaches how to review documents under organizational processes; it does not mean a lab exercise was vetted by an engineering board.
 
-Mô tả các bước sẽ làm trong môi trường đã được phép: chọn incident, kiểm tra template/destination/quyền, tạo từ Post-Incident sau điều kiện phù hợp, rồi đọc lại nội dung và nguồn.
+Datadog tracks postmortems via Draft, In Review, Completed statuses and an owner (defaulting to creator). This status belongs to the postmortem doc, not the incident. [Postmortem status and owner docs](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#postmortem-status-and-owner)
 
-Nêu ít nhất hai nội dung phải xem lại sau khi tự điền: impact hoặc timestamps chưa chính xác; root cause ban đầu vẫn là giả thuyết; link có thể không mở được; nội dung gợi ý có thể không theo đúng bằng chứng.
+Postmortem Completed also does not mean all follow-ups are deployed. Track document progress separately from system improvement progress.
 
-Kết quả bài tập được đánh giá bằng khả năng giải thích các quyết định, không phải số biểu đồ hoặc số trang postmortem.
+If disagreements on cause persist, preserve shared facts and disputed points. Review aims for a better explanation, not forcing consensus on one sentence just to close status.
 
-## 19. Những nhầm lẫn cần tránh
+## 17. Keep evidence readable and share within the right scope
 
-| Nhầm lẫn | Cách viết hoặc kiểm tra phù hợp |
+Datadog Notebooks combine text with graphs; each graph can use its own timeframe or follow the Notebook's global time. When presenting incidents, lock absolute windows and record filters so readers do not accidentally view "last 15 minutes" days later. [Graphs in Notebooks docs](https://docs.datadoghq.com/notebooks/#graphs-in-notebooks)
+
+An evidence record should keep:
+
+- Time range, timezone, query, and aggregation.
+- Metric name, unit, or field definition where needed for explanation.
+- Service/environment/region/version scope.
+- Key findings alongside source limits.
+- Links to permitted data and signs indicating retention expiration.
+
+Do not assume links or live graphs are immutable copies. When saving snapshots or exports per policy, record creation time and conditions; images still require units, filters, and descriptions to prevent misreading.
+
+Datadog docs warn: a postmortem Notebook from a private incident can be viewed by anyone with Notebooks Read, even if they lack permission for the private incident. Check target doc permissions before inserting sensitive material. [Postmortem permissions docs](https://docs.datadoghq.com/incident_response/incident_management/post_incident/postmortems/#permissions)
+
+Do not assume incident, chat, and external doc permissions match. Include sufficient detail to explain while keeping secrets or personal data in controlled sources rather than copying widely.
+
+Before sharing per workflow, verify intended readers can open primary links. A key conclusion backed only by evidence inside the author's private view is hard to audit or reuse.
+
+## 18. Exercise: writing a postmortem from incomplete data
+
+Can be done completely on paper drafts; no need to create Notebooks or call APIs.
+
+### 18.1. Input facts
+
+```text
+10:00 — Version B rollout starts in region lab-a.
+10:03 — Checkout timeout rate and CPU rise together in measured set.
+10:05 — User reports of not receiving order confirmations.
+10:08 — Team hypothesizes B is involved; effective config not yet pulled from all instances.
+10:12 — Simultaneously rolled back, reduced traffic, and scaled up workers.
+10:18 — Metrics in check set return to acceptable levels.
+10:25 — Reconciled lab transaction set; incident handled per workflow.
+```
+
+These facts do not yet establish version B as cause, CPU as cause, or which measure drove recovery.
+
+### 18.2. Analysis task
+
+Write three separate parts:
+
+1. **Existing observations:** preserve source, scope, and timing.
+2. **Hypotheses to test:** at least two distinct explanations.
+3. **Current defensible conclusion:** how strong can it be, and with what limits?
+
+For the hypothesis "B changed pool config," list evidence that would weaken it—for example, no effective config change in the failing set, or queue wait failing to match the mechanism under fair comparison.
+
+Do not invent missing facts like "database had no errors," "traffic stayed constant," or "all users recovered." You can propose sources to check, keeping them clearly marked as open work.
+
+### 18.3. Writing task
+
+Draft summary, impact, timeline, hypothesis table, analysis, limitations, and two actions with owners and acceptance criteria.
+
+One action can collect effective config by version to test the hypothesis; another can improve queue-wait detection. Base actions on open questions and risks rather than picking a conclusion just to justify pre-selected tasks.
+
+### 18.4. Datadog draft generation task
+
+Describe steps for a permitted environment: pick incident, check template/destination/permissions, generate from Post-Incident after meeting criteria, then audit populated text and links.
+
+List at least two items requiring review after auto-fill: inaccurate impact or timestamps; initial root cause still only a hypothesis; links failing to open; AI-generated suggestions mismatching evidence.
+
+Exercise work is evaluated by ability to justify decisions, not chart count or page length.
+
+## 19. Confusions to avoid
+
+| Confusion | Appropriate phrasing or check |
 |---|---|
-| Xảy ra sau deployment nên chắc do deployment | Xác minh cơ chế, phạm vi rollout và giả thuyết thay thế |
-| Hai đường đồ thị giống nhau là bằng chứng nguyên nhân | Xem nguyên nhân chung, chiều tác động và sai lệch đo |
-| CPU cao luôn là điểm bắt đầu | Kiểm tra trình tự và khả năng CPU tăng do retry hoặc tải |
-| Rollback xong hết lỗi là chứng minh duy nhất | Ghi các thay đổi cùng lúc và giới hạn tách hiệu quả |
-| Version có tỷ lệ tổng cao hơn chắc kém hơn | So sánh cơ cấu request và điều kiện cohort |
-| Không thấy log lỗi nên loại trừ thành phần | Xác minh coverage và retention của nguồn |
-| Trace dài ở dependency là dependency thực thi chậm | Phân biệt chờ ở client, kết nối và thời gian thực thi |
-| Root Cause trong incident được tự điền nên đã đúng | Đọc nguồn và trạng thái xác minh của nhận định |
-| Nội dung AI viết đầy đủ là đã có bằng chứng | Đối chiếu từng kết luận quan trọng và giữ giới hạn |
-| Blameless là bỏ qua hành động con người | Ghi hành động trung thực cùng bối cảnh và điều kiện hệ thống |
-| Completed của tài liệu là mọi action đã xong | Theo dõi follow-up và bằng chứng hiệu quả riêng |
-| Tài liệu phải luôn có một nguyên nhân duy nhất | Mô tả nhiều yếu tố khi dữ liệu hỗ trợ; nêu chưa biết khi cần |
+| Happened after deployment so caused by deployment | Verify mechanism, rollout scope, and alternative hypotheses |
+| Two matching chart lines prove causation | Check common causes, direction of effect, and measurement bias |
+| High CPU is always the starting point | Check sequence and whether CPU rose from retries or load |
+| Rollback resolved errors so it is sole proof | Note concurrent edits and limits on isolating effects |
+| Version with higher aggregate error rate must be worse | Compare request mix and cohort conditions |
+| No error logs seen so component ruled out | Verify source coverage and retention |
+| Long dependency span means dependency executed slowly | Separate client wait, connection wait, and execution time |
+| Auto-populated Root Cause in incident means proven | Inspect source and verification status of the claim |
+| Complete AI-written text means evidence exists | Verify each key claim and preserve limitations |
+| Blameless means omitting human actions | Record actions honestly alongside context and system conditions |
+| Doc Completed means all actions finished | Track follow-ups and effectiveness evidence separately |
+| Document must always have one single root cause | Describe interacting factors when supported; state unknown when needed |
 
-Một postmortem không cần giả vờ chắc chắn để hữu ích. Nó cần chỉ ra phần đã hiểu đủ để hành động và phần còn phải học tiếp.
+A postmortem does not need to feign certainty to be useful. It needs to clarify what is understood well enough to act on and what remains to be learned.
 
-## 20. Mẫu bàn giao postmortem có thể tiếp tục sử dụng
+## 20. Reusable postmortem handoff template
 
-Mẫu tự dựng dưới đây là văn bản để điền, không phải schema API:
+The fabricated template below is text to fill in, not an API schema:
 
 ```text
 Incident / postmortem:
-Owner tài liệu / người tham gia:
-Trạng thái tài liệu / mốc review:
+Document owner / participants:
+Document status / review milestone:
 
-Tóm tắt:
-Phạm vi tác động, đơn vị, mẫu số:
-Impact start / end, timezone, mức chắc chắn:
+Summary:
+Impact scope, unit, denominator:
+Impact start / end, timezone, certainty:
 Detection / declaration / recovery / resolution:
-Bối cảnh luồng hệ thống:
+System flow context:
 
-Timeline và mã bằng chứng:
-Danh mục query / graph / logs / traces / thay đổi:
-Giới hạn coverage, sampling, retention hoặc đồng hồ:
+Timeline and evidence IDs:
+Catalog of queries / graphs / logs / traces / changes:
+Coverage, sampling, retention, or clock limits:
 
-Quan sát:
-Giả thuyết chính và giả thuyết thay thế:
-Bằng chứng ủng hộ / phản bác:
-Cơ chế được hỗ trợ:
-Trigger / yếu tố góp phần / yếu tố khuếch đại:
-Biện pháp giảm thiểu và giới hạn suy luận hiệu quả:
-Kết luận cùng phạm vi:
-Điều chưa xác định:
+Observations:
+Primary and alternative hypotheses:
+Supporting / contradicting evidence:
+Supported mechanism:
+Trigger / contributing factors / amplifying factors:
+Mitigations and limits on isolating effect:
+Scoped conclusion:
+Undetermined items:
 
-Điều hiệu quả trong ứng phó:
-Điều gây chậm hoặc thiếu thông tin:
-Action, owner, ưu tiên, mốc xem lại:
-Điều kiện chấp nhận và bằng chứng xác minh:
-Quyền tài liệu / liên kết / phạm vi chia sẻ:
+What worked in response:
+What slowed response or lacked info:
+Actions, owners, priority, review milestone:
+Acceptance criteria and verification evidence:
+Document permissions / links / sharing scope:
 ```
 
-Người học hoàn thành bài khi có thể tạo cấu trúc postmortem phù hợp trong Datadog, giải thích sự khác nhau giữa quan sát và nguyên nhân, đồng thời bảo vệ kết luận bằng cơ chế cùng bằng chứng có phạm vi. Với tình huống checkout, cần nhận ra giới hạn của so sánh tổng và rollback nhiều thay đổi, rồi đề xuất hành động đo được mà không quy lỗi cá nhân.
+Learners complete the lesson when they can structure a suitable postmortem in Datadog, explain the difference between observation and causation, and defend conclusions using mechanisms and scoped evidence. In the checkout scenario, they should spot limits of aggregate comparisons and multi-change rollbacks, then propose measurable actions without personal blame.
 
-Giá trị của postmortem nằm ở khả năng giúp nhóm ra quyết định tốt hơn cho hệ thống. Giữ trung thực với dữ kiện, thể hiện điều chưa biết và theo dõi các cải thiện đến lúc có bằng chứng sẽ làm tài liệu hữu ích cho cả lần vận hành tiếp theo.
+A postmortem's value lies in helping the team make better system decisions. Staying honest with facts, surfacing unknowns, and tracking improvements until verified makes the record valuable for future operations.

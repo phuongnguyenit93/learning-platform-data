@@ -1,176 +1,176 @@
-# Trace, span, parent span, service, resource và operation
+# Trace, Span, Parent Span, Service, Resource, and Operation
 
-Một request checkout có thể đi qua web server, kiểm tra tồn kho, gọi thanh toán và ghi database. Một biểu đồ độ trễ cho biết request chậm đến mức nào, nhưng không tự chỉ ra thời gian nằm ở bước nào. Tracing biểu diễn các thao tác cùng quan hệ giữa chúng để hỗ trợ câu hỏi đó.
+A checkout request may pass through a web server, check inventory, call payment, and write to a database. A latency chart shows how slow the request is, but does not by itself indicate which step took the time. Tracing represents operations along with the relationships between them to help answer that question.
 
-Trong Datadog APM, những khái niệm trace, span, parent span, service, resource và operation tạo nên mô hình để đọc đường thực thi. Chúng có liên hệ nhưng không thay thế nhau: service nhận diện thành phần ứng dụng, operation mô tả loại thao tác, còn resource phân biệt công việc cụ thể trong loại đó.
+In Datadog APM, the concepts of trace, span, parent span, service, resource, and operation form the model for reading execution paths. They are related but not interchangeable: service identifies the application component, operation describes the type of operation, and resource distinguishes specific work within that type.
 
-Bài học dùng một hệ thống checkout tổng hợp để giải thích các khái niệm và giới hạn của bằng chứng tracing. Tên operation, resource và các trường trong ví dụ mang tính minh họa; giá trị thực tế phụ thuộc thư viện, framework và cách instrumentation được cấu hình.
+This lesson uses a synthetic checkout system to explain the concepts and the limits of tracing evidence. The operation names, resources, and fields in the examples are illustrative; actual values depend on the library, framework, and how instrumentation is configured.
 
-## 1. Nhìn tổng thể sáu khái niệm
+## 1. Overview of the Six Concepts
 
-| Khái niệm | Ý nghĩa chính | Ví dụ minh họa |
+| Concept | Core Meaning | Illustrative Example |
 | --- | --- | --- |
-| Trace | Tập các span liên quan đến một công việc được theo dõi | Một lần xử lý checkout đi qua nhiều service |
-| Span | Một thao tác có thời điểm, thời lượng và ngữ cảnh | Xử lý request, gọi thanh toán, truy vấn database |
-| Parent span | Span có quan hệ cha với span đang xét | Span xử lý checkout là cha của thao tác kiểm tra giỏ hàng |
-| Service | Danh tính ứng dụng hoặc thành phần theo mô hình instrumentation | `checkout-api`, `inventory-api` |
-| Operation | Loại thao tác mà span biểu diễn | Xử lý HTTP, gọi HTTP client, truy vấn SQL |
-| Resource | Danh tính công việc cụ thể trong ngữ cảnh thao tác | `POST /checkout`, một truy vấn được chuẩn hóa |
+| Trace | The set of spans related to one tracked unit of work | A checkout execution passing through multiple services |
+| Span | An operation with a start time, duration, and context | Request handling, payment call, database query |
+| Parent span | A span that has a parent relationship to the span under inspection | The checkout handling span is the parent of the cart validation operation |
+| Service | Application or component identity according to the instrumentation model | `checkout-api`, `inventory-api` |
+| Operation | The type of operation a span represents | HTTP handling, HTTP client call, SQL query |
+| Resource | Specific work identity within the context of an operation | `POST /checkout`, a normalized query |
 
-Có thể đọc một span bằng câu:
+You can read a span with the sentence:
 
-> Service nào thực hiện loại thao tác nào, cho resource nào, trong bao lâu và trong ngữ cảnh của công việc nào?
+> Which service performed which type of operation, for which resource, for how long, and in the context of which unit of work?
 
-Đây là mô hình đọc dữ liệu, không phải quy tắc buộc mọi framework phát cùng tên trường hoặc cùng cách đặt giá trị.
+This is a model for reading data, not a rule forcing every framework to emit the same field names or the same value conventions.
 
-## 2. Trace: một công việc được theo dõi qua nhiều thao tác
+## 2. Trace: A Unit of Work Tracked Across Operations
 
-Một trace tập hợp những spans được nối bằng ngữ cảnh tracing. Nó có thể chỉ nằm trong một tiến trình hoặc đi qua nhiều service.
+A trace groups spans connected by tracing context. It may stay within a single process or span multiple services.
 
 ```mermaid
 flowchart LR
-    F[Frontend xử lý yêu cầu] --> C[Checkout API]
+    F[Frontend handles request] --> C[Checkout API]
     C --> I[Inventory API]
     C --> P[Payment dependency]
     C --> D[Database]
 ```
 
-Sơ đồ mô tả đường liên hệ, chưa thể hiện đầy đủ thời gian hay mọi span thực tế.
+The diagram depicts the connection paths; it does not fully represent timing or every actual span.
 
-### 2.1. Một trace không bắt buộc là một thao tác của người dùng
+### 2.1. A trace does not have to be a single user action
 
-Tracing có thể theo dõi HTTP request, job nền, xử lý message hoặc một công việc được instrument riêng. Một lần người dùng bấm nút có thể tạo nhiều request và nhiều traces, tùy mô hình quan sát.
+Tracing can track an HTTP request, a background job, message processing, or a separately instrumented unit of work. A single user button click can generate multiple requests and multiple traces, depending on the observability model.
 
-Không mặc định một trace là toàn bộ hành trình người dùng hoặc chứa mọi công việc phát sinh từ hành trình đó. Cần biết điểm bắt đầu/kết thúc của instrumentation.
+Do not assume a single trace represents an entire user journey or contains every piece of work triggered by that journey. You need to know where instrumentation starts and ends.
 
-### 2.2. Trace ID nhận diện trace
+### 2.2. Trace ID identifies the trace
 
-Các spans được nối trong một trace dùng ngữ cảnh nhận diện trace đó. Trace ID khác định danh giao dịch hoặc request ID do ứng dụng tự tạo, trừ khi hệ thống có thiết kế liên hệ rõ ràng.
+Spans connected within a trace use the context that identifies that trace. A trace ID is different from a transaction identifier or an application-generated request ID, unless the system is explicitly designed to correlate them.
 
-Một mã đơn hàng hữu ích cho nghiệp vụ nhưng không tự trở thành trace ID. Không sao chép mã tùy ý vào trường tracing chỉ để tạo một liên kết có vẻ hợp lệ.
+An order ID is useful for business logic, but it does not automatically become a trace ID. Do not copy arbitrary IDs into tracing fields just to fabricate an apparently valid link.
 
-### 2.3. Trace hiển thị có thể chưa đầy đủ
+### 2.3. A displayed trace may be incomplete
 
-Có thể thiếu span vì:
+Spans may be missing because:
 
-- Một thư viện hoặc đoạn nghiệp vụ chưa được instrument.
-- Ngữ cảnh không được truyền qua một ranh giới.
-- Dữ liệu bị chọn mẫu, loại hoặc chưa được giữ theo chính sách.
-- Một tuyến thu thập gặp lỗi.
-- Người dùng không có quyền hoặc đang lọc sai phạm vi.
+- A library or business logic segment is not instrumented.
+- Context was not propagated across a boundary.
+- Data was sampled, dropped, or not retained according to policy.
+- A collection pipeline encountered an error.
+- The user lacks permissions or is filtering the wrong scope.
 
-Những gì nhìn thấy là bằng chứng quan sát được, không tự là bản ghi hoàn chỉnh của mọi hoạt động hệ thống.
+What is visible is observable evidence, not automatically a complete record of all system activity.
 
-## 3. Span: đơn vị thao tác trong trace
+## 3. Span: The Unit of Operation in a Trace
 
-Một span thường có:
-
-```text
-Danh tính trace
-Danh tính span
-Quan hệ parent khi có
-Thời điểm bắt đầu và thời lượng
-Service, operation và resource theo mô hình nguồn
-Thuộc tính, trạng thái lỗi và ngữ cảnh bổ sung
-```
-
-Đây là cấu trúc khái niệm, không phải payload API Datadog để gửi nguyên vẹn.
-
-### 3.1. Một span có thể bao gồm thời gian chờ
-
-Span của lời gọi HTTP dài 500 ms không có nghĩa CPU đã làm việc 500 ms. Thời gian có thể gồm chờ kết nối, chờ phản hồi, đọc dữ liệu hoặc các bước khác tùy phạm vi instrumentation.
-
-Tương tự, span xử lý request bao ngoài có thể gồm thời gian của các span con. Thời lượng là thời gian thực trôi qua trong ranh giới được đo, không tự là tài nguyên CPU tiêu thụ.
-
-### 3.2. Mức chi tiết phụ thuộc instrumentation
-
-Một span `process_checkout` kéo dài hai giây có thể hữu ích nhưng chưa cho biết bên trong là CPU, khóa, queue hay I/O. Những span con hoặc tín hiệu khác có thể cần để phân biệt.
-
-Không tạo span cho mọi dòng code chỉ để tăng số lượng. Chọn ranh giới có nghĩa như thao tác nghiệp vụ, lời gọi phụ thuộc hoặc phần xử lý cần chẩn đoán.
-
-### 3.3. Span không phải log
-
-Span mô tả thao tác theo thời gian và quan hệ. Log ghi một sự kiện hoặc thông điệp chi tiết tại một mốc. Chúng có thể được nối bằng ngữ cảnh trace/span khi cấu hình phù hợp.
-
-Một span dài có thể không có log; một log có thể tồn tại ngoài trace. Không dùng số dòng log làm số span hoặc ngược lại.
-
-## 4. Parent span và cây quan hệ
-
-Xét cây minh họa:
+A span typically has:
 
 ```text
-Frontend: xử lý checkout
-└─ Frontend: gọi checkout-api
-   └─ Checkout API: nhận request
-      ├─ Kiểm tra giỏ hàng
-      ├─ Gọi inventory-api
-      │  └─ Inventory API: nhận request
-      │     └─ Đọc tồn kho từ database
-      ├─ Gọi payment dependency
-      └─ Ghi đơn hàng
+Trace identity
+Span identity
+Parent relationship when present
+Start time and duration
+Service, operation, and resource per the source model
+Attributes, error status, and additional context
 ```
 
-Mỗi mức biểu diễn quan hệ thực thi được instrumentation ghi nhận. Parent là một span, không phải tên service.
+This is a conceptual structure, not a Datadog API payload to send verbatim.
 
-### 4.1. Parent span ID khác trace ID
+### 3.1. A span may include wait time
 
-Một span có span ID của chính nó và có thể có parent span ID trỏ tới span cha. Các span cùng trace chia sẻ danh tính trace nhưng không phải dùng chung một span ID.
+A 500 ms HTTP call span does not mean the CPU worked for 500 ms. The time may include waiting for a connection, waiting for a response, reading data, or other steps depending on instrumentation scope.
 
-Gán mọi child span cùng ID với cha sẽ làm sai mô hình. Cần để tracer tạo và truyền định danh theo cơ chế được hỗ trợ.
+Similarly, an outer request-handling span may include the duration of child spans. Duration is wall-clock time elapsed within the measured boundary, not automatically CPU resource consumption.
 
-### 4.2. Root span của toàn trace
+### 3.2. Level of detail depends on instrumentation
 
-Root span là span không có cha trong mô hình trace tương ứng. Trong ví dụ, điểm bắt đầu có thể là request tại frontend.
+A `process_checkout` span lasting two seconds can be useful, yet not tell you whether the time inside was spent on CPU, locks, queueing, or I/O. Child spans or other signals may be needed to distinguish them.
 
-Tuy nhiên, trace đang xem có thể thiếu một phần nguồn hoặc có giới hạn hiển thị. Span trông như đứng đầu dữ liệu đang có chưa chắc chứng minh đó là điểm bắt đầu của toàn bộ công việc thực tế.
+Do not create a span for every line of code just to increase span count. Choose meaningful boundaries such as business operations, dependency calls, or processing sections needed for diagnostics.
 
-### 4.3. Local root trong một service/tiến trình
+### 3.3. A span is not a log
 
-Span nhận request của checkout có thể là điểm bắt đầu quan sát tại checkout, nhưng vẫn có parent từ lời gọi ở frontend.
+A span describes an operation in terms of timing and relationships. A log records an event or detailed message at a point in time. They can be linked via trace/span context when configured appropriately.
 
-Phân biệt local root và root toàn trace giúp tránh đếm sai. Nếu muốn đo request vào checkout, chỉ chọn global root có thể bỏ sót vì global root thuộc frontend.
+A long span may have no logs; a log may exist outside any trace. Do not use log line count as span count or vice versa.
 
-### 4.4. Parent không đồng nghĩa cùng service
+## 4. Parent Span and the Relationship Tree
 
-Quan hệ có thể đi qua service hoặc tiến trình. Một span cha ở frontend có thể dẫn tới span trong checkout thông qua truyền ngữ cảnh.
-
-Ngược lại, nhiều span có cùng service nhưng thuộc những traces hoặc công việc khác nhau. Tên service giống nhau không tự tạo quan hệ cha con.
-
-## 5. Truyền ngữ cảnh qua ranh giới
-
-Để nối trace phân tán, phía gọi và phía nhận cần trao đổi ngữ cảnh tracing theo giao thức/thư viện được hỗ trợ.
+Consider the illustrative tree:
 
 ```text
-Span phía gọi
-  → chèn ngữ cảnh vào phương tiện truyền
-  → gửi request/message
-  → phía nhận trích xuất ngữ cảnh
-  → tạo span có quan hệ phù hợp
+Frontend: handle checkout
+└─ Frontend: call checkout-api
+   └─ Checkout API: receive request
+      ├─ Validate cart
+      ├─ Call inventory-api
+      │  └─ Inventory API: receive request
+      │     └─ Read inventory from database
+      ├─ Call payment dependency
+      └─ Save order
 ```
 
-HTTP headers, metadata RPC hoặc thuộc tính message là những phương tiện có thể tham gia tùy hệ thống. Không tự chọn tên header hoặc định dạng ID theo trực giác.
+Each level represents an execution relationship recorded by instrumentation. A parent is a span, not a service name.
 
-### 5.1. Mất ngữ cảnh tạo trace rời
+### 4.1. Parent span ID is different from trace ID
 
-Nếu checkout nhận request nhưng không trích xuất được ngữ cảnh, nó có thể bắt đầu một trace khác theo cơ chế tracer. Cả hai service vẫn có spans nhưng đường nối bị mất.
+A span has its own span ID and may have a parent span ID pointing to its parent span. Spans in the same trace share a trace identity, not a single shared span ID.
 
-Đổi chúng về cùng tên service không sửa quan hệ. Cần kiểm tra propagation, gateway/proxy, thư viện và cơ chế phía nhận.
+Assigning every child span the same ID as its parent breaks the model. Let the tracer generate and propagate identifiers through supported mechanisms.
 
-### 5.2. Ngữ cảnh trong xử lý bất đồng bộ
+### 4.2. Root span of the entire trace
 
-Thread pool, coroutine hoặc tác vụ nền có thể cần cơ chế truyền context phù hợp. Một biến global chứa trace ID của request gần nhất không phải cách an toàn để liên hệ công việc đồng thời.
+The root span is the span without a parent in the corresponding trace model. In the example, the starting point may be the request at the frontend.
 
-Nếu ngữ cảnh bị dùng lại sai, log/span có thể liên kết với request khác. Vì vậy, thấy ID có mặt chưa đủ; cần kiểm tra thao tác và thời gian có hợp lý không.
+However, the trace being viewed may be missing part of its source data or have display limits. A span that appears at the top of the available data does not necessarily prove it is the starting point of the entire actual work.
 
-### 5.3. Message và tác vụ sống lâu
+### 4.3. Local root within a service/process
 
-Một message có thể được xử lý sau khi request gửi đã kết thúc. Quan hệ thời gian không nhất thiết lồng gọn như một cây lời gọi đồng bộ.
+The checkout request-receiving span may be the starting point observed at checkout, while still having a parent from the frontend call.
 
-Parenting hoặc span links có thể được sử dụng theo ngữ nghĩa và mức hỗ trợ của instrumentation. Không mặc định mọi quan hệ bất đồng bộ đều phải kéo dài root span cho tới khi mọi công việc về sau hoàn tất.
+Distinguishing the local root from the global trace root helps avoid miscounting. If you want to measure incoming requests to checkout, selecting only the global root may miss them because the global root belongs to the frontend.
 
-## 6. Service: danh tính ứng dụng trong dữ liệu tracing
+### 4.4. Parent does not mean same service
 
-Service nên phản ánh ranh giới ứng dụng/thành phần có ý nghĩa vận hành, chẳng hạn:
+Relationships can cross services or processes. A parent span in the frontend can lead to a span in checkout via context propagation.
+
+Conversely, many spans share the same service while belonging to different traces or units of work. Having the same service name does not automatically create a parent-child relationship.
+
+## 5. Context Propagation Across Boundaries
+
+To connect a distributed trace, the caller and receiver must exchange tracing context according to a supported protocol/library.
+
+```text
+Caller span
+  → inject context into transport medium
+  → send request/message
+  → receiver extracts context
+  → create span with appropriate relationship
+```
+
+HTTP headers, RPC metadata, or message attributes are media that may participate depending on the system. Do not invent header names or ID formats by intuition.
+
+### 5.1. Lost context creates disconnected traces
+
+If checkout receives a request but fails to extract context, it may start a different trace according to the tracer mechanism. Both services still have spans, but the link is lost.
+
+Renaming them to the same service name does not fix the relationship. You must inspect propagation, gateways/proxies, libraries, and receiver-side mechanisms.
+
+### 5.2. Context in asynchronous processing
+
+Thread pools, coroutines, or background tasks may require an appropriate context-passing mechanism. A global variable holding the trace ID of the most recent request is not a safe way to correlate concurrent work.
+
+If context is reused improperly, logs/spans can be associated with a different request. Therefore, seeing an ID present is not enough; check whether the operation and timing make sense.
+
+### 5.3. Messages and long-lived tasks
+
+A message may be processed after the sending request has already finished. Timing relationships do not necessarily nest neatly like a synchronous call tree.
+
+Parenting or span links can be used depending on semantics and instrumentation support. Do not assume every asynchronous relationship must stretch the root span until all downstream work completes.
+
+## 6. Service: Application Identity in Tracing Data
+
+Service should reflect operationally meaningful application/component boundaries, such as:
 
 ```text
 frontend
@@ -178,17 +178,17 @@ checkout-api
 inventory-api
 ```
 
-Service có thể có nhiều instance, host, Pod và phiên bản. Các instance thay thế không nên làm tên service thay đổi liên tục.
+A service can have multiple instances, hosts, Pods, and versions. Replacing instances should not cause the service name to change continuously.
 
-### 6.1. Service khác hostname hoặc container ID
+### 6.1. Service is different from hostname or container ID
 
-Host và container nhận diện nơi thực thi ở một thời kỳ. Service nhận diện logic ứng dụng mà người vận hành muốn theo dõi qua nhiều lần triển khai.
+Hosts and containers identify where execution happened at a point in time. Service identifies the application logic that operators want to track across deployments.
 
-Một span có thể có service `checkout-api` và metadata container riêng. Không cần đưa container ID vào service để phân biệt hai instance.
+A span can have service `checkout-api` and separate container metadata. There is no need to put the container ID into the service name to distinguish two instances.
 
-### 6.2. Service, env và version bổ sung nhau
+### 6.2. Service, env, and version complement each other
 
-Ví dụ:
+For example:
 
 ```text
 service:checkout-api
@@ -196,21 +196,21 @@ env:lab
 version:lab-v1
 ```
 
-Datadog sử dụng những chiều này trong cách gắn tag thống nhất để hỗ trợ tương quan. Cách cấp chúng tùy thư viện và triển khai.
+Datadog uses these dimensions in Unified Service Tagging to support correlation. How they are supplied depends on the library and deployment.
 
-Giữ tên service nhất quán khi có nghĩa; dùng env phân biệt lab/prod và version nhận diện bản phát hành. Không gộp mọi service trong trace thành một tên để làm đường đi có vẻ thống nhất.
+Keep service names consistent where meaningful; use `env` to distinguish lab/prod and `version` to identify the release. Do not merge every service in a trace into one name just to make the path look uniform.
 
-### 6.3. Tên service phía dependency cần được đọc theo instrumentation
+### 6.3. Dependency-side service names must be read according to instrumentation
 
-Lời gọi tới database hoặc dịch vụ bên ngoài có thể được đặt service và các thuộc tính peer/dependency theo cách thư viện, schema và cấu hình hỗ trợ.
+Calls to a database or external service may be assigned a service name and peer/dependency attributes according to how the library, schema, and configuration support them.
 
-Không suy máy database có một Agent hoặc tracer chỉ vì có một client span ghi nhận lời gọi tới nó. Client span có thể được tạo hoàn toàn ở tiến trình gọi.
+Do not infer that a database host has an Agent or tracer installed solely because a client span recorded a call to it. A client span can be generated entirely inside the calling process.
 
-## 7. Operation: loại thao tác của span
+## 7. Operation: The Span's Operation Type
 
-Operation giúp nhóm những spans cùng loại công việc. Một số góc dữ liệu Datadog dùng span name/operation name để thể hiện chiều này theo mô hình instrumentation.
+Operation helps group spans of the same kind of work. Some Datadog views use span name/operation name to represent this dimension according to the instrumentation model.
 
-Ví dụ khái niệm:
+Conceptual examples:
 
 ```text
 HTTP server request
@@ -219,39 +219,39 @@ Database query
 Background task execution
 ```
 
-Giá trị cụ thể có thể là những tên do thư viện/framework tạo. Không bắt buộc mọi tracer dùng nguyên các chuỗi minh họa trên.
+Specific values may be names generated by the library/framework. Not every tracer is required to use the exact illustrative strings above.
 
-### 7.1. Operation nên ổn định theo loại công việc
+### 7.1. Operation should be stable by type of work
 
-Nếu operation đổi theo từng user ID hoặc URL đầy đủ, dữ liệu sẽ có rất nhiều tên thao tác và khó so sánh.
+If the operation changes per user ID or full URL, the data will have a huge number of operation names and become hard to compare.
 
-Chi tiết từng lần thực hiện nên ở thuộc tính phù hợp theo chính sách dữ liệu, không làm danh tính thao tác mới cho mọi request.
+Per-execution details belong in appropriate attributes according to data policy, rather than creating a new operation identity for every request.
 
-### 7.2. Operation không phải HTTP method trong mọi trường hợp
+### 7.2. Operation is not always an HTTP method
 
-Một operation HTTP có thể bao gồm nhiều method hoặc resource tùy instrumentation. Một custom operation cũng có thể là công việc không liên quan HTTP.
+An HTTP operation may encompass multiple methods or resources depending on instrumentation. A custom operation may also be non-HTTP work.
 
-Đọc operation cùng service và resource để biết nó đại diện điều gì, thay vì coi một nhãn riêng lẻ là mô tả đầy đủ.
+Read the operation together with service and resource to understand what it represents, rather than treating a single label as a complete description.
 
-## 8. Resource: công việc cụ thể trong một loại thao tác
+## 8. Resource: Specific Work Within an Operation Type
 
-Resource giúp phân biệt những đối tượng hoặc tuyến thực thi trong cùng operation. Với HTTP, resource thường liên quan method và route được chuẩn hóa theo thư viện hỗ trợ.
+Resource helps distinguish targets or execution paths within the same operation. For HTTP, resource typically relates to the method and normalized route according to the supported library.
 
-Ví dụ:
+Examples:
 
 ```text
-Operation: loại xử lý HTTP của framework
+Operation: framework HTTP handler type
 Resource: POST /checkout
 
-Operation: cùng loại xử lý HTTP
+Operation: same HTTP handler type
 Resource: GET /orders/{order_id}
 ```
 
-Đây là hai tài nguyên thao tác logic, không phải resource cloud như VM hoặc bucket.
+These are two logical operation resources, not cloud resources such as a VM or bucket.
 
-### 8.1. Chuẩn hóa route
+### 8.1. Route normalization
 
-Các URL:
+URLs such as:
 
 ```text
 GET /orders/1001
@@ -259,176 +259,176 @@ GET /orders/1002
 GET /orders/1003
 ```
 
-thường cần một nhóm route như `GET /orders/{order_id}` nếu mục tiêu là so hành vi endpoint. Giữ mọi mã riêng trong resource có thể làm tăng cardinality và che mất thống kê theo route.
+usually need a route group like `GET /orders/{order_id}` if the goal is to compare endpoint behavior. Keeping every individual ID in the resource can increase cardinality and obscure per-route statistics.
 
-Một route chuẩn hóa cần được nhận diện từ framework hoặc cấu hình phù hợp. Không thay thế mọi đoạn URL bằng regex rộng làm gộp các endpoint khác nghĩa mà chưa kiểm chứng.
+A normalized route should be recognized from the framework or an appropriate configuration. Do not replace all URL segments with broad regexes that merge semantically different endpoints without verification.
 
-### 8.2. Resource database
+### 8.2. Database resources
 
-Client spans database có thể biểu diễn resource bằng truy vấn hoặc dạng được chuẩn hóa theo instrumentation. Cần hiểu những gì được thu và khả năng che/chuẩn hóa của nguồn.
+Database client spans may represent resources using queries or a normalized form depending on instrumentation. You need to understand what is collected and the source's obfuscation/normalization capabilities.
 
-Không đưa mật khẩu, token hoặc dữ liệu cá nhân vào tên resource. Truy vấn chứa literal có thể cần kiểm soát riêng theo chính sách dữ liệu và khả năng thư viện.
+Do not include passwords, tokens, or personal data in resource names. Queries containing literals may require separate controls per data policy and library capabilities.
 
-### 8.3. Resource không tự là đơn vị nghiệp vụ hoàn chỉnh
+### 8.3. Resource is not by itself a complete business unit
 
-`POST /checkout` có thể tạo nhiều kết quả nghiệp vụ hoặc nhiều bước bất đồng bộ. Resource nhận diện thao tác, không tự định nghĩa “đơn hàng đã thanh toán thành công”.
+`POST /checkout` can produce multiple business outcomes or multiple asynchronous steps. Resource identifies the operation; it does not by itself define "order paid successfully."
 
-Nếu cần kết quả nghiệp vụ, dùng thuộc tính hoặc tín hiệu có hợp đồng phù hợp và hiểu điểm phát dữ liệu.
+If business outcomes are needed, use attributes or signals with an appropriate contract and understand where the data is emitted.
 
-## 9. Đọc service–operation–resource cùng nhau
+## 9. Reading Service–Operation–Resource Together
 
-Một bảng khái niệm:
+A conceptual table:
 
-| Service | Operation minh họa | Resource minh họa | Ý nghĩa |
+| Service | Illustrative Operation | Illustrative Resource | Meaning |
 | --- | --- | --- | --- |
-| `checkout-api` | Xử lý HTTP | `POST /checkout` | Nhận và xử lý endpoint checkout |
-| `checkout-api` | Thao tác nghiệp vụ | `validate_cart` | Kiểm tra giỏ hàng bên trong service |
-| `checkout-api` | Gọi HTTP client | Lời gọi tới payment endpoint | Phía checkout thực hiện lời gọi phụ thuộc |
-| `inventory-api` | Xử lý HTTP | `GET /inventory/{sku}` | Phía inventory xử lý request nhận được |
+| `checkout-api` | HTTP handling | `POST /checkout` | Receive and handle checkout endpoint |
+| `checkout-api` | Business operation | `validate_cart` | Validate cart inside the service |
+| `checkout-api` | HTTP client call | Call to payment endpoint | Checkout side makes a dependency call |
+| `inventory-api` | HTTP handling | `GET /inventory/{sku}` | Inventory side handles incoming request |
 
-Cột service của dependency spans thực tế có thể khác theo cách thư viện cấu hình; bảng chỉ minh họa cách đọc các chiều theo nghĩa.
+The actual service column for dependency spans may differ depending on how the library is configured; the table only illustrates how to read the dimensions semantically.
 
-Hai spans có thể cùng resource nhưng khác service. Hai spans cùng service và operation có thể khác resource. Những chiều này giúp phân nhóm nhưng không thay trace/span ID để liên kết từng lần thực thi.
+Two spans can share the same resource across different services. Two spans with the same service and operation can have different resources. These dimensions help with grouping, but do not replace trace/span IDs for linking individual executions.
 
-## 10. Timeline và việc không cộng mọi span
+## 10. Timeline and Not Summing Every Span
 
-Giả sử một span checkout bao ngoài dài 600 ms. Các thao tác con:
+Suppose an outer checkout span lasts 600 ms. Child operations:
 
-| Span | Bắt đầu tương đối | Kết thúc | Thời lượng | Quan hệ |
+| Span | Relative Start | End | Duration | Relationship |
 | --- | --- | --- | --- | --- |
-| Checkout request | 0 ms | 600 ms | 600 ms | Span bao ngoài |
-| Validate cart | 0 ms | 30 ms | 30 ms | Con của checkout |
-| Inventory call | 30 ms | 210 ms | 180 ms | Chạy song song với payment |
-| Payment call | 30 ms | 430 ms | 400 ms | Chạy song song với inventory |
-| Save order | 440 ms | 560 ms | 120 ms | Con của checkout |
+| Checkout request | 0 ms | 600 ms | 600 ms | Outer span |
+| Validate cart | 0 ms | 30 ms | 30 ms | Child of checkout |
+| Inventory call | 30 ms | 210 ms | 180 ms | Runs in parallel with payment |
+| Payment call | 30 ms | 430 ms | 400 ms | Runs in parallel with inventory |
+| Save order | 440 ms | 560 ms | 120 ms | Child of checkout |
 
-Cộng tất cả:
+Summing all durations:
 
 ```text
 600 + 30 + 180 + 400 + 120 = 1330 ms
 ```
 
-1330 ms không phải độ trễ request. Nó cộng cả thời gian span cha đã bao gồm span con và thời gian hai thao tác chạy song song.
+1330 ms is not the request latency. It double-counts the parent span duration that already includes child spans as well as the durations of two parallel operations.
 
-### 10.1. Đường chặn hoàn thành
+### 10.1. Critical path to completion
 
-Trong ví dụ, đoạn song song cần chờ payment 400 ms nếu kết quả của cả hai lời gọi đều bắt buộc. Inventory hoàn tất sớm hơn không làm tổng thời gian chờ của đoạn thành 580 ms.
+In the example, the parallel section must wait 400 ms for payment if the results of both calls are required. Inventory finishing earlier does not make the total wait time of that section 580 ms.
 
-Khái niệm đường thực thi ảnh hưởng thời gian hoàn thành giúp chọn nơi tối ưu. Một span con rất tốn thời gian có thể không luôn là thao tác duy nhất đang chặn kết quả.
+The concept of the execution path affecting completion time helps choose where to optimize. A very time-consuming child span may not always be the only operation blocking the result.
 
-### 10.2. Khoảng trống không tự là CPU
+### 10.2. Gaps are not automatically CPU
 
-Khoảng từ 430 đến 440 hoặc 560 đến 600 ms chưa được các span con trên mô tả. Có thể là xử lý chưa instrument, scheduling, chờ hoặc công việc khác.
+Intervals from 430 to 440 or 560 to 600 ms are not described by the child spans above. They may be uninstrumented processing, scheduling, waiting, or other work.
 
-Không coi toàn bộ phần ngoài child spans là thời gian CPU. Có thể cần custom spans, profiles hoặc dữ liệu runtime để hiểu.
+Do not treat the entire portion outside child spans as CPU time. Custom spans, profiles, or runtime data may be needed to understand it.
 
-### 10.3. Thời lượng bản thân và thời lượng bao gồm con
+### 10.3. Self duration and duration including children
 
-Một số góc phân tích có thể cung cấp các thống kê về phần thời gian của span hoặc các thao tác con theo khả năng hỗ trợ. Cần đọc định nghĩa, nhất là khi có chồng lấp và async.
+Some analysis views may provide statistics on a span's own time or child operations depending on supported capabilities. Read the definitions, especially when overlap and async exist.
 
-Không tự lấy thời lượng cha trừ tổng mọi con trong một trace song song rồi coi số âm hoặc số còn lại là kết quả có nghĩa.
+Do not simply subtract the sum of all children from the parent duration in a parallel trace and treat a negative or remaining number as a meaningful result.
 
-## 11. Span lỗi, trace lỗi và ảnh hưởng người dùng
+## 11. Error Spans, Error Traces, and User Impact
 
-Một span có thể ghi nhận lỗi hoặc exception theo instrumentation. Điều này cho biết thao tác đó gặp điều kiện được phân loại là lỗi, nhưng cần đọc kết quả trong ngữ cảnh.
+A span can record an error or exception depending on instrumentation. This indicates that the operation encountered a condition classified as an error, but the result must be read in context.
 
-Ví dụ:
+Example:
 
 ```text
-Request checkout
+Checkout request
 ├─ Payment attempt 1: timeout
-├─ Payment attempt 2: thành công
-└─ Kết quả request: thành công
+├─ Payment attempt 2: succeeded
+└─ Request result: succeeded
 ```
 
-Có lỗi attempt nhưng người dùng có thể nhận kết quả cuối thành công với độ trễ tăng. Ngược lại, lỗi nghiệp vụ có thể được trả theo cách ứng dụng không gắn error flag nếu hợp đồng instrumentation không coi đó là lỗi kỹ thuật.
+There was an attempt error, yet the user may receive a successful final result with increased latency. Conversely, a business error may be returned in a way where the application does not attach an error flag if the instrumentation contract does not treat it as a technical error.
 
-Đối chiếu:
+Cross-check:
 
-- Span nào lỗi và ở mốc nào.
-- Có retry hoặc xử lý phục hồi không.
-- Span request/result cuối biểu diễn điều gì.
-- Log và trạng thái nghiệp vụ có bổ sung thông tin gì.
+- Which span errored and at what point.
+- Whether there was a retry or recovery handling.
+- What the final request/result span represents.
+- What additional information logs and business status provide.
 
-Không đếm mọi error span thành request lỗi. Một request có thể có nhiều error spans và các lớp có thể ghi cùng một lỗi.
+Do not count every error span as a failed request. One request can have multiple error spans, and layers may record the same error.
 
-## 12. Dùng trace để điều tra cùng các tín hiệu khác
+## 12. Using Traces to Investigate Alongside Other Signals
 
-Một luồng điều tra thường là:
+A typical investigation flow is:
 
-1. Metrics cho biết độ trễ/lỗi/lưu lượng thay đổi ở phạm vi nào.
-2. Chọn traces của service/env/resource và khoảng thời gian phù hợp.
-3. Đọc parent–child cùng timeline để xác định thao tác đáng kiểm tra.
-4. Dùng logs liên quan để hiểu thông báo, retry và điều kiện cụ thể.
-5. Xem tài nguyên hoặc profiles khi câu hỏi còn nằm trong tiến trình.
-6. Đối chiếu version và sự kiện thay đổi trước khi kết luận.
+1. Metrics show in which scope latency/errors/traffic changed.
+2. Select traces for the appropriate service/env/resource and time range.
+3. Read parent–child relationships along with the timeline to identify operations worth inspecting.
+4. Use correlated logs to understand specific messages, retries, and conditions.
+5. Check resources or profiles when the question still lies inside the process.
+6. Cross-check versions and change events before drawing conclusions.
 
-Một trace chậm nhất không tự đại diện mọi request. Tập trace được tiếp nhận hoặc giữ để tìm có thể chịu các cơ chế lựa chọn khác với metrics tổng thể.
+The slowest single trace does not automatically represent all requests. The set of traces ingested or retained for search may be subject to selection mechanisms different from aggregate metrics.
 
-Dùng trace để hiểu cơ chế của những trường hợp quan sát được; dùng nguồn thống kê có hợp đồng phù hợp để đo mức phổ biến.
+Use traces to understand the mechanism of observed cases; use statistical sources with an appropriate contract to measure prevalence.
 
-## 13. Kiểm chứng bằng một thao tác tổng hợp
+## 13. Verification with a Synthetic Operation
 
-Chọn service lab đã có instrumentation phù hợp, tạo một số request hữu hạn với hành vi biết trước.
+Choose a lab service that already has appropriate instrumentation, and generate a finite number of requests with known behavior.
 
-### Trường hợp bình thường
+### Normal case
 
-Xác định span vào service, một child operation và một lời gọi phụ thuộc. Ghi service, operation, resource, trace ID và quan hệ parent theo thông tin thực tế.
+Identify the service entry span, a child operation, and a dependency call. Record the service, operation, resource, trace ID, and parent relationship according to actual data.
 
-### Trường hợp chậm
+### Slow case
 
-Tạo thời gian chờ có kiểm soát ở phụ thuộc thử. Kiểm tra span nào dài hơn và span cha thay đổi thế nào. Không kỳ vọng CPU phải tăng khi thay đổi chỉ tạo chờ.
+Introduce a controlled wait in a test dependency. Check which span gets longer and how the parent span changes. Do not expect CPU to increase when the change only introduces waiting.
 
-### Trường hợp retry
+### Retry case
 
-Nếu lab có hành vi retry, xác nhận số lần thử và kết quả cuối. Phân biệt error span của một attempt với request thất bại.
+If the lab has retry behavior, confirm the number of attempts and the final outcome. Distinguish an error span of a single attempt from a failed request.
 
-### Ranh giới service
+### Service boundary
 
-Kiểm tra spans hai phía có nằm trong cùng trace theo thiết kế không. Nếu mất liên kết, kiểm tra propagation thay vì đổi tên service.
+Verify whether spans on both sides belong to the same trace by design. If the link is broken, check propagation rather than changing the service name.
 
-### Tiêu chí quan sát
+### Observation criteria
 
-| Nội dung | Cần ghi |
+| Item | What to Record |
 | --- | --- |
-| Phạm vi | Organization, service/env/version và thời gian |
-| Trace | Định danh và công việc được theo dõi |
-| Span | Một thao tác cụ thể, thời điểm và duration |
-| Parent | Quan hệ được thể hiện và có qua service không |
-| Operation/resource | Giá trị thật cùng ý nghĩa, không suy từ tên chung |
-| Giới hạn | Span thiếu, sampling, dữ liệu chưa giữ hoặc quyền |
+| Scope | Organization, service/env/version, and time |
+| Trace | Identifier and tracked unit of work |
+| Span | A specific operation, start time, and duration |
+| Parent | Relationship shown and whether it crosses services |
+| Operation/resource | Actual values and meaning, not inferred from generic names |
+| Limitations | Missing spans, sampling, unretained data, or permissions |
 
-Không cần ghi ID thật vào mọi tài liệu chia sẻ. Giữ dữ liệu được phép, query và bằng chứng cần cho việc tái hiện.
+Do not record real IDs in every shared document. Keep only permitted data, queries, and evidence needed for reproduction.
 
-## 14. Những lỗi hiểu khái niệm thường gặp
+## 14. Common Conceptual Misconceptions
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate Understanding |
 | --- | --- |
-| Một trace luôn bằng một lần người dùng bấm nút | Instrumentation có ranh giới công việc riêng |
-| Span dài nghĩa CPU làm việc suốt thời gian đó | Span có thể gồm nhiều loại chờ |
-| Parent là tên service phía trước | Parent là một span cụ thể |
-| Root trong service luôn là root toàn trace | Nó có thể có parent từ service khác |
-| Cùng service tự nối thành trace | Cần ngữ cảnh tracing hợp lệ |
-| Resource là máy hoặc cloud resource | Trong span, nó phân biệt công việc theo mô hình APM |
-| Operation nên chứa URL/request ID cụ thể | Cần tên loại thao tác ổn định |
-| Cộng mọi span ra tổng latency | Có lồng nhau và chạy song song |
-| Không có child span nghĩa không có công việc bên trong | Instrumentation có thể chưa thấy đoạn đó |
-| Error child span đồng nghĩa request cuối lỗi | Retry hoặc xử lý phục hồi có thể đổi kết quả |
-| Có trace ID trong log nghĩa trace chắc chắn còn tìm được | Thu thập, lưu giữ, định dạng và quyền còn ảnh hưởng |
+| One trace always equals one user button click | Instrumentation has its own work boundaries |
+| A long span means the CPU worked the entire time | A span can include many types of waiting |
+| Parent is the upstream service name | Parent is a specific span |
+| A local root in a service is always the global trace root | It may have a parent from another service |
+| Same service automatically connects into a trace | Valid tracing context is required |
+| Resource is a machine or cloud resource | In a span, it distinguishes work according to the APM model |
+| Operation should contain the specific URL/request ID | A stable operation-type name is needed |
+| Summing all spans gives total latency | Nesting and parallel execution exist |
+| No child spans means no work inside | Instrumentation may not observe that segment |
+| A child error span means the final request failed | Retries or recovery handling can change the outcome |
+| Having a trace ID in logs means the trace is guaranteed to be searchable | Collection, retention, formatting, and permissions also affect availability |
 
-## 15. Bài thực hành phân tích mô hình trace
+## 15. Practice Exercise: Analyzing the Trace Model
 
-Trong một trace lab hoặc mô hình được giao:
+In a lab trace or assigned model:
 
-1. Viết công việc mà trace đại diện và ranh giới chưa được quan sát.
-2. Chọn ba spans, mô tả service, operation và resource của từng span.
-3. Vẽ quan hệ parent–child, chỉ ra một quan hệ qua ranh giới service nếu có.
-4. Phân biệt root toàn trace với điểm bắt đầu cục bộ của service.
-5. Dùng timeline để chỉ ra lồng nhau hoặc song song.
-6. Giải thích vì sao tổng mọi duration không phải latency request.
-7. Chọn một khoảng thời gian chưa giải thích được và tín hiệu cần bổ sung.
-8. Kiểm tra một error span trong ngữ cảnh kết quả cuối.
-9. Nêu cách chuẩn hóa resource để không tạo giá trị riêng cho mọi request.
-10. Ghi giới hạn của trace được giữ và không dùng nó để suy quy mô toàn traffic ngoài bằng chứng.
+1. Write down the unit of work the trace represents and any unobserved boundaries.
+2. Pick three spans and describe the service, operation, and resource of each.
+3. Draw the parent–child relationships, pointing out one cross-service relationship if present.
+4. Distinguish the global trace root from a service's local starting point.
+5. Use the timeline to point out nesting or parallelism.
+6. Explain why the sum of all durations is not the request latency.
+7. Identify an unexplained time gap and the signal needed to supplement it.
+8. Inspect an error span in the context of the final outcome.
+9. Describe how to normalize the resource so a unique value is not created for every request.
+10. Document the limitations of the retained trace and avoid using it to extrapolate full traffic volume beyond the evidence.
 
-Bài học hoàn tất khi người học đọc được ai thực hiện thao tác gì, thao tác liên hệ với công việc nào và thời gian có nghĩa ra sao. Mô hình trace–span cùng service, operation và resource giúp sử dụng Datadog APM để thu hẹp điều tra bằng đường thực thi thực tế, đồng thời giữ rõ giới hạn của instrumentation và tập dữ liệu đang có.
+This lesson is complete when you can read who performed what operation, which unit of work the operation relates to, and what the timing means. The trace–span model along with service, operation, and resource helps you use Datadog APM to narrow investigations using actual execution paths, while keeping clear the limits of instrumentation and the available dataset.

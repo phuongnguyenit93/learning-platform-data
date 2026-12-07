@@ -1,120 +1,120 @@
-# Liên kết prompt, phiên bản và kết quả thực thi
+# Linking Prompts, Versions, and Execution Outcomes
 
-Sau một thay đổi prompt, ứng dụng AI có thể trả lời dài hơn, tốn thêm tokens hoặc giảm chất lượng ở một nhóm câu hỏi. Nếu trace chỉ có tên model và output, đội vận hành khó biết kết quả đó được tạo bởi template nào, bản nào và với context gì.
+After a prompt change, an AI application may generate longer answers, consume more tokens, or drop in quality on a subset of questions. If traces only capture the model name and output, operations teams struggle to tell which template, which revision, and which context produced that result.
 
-Liên kết cần xây dựng là: một lời gọi model cụ thể dùng một prompt template và phiên bản xác định, được điền bằng biến của lượt đó, chạy cùng một cấu hình model/ứng dụng, rồi sinh output và các số liệu liên quan. Prompt Tracking của Datadog hỗ trợ gắn thông tin prompt với LLM spans để điều tra và so sánh. [Prompt Tracking](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/).
+The link to establish is: a specific model call uses a defined prompt template and version, populated with that turn's variables, executed under a model/application configuration, and produces outputs and associated metrics. Datadog Prompt Tracking supports attaching prompt information to LLM spans for investigation and comparison. [Prompt Tracking](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/).
 
-Bài này dùng trợ lý trả lời câu hỏi chính sách lab làm ví dụ. Template và dữ liệu đều giả định; các fragments chỉ minh họa instrumentation, không ngầm tạo prompt hoặc thay đổi traffic trong một tài khoản Datadog.
+This lesson uses a lab policy Q&A assistant as an example. Both templates and data are synthetic; the code fragments only illustrate instrumentation and do not implicitly create prompts or alter traffic in a Datadog account.
 
-## 1. Tách các định danh trước khi thêm tags
+## 1. Separate Identifiers Before Adding Tags
 
-| Thành phần | Vai trò | Ví dụ minh họa |
+| Component | Role | Illustrative example |
 |---|---|---|
-| Application identity | Nhóm ứng dụng AI đang quan sát | `ml_app=policy-assistant-lab` |
-| Prompt ID | Tên logic ổn định cho một nhiệm vụ prompt | `policy-answer` |
-| Prompt version | Phân biệt nội dung template/revision trong quy trình | `2.1.0` |
-| Variables | Giá trị được điền cho một lần gọi | Câu hỏi và context của lượt lab |
-| Application release | Bản code/config ứng dụng | `version=release-42` |
-| Model/config | Model thực tế và tham số inference | Model name, temperature, output limit |
-| Execution identity | Lượt và span đã thực hiện lời gọi | Trace ID, span ID, request correlation |
-| Evaluation identity | Cách kết quả được đánh giá | Dataset/rubric/evaluator version khi có |
+| Application identity | Group of the AI application being observed | `ml_app=policy-assistant-lab` |
+| Prompt ID | Stable logical name for a prompt task | `policy-answer` |
+| Prompt version | Distinguishes template/revision contents in the workflow | `2.1.0` |
+| Variables | Values populated for a single invocation | Question and context of the lab turn |
+| Application release | Application code/config release | `version=release-42` |
+| Model/config | Actual model and inference parameters | Model name, temperature, output limit |
+| Execution identity | Turn and span that executed the call | Trace ID, span ID, request correlation |
+| Evaluation identity | How the outcome was evaluated | Dataset/rubric/evaluator version when present |
 
-Application release và prompt version có thể thay độc lập. Một release có thể dùng hai prompt versions khi rollout; cùng một prompt version có thể được chạy bởi nhiều releases.
+Application release and prompt version can change independently. One release may serve two prompt versions during a rollout; the same prompt version may run across multiple releases.
 
-Không dùng một tag `version` chung rồi để người đọc đoán đó là code hay prompt. Giữ `version` vận hành theo quy ước dịch vụ, còn prompt metadata dùng cấu trúc riêng và định danh rõ.
+Do not use one generic `version` tag and leave readers guessing whether it means code or prompt. Keep operational `version` following service conventions, while prompt metadata uses its own structure and explicit identifiers.
 
-### Prompt ID là nhiệm vụ, không phải câu hỏi của người dùng
+### Prompt ID Is the Task, Not the User Question
 
-`policy-answer` có thể phục vụ nhiều câu hỏi. Nếu lấy toàn bộ câu hỏi làm prompt ID hoặc tên span, danh sách sẽ phình ra, khó gộp dữ liệu và có thể chứa thông tin nhạy cảm.
+`policy-answer` can serve many questions. Using the full question as the prompt ID or span name causes lists to explode, hinders aggregation, and risks leaking sensitive information.
 
-Nếu workflow có prompt lập kế hoạch và prompt tổng hợp, đặt ID khác nhau khi chúng có nhiệm vụ khác nhau. Giữ phạm vi ID nhất quán trong application; không đổi ID chỉ vì có thêm một người dùng hoặc một request mới.
+If a workflow has a planning prompt and a synthesis prompt, assign different IDs when their tasks differ. Keep ID scope consistent within the application; do not change the ID just because a new user or new request arrives.
 
-### Deployment label không đủ mô tả bản thực thi
+### Deployment Labels Alone Do Not Describe Execution Versions
 
-Tên như `production`, `latest` hoặc một nhãn rollout là lựa chọn phục vụ phiên bản, có thể đổi theo thời gian. Hồ sơ của một model call cần phiên bản/content thực được chọn, không chỉ nhãn người vận hành yêu cầu.
+Names like `production`, `latest`, or a rollout label are version-selection targets that shift over time. The record of a model call needs the actual resolved version/content, not just the label requested by the caller.
 
-Ví dụ request A và B cùng nhãn production nhưng ở hai thời điểm khác nhau có thể dùng hai revisions. Một lần fallback cục bộ cũng không nên bị gắn metadata như thể dùng thành công bản từ registry.
+For example, requests A and B both carry the production label yet run at different times using two different revisions. A local fallback should likewise never be tagged as though it successfully used a revision from the registry.
 
-## 2. Template, variables và input cuối cùng là các lớp khác nhau
+## 2. Templates, Variables, and Final Inputs Are Distinct Layers
 
-Template minh họa:
+Illustrative template:
 
 ```text
-Dựa trên tài liệu lab dưới đây, trả lời ngắn bằng tiếng Việt.
-Nếu tài liệu không đủ, nêu rõ phần chưa biết.
-Câu hỏi: {{question}}
-Tài liệu: {{context}}
+Based on the lab document below, answer briefly in Vietnamese.
+If the document is insufficient, state clearly what is unknown.
+Question: {{question}}
+Document: {{context}}
 ```
 
-Variables của một lượt:
+Variables for one turn:
 
 ```json
 {
-  "question": "Dịch vụ demo bảo trì vào thời gian nào?",
-  "context": "Tài liệu lab: lịch bảo trì demo là tối thứ Bảy."
+  "question": "When is the demo service maintenance window?",
+  "context": "Lab document: demo maintenance is scheduled for Saturday evening."
 }
 ```
 
-Input model nhận là kết quả render, có thể được bổ sung messages hệ thống, conversation history, tool schemas hoặc định dạng riêng của client. Các lớp đó phải được hiểu khi tái hiện một run.
+The input received by the model is the rendered result, potentially augmented with system messages, conversation history, tool schemas, or client-specific formatting. Those layers must be understood when reproducing a run.
 
 ```mermaid
 flowchart LR
-    P[Prompt ID và template revision] --> R[Render theo renderer của ứng dụng]
-    V[Variables của lượt] --> R
-    H[History, context và tool definitions nếu có] --> M[Payload model thực tế]
+    P[Prompt ID and template revision] --> R[Render via application renderer]
+    V[Turn variables] --> R
+    H[History, context, and tool definitions if any] --> M[Actual model payload]
     R --> M
-    C[Model và runtime config] --> L[LLM span]
+    C[Model and runtime config] --> L[LLM span]
     M --> L
-    L --> O[Output, usage, latency và error]
-    O --> E[Evaluation hoặc feedback nếu có]
+    L --> O[Output, usage, latency, and errors]
+    O --> E[Evaluation or feedback if any]
 ```
 
-Thay câu hỏi hoặc retrieval context không nhất thiết là thay template. Nếu version được tạo từ toàn bộ prompt đã điền, mỗi request có thể trở thành một “version” riêng và mất khả năng so sánh template.
+Changing the question or retrieval context does not mean changing the template. If a version were computed from the fully populated prompt, every request would become its own "version", losing the ability to compare templates.
 
-Ngược lại, cùng template và variables nhưng history/tool schemas khác nhau có thể làm model nhận payload khác. Vì vậy, prompt version là một phần của hồ sơ thực thi, chưa đủ để giải thích mọi khác biệt output.
+Conversely, identical templates and variables paired with different history/tool schemas pass different payloads to the model. Therefore, prompt version is one part of the execution record and not enough on its own to explain every output difference.
 
-### Giữ một nguồn sự thật cho formatting và tracking
+### Keep a Single Source of Truth for Formatting and Tracking
 
-Bộ variables dùng để ghi metadata phải đúng với bộ đã dùng render. Đừng render với context mới rồi annotate context cũ; metadata trông đầy đủ nhưng không thể giải thích output.
+The variables recorded as metadata must match the exact set used for rendering. Never render with new context and annotate with old context; metadata will look complete yet fail to explain the output.
 
-Nếu nội dung đi qua bước trim, thêm instructions hoặc chuyển đổi thành chat messages, ghi rõ biến đổi cần thiết. Thao tác instrumentation nên quan sát data flow hiện có, không tùy tiện đổi prompt để dễ gắn metadata.
+If content goes through trimming, extra instructions, or conversion into chat messages, document the transformations involved. Instrumentation should observe the existing data flow rather than arbitrarily rewriting prompts just to make metadata easier to attach.
 
-## 3. Version theo nội dung và version do ứng dụng đặt
+## 3. Content-Based Versions vs. Application-Assigned Versions
 
-Datadog hỗ trợ version tự sinh từ template/chat-template khi không cung cấp version tường minh; khi có version label, hệ thống dùng label được cung cấp. [Prompt version tracking](https://docs.datadoghq.com/llm_observability/instrument/sdk/#version-tracking).
+Datadog supports auto-generating versions from templates/chat-templates when no explicit version is provided; when a version label is provided, the system uses the supplied label. [Prompt version tracking](https://docs.datadoghq.com/llm_observability/instrument/sdk/#version-tracking).
 
-| Cách quản lý | Hữu ích khi | Trách nhiệm cần giữ |
+| Management approach | Useful when | Responsibility to maintain |
 |---|---|---|
-| Version theo nội dung template | Muốn nhận ra thay đổi nội dung mà không gán nhãn thủ công | Gửi template ổn định, tách biến động khỏi template |
-| Version label do ứng dụng đặt | Đã có release process cho prompts | Không tái dùng cùng label cho nội dung khác trong cùng phạm vi |
-| Revision từ prompt registry | Ứng dụng đã lấy prompts qua registry | Ghi bản resolve thực tế và trạng thái fallback/rollout phù hợp |
+| Template content-based version | You want to detect content edits without manual labeling | Send a stable template, keeping dynamic values separate |
+| Application-assigned version label | You already have a release process for prompts | Never reuse the same label for different content in the same scope |
+| Revision from prompt registry | The app already fetches prompts via a registry | Record the actually resolved revision and proper fallback/rollout status |
 
-Không tự giả định thuật toán/hash do bạn viết giống version tự sinh của Datadog. Nếu thêm content digest nội bộ để kiểm tra consistency, đặt tên và định nghĩa riêng; nó hỗ trợ điều tra, không thay thế field version của sản phẩm.
+Do not assume a custom hash/algorithm you write matches Datadog's auto-generated version. If you add an internal content digest to verify consistency, give it a distinct name and definition; it supports investigation rather than replacing the product's version field.
 
-### Giữ label và nội dung nhất quán
+### Keep Labels and Content Consistent
 
-Trong quy trình ứng dụng, nên coi một ID–version đã phát hành là một revision có nội dung được lưu lại. Khi template đổi ý nghĩa hoặc cấu trúc, tạo revision mới theo quy ước. Nếu dùng lại label cũ cho nội dung mới, chart theo version có thể trộn hai hành vi mà người điều tra không biết.
+In application workflows, treat a published ID–version pair as an immutable revision whose content is preserved. When a template changes meaning or structure, create a new revision per convention. If an old label is reused for new content, per-version charts will mix two behaviors without alerting investigators.
 
-Các thay đổi nhỏ về whitespace có thể tạo khác biệt nội dung tùy cách quản lý version. Quyết định normalization cần có định nghĩa, không chuẩn hóa tùy lúc rồi mong lịch sử so sánh luôn nhất quán.
+Minor whitespace edits may register as content differences depending on version management. Decide normalization explicitly rather than normalizing inconsistently and expecting historical comparisons to stay clean.
 
-Những thứ nên ghi riêng để tránh nhập nhằng:
+Items to record separately to avoid ambiguity:
 
 ```text
-prompt_id và prompt_revision
+prompt_id and prompt_revision
 application_release
 model_name/provider/config revision
-retrieval_index/document snapshot nếu có
+retrieval_index/document snapshot if present
 orchestration/tool schema revision
-renderer/config revision nếu ảnh hưởng payload
+renderer/config revision if it affects the payload
 ```
 
-Đây là gợi ý hồ sơ của hệ thống. Không phải mọi trường đều là built-in facet hoặc metric dimension của Datadog.
+These are system record suggestions. Not every field is a built-in facet or metric dimension in Datadog.
 
-## 4. Gắn prompt vào đúng LLM span
+## 4. Attach Prompts to the Right LLM Span
 
-Một workflow có thể gọi model ba lần: chọn kế hoạch, kiểm tra tool result và viết câu trả lời. Root có một tag prompt version sẽ không đủ nếu mỗi call dùng template khác nhau.
+A workflow can call the model three times: choosing a plan, checking tool results, and writing the answer. Having a single prompt version tag on the root is insufficient when each call uses a different template.
 
-Gắn structured prompt metadata tại phạm vi lời gọi inference tương ứng:
+Attach structured prompt metadata at the scope of the corresponding inference call:
 
 ```text
 workflow: answer_question
@@ -123,19 +123,19 @@ workflow: answer_question
 └── llm: answer        prompt=policy-answer@2.1.0
 ```
 
-Prompt ID/version của span `answer` phải đi cùng output/usage/latency của chính inference đó. Có thể bổ sung metadata tóm tắt ở root cho tra cứu, nhưng root không thay cho việc gắn từng call.
+The prompt ID/version on the `answer` span must align with the output/usage/latency of that exact inference. You can add summary metadata on the root for lookup, but the root does not replace per-call attachment.
 
-`annotation_context` liên kết metadata với LLM spans được tạo bên trong phạm vi; nó không tự tạo một LLM span. Vì vậy, cần auto instrumentation của client được hỗ trợ hoặc manual LLM instrumentation phù hợp. [Tracking prompt usage](https://docs.datadoghq.com/llm_observability/configure/prompt_management/#track-prompt-usage).
+`annotation_context` binds metadata to LLM spans created within its scope; it does not create an LLM span by itself. Thus, you still need supported client auto-instrumentation or proper manual LLM instrumentation. [Tracking prompt usage](https://docs.datadoghq.com/llm_observability/configure/prompt_management/#track-prompt-usage).
 
-Đặt scope gần call để tránh prompt A bị áp vào call B. Với nhiều inference trong vòng hội thoại, kiểm tra từng lần provider call, không chỉ lần đầu. Với async/parallel branches, xác nhận context của từng task và parent relationships trên dữ liệu lab.
+Keep the scope tight around the call so prompt A does not leak onto call B. With multiple inferences across a conversation turn, inspect every provider call, not only the first. With async/parallel branches, verify each task's context and parent relationships on lab data.
 
-## 5. Ví dụ tracking một prompt cục bộ
+## 5. Example of Tracking a Local Prompt
 
-Ví dụ Python minh họa một template có hai biến. SDK Agent Observability phải được khởi tạo trước đó, đúng site/application và đường export. Các snippets không thực hiện setup credentials hoặc triển khai model client.
+This Python example demonstrates a template with two variables. The Agent Observability SDK must already be initialized with the right site/application and export path. These snippets do not set up credentials or implement a model client.
 
-`model_adapter` là adapter của ứng dụng lab: nhận messages và config, trả `text` cùng `usage` nếu có. Nó không phải một API model chuẩn do Datadog cung cấp. Dữ liệu truyền vào chỉ là dữ liệu lab được phép ghi.
+`model_adapter` is the lab application's adapter: it accepts messages and config, returning `text` and `usage` if present. It is not a standard model API provided by Datadog. Passed data must be lab data permitted for capture.
 
-### Render và metadata cùng xuất phát từ template
+### Rendering and Metadata Both Derive From the Template
 
 ```python
 import re
@@ -195,262 +195,262 @@ def answer_lab_question(question, context):
         return invoke_lab_model([{"role": "user", "content": rendered}])
 ```
 
-Renderer trong fragment chỉ hỗ trợ cú pháp placeholder đơn giản của lab và thay thế một lần trên template. Ứng dụng thật nên giữ renderer/templating library đã có; instrumentation không phải lý do tự thay engine render. Nếu thiếu biến, cần xử lý lỗi theo contract ứng dụng, không tự chèn chuỗi rỗng rồi giấu vấn đề.
+The renderer in this fragment only handles the lab's simple placeholder syntax and performs a single pass over the template. Real applications should keep their existing renderer/templating library; instrumentation is not a reason to swap templating engines. Missing variables should be handled as errors per the app contract rather than silently inserting empty strings and masking bugs.
 
-Decorator tạo LLM span; annotation context gắn prompt metadata cho span được tạo khi gọi `invoke_lab_model`. Nếu provider đã được instrument tự động, không dùng thêm decorator cho cùng inference; đặt annotation scope quanh call tự động phù hợp. [SDK prompt annotations](https://docs.datadoghq.com/llm_observability/instrument/sdk/#prompt-tracking).
+The decorator creates the LLM span; the annotation context attaches prompt metadata to the span created when calling `invoke_lab_model`. If the provider is already auto-instrumented, do not add a decorator around the same inference; wrap the auto-instrumented call in the annotation scope instead. [SDK prompt annotations](https://docs.datadoghq.com/llm_observability/instrument/sdk/#prompt-tracking).
 
-`prompt_source` và `journey` là tags tùy biến của ví dụ. Model `lab-model-v1` là placeholder cho adapter lab. Khi dùng provider thật, ghi identity/config thật và chỉ lấy usage có căn cứ; không giữ model name giả để phân tích production.
+`prompt_source` and `journey` are custom tags in this example. Model `lab-model-v1` is a placeholder for the lab adapter. With real providers, record the actual identity/config and only take grounded usage; never keep a fake model name in production analysis.
 
-### Vì sao không ghi prompt metadata sau khi call đã kết thúc?
+### Why Not Record Prompt Metadata After the Call Finishes?
 
-Khi annotation xảy ra ngoài active span hoặc trong context khác, dữ liệu có thể không gắn tới inference mong muốn. Đặt metadata ở scope ngay trước call và kiểm tra trên span thực tế.
+When annotation happens outside an active span or in a different context, data may fail to attach to the target inference. Place metadata in a scope immediately surrounding the call and verify on the actual span.
 
-Không để một global mutable dictionary chứa variables của tất cả requests. Hai requests chạy đồng thời có thể làm metadata của câu hỏi này ghi vào output của câu hỏi khác. Tạo bộ variables và metadata theo từng lượt, giữ lifecycle tương ứng với call.
+Do not hold a global mutable dictionary storing variables for all requests. Concurrent requests can overwrite metadata so question A's variables attach to question B's output. Construct variables and metadata per turn, scoped to the call lifecycle.
 
-### Đối chiếu ba lớp trong một run
+### Cross-Checking Three Layers in One Run
 
 ```text
-Template: còn placeholders question/context
-Variables: đúng giá trị của lượt lab
-LLM input: đúng kết quả render và các messages thực tế được gửi
+Template: still retains question/context placeholders
+Variables: exact values of the lab turn
+LLM input: exact rendered result and actual messages sent
 ```
 
-Nếu template metadata dùng bản mới nhưng rendered input lấy từ cache bản cũ, trace có thể gắn sai version dù model vẫn trả lời bình thường. Đây là lý do cần kiểm chứng data flow, không chỉ xem field version có xuất hiện.
+If template metadata uses a new version while rendered input comes from an old cache, traces can carry the wrong version even though the model answers normally. This is why you verify data flow rather than merely checking that a version field is populated.
 
-## 6. Prompt Management là một nguồn prompt, không phải điều kiện bắt buộc
+## 6. Prompt Management Is a Prompt Source, Not a Prerequisite
 
-Prompt Tracking có thể dùng cho prompts nằm trong code/config hiện có. Prompt Management bổ sung registry để tạo, chọn và lấy các versions; hai khả năng có nhiệm vụ khác nhau. Chỉ thêm tracking không yêu cầu ứng dụng phải chuyển nguồn prompt sang registry. [Prompt retrieval and tracking](https://docs.datadoghq.com/llm_observability/configure/prompt_management/).
+Prompt Tracking works for prompts stored in existing code/config. Prompt Management adds a registry to create, select, and fetch versions; the two capabilities serve different roles. Adding tracking alone does not force an application to migrate its prompt source to a registry. [Prompt retrieval and tracking](https://docs.datadoghq.com/llm_observability/configure/prompt_management/).
 
-Nếu ứng dụng đã dùng managed prompts, cần ghi đúng revision resolve theo environment, targeting hoặc lựa chọn exact version. Không chỉ ghi tham số mà caller yêu cầu rồi suy ra đó chắc chắn là revision đã thực thi.
+If the app already uses managed prompts, record the exact revision resolved via environment, targeting, or exact version selection. Do not log only the parameter requested by the caller and assume that was definitively the executed revision.
 
-Các câu hỏi vận hành cần trả lời:
+Operational questions to answer:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 |---|---|
-| Caller chọn environment/label hay exact revision? | Hai cơ chế có thể phục vụ phiên bản khác nhau |
-| Revision thực đã resolve là gì? | Đối chiếu với output của từng inference |
-| Có cache hoặc local fallback không? | Bản dùng có thể khác lựa chọn mong muốn |
-| Configuration model có được lấy cùng prompt không? | Template đúng nhưng inference config có thể khác |
-| Có transformation sau format không? | Metadata tự động có thể cần annotation rõ ràng |
+| Did the caller select an environment/label or exact revision? | Both mechanisms can serve different versions |
+| Which actual revision was resolved? | Match against the output of each inference |
+| Is there caching or a local fallback? | The version used may differ from the intended selection |
+| Is model configuration fetched alongside the prompt? | The template may match while inference config differs |
+| Are transformations applied after formatting? | Automatic metadata may require explicit annotation |
 
-### Transformation có thể làm mất liên kết tự động
+### Transformations Can Break Automatic Linking
 
-Ở đường Python được hỗ trợ, managed prompt đã format có thể được liên kết tự động khi được truyền trực tiếp tới client đã instrument. Nếu copy, nối thêm chuỗi, rebuild messages hoặc thêm conversation/tool messages, dùng scope annotation phù hợp và cùng bộ variables đã format. Với Node.js, theo cách annotation tương ứng của SDK. [Track managed prompt usage](https://docs.datadoghq.com/llm_observability/configure/prompt_management/#track-prompt-usage).
+In supported Python paths, formatted managed prompts can be linked automatically when passed directly to an instrumented client. If you copy, concatenate strings, rebuild messages, or append conversation/tool messages, use an appropriate annotation scope with the same formatted variables. For Node.js, follow the SDK's corresponding annotation pattern. [Track managed prompt usage](https://docs.datadoghq.com/llm_observability/configure/prompt_management/#track-prompt-usage).
 
-Đặc biệt trong hội thoại nhiều lượt, lần provider call sau vẫn cần liên kết đúng prompt. Việc call đầu đã có metadata không chứng minh call sau khi thêm tool result cũng được gắn chính xác.
+Especially in multi-turn conversations, subsequent provider calls still need the right prompt link. Knowing the first call had metadata does not prove later calls after appending tool results are also linked accurately.
 
-### Ghi fallback đúng nghĩa
+### Record Fallbacks Accurately
 
-Nếu ứng dụng dùng template cục bộ do registry không khả dụng, hồ sơ cần cho biết source/fallback và revision của nội dung thực. Không gán revision registry được yêu cầu cho output của fallback khác nội dung.
+If an app falls back to a local template because the registry is unavailable, the execution record must show the source/fallback and revision of the actual content. Never assign the requested registry revision to output produced by a different fallback template.
 
-Quy ước metadata có thể là `prompt_source=local_fallback`, cùng fallback revision nội bộ. Đây là convention của ứng dụng; phải kiểm tra trường SDK thực tế đang cung cấp và kết hợp metadata phù hợp, không giả định mọi SDK tự có cùng tags.
+A metadata convention might be `prompt_source=local_fallback` paired with an internal fallback revision. This is an application convention; inspect actual fields supported by your SDK and pair metadata properly rather than assuming every SDK provides identical tags.
 
-Cũng không coi lấy prompt thành công là đã tạo trace. Retrieval có thể hoạt động riêng, nhưng liên kết với LLM spans cần Agent Observability và instrumentation tương ứng được bật.
+Also do not treat successful prompt retrieval as having created a trace. Retrieval may succeed independently, while linking to LLM spans requires Agent Observability and corresponding instrumentation to be enabled.
 
-## 7. Liên kết kết quả ở đúng cấp độ
+## 7. Link Outcomes at the Right Granularity
 
-Một LLM span nên cho phép xem prompt revision cùng:
+An LLM span should let you view the prompt revision alongside:
 
-- Input/messages và variables trong phạm vi được phép quan sát.
-- Output hoặc loại kết thúc: hoàn tất, lỗi, hủy, stream chưa đầy đủ.
-- Model/provider và config thực được dùng.
-- Usage/timing/error được instrumentation thu có căn cứ.
-- Evaluation hoặc feedback có correlation đúng khi đã cấu hình.
+- Input/messages and variables within permitted observability scope.
+- Output or completion type: completed, errored, cancelled, incomplete stream.
+- Actual model/provider and configuration used.
+- Grounded usage/timing/errors captured by instrumentation.
+- Properly correlated evaluations or feedback when configured.
 
-Không thay error kỹ thuật bằng một score chất lượng, hoặc coi call không exception là câu trả lời đúng. Một response có thể nhanh, ít tokens nhưng bỏ sót thông tin bắt buộc; một response chậm có thể do retrieval/tool chứ không do template generation.
+Do not substitute a quality score for technical errors, or treat an exception-free call as a correct answer. A response may be fast and use few tokens yet omit mandatory facts; a slow response may come from retrieval/tools rather than template generation.
 
-### Một lượt có retries hoặc fallback model
+### Turns With Retries or Fallback Models
 
-Nếu attempt đầu fail và attempt sau pass, prompt metadata cần theo đúng mỗi call. Nếu retry giữ nguyên template/variables, cùng revision có nhiều inference là hợp lý. Nếu fallback model dùng template hay config khác, ghi sự khác biệt thay vì gộp mọi attempt vào nhãn ban đầu.
+If the first attempt fails and the next passes, prompt metadata must follow each call accurately. If a retry keeps the same template/variables, multiple inferences sharing the same revision make sense. If a fallback model uses a different template or config, record that difference instead of merging all attempts under the initial label.
 
-Tổng usage/cost của workflow phải xem các calls thực tế và phần dữ liệu có sẵn. Không chỉ lấy usage của output cuối; cũng không cộng trùng các spans cùng đại diện một inference.
+Workflow total usage/cost must reflect actual calls and available data. Do not take only the final output's usage; likewise, do not double-count spans representing the same inference.
 
-### Evaluation cũng có phiên bản riêng
+### Evaluations Have Their Own Versions
 
-Một thay đổi evaluator/rubric có thể làm pass rate đổi dù prompt không đổi. Khi so sánh chất lượng theo prompt version, giữ thông tin evaluator, dataset/slice và cách tính score.
+Changing an evaluator/rubric can alter pass rates even when prompts did not change. When comparing quality by prompt version, keep track of the evaluator, dataset/slice, and scoring method.
 
-Datadog giữ phiên bản cho custom evaluators và gắn evaluator version với kết quả tương ứng. Prompt version và evaluator version không phải cùng một trường. [Evaluator versions](https://docs.datadoghq.com/llm_observability/investigate/evaluations/llm_as_a_judge_evaluations/evaluator_versions/).
+Datadog tracks versions for custom evaluators and attaches evaluator versions to corresponding results. Prompt version and evaluator version are distinct fields. [Evaluator versions](https://docs.datadoghq.com/llm_observability/investigate/evaluations/llm_as_a_judge_evaluations/evaluator_versions/).
 
-Feedback người dùng cần được gắn với lượt/câu trả lời cụ thể, không chỉ session chung. Một hội thoại có thể đã dùng nhiều prompts và revisions trước khi người dùng phản hồi.
+User feedback should be tied to a specific turn/answer rather than only a broad session. A conversation may have used multiple prompts and revisions before the user submitted feedback.
 
-## 8. Tái hiện một run không đồng nghĩa output chắc chắn giống hệt
+## 8. Reproducing a Run Does Not Guarantee Identical Output
 
-Muốn tái hiện có ích, lưu hoặc có cách truy xuất theo quyền:
+For useful reproduction, store or maintain authorized retrieval for:
 
 ```text
-Prompt template/revision và variables
-Messages/history/tool definitions cần thiết
-Model/config và provider revision khi có thông tin
-Retrieval sources/document versions hoặc snapshot phù hợp
+Prompt template/revision and variables
+Necessary messages/history/tool definitions
+Model/config and provider revision when available
+Retrieval sources/document versions or appropriate snapshots
 Code/orchestration/tool versions
-Input/output/outcome và evaluation context
+Input/output/outcome and evaluation context
 ```
 
-Model có thể không hoàn toàn deterministic; provider/model serving cũng có thể thay đổi. Temperature bằng 0 không phải bảo đảm mọi lần chạy cho cùng bytes output. Tracing giúp xác định điều kiện và tái hiện thí nghiệm, không tạo một cam kết tính xác định mà runtime không cung cấp.
+Models may not be strictly deterministic; provider/model serving can also change. Setting temperature to 0 does not guarantee identical output bytes across every run. Tracing identifies conditions and supports experiment reproduction without promising determinism that the runtime does not provide.
 
-Nếu chỉ giữ document IDs nhưng nguồn đã đổi hoặc không còn truy xuất được, khả năng tái hiện context bị giới hạn. Nếu policy đã che raw variables, ghi rằng cần một môi trường có quyền truy xuất dữ liệu nguồn hoặc một bản lab thay thế; không mô tả replay là đầy đủ khi dữ kiện bị thiếu.
+If only document IDs are kept yet sources changed or are no longer retrievable, context reproduction is limited. If policy redacts raw variables, note that an environment with source access or a lab substitute is needed; do not call a replay complete when facts are missing.
 
-Datadog có Playground để thử prompt/input và chạy thí nghiệm với dataset/evaluators. Chọn dữ liệu được phép dùng và xác nhận config trước khi thực hiện, vì đó là một lần inference mới với điều kiện riêng. [Agent Observability Playground](https://docs.datadoghq.com/llm_observability/improve/playground/).
+Datadog offers Playground to test prompts/inputs and run experiments with datasets/evaluators. Select permitted data and confirm config before running, since it triggers a new inference under its own conditions. [Agent Observability Playground](https://docs.datadoghq.com/llm_observability/improve/playground/).
 
-## 9. Điều tra một kết quả bằng Prompt Tracking
+## 9. Investigating an Outcome With Prompt Tracking
 
-Trong giao diện Agent Observability, dùng Prompts và Trace Explorer để tìm prompt/revision rồi mở các LLM spans liên quan. View theo prompt giúp đi từ thay đổi template tới những calls đã sử dụng revision đó. [Use Prompt Tracking](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/#use-prompt-tracking-in-agent-observability).
+In the Agent Observability UI, use Prompts and Trace Explorer to find a prompt/revision and open related LLM spans. The prompt view lets you navigate from a template change directly to calls that used that revision. [Use Prompt Tracking](https://docs.datadoghq.com/llm_observability/instrument/prompt_tracking/#use-prompt-tracking-in-agent-observability).
 
-Một trình tự điều tra cụ thể:
+A concrete investigation sequence:
 
-1. Xác định application, environment, khoảng thời gian và kết quả cần xem.
-2. Mở LLM span đã sinh output đó; kiểm tra ID/version của prompt.
-3. Đối chiếu template, variables, input thực và source/fallback nếu có.
-4. Xem model/config, usage, latency và outcome của call.
-5. Mở workflow/retrieval/tool spans liên quan nếu cần giải thích context hoặc độ trễ.
-6. Đối chiếu evaluation/feedback và một run có điều kiện tương đương.
+1. Identify application, environment, time window, and the outcome to inspect.
+2. Open the LLM span that generated that output; check the prompt ID/version.
+3. Cross-check template, variables, actual input, and source/fallback if any.
+4. Inspect model/config, usage, latency, and call outcome.
+5. Open related workflow/retrieval/tool spans if context or latency needs explanation.
+6. Compare with evaluations/feedback and a run under equivalent conditions.
 
-Nếu workflow có hai prompts, bắt đầu từ span đã sinh phần kết quả đang điều tra. Một tag ở root nói `policy-plan@1.3.0` không được dùng thay cho prompt `policy-answer@2.1.0` của câu trả lời cuối.
+If a workflow uses two prompts, start from the span that produced the output under investigation. A root tag showing `policy-plan@1.3.0` must not be used in place of `policy-answer@2.1.0` from the final answer span.
 
-### Chọn đơn vị phân tích
+### Choosing the Unit of Analysis
 
-| Đơn vị | Ví dụ chỉ số | Giới hạn cần ghi |
+| Unit | Example signals | Limitation to note |
 |---|---|---|
-| LLM call | Tokens, latency, error của inference | Một request có thể có nhiều calls |
-| Workflow/request | Thời gian trả lời, số attempts, kết quả cuối | Bao gồm retrieval/tool và phần orchestration |
-| Session | Nhiều lượt hội thoại | Có thể dùng nhiều prompt versions |
-| Dataset record/experiment run | Quality score hoặc format compliance | Phụ thuộc dataset và evaluator/config |
+| LLM call | Inference tokens, latency, errors | One request can have multiple calls |
+| Workflow/request | Answer time, attempts, final outcome | Includes retrieval/tools and orchestration |
+| Session | Multiple conversation turns | May span multiple prompt versions |
+| Dataset record/experiment run | Quality score or format compliance | Depends on dataset and evaluator/config |
 
-Tăng số model calls không tự đồng nghĩa tăng số người dùng hoặc số request. Nếu một revision làm agent gọi thêm tool/model vòng nữa, cần xem cả chỉ số từng call lẫn tổng chi phí/thời gian mỗi request.
+More model calls do not automatically mean more users or more requests. If a revision causes an agent to run extra tool/model rounds, inspect both per-call metrics and per-request totals.
 
-## 10. So sánh versions với cùng bối cảnh
+## 10. Comparing Versions Within the Same Context
 
-Một biểu đồ theo prompt version hữu ích để phát hiện khác biệt, nhưng chưa đủ để quy nguyên nhân cho prompt. Cần kiểm tra ít nhất:
+A chart grouped by prompt version helps spot differences, yet is not enough to attribute cause to the prompt. Check at least:
 
 ```text
-Loại câu hỏi và phân bố độ khó
-Độ dài input/context/history
-Model/provider và cấu hình inference
+Question types and difficulty distribution
+Input/context/history length
+Model/provider and inference configuration
 Application/tool/retrieval versions
-Thời gian, regions và tình trạng dependency
-Sampling và phần dữ liệu được giữ
-Dataset/evaluator version và phạm vi được chấm
+Time of day, regions, and dependency health
+Sampling and retained data subset
+Dataset/evaluator version and evaluated scope
 ```
 
-### Ví dụ: trung bình chung có thể dẫn sai kết luận
+### Example: Overall Averages Can Mislead
 
-Giả sử số liệu lab như sau:
+Suppose lab data looks like this:
 
-| Prompt | Câu hỏi đơn giản | Latency mỗi nhóm | Câu hỏi phức tạp | Latency mỗi nhóm |
+| Prompt | Simple questions | Group latency | Complex questions | Group latency |
 |---|---:|---:|---:|---:|
-| v1 | 80 | 1,0 giây | 20 | 4,0 giây |
-| v2 | 20 | 0,9 giây | 80 | 3,6 giây |
+| v1 | 80 | 1.0 s | 20 | 4.0 s |
+| v2 | 20 | 0.9 s | 80 | 3.6 s |
 
-Trung bình v1 là `(80 × 1,0 + 20 × 4,0) / 100 = 1,6` giây. Trung bình v2 là `(20 × 0,9 + 80 × 3,6) / 100 = 3,06` giây.
+The v1 average is `(80 × 1.0 + 20 × 4.0) / 100 = 1.6` seconds. The v2 average is `(20 × 0.9 + 80 × 3.6) / 100 = 3.06` seconds.
 
-Nhìn tổng thể, v2 chậm hơn; nhìn từng nhóm, v2 nhanh hơn trong cả hai nhóm. Dữ liệu giả định này minh họa vì sao cần xem traffic mix trước khi kết luận prompt gây regression.
+Overall, v2 looks slower; within each group, v2 is faster in both. These synthetic figures show why traffic mix must be checked before blaming a prompt for a regression.
 
-Tương tự với chất lượng: một revision được chấm trên các câu hỏi dễ không thể so công bằng với revision gặp nhiều câu thiếu context. Tách slices hoặc dùng cùng tập lab phù hợp, rồi ghi rõ số mẫu và giới hạn.
+The same holds for quality: a revision evaluated on easy questions cannot be fairly compared to a revision facing many missing-context queries. Separate slices or use an equivalent lab set, documenting sample counts and limits.
 
-### Đánh giá nhiều chiều
+### Multi-Dimensional Evaluation
 
-Có thể giữ bảng so sánh:
+You can maintain a comparison table:
 
-| Nhóm kết quả | Điều cần xem |
+| Outcome group | What to inspect |
 |---|---|
-| Operational | Lỗi, latency distribution, attempts/fallbacks |
-| Resource/cost | Input/output usage, chi phí quan sát được mỗi call/request |
-| Quality | Đúng nội dung, bám context, format và tiêu chí nghiệp vụ |
-| Data coverage | Mẫu được giữ/chấm, dữ liệu thiếu hoặc spans không đủ metadata |
+| Operational | Errors, latency distributions, attempts/fallbacks |
+| Resource/cost | Input/output usage, observable cost per call/request |
+| Quality | Factual accuracy, context grounding, formatting, business criteria |
+| Data coverage | Retained/evaluated samples, missing data, or spans missing metadata |
 
-Thiếu evaluation không phải pass. Thiếu token usage không phải 0. Nếu chỉ một phần traffic được chấm hoặc pricing chưa đủ, nêu rõ phần đó thay vì trình bày toàn bộ revision như đã có kết luận hoàn chỉnh.
+Missing evaluations do not mean pass. Missing token usage does not mean 0. If only part of traffic is evaluated or pricing is incomplete, state that gap rather than presenting a revision as fully validated.
 
-Với prompt experimentation hoặc rollout, phân biệt assignment, revision thực được dùng và outcome được nối về. Datadog có các khả năng thí nghiệm/rollout, nhưng dữ liệu outcome thưa hoặc không match có thể giới hạn kết luận; rollout xong không tự chứng minh candidate tốt hơn. [Prompt Experimentation](https://docs.datadoghq.com/llm_observability/improve/online_experiments/prompt_experimentation/).
+With prompt experimentation or rollouts, separate assignment, actually used revision, and linked outcomes. Datadog provides experimentation/rollout capabilities, yet sparse or unmatched outcomes can limit conclusions; finishing a rollout does not prove the candidate is better. [Prompt Experimentation](https://docs.datadoghq.com/llm_observability/improve/online_experiments/prompt_experimentation/).
 
-## 11. Những lỗi liên kết thường gặp
+## 11. Common Linking Errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Mỗi request thành một prompt/version khác | Có dùng rendered input hoặc user text làm template/ID không? |
-| Prompt xuất hiện nhưng không có output/call liên quan | Có LLM span thật trong annotation scope không? |
-| Metadata của prompt A nằm ở inference B | Scope quá rộng, global mutable state hoặc async context sai |
-| Cùng version chứa nội dung khác | Label bị tái dùng, cache cũ hoặc source/config khác |
-| Template/version đúng nhưng variables không đúng | Bộ values dùng format khác bộ dùng annotate |
-| Registry revision mong muốn không khớp run | Environment/targeting/exact version/cache/fallback thực tế |
-| Call đầu có prompt, call sau trong hội thoại không có | Messages bị rebuild/extend và annotation chưa bao phủ call sau |
-| Replay cho output khác | Model/config/context/history khác hoặc runtime không deterministic |
-| Chart prompt tốt nhưng request chậm | Nhiều calls, retrieval/tool hoặc orchestration ngoài inference |
-| Query/metric không có custom field như dự kiến | Phân biệt metadata span, facets và dimensions được metric hỗ trợ |
+| Every request becomes a different prompt/version | Is rendered input or user text used as template/ID? |
+| Prompt appears without a linked output/call | Is there an actual LLM span inside the annotation scope? |
+| Metadata from prompt A lands on inference B | Scope too broad, global mutable state, or broken async context |
+| Same version holds different content | Reused label, stale cache, or different source/config |
+| Right template/version but wrong variables | Formatting used one variable set and annotation used another |
+| Expected registry revision mismatches run | Environment/targeting/exact version/cache/fallback behavior |
+| First call has prompt, later conversation calls lack it | Messages rebuilt/extended outside annotation coverage |
+| Replay produces different output | Different model/config/context/history or non-deterministic runtime |
+| Prompt chart looks healthy yet requests are slow | Multiple calls, retrieval/tools, or non-inference orchestration |
+| Queries/metrics lack expected custom fields | Distinguish span metadata, facets, and metric-supported dimensions |
 
-Khi sửa, giữ link run cũ, test/application version và một ví dụ expected/actual đã loại dữ liệu nhạy cảm. Chỉ thêm hoặc điều chỉnh metadata cần thiết; không đổi prompt nghiệp vụ đồng thời nếu mục tiêu là xác minh liên kết.
+When fixing issues, preserve links to old runs, test/app versions, and a sanitized expected/actual example. Only add or adjust necessary metadata; do not change business prompt text at the same time if your goal is verifying linking.
 
-Một sửa lỗi instrumentation đạt khi đúng inference có đúng prompt revision và values, các calls khác không bị gắn nhầm, và policy I/O vẫn đúng. Chỉ thấy một field `version` có giá trị chưa đủ.
+An instrumentation fix passes when the right inference receives the right prompt revision and values, unrelated calls remain untouched, and the I/O policy holds. Seeing a populated `version` field alone is not enough.
 
-## 12. Quản lý dữ liệu của prompt tracking
+## 12. Data Governance for Prompt Tracking
 
-Template cũng có thể chứa nội dung nội bộ; variables, retrieved documents và history còn có thể chứa thông tin người dùng. Quyết định lưu gì, che gì và ai được xem trước khi mở rộng thu thập.
+Templates can contain internal instructions; variables, retrieved documents, and history can contain user information. Decide what to store, what to redact, and who may view it before expanding collection.
 
-Datadog hỗ trợ span processors để chỉnh hoặc lọc dữ liệu trước khi gửi và có cơ chế kiểm soát truy cập theo phạm vi phù hợp. Kiểm tra tính khả dụng và cấu hình thực tế của ứng dụng. [Data governance](https://docs.datadoghq.com/llm_observability/data_governance/), [Access control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
+Datadog supports span processors to edit or filter data before sending and provides access controls at appropriate scopes. Verify availability and actual configuration for your application. [Data governance](https://docs.datadoghq.com/llm_observability/data_governance/), [Access control](https://docs.datadoghq.com/llm_observability/data_governance/access_control/).
 
-Giữ các nguyên tắc thực hành:
+Follow practical rules:
 
-- Dùng dữ liệu giả cho examples, Playground và dataset lab.
-- Không đưa secrets vào prompt ID, version label, tên span hoặc tags.
-- Nếu redact variables, ghi giới hạn khả năng tái hiện và cách tham chiếu dữ liệu nguồn theo quyền.
-- Kiểm tra cả auto/manual spans, error paths và prompt metadata, không chỉ output text.
-- Tránh request/session IDs có cardinality lớn trong dimensions metric khi không cần.
+- Use synthetic data for examples, Playground, and lab datasets.
+- Never put secrets into prompt IDs, version labels, span names, or tags.
+- If variables are redacted, document replay limits and how authorized users can reference source data.
+- Inspect auto/manual spans, error paths, and prompt metadata—not only output text.
+- Avoid high-cardinality request/session IDs in metric dimensions when unnecessary.
 
-Content hash hoặc một nhãn đã mã hóa không tự bảo đảm mọi dữ liệu gốc trong span được che. Phải đọc policy ở từng vị trí có thể chứa payload và kiểm chứng bằng sentinel lab, không dùng secret thật để thử.
+A content hash or obfuscated label does not guarantee all raw data on a span is masked. Review policies at every location that could hold payloads and verify with a lab sentinel, never real secrets.
 
-## 13. Thực hành liên kết hai phiên bản prompt
+## 13. Practicing Linking Two Prompt Versions
 
-Bài thực hành dùng template cục bộ, adapter lab và dữ liệu giả. Không cần đưa prompt lên registry để đạt mục tiêu tracking.
+This exercise uses a local template, a lab adapter, and synthetic data. You do not need to push prompts into a registry to practice tracking.
 
-### A. Chuẩn bị ba loại dữ liệu
+### A. Prepare Three Data Categories
 
-| Loại record lab | Câu hỏi/context | Điều muốn kiểm chứng |
+| Lab record type | Question/context | What to verify |
 |---|---|---|
-| Có đáp án rõ | Context có lịch bảo trì demo | Câu trả lời bám thông tin đã cho |
-| Thiếu thông tin | Hỏi chi phí nhưng context không có giá | Không tự bịa một giá trị |
-| Context mâu thuẫn | Hai tài liệu lab nói lịch khác nhau | Nêu bất nhất hoặc xử lý theo contract đã định nghĩa |
+| Clear answer | Context contains demo maintenance schedule | Answer stays faithful to given facts |
+| Missing info | Asks about price when context has no price | Does not fabricate a number |
+| Conflicting context | Two lab docs state different schedules | Notes inconsistency or follows defined contract |
 
-Đặt ID cho records và ghi snapshot/version của dữ liệu. Các tiêu chí trên là rubric lab, không phải built-in evaluators mặc định của Datadog.
+Assign IDs to records and record data snapshot/version. These criteria form a lab rubric, not default built-in Datadog evaluators.
 
-### B. Ghi một version với nhiều bộ variables
+### B. Record One Version With Multiple Variable Sets
 
-Dùng `policy-answer@2.1.0` cho nhiều records. Kiểm tra các model calls vẫn thuộc cùng prompt ID/version nhưng variables/input khác nhau theo từng record.
+Use `policy-answer@2.1.0` across multiple records. Verify model calls share the same prompt ID/version while variables/inputs vary per record.
 
-Lưu trace/span IDs của các calls và đối chiếu output, model/config, usage có sẵn. Nếu mỗi record tạo version mới, kiểm tra cách tách template và variables.
+Save trace/span IDs of calls and compare outputs, model/config, and available usage. If each record creates a new version, fix how templates and variables are separated.
 
-### C. Tạo revision mới của template
+### C. Create a New Template Revision
 
-Ví dụ revision mới yêu cầu liệt kê nguồn lab được dùng và nêu rõ khi context mâu thuẫn. Gán version mới theo quy trình, giữ ID logic nếu vẫn là nhiệm vụ trả lời chính sách.
+For example, the new revision instructs listing used lab sources and stating explicitly when context conflicts. Assign a new version per workflow while keeping the logical ID if the policy-answering task stays the same.
 
-Chạy cùng records, model/config và evaluator/rubric thích hợp để có đối chiếu ban đầu. Với model thật, ghi tính biến thiên và ngân sách thử; có thể dùng adapter giả để kiểm tra metadata trước, nhưng output/usage giả không chứng minh chất lượng provider thật.
+Run the same records, model/config, and appropriate evaluator/rubric to form an initial comparison. With real models, note variability and test budget; you can use a mock adapter to verify metadata first, though synthetic output/usage does not prove real provider quality.
 
-Trong giao diện, tìm hai revisions, xem diff và mở calls của từng bản. Xác nhận metadata mới phản ánh đúng template đã render, không chỉ là đổi label trên cùng payload cũ.
+In the UI, find both revisions, inspect the diff, and open calls from each. Confirm new metadata reflects the newly rendered template rather than just relabeling the old payload.
 
-### D. Kiểm tra scope với hai prompt trong một workflow
+### D. Verify Scope With Two Prompts in One Workflow
 
-Bổ sung một call plan và một call answer nếu lab hỗ trợ. Gán metadata riêng cho từng loại call và kiểm tra chúng không bị trộn khi chạy tuần tự hoặc song song.
+Add a planning call and an answer call if the lab supports it. Assign distinct metadata per call type and confirm they do not mix during sequential or parallel runs.
 
-Nếu app có hội thoại nhiều lượt, kiểm tra một provider call sau khi history/tool messages đã được thêm. Ghi phạm vi annotation và dữ kiện của lần call đó.
+If the app supports multi-turn conversations, inspect a provider call after history/tool messages are appended. Record annotation scope and details for that call.
 
-### E. Kiểm tra source/fallback nếu đã có registry
+### E. Verify Source/Fallback If a Registry Exists
 
-Nếu ứng dụng lab vốn dùng Prompt Management, quan sát bản resolve thực tế và đường fallback được bố trí để thử. Không ghi đã kiểm chứng registry chỉ vì local tracking hoạt động.
+If the lab app already uses Prompt Management, observe both actual resolved revisions and an intentionally arranged fallback path. Do not mark registry behavior verified merely because local tracking works.
 
-Đối chiếu template, values và revision trong span của cả hai đường. Ghi lại source/fallback bằng trường SDK hỗ trợ hoặc convention của app; tránh tạo một metadata revision không đúng với nội dung thực thi.
+Cross-check templates, values, and revisions on spans from both paths. Record source/fallback via SDK-supported fields or app conventions; never attach a metadata revision that mismatches executed content.
 
-### F. Bàn giao bằng chứng
+### F. Hand Off Evidence
 
 ```text
 Application/service/environment/release:
-Prompt ID, revision và nguồn template:
-Renderer và model/config:
-Records/context snapshot của lần thử:
-Trace/span IDs cho từng inference:
-Variables và input đã đối chiếu:
-Output/usage/error/evaluation liên quan:
-Prompt/evaluator/dataset versions khi so sánh:
-Registry/cache/fallback nếu đã kiểm chứng:
-Policy dữ liệu và giới hạn replay:
-Vấn đề liên kết còn lại và owner:
+Prompt ID, revision, and template source:
+Renderer and model/config:
+Trial records/context snapshot:
+Trace/span IDs for each inference:
+Verified variables and inputs:
+Associated output/usage/errors/evaluations:
+Prompt/evaluator/dataset versions used in comparison:
+Registry/cache/fallback if verified:
+Data policy and replay limitations:
+Remaining linking issues and owner:
 ```
 
-Bài thực hành đạt mục tiêu khi người học đi được từ một output cụ thể về đúng template/revision, biết variables và config nào đã tham gia, và so sánh các revisions trong phạm vi có bằng chứng. Liên kết đó giúp giải thích thay đổi hành vi AI bằng dữ liệu thực thi, đồng thời giữ rõ những gì trace chưa đủ để kết luận.
+This practice succeeds when you can trace from a specific output back to the exact template/revision, identify the variables and config involved, and compare revisions within evidence bounds. That link helps explain AI behavior changes using execution data while staying honest about what traces alone cannot prove.

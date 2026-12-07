@@ -1,59 +1,59 @@
-# Phát hiện vượt ngưỡng trong khi tác vụ vẫn chưa kết thúc
+# Detecting Threshold Breaches While a Task Has Not Yet Finished
 
-Một số thao tác trong ứng dụng Java có thể kéo dài nhiều giây hoặc nhiều phút: tạo báo cáo lớn, nhập dữ liệu, đồng bộ kho, xử lý batch, chạy migration hoặc thực hiện một workflow nền. Nếu chỉ dùng `Timer`, thời lượng của thao tác thường được ghi nhận khi thao tác kết thúc. Trong lúc công việc vẫn đang chạy, metrics của Timer chưa cho biết lần thực thi hiện tại đã kéo dài bao lâu.
+Some operations in a Java application can run for many seconds or minutes: generating large reports, importing data, synchronizing inventory, batch processing, running migrations, or executing a background workflow. If only `Timer` is used, the operation's duration is typically recorded when the operation finishes. While the work is still running, Timer metrics do not reveal how long the current execution has lasted.
 
-Micrometer cung cấp **LongTaskTimer** để quan sát các tác vụ đang hoạt động. Khi một tác vụ bắt đầu, ứng dụng tạo một sample; trong suốt thời gian sample còn mở, registry có thể xuất số tác vụ đang chạy, tổng thời lượng của các tác vụ đang chạy và thời lượng lớn nhất trong số đó. Nhờ vậy, hệ thống giám sát có thể phát hiện một tác vụ đang chạy vượt ngưỡng mà không cần chờ nó hoàn tất.
+Micrometer provides **LongTaskTimer** to observe active tasks. When a task starts, the application creates a sample; for as long as the sample remains open, the registry can export the number of running tasks, the total duration of running tasks, and the maximum duration among them. Consequently, the monitoring system can detect a task running past a threshold without waiting for it to complete.
 
-LongTaskTimer phù hợp để giám sát trạng thái của công việc dài hạn. Nếu cần thống kê thời lượng của cả những lần đã hoàn tất, nên kết hợp thêm Timer với một tên metric riêng.
+LongTaskTimer is well suited for monitoring the status of long-running work. If you also need duration statistics for completed runs, combine it with a Timer under a separate metric name.
 
-## 1. Vì sao Timer thông thường chưa đủ?
+## 1. Why a Regular Timer Is Not Enough
 
-Timer đo số lần thực hiện và thời lượng của các thao tác đã được ghi nhận. Với cách dùng `timer.record(...)`, thời lượng được cập nhật sau khi khối mã kết thúc.
+Timer measures the execution count and duration of recorded operations. With `timer.record(...)`, the duration is updated after the code block exits.
 
-Ví dụ, một tác vụ tạo báo cáo bắt đầu lúc 10:00 và kết thúc lúc 10:08. Trong phần lớn thời gian đó, Timer chưa có mẫu hoàn chỉnh của lần chạy hiện tại. Nếu mục tiêu là phát hiện ngay khi tác vụ đã chạy quá 5 phút, chỉ nhìn vào Timer thông thường sẽ không đủ thông tin tại thời điểm phút thứ 5.
+For example, a report generation task starts at 10:00 and ends at 10:08. For most of that time, Timer has no completed sample for the current run. If the goal is to detect immediately when the task has been running for over 5 minutes, looking solely at a regular Timer will not provide enough information at the 5-minute mark.
 
-LongTaskTimer theo dõi thời gian của từng sample đang mở. Khi tác vụ vẫn chạy, giá trị thời lượng đang hoạt động đã có thể được đọc và xuất ra backend.
+LongTaskTimer tracks the elapsed time of each open sample. While the task is still running, active duration values can already be read and exported to the backend.
 
-| Nhu cầu giám sát | Timer | LongTaskTimer |
+| Monitoring Need | Timer | LongTaskTimer |
 |---|---|---|
-| Đếm số lần hoàn tất | Có | Không phải mục tiêu chính |
-| Phân bố thời lượng của các lần hoàn tất | Có, khi cấu hình phù hợp | Không lưu lịch sử các lần đã dừng |
-| Số tác vụ hiện đang chạy | Không trực tiếp | Có |
-| Tổng thời lượng của các tác vụ đang chạy | Không trực tiếp | Có |
-| Thời lượng lớn nhất trong các tác vụ đang chạy | Không trực tiếp | Có |
-| Phát hiện tác vụ đang chạy lâu trước khi hoàn tất | Không phù hợp | Phù hợp |
+| Counting completions | Yes | Not its primary purpose |
+| Duration distribution of completed runs | Yes, when configured appropriately | Does not retain history of stopped runs |
+| Number of tasks currently running | Not directly | Yes |
+| Total duration of running tasks | Not directly | Yes |
+| Maximum duration among running tasks | Not directly | Yes |
+| Detecting a long-running task before completion | Not suitable | Suitable |
 
-Một ứng dụng có thể dùng cả hai loại meter để trả lời hai câu hỏi khác nhau: LongTaskTimer cho biết công việc đang diễn ra thế nào; Timer cho biết các lần thực hiện đã hoàn tất có thời lượng ra sao.
+An application can use both meter types to answer two different questions: LongTaskTimer tells how ongoing work is behaving; Timer tells what durations completed runs had.
 
-## 2. Ba số đo chính của LongTaskTimer
+## 2. Three Key Measurements of LongTaskTimer
 
-LongTaskTimer cung cấp ba thông tin quan trọng:
+LongTaskTimer provides three key pieces of information:
 
-- `activeTasks()`: số sample đang hoạt động, tức số tác vụ đã bắt đầu nhưng chưa gọi `stop()`.
-- `duration(TimeUnit)`: tổng thời lượng đang tích lũy của tất cả sample còn hoạt động, được đổi sang đơn vị yêu cầu.
-- `max(TimeUnit)`: thời lượng lớn nhất trong các sample còn hoạt động.
+- `activeTasks()`: number of active samples, i.e., tasks that have started without calling `stop()`.
+- `duration(TimeUnit)`: total accumulated duration of all still-active samples, converted to the requested unit.
+- `max(TimeUnit)`: largest duration among still-active samples.
 
-Ví dụ, tại một thời điểm có ba tác vụ đang chạy:
+For example, at a given point three tasks are running:
 
-| Tác vụ | Thời gian đã chạy |
+| Task | Elapsed Time |
 |---|---:|
-| Import khách hàng | 40 giây |
-| Tạo báo cáo | 320 giây |
-| Đồng bộ kho | 90 giây |
+| Customer import | 40 seconds |
+| Report generation | 320 seconds |
+| Inventory sync | 90 seconds |
 
-Các giá trị quan sát tương ứng:
+Corresponding observed values:
 
 - `activeTasks()` = 3
-- `duration(SECONDS)` = 450 giây
-- `max(SECONDS)` = 320 giây
+- `duration(SECONDS)` = 450 seconds
+- `max(SECONDS)` = 320 seconds
 
-Nếu ngưỡng cảnh báo là 300 giây, giá trị `max` cho biết ít nhất một tác vụ đang hoạt động đã vượt ngưỡng. LongTaskTimer không nhất thiết cho biết tác vụ nào trong số ba tác vụ đó đã chạy lâu nhất; nếu cần xác định một lần chạy cụ thể, hãy dùng log hoặc trace có correlation ID.
+If the alert threshold is 300 seconds, the `max` value indicates that at least one active task has crossed the threshold. LongTaskTimer does not necessarily indicate which of those three tasks has been running the longest; if you need to identify a specific run, use logs or traces with a correlation ID.
 
-Khi một sample được dừng, nó không còn nằm trong các số đo active. Vì vậy, `activeTasks()`, `duration(...)` và `max(...)` có thể giảm khi tác vụ kết thúc. Chúng mô tả trạng thái hiện tại của các sample đang mở, không phải lịch sử tích lũy của mọi lần chạy.
+Once a sample is stopped, it is no longer included in active measurements. Therefore, `activeTasks()`, `duration(...)`, and `max(...)` can decrease when tasks finish. They describe the current state of open samples, not the cumulative history of all runs.
 
-## 3. Đăng ký LongTaskTimer trong Spring Boot
+## 3. Registering LongTaskTimer in Spring Boot
 
-Có thể đăng ký LongTaskTimer qua `MeterRegistry` giống các meter khác:
+You can register LongTaskTimer through `MeterRegistry` like other meters:
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -90,15 +90,15 @@ public class ReportTaskMetrics {
 }
 ```
 
-Tên metric `report.generation.active` mô tả trạng thái công việc đang chạy. Các tag chung như `service`, `environment` hoặc `region` có thể được cấu hình ở cấp registry để phân biệt môi trường và dịch vụ.
+The metric name `report.generation.active` describes the state of running work. Common tags such as `service`, `environment`, or `region` can be configured at the registry level to distinguish environments and services.
 
-Không nên đưa ID của từng báo cáo, tên file hoặc user ID vào tag của LongTaskTimer. Những giá trị đó có thể thay đổi theo mỗi lần chạy và tạo cardinality rất cao. LongTaskTimer tổng hợp các sample đang hoạt động trong cùng meter; dùng log hoặc trace để liên kết với một tác vụ cụ thể.
+Do not put individual report IDs, filenames, or user IDs into LongTaskTimer tags. Those values can change per run and create very high cardinality. LongTaskTimer aggregates active samples within the same meter; use logs or traces to correlate with a specific task.
 
-## 4. Bắt đầu và kết thúc sample đúng vòng đời
+## 4. Starting and Stopping Samples with the Proper Lifecycle
 
-Mỗi lần tác vụ bắt đầu, gọi `start()` để tạo một `LongTaskTimer.Sample`. Khi công việc kết thúc, gọi `stop()`. Phải bảo đảm sample được dừng kể cả khi tác vụ ném exception hoặc bị hủy.
+Each time a task begins, call `start()` to create a `LongTaskTimer.Sample`. When the work ends, call `stop()`. Ensure the sample is stopped even if the task throws an exception or is cancelled.
 
-Ví dụ với một service tạo báo cáo:
+Example with a report generation service:
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -130,42 +130,42 @@ public class ReportService {
 }
 ```
 
-Sample tồn tại trong toàn bộ thời gian `generator.generate(...)` chạy. Trong khoảng này, backend có thể quan sát thời lượng đang hoạt động. Khối `finally` bảo đảm sample được đóng khi thao tác trả về bình thường hoặc kết thúc bằng exception.
+The sample exists for the entire time `generator.generate(...)` runs. During this interval, the backend can observe active duration. The `finally` block ensures the sample is closed when the operation returns normally or terminates with an exception.
 
-Nếu quên gọi `stop()`, sample có thể tiếp tục được tính là đang hoạt động sau khi logic nghiệp vụ đã kết thúc. Khi đó, số tác vụ đang chạy và thời lượng lớn nhất sẽ bị sai. Hãy gắn vòng đời sample với vòng đời thực tế của công việc.
+If you forget to call `stop()`, the sample can keep being counted as active after business logic has finished. Then the active task count and maximum duration will be incorrect. Tie the sample lifecycle to the actual lifecycle of the work.
 
-## 5. Phát hiện vượt ngưỡng khi tác vụ vẫn đang chạy
+## 5. Detecting Threshold Breaches While a Task Is Still Running
 
-Giả sử quy định một lần tạo báo cáo không nên chạy quá 5 phút. Đặt ngưỡng:
+Suppose policy states a report generation run should not exceed 5 minutes. Set the threshold:
 
-[
-T = 300 	ext{ giây}
-]
+\[
+T = 300\text{ seconds}
+\]
 
-Khi tác vụ còn hoạt động, LongTaskTimer liên tục cung cấp thời lượng đang chạy cho lần scrape hoặc publish tiếp theo. Nếu giá trị `max(TimeUnit.SECONDS)` lớn hơn 300, ít nhất một tác vụ đang chạy đã vượt ngưỡng.
+While the task remains active, LongTaskTimer continuously provides ongoing duration to the next scrape or publish. If `max(TimeUnit.SECONDS)` exceeds 300, at least one running task has crossed the threshold.
 
-Có thể đọc trực tiếp giá trị trong code để phục vụ kiểm tra hoặc logic giám sát nội bộ:
+You can read the value directly in code for internal checks or monitoring logic:
 
 ```java
 double longestRunningSeconds =
     reportTaskMetrics.longestActiveTaskSeconds();
 
 if (longestRunningSeconds > 300) {
-    // Ghi nhận trạng thái cần chú ý hoặc phát tín hiệu nội bộ.
+    // Record an attention-worthy state or emit an internal signal.
 }
 ```
 
-Đoạn code trên chỉ kiểm tra giá trị tại thời điểm nó được gọi. Nó không tự tạo cảnh báo trong Prometheus. Trong hệ thống production, thường nên để metrics backend đánh giá điều kiện theo chu kỳ và gửi alert đến hệ thống cảnh báo.
+The snippet above only checks the value at the moment it is called. It does not automatically generate an alert in Prometheus. In production systems, it is usually better to let the metrics backend evaluate the condition periodically and send alerts to the alerting system.
 
-### Cấu hình cảnh báo ở Prometheus
+### Configuring Alerting in Prometheus
 
-Tên chuỗi metrics được export phụ thuộc registry và naming convention. Sau khi kiểm tra endpoint metrics của ứng dụng, giả sử LongTaskTimer được export thành series:
+Exported metric series names depend on the registry and naming convention. After inspecting the application's metrics endpoint, suppose LongTaskTimer is exported as the series:
 
 ```text
 report_generation_active_seconds_max
 ```
 
-Có thể định nghĩa alert rule:
+You can define an alert rule:
 
 ```yaml
 groups:
@@ -180,9 +180,9 @@ groups:
           description: "The maximum duration among active report generation tasks has exceeded 300 seconds."
 ```
 
-Điều kiện được đánh giá dựa trên các mẫu Prometheus đã scrape. Cần xác nhận tên series thực tế tại endpoint `/actuator/prometheus` trước khi đưa rule vào production; không nên giả định mọi registry hoặc phiên bản đều xuất cùng một tên.
+The condition is evaluated based on scraped Prometheus samples. Confirm the actual series name at the `/actuator/prometheus` endpoint before deploying the rule to production; do not assume every registry or version exports the exact same name.
 
-Nếu chạy nhiều instance, có thể tổng hợp theo service và môi trường bằng PromQL, tùy bộ tag đang có:
+When running multiple instances, you can aggregate by service and environment using PromQL, depending on the available tag set:
 
 ```promql
 max by (service, environment) (
@@ -190,28 +190,28 @@ max by (service, environment) (
 ) > 300
 ```
 
-Phép tổng hợp này giữ lại giá trị lớn nhất giữa các instance cùng service/environment. Nếu muốn biết số instance hoặc số tác vụ đang chạy, dùng series active count tương ứng và chọn phép tổng hợp phù hợp, chẳng hạn `sum` cho tổng số tác vụ đang hoạt động.
+This aggregation preserves the maximum value across instances of the same service/environment. If you want to know the number of instances or running tasks, use the corresponding active count series and pick an appropriate aggregation, such as `sum` for the total number of active tasks.
 
-## 6. Hiểu giới hạn của việc phát hiện theo chu kỳ scrape
+## 6. Understanding Limitations of Scrape-Cycle Detection
 
-LongTaskTimer giúp quan sát tác vụ đang chạy trước khi hoàn tất, nhưng việc phát hiện ở backend vẫn phụ thuộc thời điểm thu thập.
+LongTaskTimer enables observing running tasks before completion, yet detection on the backend still depends on collection timing.
 
-Ví dụ, Prometheus scrape mỗi 15 giây. Một tác vụ vượt ngưỡng 5 phút ở 10:05:02 và kết thúc ở 10:05:08. Nếu lần scrape trước là 10:04:59 và lần tiếp theo là 10:05:14, sample đã dừng trước khi Prometheus đọc được giá trị vượt ngưỡng. Alert dựa trên LongTaskTimer có thể bỏ lỡ lần chạy này.
+For example, Prometheus scrapes every 15 seconds. A task crosses the 5-minute threshold at 10:05:02 and finishes at 10:05:08. If the previous scrape was at 10:04:59 and the next is at 10:05:14, the sample has already stopped before Prometheus reads the over-threshold value. Alerts based on LongTaskTimer may miss that run.
 
-Do đó:
+Therefore:
 
-- LongTaskTimer hỗ trợ phát hiện tác vụ đang chạy lâu nếu backend thu thập được sample khi nó còn hoạt động.
-- Scrape interval ngắn hơn tăng cơ hội quan sát nhưng không bảo đảm bắt được mọi lần vượt ngưỡng.
-- Nếu mọi lần vượt ngưỡng đều phải được lưu lại, ứng dụng cần ghi nhận sự kiện khi ngưỡng bị vượt, ví dụ tăng Counter đúng một lần cho mỗi lần chạy.
-- Có thể ghi thêm Timer khi tác vụ kết thúc để giữ phân bố thời lượng của các lần hoàn tất.
+- LongTaskTimer helps detect long-running tasks if the backend collects a sample while the task is still active.
+- Shorter scrape intervals increase observation odds, yet do not guarantee catching every threshold breach.
+- If every threshold breach must be persisted, the application needs to record an event when the threshold is crossed, such as incrementing a Counter once per run.
+- You can record an additional Timer when the task finishes to retain the duration distribution of completed runs.
 
-Nếu yêu cầu là phát hiện ngay tại thời điểm vượt ngưỡng, không phụ thuộc chu kỳ scrape, ứng dụng có thể kiểm tra thời gian chạy bằng cơ chế điều phối hoặc watchdog phù hợp rồi phát ra một sự kiện. LongTaskTimer vẫn cung cấp số đo quan sát cho dashboard và xác minh trạng thái.
+If the requirement is immediate detection at the moment the threshold is crossed, independent of the scrape cycle, the application can check runtime via an appropriate coordinator or watchdog and emit an event. LongTaskTimer still provides observational metrics for dashboards and status verification.
 
-## 7. Kết hợp LongTaskTimer với Timer
+## 7. Combining LongTaskTimer with Timer
 
-LongTaskTimer và Timer bổ sung cho nhau. Một LongTaskTimer cho biết các tác vụ đang hoạt động, còn Timer ghi nhận thời lượng khi một lần thực thi hoàn tất.
+LongTaskTimer and Timer complement each other. A LongTaskTimer reports active tasks, while Timer records duration when an execution finishes.
 
-Nên dùng hai tên metric khác nhau vì chúng là hai loại meter có ngữ nghĩa khác nhau:
+Use two distinct metric names because they are two meter types with different semantics:
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -260,36 +260,36 @@ public class ImportMetrics {
 }
 ```
 
-Trong ví dụ, LongTaskTimer được mở trước khi import bắt đầu và đóng sau khi thao tác kết thúc. Timer ghi nhận thời lượng của lần import đã hoàn tất. Khi import vẫn đang chạy, LongTaskTimer cung cấp thời lượng active; khi import kết thúc, Timer có thêm một mẫu duration.
+In the example, LongTaskTimer is opened before the import begins and closed after the operation completes. Timer records the duration of the completed import. While the import is still running, LongTaskTimer supplies active duration; once the import ends, Timer gains a new duration sample.
 
-Hai metric có tên riêng vì đăng ký cùng tên và tag bằng hai loại meter khác nhau trong cùng registry sẽ tạo xung đột danh tính. Cấu hình histogram trên Timer giúp backend phân tích phân bố thời lượng hoàn tất, ví dụ p95 hoặc p99 nếu registry và backend hỗ trợ cấu hình đó.
+The two metrics have separate names because registering the same name and tags with two different meter types in the same registry creates an identity conflict. Configuring histograms on Timer helps the backend analyze completion duration distributions, such as p95 or p99, if the registry and backend support that configuration.
 
-## 8. Nhiều tác vụ đồng thời và cách diễn giải max
+## 8. Multiple Concurrent Tasks and Interpreting max
 
-Một LongTaskTimer có thể theo dõi nhiều sample cùng lúc. Mỗi lần gọi `start()` tạo một sample độc lập. Các giá trị quan sát tổng hợp những sample còn hoạt động trong meter đó.
+A LongTaskTimer can track multiple samples simultaneously. Each call to `start()` creates an independent sample. Observed values aggregate the samples still active in that meter.
 
-Ví dụ:
+Example:
 
-| Sample | Trạng thái | Thời lượng hiện tại |
+| Sample | State | Current Duration |
 |---|---|---:|
-| A | Đang chạy | 45 giây |
-| B | Đang chạy | 410 giây |
-| C | Đã dừng | Không còn được tính |
-| D | Đang chạy | 120 giây |
+| A | Running | 45 seconds |
+| B | Running | 410 seconds |
+| C | Stopped | No longer counted |
+| D | Running | 120 seconds |
 
-Khi đó:
+Then:
 
 - `activeTasks()` = 3
-- `duration(SECONDS)` = 575 giây
-- `max(SECONDS)` = 410 giây
+- `duration(SECONDS)` = 575 seconds
+- `max(SECONDS)` = 410 seconds
 
-Giá trị `max` cho biết sample đang hoạt động lâu nhất đã chạy 410 giây. Nó không cho biết ID của sample B. Nếu cần điều tra tác vụ cụ thể, ghi correlation ID trong log/trace và đặt tag metric ở mức loại tác vụ có tập giá trị giới hạn, ví dụ `operation=monthly-report`.
+The `max` value indicates that the longest-running active sample has been running for 410 seconds. It does not identify sample B's ID. If you need to investigate a specific task, log correlation IDs in logs/traces and set metric tags at a bounded task-type level, such as `operation=monthly-report`.
 
-Nếu có nhiều loại công việc với ngưỡng khác nhau, nên tạo LongTaskTimer riêng theo loại thao tác hoặc dùng tag có tập giá trị hữu hạn. Không gộp các công việc có SLA rất khác nhau vào một meter nếu một ngưỡng chung không có ý nghĩa.
+If multiple job types have different thresholds, create separate LongTaskTimers per operation type or use tags with a bounded set of values. Do not lump workloads with vastly different SLAs into one meter where a single shared threshold makes no sense.
 
-## 9. Kiểm thử vòng đời và điều kiện vượt ngưỡng
+## 9. Testing Lifecycle and Threshold Conditions
 
-Có thể dùng `SimpleMeterRegistry` để kiểm tra sample được tính khi bắt đầu và được loại khỏi số tác vụ active khi dừng:
+You can use `SimpleMeterRegistry` to verify that a sample is counted on start and removed from the active task count on stop:
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -319,42 +319,41 @@ class LongTaskTimerTest {
 }
 ```
 
-Test này kiểm tra vòng đời active. Nếu muốn kiểm thử logic vượt ngưỡng mà không phải chờ thời gian thực, có thể dùng clock giả được hỗ trợ bởi phiên bản Micrometer trong dự án, bắt đầu sample, tiến đồng hồ qua ngưỡng rồi kiểm tra `max(TimeUnit.SECONDS)`. Việc kiểm thử alert rule và tên series export cần integration test với registry/backend tương ứng.
+This test checks the active lifecycle. If you want to test threshold breach logic without waiting in real time, you can use a mock clock supported by your project's Micrometer version, start the sample, advance the clock past the threshold, and inspect `max(TimeUnit.SECONDS)`. Testing alert rules and exported series names requires integration tests with the corresponding registry/backend.
 
-Không nên dùng `Thread.sleep(...)` dài trong unit test chỉ để đợi một tác vụ vượt ngưỡng. Clock có thể điều khiển được giúp test nhanh và ổn định hơn.
+Do not use long `Thread.sleep(...)` calls in unit tests just to wait for a task to exceed a threshold. A controllable clock keeps tests fast and deterministic.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Dùng Timer để cảnh báo khi tác vụ chưa kết thúc:** Timer thông thường ghi nhận duration sau khi thao tác hoàn tất; LongTaskTimer phù hợp hơn cho trạng thái active.
-- **Quên gọi `sample.stop()`:** tác vụ đã xong nhưng vẫn được tính là active, làm sai active count và duration.
-- **Dừng sample quá sớm:** nếu chỉ đo lúc submit công việc vào executor, thời gian xử lý thực tế của worker không nằm trong sample.
-- **Dừng sample quá muộn:** nếu callback không chạy khi tác vụ bị hủy hoặc lỗi, sample có thể tồn tại lâu hơn vòng đời thực tế.
-- **Cho rằng LongTaskTimer lưu lịch sử tác vụ đã hoàn tất:** sample bị loại khỏi số đo active khi dừng; dùng Timer hoặc sự kiện để lưu thông tin hoàn tất.
-- **Đặt ngưỡng mà không xét scrape interval:** tác vụ có thể vượt ngưỡng rồi kết thúc giữa hai lần thu thập.
-- **Dùng task ID làm tag:** mỗi lần chạy tạo một chuỗi thời gian mới; dùng log/trace để theo dõi ID cụ thể.
-- **Dùng cùng tên cho Timer và LongTaskTimer:** hai loại meter khác nhau cần tên riêng trong cùng registry.
-- **Coi `max` là thời lượng lớn nhất của tất cả tác vụ từ trước đến nay:** `max` của LongTaskTimer chỉ phản ánh các sample còn active.
+- **Using Timer to alert before a task finishes:** a regular Timer records duration after the operation completes; LongTaskTimer is better suited for active state.
+- **Forgetting to call `sample.stop()`:** the task has finished yet continues being counted as active, corrupting active count and duration.
+- **Stopping the sample too early:** if measuring only job submission into an executor, actual worker processing time is excluded from the sample.
+- **Stopping the sample too late:** if callbacks fail to run when a task is cancelled or fails, the sample can outlive actual execution.
+- **Assuming LongTaskTimer stores completed task history:** samples are removed from active measurements on stop; use Timer or events to store completion data.
+- **Setting thresholds without considering scrape interval:** a task can breach the threshold and finish between two collections.
+- **Using task ID as a tag:** every run creates a new time series; use logs/traces to track specific IDs.
+- **Using the same name for Timer and LongTaskTimer:** two different meter types require distinct names in the same registry.
+- **Treating `max` as the largest duration of all tasks ever run:** `max` on LongTaskTimer reflects only still-active samples.
 
-## 11. Checklist triển khai cảnh báo tác vụ dài
+## 11. Long-Running Task Alerting Implementation Checklist
 
-- [ ] Xác định chính xác thời điểm một tác vụ bắt đầu và kết thúc.
-- [ ] Tạo một LongTaskTimer cho từng nhóm công việc có cùng ý nghĩa và ngưỡng.
-- [ ] Gọi `start()` khi công việc thực sự bắt đầu chạy.
-- [ ] Gọi `sample.stop()` trong `finally` hoặc callback hoàn tất tương ứng.
-- [ ] Theo dõi `activeTasks()`, `duration(...)` và `max(...)` theo nhu cầu.
-- [ ] Xác nhận tên series thực tế mà registry export.
-- [ ] Thiết lập alert dựa trên max duration của các tác vụ đang active.
-- [ ] Chọn scrape interval phù hợp với yêu cầu phát hiện và chi phí thu thập.
-- [ ] Dùng Counter nếu cần lưu lại mọi lần vượt ngưỡng, kể cả khi tác vụ kết thúc giữa hai lần scrape.
-- [ ] Kết hợp Timer nếu cần phân bố duration của các lần đã hoàn tất.
-- [ ] Dùng log/trace để xác định tác vụ cụ thể; không dùng task ID làm metric tag.
-- [ ] Kiểm thử cả đường thành công, exception, cancellation và timeout để sample luôn được đóng.
+- [ ] Determine the exact start and end points of a task.
+- [ ] Create one LongTaskTimer per group of tasks sharing the same meaning and threshold.
+- [ ] Call `start()` when work actually begins running.
+- [ ] Call `sample.stop()` in `finally` or the corresponding completion callback.
+- [ ] Monitor `activeTasks()`, `duration(...)`, and `max(...)` as needed.
+- [ ] Confirm the actual series names exported by the registry.
+- [ ] Set alerts based on max duration of active tasks.
+- [ ] Choose a scrape interval balancing detection needs and collection cost.
+- [ ] Use a Counter if every threshold breach must be recorded, even when tasks finish between scrapes.
+- [ ] Pair with Timer if duration distributions of completed runs are needed.
+- [ ] Use logs/traces to pinpoint specific tasks; do not use task IDs as metric tags.
+- [ ] Test success, exception, cancellation, and timeout paths so samples are always closed.
 
-LongTaskTimer giúp quan sát thời lượng của các tác vụ vẫn đang chạy. Bằng cách theo dõi `max(TimeUnit)`, backend có thể cảnh báo khi tác vụ active vượt ngưỡng trước khi nó kết thúc, miễn là có mẫu được thu thập trong khoảng thời gian đó. Kết hợp LongTaskTimer với Timer và Counter sẽ cung cấp cả trạng thái hiện tại, thống kê thời lượng hoàn tất và dấu vết về những lần vượt ngưỡng đã xảy ra.
+LongTaskTimer helps observe the duration of tasks that are still running. By tracking `max(TimeUnit)`, the backend can alert when an active task exceeds a threshold before it ends, provided a sample is collected during that period. Combining LongTaskTimer with Timer and Counter provides current state, completion duration statistics, and records of threshold breaches that occurred.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html) — khái niệm, cách đăng ký và các phép đo active task.
-- [Micrometer LongTaskTimer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/LongTaskTimer.html) — `start()`, `activeTasks()`, `duration(...)` và `max(...)`.
-- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — ghi nhận thời lượng và phân bố của các lần thực thi đã hoàn tất.
-
+- [Micrometer Long Task Timers](https://docs.micrometer.io/micrometer/reference/concepts/long-task-timers.html) — concepts, registration, and active task measurements.
+- [Micrometer LongTaskTimer API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/LongTaskTimer.html) — `start()`, `activeTasks()`, `duration(...)`, and `max(...)`.
+- [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — recording duration and distributions of completed executions.

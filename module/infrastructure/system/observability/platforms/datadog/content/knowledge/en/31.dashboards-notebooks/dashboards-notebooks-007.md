@@ -1,688 +1,688 @@
-# Tổ chức widget, liên kết điều tra và dashboard mẫu
+# Organizing Widgets, Investigation Links, and Dashboard Templates
 
-Một dashboard vận hành hữu ích cần giúp người đọc đi tiếp sau khi nhận ra một bất thường. Nếu tỷ lệ lỗi tăng, họ cần biết lỗi tập trung ở đâu, mở được traces hoặc logs trong đúng phạm vi, rồi ghi lại bằng chứng cho người cùng xử lý. Vị trí widget, tên nhóm và liên kết điều tra cùng tạo nên đường đi đó.
+A useful operational dashboard helps readers take the next step after spotting an anomaly. If error rates rise, they need to see where errors are concentrated, open traces or logs in the right scope, and record evidence for teammates. Widget placement, group naming, and investigation links work together to form that path.
 
-Bài này hướng dẫn tổ chức dashboard Datadog thành các nhóm có mục đích, nối widget với công cụ điều tra, và xây dựng mẫu có thể áp dụng cho nhiều dịch vụ. Ví dụ sử dụng một API quản lý tồn kho, đi từ tín hiệu ứng dụng đến hạ tầng và cơ sở dữ liệu. Các tên metric, tài nguyên và số liệu trong tình huống đều là dữ liệu minh họa; chúng không phải metric mặc định có sẵn trong mọi tài khoản Datadog.
+This lesson guides organizing Datadog dashboards into purposeful groups, connecting widgets to investigative tools, and building templates reusable across multiple services. Examples use an inventory management API, moving from application signals to infrastructure and databases. Metric names, resources, and numbers in the scenario are illustrative data; they are not default metrics present in every Datadog account.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Sắp xếp widget theo trình tự câu hỏi khi trực ca.
-- Phân biệt nhóm hiển thị, tab, bản sao dashboard và Powerpack.
-- Thiết kế liên kết giữ được dịch vụ, môi trường, nhóm dữ liệu và thời gian phù hợp.
-- Dùng dashboard mẫu mà vẫn kiểm tra ý nghĩa truy vấn, đơn vị và phạm vi.
-- Bàn giao dashboard cùng hướng dẫn điều tra đủ rõ để người khác sử dụng.
+- Arrange widgets in the sequence of questions asked during on-call shifts.
+- Distinguish display groups, tabs, cloned dashboards, and Powerpacks.
+- Design links that preserve service, environment, data groups, and appropriate timeframes.
+- Reuse dashboard templates while still verifying query meaning, units, and scope.
+- Hand off dashboards with investigation instructions clear enough for others to use.
 
-## 1. Bắt đầu từ một đường đi điều tra
+## 1. Start from an Investigation Path
 
-Giả sử người trực nhận cảnh báo API tồn kho phản hồi chậm. Dashboard nên giúp trả lời theo thứ tự:
+Suppose an on-call engineer receives an alert that the Inventory API is responding slowly. The dashboard should help answer in order:
 
-1. Mức ảnh hưởng hiện tại là gì: lượng request, lỗi, độ trễ?
-2. Phạm vi nào bất thường: region, endpoint, phiên bản?
-3. Dấu hiệu nằm ở xử lý trong ứng dụng hay một dependency?
-4. Có tài nguyên nào bão hòa hoặc thay đổi triển khai đáng chú ý?
-5. Cần mở bằng chứng chi tiết nào để kiểm tra giả thuyết?
+1. What is the current impact: request volume, errors, latency?
+2. Which scope is abnormal: region, endpoint, version?
+3. Are symptoms inside application processing or a dependency?
+4. Are any resources saturated or were there notable deployment changes?
+5. Which detailed evidence must be opened to test hypotheses?
 
-Câu hỏi thứ nhất cần ít widget, dễ đọc. Câu hỏi thứ năm cần một liên kết tốt hơn là thêm hàng chục biểu đồ nhỏ. Một dashboard có thể chứa cả tổng quan và chi tiết, nhưng người đọc phải nhìn thấy điểm bắt đầu và biết khi nào chuyển sang Explorer.
+The first question needs a few readable widgets. The fifth needs a good link rather than dozens of tiny charts. A dashboard can hold both overview and details, provided readers see where to start and know when to switch to an Explorer.
 
 ```mermaid
 flowchart TD
-    A["Tác động: request, lỗi, độ trễ"] --> B["Khoanh vùng: region, endpoint, version"]
-    B --> C["Traces: thời gian nằm ở span nào?"]
-    B --> D["Logs: lỗi cụ thể thuộc nhóm nào?"]
-    C --> E["Dependency và tài nguyên liên quan"]
+    A["Impact: requests, errors, latency"] --> B["Isolate: region, endpoint, version"]
+    B --> C["Traces: which span holds the time?"]
+    B --> D["Logs: which group has concrete errors?"]
+    C --> E["Related dependencies and resources"]
     D --> E
-    E --> F["Notebook: bằng chứng, giả thuyết, quyết định"]
+    E --> F["Notebook: evidence, hypotheses, decisions"]
 ```
 
-Các mũi tên thể hiện hướng tìm kiếm do nhóm thiết kế. Chúng không có nghĩa chỉ cần đặt hai biểu đồ cạnh nhau là Datadog đã chứng minh quan hệ nhân quả giữa chúng.
+Arrows indicate the search path designed by the team. They do not mean placing two charts side by side in Datadog proves causality between them.
 
-Một tiêu chí thực dụng là: với mỗi widget quan trọng, người thiết kế phải hoàn thành được câu “Nếu giá trị này bất thường, tôi sẽ mở … để kiểm tra …”. Nếu chưa điền được phần sau, hãy xem lại mục đích widget.
+A practical test: for each key widget, the designer should be able to finish the sentence "If this value is abnormal, I will open ... to check ...". If you cannot fill in the blanks, reconsider the widget's purpose.
 
-## 2. Mỗi widget cần một mô tả sử dụng ngắn
+## 2. Every Widget Needs a Short Usage Description
 
-Tên metric chưa đủ để giải thích một biểu đồ. Trước khi bố trí, ghi rõ hợp đồng sử dụng của từng widget: nó đo gì, trên tập dữ liệu nào, tổng hợp ra sao và hỗ trợ quyết định nào.
+A metric name is not enough to explain a chart. Before laying out widgets, document each widget's usage contract: what it measures, on which dataset, how it aggregates, and what decision it supports.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ cho API tồn kho |
+| Component | Question to answer | Example for Inventory API |
 | --- | --- | --- |
-| Mục đích | Người đọc sẽ quyết định gì? | Có cần khoanh vùng endpoint chậm không? |
-| Nguồn | Metrics, logs, traces hay nguồn khác? | Distribution do ứng dụng gửi |
-| Tập dữ liệu | Chọn request nào, loại trừ gì? | HTTP request hoàn thành của inventory-api |
-| Phạm vi | Những bộ lọc nào có hiệu lực? | env, service, region |
-| Phép tính | Count, rate, percentile, sum hay average? | p95 của thời gian xử lý request |
-| Đơn vị | Dữ liệu gốc và đơn vị hiển thị? | Giây, hiển thị tự động thành ms khi phù hợp |
-| Thời gian | Theo dashboard hay khoảng riêng? | Theo khoảng thời gian chung |
-| Chiều phân nhóm | Nhóm để so sánh điều gì? | region hoặc endpoint |
-| Hành động tiếp theo | Mở đâu, kiểm tra điều gì? | Trace Explorer để xem span chờ database |
-| Giới hạn | Giá trị không cho biết điều gì? | Không đo thời gian ở trình duyệt |
+| Purpose | What will the reader decide? | Do we need to isolate a slow endpoint? |
+| Source | Metrics, logs, traces, or another source? | Distribution emitted by the application |
+| Dataset | Which requests are included/excluded? | Completed HTTP requests of inventory-api |
+| Scope | Which filters apply? | env, service, region |
+| Calculation | Count, rate, percentile, sum, or average? | p95 of request processing duration |
+| Unit | Base data and display unit? | Seconds, auto-formatted to ms when appropriate |
+| Time | Follows dashboard or custom window? | Follows global timeframe |
+| Group dimension | Grouping to compare what? | region or endpoint |
+| Next action | Where to open, what to inspect? | Trace Explorer to inspect DB wait spans |
+| Limitations | What does the value not tell you? | Does not measure browser-side time |
 
-Không nhất thiết đặt toàn bộ bảng này lên màn hình. Những chi tiết ảnh hưởng trực tiếp đến cách đọc nên xuất hiện trong tiêu đề, ghi chú hoặc mô tả dashboard. Phần còn lại có thể nằm trong tài liệu của mẫu.
+You do not need to put this entire table on screen. Details directly affecting reading belong in titles, notes, or the dashboard description. The rest can live in template documentation.
 
-Ví dụ, “p95 latency” còn mơ hồ. “HTTP request duration p95 — server, seconds” chỉ rõ đối tượng và đơn vị hơn. Nếu biểu đồ chỉ chứa endpoint đọc tồn kho, tiêu đề cần thể hiện điều đó thay vì khiến người đọc hiểu là toàn bộ API.
+For instance, "p95 latency" is vague. "HTTP request duration p95 — server, seconds" specifies target and unit better. If a chart covers only inventory read endpoints, the title must state so instead of letting readers think it covers the whole API.
 
-Các widget Datadog cho phép chọn nguồn dữ liệu, cách hiển thị, đơn vị, thời gian và bổ sung ngữ cảnh. Những cấu hình này cần được xem như một phần ý nghĩa của widget. [Tài liệu Widgets](https://docs.datadoghq.com/dashboards/widgets/)
+Datadog widgets allow choosing data sources, visualizations, units, timeframes, and adding context. These settings should be treated as part of the widget's meaning. [Widgets Documentation](https://docs.datadoghq.com/dashboards/widgets/)
 
-## 3. Dùng nhóm để tạo các bước đọc
+## 3. Use Groups to Create Reading Steps
 
-### 3.1. Nhóm theo câu hỏi hoặc hành động
+### 3.1. Group by Question or Action
 
-Một cách bố trí phổ biến là tách CPU, RAM, logs và traces thành bốn khối. Cách đó thuận tiện khi kiểm kê dữ liệu, nhưng người đang xử lý độ trễ thường phải nhảy qua nhiều khối mới kiểm tra được một giả thuyết.
+A common layout separates CPU, RAM, logs, and traces into four blocks. That helps inventory data, yet someone debugging latency has to jump across blocks to test a single hypothesis.
 
-Hãy cân nhắc nhóm theo công việc:
+Consider grouping by task:
 
-| Nhóm | Nội dung gợi ý | Khi nào người đọc đi tiếp? |
+| Group | Suggested content | When does the reader move on? |
 | --- | --- | --- |
-| Tác động dịch vụ | Request rate, error ratio, latency, ghi chú phạm vi | Có dấu hiệu ảnh hưởng hoặc nhận cảnh báo |
-| Khoanh vùng | Theo region, endpoint, version | Xác định được nhóm khác biệt |
-| Dependency | Thời gian gọi database/cache/API khác | Có dấu hiệu chờ dependency |
-| Tài nguyên | CPU, bộ nhớ, restart, pool hoặc queue phù hợp | Cần kiểm tra bão hòa hay thiếu năng lực |
-| Bằng chứng và thao tác | Liên kết Explorer, runbook, Notebook | Cần xác nhận giả thuyết và ghi quyết định |
+| Service impact | Request rate, error ratio, latency, scope notes | Impact symptoms appear or alert fires |
+| Isolation | Breakdown by region, endpoint, version | Divergent group identified |
+| Dependencies | Call times to database/cache/other APIs | Signs of dependency wait appear |
+| Resources | CPU, memory, restarts, pools, or queues | Need to check saturation or capacity shortage |
+| Evidence and actions | Explorer links, runbooks, Notebooks | Ready to verify hypotheses and record decisions |
 
-Đây là mẫu tổ chức để điều chỉnh theo hệ thống. Dịch vụ batch có thể ưu tiên tuổi của công việc cũ nhất và backlog, trong khi API đồng bộ ưu tiên lỗi và thời gian phản hồi.
+This is an organizational pattern to adapt per system. Batch services may prioritize oldest-job age and backlog, while synchronous APIs prioritize errors and response times.
 
-Đặt các widget giúp đối chiếu cùng một giả thuyết gần nhau. Ví dụ, “request đang xử lý”, “số kết nối đang dùng” và “thời gian chờ lấy kết nối” tạo thành một nhóm điều tra pool. Chỉ đặt CPU cạnh latency vì cả hai có sẵn thường chưa đủ lý do.
+Place widgets testing the same hypothesis close together. For instance, "in-flight requests," "active connections," and "connection acquire wait time" form a pool investigation group. Placing CPU next to latency solely because both exist is rarely enough reason.
 
-### 3.2. Tạo Group widget trong Datadog
+### 3.2. Create Group Widgets in Datadog
 
-Group widget giữ các biểu đồ liên quan trong một khối, có tiêu đề riêng và có thể thu gọn. Có thể chọn nhiều widget bằng kéo chọn hoặc Shift + click, chọn Group, rồi chỉnh tên và kiểu phần đầu nhóm. Screenboard không hỗ trợ đặt widget vào Group. [Tài liệu Group Widget](https://docs.datadoghq.com/dashboards/widgets/group/)
+Group widgets keep related charts in one block with its own header and collapsible toggle. You can select multiple widgets via drag-select or Shift + click, choose Group, and edit the header name and style. Screenboards do not support placing widgets inside Groups. [Group Widget Documentation](https://docs.datadoghq.com/dashboards/widgets/group/)
 
-Tên nhóm nên nói rõ bước đọc, chẳng hạn “02 — Region và endpoint bị ảnh hưởng”. Tránh các tên như “Other”, “More charts” hoặc “Metrics 2” vì người mới không biết khi nào cần mở chúng.
+Group names should state the reading step, such as "02 — Affected regions and endpoints." Avoid names like "Other," "More charts," or "Metrics 2," which give newcomers no clue when to open them.
 
-Khả năng thu gọn phù hợp với chi tiết ít dùng. Đừng để các tín hiệu cần xem ngay khi trực ca chỉ tồn tại trong một nhóm khó tìm. Nếu một nhóm dài đến mức phải cuộn nhiều lần, hãy cân nhắc tách theo câu hỏi hoặc đưa phần chuyên sâu sang dashboard khác.
+Collapsing suits rarely needed detail. Never hide signals needed immediately during an on-call shift inside a hard-to-find group. If a group grows so long it takes multiple scrolls, consider splitting by question or moving deep details to another dashboard.
 
-### 3.3. Phân biệt Group và tab
+### 3.3. Distinguish Groups and Tabs
 
-Group giúp đặt các widget cạnh nhau trong một mạch đọc. Tab giúp chuyển giữa những phần nội dung lớn. Ví dụ:
+Groups place widgets side by side in one reading flow. Tabs switch between major content sections. For example:
 
-- Tab “Vận hành” chứa tác động, khoanh vùng và đường dẫn điều tra.
-- Tab “Tài nguyên” chứa các nhóm runtime, container và dependency.
-- Tab “Hướng dẫn” chứa ý nghĩa chỉ số, quy tắc sử dụng và tài liệu.
+- "Operations" tab holds impact, isolation, and investigation links.
+- "Resources" tab holds runtime, container, and dependency groups.
+- "Guide" tab holds metric meanings, usage rules, and docs.
 
-Datadog hỗ trợ tạo tab và chuyển widget bằng Move to tab. Khi chuyển cả Group, các widget bên trong đi cùng nhóm. [Cấu hình Tabs](https://docs.datadoghq.com/dashboards/configure/#tabs)
+Datadog supports creating tabs and moving widgets via Move to tab. Moving a Group carries its inner widgets along. [Tabs Configuration](https://docs.datadoghq.com/dashboards/configure/#tabs)
 
-Tab không sửa được vấn đề một dashboard có nhiều mục đích mâu thuẫn. Nếu một đối tượng chỉ cần kết quả kinh doanh hằng tuần còn đối tượng khác cần điều tra từng pod trong vài phút, hai dashboard có liên kết với nhau thường dễ duy trì hơn một dashboard chung quá lớn.
+Tabs cannot fix a dashboard serving conflicting audiences. If one audience needs weekly business metrics while another debugs pods over minutes, two linked dashboards are usually easier to maintain than one oversized shared dashboard.
 
-### 3.4. Thiết lập ngôn ngữ hiển thị nhất quán
+### 3.4. Establish a Consistent Visual Language
 
-Dùng cùng một màu cho cùng một region khi so sánh trên nhiều biểu đồ, nếu cấu hình cho phép. Dùng tiêu đề và alias dễ hiểu, đồng thời giữ đủ thông tin để biết series đại diện cho nhóm nào.
+Use the same color for the same region across compared charts when configuration allows. Use readable titles and aliases while keeping enough info to identify which group each series represents.
 
-Tránh để màu đỏ vừa có nghĩa “region A” ở biểu đồ này, vừa có nghĩa “lỗi” ở biểu đồ bên cạnh mà không có chú giải. Các marker ngưỡng cần có đơn vị và ý nghĩa, ví dụ “Mốc tham khảo: 0,5 s”, thay vì chỉ một đường ngang không tên.
+Avoid letting red mean "region A" on one chart and "error" on the next without legends. Threshold markers need units and meaning, such as "Reference mark: 0.5 s," rather than an unlabeled horizontal line.
 
-Căn thời gian giữa các biểu đồ đối chiếu. Nếu một widget cố ý dùng “7 ngày” còn phần còn lại dùng “15 phút”, ghi điều đó ngay trên widget hoặc trong nhóm. Người đọc cần nhận biết họ đang so hai bối cảnh khác nhau.
+Align time axes across compared charts. If one widget intentionally uses "7 days" while the rest use "15 minutes," note it right on the widget or group. Readers need to recognize when they are comparing different contexts.
 
-## 4. Dashboard mẫu: Inventory API — vận hành và điều tra
+## 4. Template Dashboard: Inventory API — Operations and Investigation
 
-### 4.1. Bối cảnh và phạm vi
+### 4.1. Context and Scope
 
-Inventory API phục vụ đọc và cập nhật tồn kho. Dịch vụ chạy ở hai region, gọi PostgreSQL và Redis. Nhóm muốn dùng một dashboard để nhận biết ảnh hưởng và đi tới công cụ điều tra phù hợp.
+Inventory API serves inventory reads and updates. It runs in two regions and calls PostgreSQL and Redis. The team wants one dashboard to detect impact and navigate to the right investigative tools.
 
-Mẫu có các lựa chọn chung:
+The template has shared selections:
 
-| Biến | Tag dự kiến | Giá trị mẫu |
+| Variable | Expected tag | Sample values |
 | --- | --- | --- |
 | environment | env | prod, staging |
 | application | service | inventory-api |
 | location | region | ap-southeast-1, ap-northeast-1 |
 
-Tên biến hiển thị và tag key không bắt buộc giống nhau. Nhóm cần ghi rõ ánh xạ này để người bảo trì hiểu các truy vấn. Không giả định rằng mọi metric database hoặc container đều có đủ ba tag trên.
+Display variable names and tag keys need not match. Teams should document this mapping so maintainers understand queries. Never assume every database or container metric carries all three tags.
 
-Mỗi nguồn phải có quy tắc phạm vi riêng:
+Each source needs its own scoping rule:
 
-- Metrics ứng dụng: lọc env, service và region của API.
-- Traces: chọn dịch vụ API ở môi trường tương ứng; dùng thuộc tính bổ sung chỉ khi đã được thu thập.
-- Logs: cùng định danh dịch vụ, nhưng tên trường endpoint có thể khác metrics.
-- Metrics hạ tầng: ánh xạ từ API sang workload hoặc tập host chứa API.
-- Metrics database: ánh xạ từ dependency sang database instance hoặc cluster thực tế.
+- Application metrics: filter API env, service, and region.
+- Traces: select the matching API service/environment; use extra attributes only if collected.
+- Logs: same service identity, though endpoint field names may differ from metrics.
+- Infrastructure metrics: map from API to the workload or host set running the API.
+- Database metrics: map from dependency to the actual database instance or cluster.
 
-Việc đặt chung trên dashboard thể hiện rằng các nguồn có liên quan theo kiến trúc. Nó không tự sinh các tag còn thiếu hoặc tự nối được mọi metric với request.
+Placing them on one dashboard reflects architectural relationships. It does not synthesize missing tags or magically link every metric to requests.
 
-### 4.2. Bố cục mẫu
+### 4.2. Template Layout
 
 ```text
-Inventory API — vận hành và điều tra
-Phạm vi: environment | application | location
-Mô tả: chủ sở hữu, ý nghĩa lỗi, khoảng thời gian, đường dẫn runbook
+Inventory API — operations and investigation
+Scope: environment | application | location
+Description: owner, error meaning, timeframe, runbook path
 
-[01 — Tác động dịch vụ]
-Request/s        Tỷ lệ lỗi        HTTP duration p95
-Dòng thời gian request và lỗi     Dòng thời gian latency
+[01 — Service impact]
+Requests/s        Error ratio        HTTP duration p95
+Requests and errors timeline         Latency timeline
 
-[02 — Khoanh vùng]
-So sánh theo region              Endpoint đáng chú ý
-Ghi chú: xem cả số request, không chỉ tỷ lệ hoặc percentile
+[02 — Isolation]
+Comparison by region              Notable endpoints
+Note: inspect request counts too, not just ratios or percentiles
 
-[03 — Dependency và khả năng xử lý]
-Thời gian client span theo dependency
-Pool đang sử dụng và thời gian chờ, nếu đã có dữ liệu
-Các liên kết mở traces hoặc dashboard dependency
+[03 — Dependencies and throughput capacity]
+Client span duration by dependency
+Active pool connections and wait time, if collected
+Links to open traces or dependency dashboards
 
-[04 — Tài nguyên workload]
-CPU / memory / restart trong đúng workload
-Ghi chú: phạm vi và hạn chế của dữ liệu runtime
+[04 — Workload resources]
+CPU / memory / restarts in matching workload
+Note: runtime data scope and limitations
 
-[05 — Điểm vào điều tra]
-Logs lỗi | Traces chậm | Workload | Database | Runbook | Notebook
+[05 — Investigation entry points]
+Error logs | Slow traces | Workload | Database | Runbook | Notebook
 ```
 
-Không cần buộc mọi hàng có cùng số widget. Biểu đồ có nhiều series cần không gian đủ rộng để đọc legend. Một ghi chú ngắn nhưng quan trọng nên dễ thấy hơn một hình trang trí lớn.
+Every row need not hold the exact same number of widgets. Charts with many series need enough width for legends. A short critical note should be more prominent than a large decorative graphic.
 
-Mẫu không có sẵn ý nghĩa “chuẩn” cho lỗi. Trước khi dùng, nhóm phải xác định lỗi là HTTP 5xx, thất bại nghiệp vụ, request vượt thời gian hay một tập hợp khác. Nếu lấy lỗi nghiệp vụ chia cho tổng HTTP request trong khi một request có thể tạo nhiều sự kiện nghiệp vụ, kết quả không còn là tỷ lệ request lỗi.
+The template does not assume a single "standard" definition of error. Before use, the team must define whether errors are HTTP 5xx, business failures, timeouts, or another set. Dividing business errors by total HTTP requests when one request can emit multiple business events no longer yields request error rate.
 
-### 4.3. Danh sách widget và đường đi tiếp
+### 4.3. Widget Inventory and Next Steps
 
-| ID | Widget | Câu hỏi | Phạm vi mặc định | Hành động khi bất thường |
+| ID | Widget | Question | Default scope | Action when abnormal |
 | --- | --- | --- | --- | --- |
-| W01 | Request rate | Lưu lượng có đổi không? | Theo các biến chung | Kiểm tra region và endpoint |
-| W02 | Error ratio | Tỷ lệ request lỗi là bao nhiêu? | Cùng tập request với W01 | Mở logs/traces lỗi |
-| W03 | HTTP duration p95 | Request phía server có chậm không? | Cùng API và region | Mở traces chậm |
-| W04 | Request và lỗi theo thời gian | Lỗi bắt đầu lúc nào? | Thời gian chung | Zoom và đối chiếu thay đổi |
-| W05 | So sánh region | Ảnh hưởng toàn bộ hay cục bộ? | Cùng env, service | Chọn region để điều tra |
-| W06 | Endpoint theo lưu lượng và lỗi | Tuyến nào đáng chú ý? | Theo biến chung | Mở resource hoặc endpoint tương ứng |
-| W07 | Dependency latency | API đang chờ thành phần nào? | Service và env đã chọn | Mở trace mẫu rồi dependency |
-| W08 | Pool hoặc queue | Có dấu hiệu chờ tài nguyên nội bộ? | Ánh xạ vào runtime đúng | Kiểm tra cấu hình và mức đồng thời |
-| W09 | Tài nguyên workload | Có bão hòa hay restart? | Workload chứa API | Mở container/host phù hợp |
-| W10 | Notes and Links | Người đọc tiếp tục ở đâu? | Liên kết có mô tả phạm vi | Runbook và ghi nhận bằng chứng |
+| W01 | Request rate | Did traffic change? | Follows shared variables | Inspect regions and endpoints |
+| W02 | Error ratio | What is the failed request ratio? | Same request set as W01 | Open error logs/traces |
+| W03 | HTTP duration p95 | Are server requests slow? | Same API and region | Open slow traces |
+| W04 | Requests and errors over time | When did errors begin? | Global time | Zoom and check changes |
+| W05 | Region comparison | Impact global or local? | Same env, service | Select region to investigate |
+| W06 | Endpoints by traffic and errors | Which routes stand out? | Follows shared variables | Open matching resource or endpoint |
+| W07 | Dependency latency | What is the API waiting on? | Selected service and env | Open sample trace then dependency |
+| W08 | Pool or queue | Signs of internal resource wait? | Mapped to right runtime | Check config and concurrency |
+| W09 | Workload resources | Saturation or restarts? | Workload running API | Open matching container/host |
+| W10 | Notes and Links | Where does the reader go next? | Links with scope notes | Runbook and evidence capture |
 
-W08 chỉ xuất hiện nếu pool hoặc queue liên quan đã được đo. Một widget trống không nên mang tên “Healthy pool” hoặc một tên khiến người đọc hiểu là không có vấn đề.
+W08 appears only if the relevant pool or queue is instrumented. An empty widget must never be named "Healthy pool" or anything implying there is no problem.
 
-W05 cũng cần một quyết định thiết kế rõ ràng. Nếu biến location đang chọn một region, một biểu đồ so sánh region có thể chỉ còn một series. Bạn có thể để nó tuân theo biến và ghi đúng ý nghĩa, hoặc cố ý để một widget so sánh toàn bộ region, với tiêu đề “Tất cả region — chỉ theo env và service”. Tránh ngoại lệ âm thầm.
+W05 also needs a clear design choice. If `location` selects a single region, a region-comparison chart may drop to one series. You can let it follow the variable and describe the behavior, or intentionally keep a widget comparing all regions titled "All regions — env and service only." Avoid silent exceptions.
 
-### 4.4. Truy vấn minh họa
+### 4.4. Illustrative Queries
 
-Giả sử ứng dụng đã gửi các metric sau với mô hình dữ liệu thống nhất:
+Suppose the application emits these metrics under a consistent data model:
 
-| Metric minh họa | Kiểu dự kiến | Ý nghĩa |
+| Illustrative metric | Expected type | Meaning |
 | --- | --- | --- |
-| lab.inventory.requests | COUNT | Số HTTP request hoàn thành |
-| lab.inventory.failed_requests | COUNT | Số request hoàn thành được phân loại lỗi |
-| lab.inventory.request_duration | DISTRIBUTION, đơn vị giây | Mỗi giá trị là thời gian một request |
+| lab.inventory.requests | COUNT | Completed HTTP request count |
+| lab.inventory.failed_requests | COUNT | Completed requests classified as failed |
+| lab.inventory.request_duration | DISTRIBUTION, unit seconds | Each value is one request's duration |
 
-Các request lỗi là tập con của request hoàn thành; cùng request chỉ được đếm một lần vào từng metric tương ứng. Cả ba dùng tag env, service, region và endpoint theo quy ước của nhóm.
+Failed requests are a subset of completed requests; each request is counted once in its corresponding metric. All three use tags env, service, region, and endpoint per team convention.
 
-Ví dụ metric query cho request rate và error rate:
+Example metric queries for request rate and error rate:
 
 ```text
 a = sum:lab.inventory.requests{$environment,$application,$location}.as_rate()
 b = sum:lab.inventory.failed_requests{$environment,$application,$location}.as_rate()
 
-Error ratio theo từng điểm thời gian:
+Per-point error ratio:
 100 * b / a
 ```
 
-COUNT biểu thị số lượng trong khoảng, còn RATE biểu thị lượng trên mỗi giây; modifier cần phù hợp với cách metric được thu thập và cách muốn đọc biểu đồ. [Tài liệu Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
+COUNT expresses interval quantities while RATE expresses per-second amounts; modifiers must match how metrics are collected and how charts should read. [Type Modifiers Documentation](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
 
-Tỷ lệ lỗi của toàn cửa sổ là tổng request lỗi chia tổng request trong cùng cửa sổ. Không lấy trung bình đơn giản của tỷ lệ từng region hoặc từng bucket để thay thế phép tính đó. Nếu nhóm dùng Query Value cho tỷ lệ toàn cửa sổ, cần cấu hình phép tổng hợp của các thành phần theo đúng định nghĩa và kiểm tra bằng dữ liệu đối chứng.
+The window-wide error rate is total failed requests divided by total requests in the same window. Do not substitute a simple average of per-region or per-bucket ratios. If using a Query Value for the window-wide ratio, configure component aggregations per the definition and verify against known control data.
 
-Với latency distribution có percentile query đã bật, truy vấn minh họa:
+With a latency distribution where percentile queries are enabled, an illustrative query:
 
 ```text
 p95:lab.inventory.request_duration{$environment,$application,$location}
 ```
 
-Distribution hỗ trợ tính percentile trên tập giá trị được chọn. Không tạo “p95 toàn dịch vụ” bằng cách lấy trung bình các p95 của từng pod. [Tài liệu Distributions](https://docs.datadoghq.com/metrics/distributions/)
+Distributions support computing percentiles over the selected value set. Do not fabricate a "service-wide p95" by averaging per-pod p95s. [Distributions Documentation](https://docs.datadoghq.com/metrics/distributions/)
 
-Ở đây, ví dụ chỉ trình bày nguồn và ý nghĩa truy vấn. Trước khi sử dụng trong tài khoản thực, cần thay metric bằng dữ liệu đang có, xác nhận kiểu, đơn vị, tag và cách tổng hợp. Copy đúng hình thức truy vấn nhưng sai mô hình dữ liệu vẫn cho kết quả gây hiểu nhầm.
+Here, examples illustrate query sources and semantics. Before using in a real account, swap metrics with actual available data and verify types, units, tags, and aggregations. Copying exact query syntax onto the wrong data model still yields misleading results.
 
-### 4.5. Notes and Links mẫu
+### 4.5. Sample Notes and Links
 
-Một ghi chú gọn cho nhóm tác động có thể viết:
+A concise note for the impact group could read:
 
 ```markdown
-**Phạm vi:** HTTP request hoàn thành của Inventory API.
-**Lỗi:** request được ứng dụng phân loại lỗi theo quy ước của nhóm.
-**Latency:** thời gian phía server, đơn vị gốc giây.
-**Đọc tiếp:** tăng lỗi → logs/traces lỗi; tăng latency → traces chậm.
-**Không có dữ liệu:** kiểm tra scope và đường thu thập trước khi kết luận.
+**Scope:** Completed HTTP requests of Inventory API.
+**Errors:** Requests classified as failed by the application per team convention.
+**Latency:** Server-side duration, base unit seconds.
+**Read next:** rising errors → error logs/traces; rising latency → slow traces.
+**No data:** check scope and collection pipeline before drawing conclusions.
 ```
 
-Ghi chú này giúp người trực mới không cần nhớ toàn bộ quyết định khi thiết kế. Khi đổi định nghĩa lỗi, đổi cả truy vấn lẫn mô tả; một trong hai thay đổi riêng sẽ làm dashboard không còn tự giải thích được.
+This note spares new on-call engineers from memorizing every design choice. When updating the error definition, update both query and description; changing only one breaks dashboard self-explanation.
 
-## 5. Thiết kế liên kết như một phần của widget
+## 5. Design Links as Part of Each Widget
 
-### 5.1. Liên kết tĩnh và liên kết theo ngữ cảnh
+### 5.1. Static Links vs. Context Links
 
-Liên kết tĩnh phù hợp với runbook, tài liệu sở hữu hoặc hướng dẫn sử dụng. Người đọc mở cùng một tài liệu bất kể chọn series nào.
+Static links fit runbooks, ownership docs, or usage guides. Readers open the same document regardless of which series they clicked.
 
-Liên kết theo ngữ cảnh phù hợp với hành động như “Mở logs của nhóm đang chọn” hoặc “Mở host này”. Nó cần mang thông tin từ thao tác của người xem đến trang đích.
+Context links fit actions like "Open logs for selected group" or "Open this host." They must carry context from the viewer's action to the target page.
 
-Ví dụ, nếu dashboard đang ở prod, region ap-northeast-1 và người đọc bấm vào endpoint cập nhật tồn kho, trang đích không nên mặc định quay về mọi dịch vụ trong một giờ gần nhất. Một liên kết mở đúng sản phẩm nhưng mất phạm vi vẫn buộc người trực dựng lại câu hỏi.
+For example, if the dashboard is viewing prod, region ap-northeast-1, and a reader clicks the inventory update endpoint, the target page should not reset to all services over the past hour. A link opening the right product while losing scope forces the on-call engineer to rebuild the question.
 
-Một liên kết tốt có ba phần:
+A good link has three parts:
 
-| Phần | Ví dụ | Điều cần kiểm tra |
+| Part | Example | What to verify |
 | --- | --- | --- |
-| Đích điều tra | Logs, traces, workload, database | Đích có dữ liệu phù hợp với giả thuyết không? |
-| Ngữ cảnh được chuyển | env, service, region, endpoint | Trường nguồn và trường đích có cùng ý nghĩa không? |
-| Khoảng thời gian | Thời điểm hoặc cửa sổ sự cố | Có đủ rộng để xem nguyên nhân và hậu quả không? |
+| Investigation target | Logs, traces, workload, database | Does the target hold data supporting the hypothesis? |
+| Passed context | env, service, region, endpoint | Do source and target fields share the same meaning? |
+| Timeframe | Instant or incident window | Is it wide enough to inspect cause and effect? |
 
-### 5.2. Hành vi liên kết mặc định
+### 5.2. Default Link Behavior
 
-Khi phù hợp, context link mặc định kết hợp bộ lọc widget, template variables và nhóm series được bấm. Với Timeseries hoặc Heatmap, liên kết mặc định dùng bucket thời gian của điểm dữ liệu; các widget khác dùng khoảng thời gian widget. [Tài liệu Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/)
+Where applicable, default context links combine widget filters, template variables, and the clicked series group. For Timeseries or Heatmaps, default links use the data point's time bucket; other widgets use the widget's timeframe. [Context Links Documentation](https://docs.datadoghq.com/dashboards/guide/context-links/)
 
-Điều này ảnh hưởng trực tiếp đến điều tra. Chẳng hạn một bucket hẹp chỉ chứa thời điểm lỗi HTTP, trong khi log kết nối lại database nằm ngay trước đó. Trang logs trống trong khoảng hẹp không đủ để kết luận ứng dụng không ghi log liên quan.
+This directly impacts investigations. For instance, a narrow bucket captures only HTTP errors while database connection logs appeared moments earlier. An empty log view in that narrow window does not prove the app emitted no related logs.
 
-Sau khi mở liên kết, hãy nhìn lại cả truy vấn và thời gian trên trang đích. Nếu cần mở rộng, giữ nguyên nhóm đang điều tra, mở rộng có chủ đích và ghi nhận khoảng mới. Đừng vô tình so metric của năm phút với logs của một ngày rồi coi mọi kết quả là cùng sự cố.
+After opening a link, check both the query and timeframe on the target page. If widening is needed, keep the investigated group intact, widen intentionally, and note the new range. Do not accidentally compare five-minute metrics with one-day logs as if they reflect the same event.
 
-### 5.3. Chọn ít liên kết, đặt tên theo hành động
+### 5.3. Pick Few Links and Name Them by Action
 
-Một widget latency có thể chỉ cần:
+A latency widget might only need:
 
-- “Traces chậm của phạm vi này”.
-- “Dependency của dịch vụ”.
-- “Runbook điều tra latency”.
+- "Slow traces in this scope."
+- "Service dependencies."
+- "Latency investigation runbook."
 
-Một widget lỗi có thể ưu tiên logs lỗi và traces lỗi. Không cần đưa mọi sản phẩm Datadog vào mọi widget. Danh sách ngắn giúp người đọc nhận ra đường đi phù hợp.
+An error widget can prioritize error logs and error traces. You do not need every Datadog product linked on every widget. Short lists help readers spot the right path.
 
-Nhãn “Open” hoặc “Details” không cho biết người đọc sẽ thấy gì. Nhãn “Logs lỗi — cùng scope” có ích hơn, nhưng chỉ dùng khi liên kết thực sự bảo toàn được scope đã hứa. Nếu cố ý bỏ endpoint vì nguồn đích không có trường tương ứng, mô tả ngoại lệ thay vì tạo cảm giác đã lọc đầy đủ.
+Labels like "Open" or "Details" do not tell readers what they will see. "Error logs — same scope" helps more, provided the link actually preserves the promised scope. If omitting endpoint deliberately because the target lacks that field, state the exception instead of pretending full filtering.
 
-### 5.4. Thêm custom context link
+### 5.4. Add Custom Context Links
 
-Trong phần chỉnh widget hỗ trợ tính năng này, mở Context Links, đặt Label và URL; có thể dùng trình thêm URL parameter. Các biến thường dùng gồm:
+In the editor for widgets supporting this feature, open Context Links, set Label and URL; you can use the URL parameter builder. Common variables include:
 
-| Biến | Dữ liệu đưa vào liên kết |
+| Variable | Data passed into link |
 | --- | --- |
-| `{{$environment}}` | Cặp tag key và giá trị của biến dashboard |
-| `{{$environment.value}}` | Chỉ giá trị của biến dashboard |
-| `{{region.value}}` | Giá trị region của nhóm được bấm, khi truy vấn có nhóm đó |
-| `{{timestamp_start}}`, `{{timestamp_end}}` | Khoảng thời gian của widget |
-| `{{tags}}` | Tổ hợp ngữ cảnh theo cơ chế context link |
+| `{{$environment}}` | Tag key and value pair from dashboard variable |
+| `{{$environment.value}}` | Value only from dashboard variable |
+| `{{region.value}}` | Region value of the clicked group, when query groups by it |
+| `{{timestamp_start}}`, `{{timestamp_end}}` | Widget timeframe bounds |
+| `{{tags}}` | Context combination per context link mechanics |
 
-Datadog xử lý URL encoding cho context links. [Cấu hình và biến Context Links](https://docs.datadoghq.com/dashboards/guide/context-links/#context-links-variables)
+Datadog handles URL encoding for context links. [Context Links Config and Variables](https://docs.datadoghq.com/dashboards/guide/context-links/#context-links-variables)
 
-Phân biệt rõ `{{$location.value}}` và `{{region.value}}`: biến đầu lấy lựa chọn dashboard có tên location; biến sau lấy region từ nhóm dữ liệu. Nếu dashboard đang chọn tất cả region, nhưng người đọc bấm một series cụ thể, hai nguồn ngữ cảnh này có thể khác nhau.
+Clearly distinguish `{{$location.value}}` from `{{region.value}}`: the former reads the dashboard selection named location; the latter reads region from the clicked data group. If the dashboard selects all regions while a reader clicks one specific series, these two context sources differ.
 
-Không tự thay tên tag vào bất kỳ placeholder nào rồi mặc định nó tồn tại. Giá trị của nhóm chỉ có ý nghĩa khi widget thực sự group by trường đó. Truy vấn đã gộp toàn bộ host không cho bạn danh tính duy nhất của một host để mở.
+Do not invent tag names in arbitrary placeholders and assume they exist. Group values work only if the widget actually groups by that field. A query aggregating all hosts does not give you a single host identity to open.
 
-### 5.5. Ví dụ liên kết tới trang điều tra nội bộ
+### 5.5. Example Link to an Internal Investigation Page
 
-Giả sử tổ chức có một trang nội bộ tự xây, nhận các tham số sau:
+Suppose an organization runs an internal custom page accepting these parameters:
 
-| Tham số của trang nội bộ | Quy ước do nhóm thiết kế |
+| Internal page parameter | Team-designed convention |
 | --- | --- |
-| env | Tên môi trường |
-| service | Tên API |
-| region | Một region được bấm |
-| from_ms, to_ms | Hai mốc epoch milliseconds |
-| source | Tên nguồn mở liên kết để hỗ trợ điều tra |
+| env | Environment name |
+| service | API name |
+| region | Clicked region |
+| from_ms, to_ms | Two epoch-millisecond timestamps |
+| source | Link origin name to assist investigation |
 
-Một mẫu URL có thể là:
+A URL template might be:
 
 ```text
 https://investigate.example.invalid/inventory?env={{$environment.value}}&service={{$application.value}}&region={{region.value}}&from_ms={{timestamp_start}}&to_ms={{timestamp_end}}&source=datadog-dashboard
 ```
 
-Đây là ví dụ về hợp đồng của một trang nội bộ giả định, không phải URL API hoặc Explorer chuẩn của Datadog. Trang đích phải được xây dựng để hiểu đúng tham số và đơn vị thời gian. Domain example.invalid không đại diện cho một hệ thống thật.
+This illustrates a hypothetical internal page contract, not a standard Datadog API or Explorer URL. The destination page must be built to parse the parameters and time units properly. The `example.invalid` domain does not represent a real system.
 
-Ở mẫu này, người xem chọn đúng một environment và một application; widget có group by region. Nếu muốn hỗ trợ chọn nhiều dịch vụ hoặc nhiều môi trường, nhóm phải định nghĩa cách biểu diễn danh sách ở trang đích. Không giả định chuỗi nhiều giá trị có thể dùng như một định danh đơn lẻ.
+In this sample, viewers pick one environment and one application; the widget groups by region. To support selecting multiple services or environments, teams must define list representation at the target. Never assume multi-value strings work like single identifiers.
 
-Thời gian trong custom link được khai báo bằng biến thời gian widget. Đừng mặc định nó giống hệt khoảng bucket của một liên kết mặc định khi bấm điểm trên Timeseries. Kiểm tra kết quả thực tế của đúng loại liên kết đang sử dụng.
+Time in custom links uses widget time variables. Do not assume it matches the single-bucket interval of a default click on a Timeseries point. Verify actual behavior of the exact link type used.
 
-### 5.6. Liên kết vào Explorer: bắt đầu từ một URL hoạt động
+### 5.6. Linking into Explorers: Start from a Working URL
 
-Với trang Datadog có nhiều tham số, cách dễ kiểm soát là:
+For Datadog pages with many parameters, a controlled workflow is:
 
-1. Mở Explorer đích bằng giao diện và tạo truy vấn đúng cho một trường hợp cụ thể.
-2. Đặt thời gian phù hợp, kiểm tra trang thực sự trả về dữ liệu mong muốn.
-3. Sao chép URL hoạt động vào phần cấu hình liên kết.
-4. Thay từng giá trị cố định bằng biến ngữ cảnh tương ứng.
-5. Bấm từ widget và kiểm tra lại truy vấn, nhóm và thời gian ở trang đích.
+1. Open the target Explorer via UI and build a working query for one concrete case.
+2. Set an appropriate timeframe and confirm the page returns expected data.
+3. Copy the working URL into the link configuration.
+4. Replace each fixed value with its corresponding context variable.
+5. Click from the widget and verify query, groups, and timeframe at the destination.
 
-Cách bắt đầu từ URL có sẵn được tài liệu Datadog mô tả cho các liên kết phức tạp. [Context Links — tạo cấu hình từ URL](https://docs.datadoghq.com/dashboards/guide/context-links/#bootstrap-context-link-with-copy-paste)
+Bootstrapping from a working URL is documented by Datadog for complex links. [Context Links — bootstrap with copy-paste](https://docs.datadoghq.com/dashboards/guide/context-links/#bootstrap-context-link-with-copy-paste)
 
-Tránh tự đoán mọi tham số đường dẫn Logs, APM hoặc một sản phẩm khác. Một URL mở được nhưng bỏ qua tham số không hợp lệ có thể nguy hiểm hơn một URL báo lỗi rõ ràng vì nó tạo cảm giác liên kết đang lọc đúng.
+Avoid guessing all path parameters for Logs, APM, or another product. A URL that opens yet silently drops invalid parameters can be riskier than a clear error because it creates the illusion of proper filtering.
 
-## 6. Ánh xạ ngữ cảnh giữa metrics, logs, traces và hạ tầng
+## 6. Map Context Across Metrics, Logs, Traces, and Infrastructure
 
-### 6.1. Cùng tên không bảo đảm cùng ý nghĩa
+### 6.1. Same Name Does Not Guarantee Same Meaning
 
-Metrics ứng dụng có tag endpoint dạng tuyến chuẩn hóa, chẳng hạn `PUT /inventory/{sku}`. Logs có thể lưu `@http.route`, hoặc chỉ lưu URL cụ thể. Traces có thể dùng resource name theo quy tắc instrumentation.
+Application metrics carry normalized route endpoint tags such as `PUT /inventory/{sku}`. Logs might store `@http.route` or only concrete URLs. Traces may use resource names governed by instrumentation rules.
 
-Không nên lấy trực tiếp một giá trị rồi nhét sang trường khác khi chưa kiểm tra. Đặc biệt, URL cụ thể có query string không tương đương tuyến chuẩn hóa; truy vấn theo một trong hai có thể bỏ sót hoặc mở rộng dữ liệu không chủ ý.
+Do not drop a value straight into another field without checking. Specifically, concrete URLs with query strings do not equal normalized routes; querying with either can accidentally miss or broaden data.
 
-Một bảng ánh xạ của mẫu nên đủ cụ thể:
+A template mapping table should be concrete:
 
-| Ngữ cảnh | Nguồn dashboard | Nguồn đích | Quyết định của mẫu |
+| Context | Dashboard source | Target source | Template decision |
 | --- | --- | --- | --- |
-| Môi trường | env | env | Giữ nguyên sau khi xác minh tag thống nhất |
-| Dịch vụ API | service | service trong logs/traces | Giữ tên API |
-| Region | region | region hoặc thuộc tính tương ứng | Chỉ chuyển nếu đích có dữ liệu này |
-| Endpoint | endpoint | route/resource | Cần quy tắc chuyển, không giả định tên giống nhau |
-| Workload | Service → workload | kube deployment hoặc host scope | Dùng ánh xạ sở hữu |
-| Database | Dependency được xác định | DB instance/cluster | Mở tài nguyên được trace chỉ ra |
+| Environment | env | env | Keep identical after verifying unified tags |
+| API service | service | service in logs/traces | Keep API name |
+| Region | region | region or matching attribute | Pass only if target collects it |
+| Endpoint | endpoint | route/resource | Requires translation rule; do not assume identical names |
+| Workload | Service → workload | kube deployment or host scope | Use ownership mapping |
+| Database | Identified dependency | DB instance/cluster | Open resource indicated by traces |
 
-Một mẫu dùng cho nhiều đội cần nêu những ánh xạ bắt buộc và phần nào do đội triển khai điền. Đây là điều kiện áp dụng mẫu, không phải một ghi chú phụ.
+A multi-team template must state mandatory mappings and which parts adopting teams fill in. These are prerequisites for applying the template, not footnotes.
 
-### 6.2. Đừng dùng service của API để lọc mọi dependency
+### 6.2. Do Not Use API Service to Filter Every Dependency
 
-Giả sử API có tag `service:inventory-api`, nhưng metric PostgreSQL dùng định danh database riêng. Nếu sao bộ lọc service của API vào mọi widget PostgreSQL, kết quả có thể trống.
+Suppose the API carries `service:inventory-api`, while PostgreSQL metrics use a distinct database identifier. Copying the API service filter onto every PostgreSQL widget can return empty results.
 
-Thiết kế một trong hai đường rõ ràng:
+Design one of two clear paths:
 
-- Dashboard API cho biết dependency nào đáng điều tra, rồi liên kết sang dashboard database đã có scope thích hợp.
-- Một nhóm database được nhúng vào dashboard API, nhưng có biến instance riêng và ghi chú ánh xạ từ API sang instance đó.
+- The API dashboard reveals which dependency to inspect, then links to an appropriately scoped database dashboard.
+- A database group embedded in the API dashboard uses its own instance variable and documents the mapping from API to that instance.
 
-Không đổi tag service trên dữ liệu database chỉ để làm một mẫu hiển thị có vẻ đồng nhất. Tag cần giữ ý nghĩa của thành phần phát sinh dữ liệu.
+Do not alter database metric service tags just to make a template look uniform. Tags should preserve the identity of the emitting component.
 
-### 6.3. Dữ liệu trống là một nhánh điều tra
+### 6.3. Empty Data Is an Investigation Branch
 
-Khi liên kết mở ra không có kết quả, lần lượt xem:
+When a link opens with zero results, check in order:
 
-1. Có đang dùng đúng tài khoản, site và quyền xem nguồn dữ liệu không?
-2. Khoảng thời gian có quá hẹp hoặc nằm ngoài dữ liệu còn truy vấn được không?
-3. Biến dashboard có chuyển thành giá trị mong muốn không?
-4. Trường lọc có thật trong nguồn đích và dùng đúng cú pháp không?
-5. Nguồn đó có thu thập, sampling hoặc retention khác metric tổng quan không?
+1. Are you using the right account, site, and data permissions?
+2. Is the timeframe too narrow or outside retained queryable data?
+3. Did dashboard variables substitute to intended values?
+4. Does the filter field exist in the target source with that exact syntax?
+5. Does that source have different collection, sampling, or retention than overview metrics?
 
-Không cần chạy hết mọi bước trong mọi tình huống; thứ tự này giúp phân biệt mất scope với thiếu dữ liệu. Đặc biệt, số request từ metric có thể bao phủ rộng hơn tập trace mẫu đang giữ lại. Không tìm thấy trace cho một nhóm request chưa đủ bác bỏ metric.
+You do not need every step every time; this sequence separates lost scope from missing data. In particular, metric request counts may cover broader populations than sampled retained traces. Not finding a trace for a request group does not disprove the metric.
 
-## 7. Tái sử dụng: preset, clone, copy widget hay Powerpack?
+## 7. Reuse: Preset, Clone, Copy Widget, or Powerpack?
 
-Bốn cách này giải quyết những nhu cầu khác nhau.
+These four approaches solve different needs.
 
-| Cách dùng | Phù hợp khi | Trách nhiệm của người áp dụng |
+| Approach | Best when | Adopter's responsibility |
 | --- | --- | --- |
-| Dashboard preset | Muốn khám phá nhanh một integration hoặc tính năng | Kiểm tra dữ liệu thực tế, đơn vị và ý nghĩa |
-| Clone dashboard | Muốn một dashboard mới phát triển độc lập | Sở hữu cấu hình và bảo trì bản sao |
-| Copy widget | Muốn lấy một biểu đồ cụ thể vào mạch đọc khác | Điều chỉnh scope, thời gian, ghi chú và liên kết |
-| Powerpack | Muốn nhiều dashboard dùng một khối kiến thức chung | Quản trị bản dùng chung và các đầu vào cấu hình |
+| Dashboard preset | Quickly exploring an integration or feature | Verify actual data, units, and semantics |
+| Clone dashboard | Wanting a new dashboard that evolves independently | Own configuration and maintain the copy |
+| Copy widget | Pulling one specific chart into another reading flow | Adjust scope, timeframe, notes, and links |
+| Powerpack | Wanting multiple dashboards to share a common knowledge block | Govern the shared definition and config inputs |
 
-### 7.1. Bắt đầu từ preset hoặc một dashboard tương tự
+### 7.1. Start from a Preset or Similar Dashboard
 
-Tìm dashboard preset của integration đang dùng giúp nhận biết những tín hiệu có sẵn. Datadog cũng hỗ trợ clone thành bản sao không liên kết với dashboard nguồn; có thể copy/paste widget giữa dashboard hoặc export dữ liệu từ một số trang sản phẩm sang dashboard. [Getting Started with Dashboards](https://docs.datadoghq.com/getting_started/dashboards/)
+Browsing integration dashboard presets helps discover available signals. Datadog also supports cloning into an unlinked copy of the source dashboard; you can copy/paste widgets between dashboards or export from product pages to dashboards. [Getting Started with Dashboards](https://docs.datadoghq.com/getting_started/dashboards/)
 
-Một quy trình áp dụng mẫu hợp lý:
+A sensible template adoption process:
 
-1. Chọn phần trả lời đúng câu hỏi vận hành.
-2. Xác nhận metric thực sự có trong môi trường đích.
-3. Loại widget không có vai trò trong đường điều tra.
-4. Chỉnh scope và mapping của nguồn dữ liệu.
-5. Kiểm tra tên, đơn vị, thời gian và liên kết sau khi sao chép.
-6. Ghi chủ sở hữu mới của dashboard.
+1. Keep sections answering real operational questions.
+2. Verify metrics actually exist in the target environment.
+3. Remove widgets with no role in the investigation path.
+4. Adjust scopes and data source mappings.
+5. Check names, units, timeframes, and links after copying.
+6. Record the new dashboard owner.
 
-Clone không giải quyết việc cập nhật nội dung đồng loạt. Nếu đội nền tảng thay một quy tắc đọc trên dashboard nguồn, đừng mong các dashboard clone tự nhận thay đổi.
+Cloning does not handle bulk content updates. If the platform team updates a reading rule on the source dashboard, do not expect cloned dashboards to receive the change automatically.
 
-Tương tự, copy một widget có thể mang theo bộ lọc cố định từ dashboard cũ. Ví dụ một biểu đồ đẹp của staging không trở thành biểu đồ prod chỉ vì được dán vào dashboard có tiêu đề prod.
+Similarly, copying a widget can carry fixed filters from the old dashboard. A nice staging chart does not become a prod chart merely by pasting it onto a dashboard titled prod.
 
-### 7.2. Powerpack là khối widget dùng chung
+### 7.2. Powerpacks Are Shared Reusable Widget Blocks
 
-Powerpack là nhóm widget được đóng gói để tái sử dụng. Có loại preset do Datadog tạo và loại custom trong tổ chức. Có thể tạo từ Group hiện có; sau khi lưu, Group nguồn trở thành một instance. Sửa định nghĩa Powerpack đồng bộ tới các dashboard đang dùng nó. Powerpack không được hỗ trợ trên screenboard. [Tài liệu Powerpack Widget](https://docs.datadoghq.com/dashboards/widgets/powerpack/)
+Powerpacks are packaged widget groups for reuse. Datadog provides built-in presets and organizations can build custom ones. You can create one from an existing Group; once saved, the source Group becomes an instance. Editing a Powerpack definition syncs to dashboards using it. Powerpacks are not supported on screenboards. [Powerpack Widget Documentation](https://docs.datadoghq.com/dashboards/widgets/powerpack/)
 
-Ví dụ, đội runtime có thể duy trì một Powerpack “JVM pool và tài nguyên”. Đội Inventory đặt một instance vào dashboard API, đội Catalog đặt một instance khác vào dashboard của họ. Mỗi nơi chọn scope liên quan, còn ý nghĩa và cách trình bày chung do đội sở hữu Powerpack duy trì.
+For example, the runtime team maintains a "JVM pool and resources" Powerpack. Inventory puts an instance on the API dashboard, and Catalog puts another on theirs. Each sets its relevant scope while the Powerpack owner maintains shared semantics and layout.
 
-Lợi ích đi kèm phạm vi ảnh hưởng lớn hơn. Việc đổi từ “số kết nối đang dùng” sang “phần trăm sử dụng” phải đi cùng tên, đơn vị và hướng dẫn đọc. Một thay đổi nhỏ trong khối dùng chung có thể làm người trực ở nhiều đội hiểu sai nếu ý nghĩa không được giữ rõ ràng.
+Convenience brings broader blast radius. Switching from "active connections" to "utilization percent" must update names, units, and reading guides together. A minor edit in a shared block can mislead on-call teams across services if meaning drifts.
 
-### 7.3. Tách cấu hình instance khỏi sửa bản dùng chung
+### 7.3. Separate Instance Settings from Editing the Shared Definition
 
-Một instance có thể dùng bộ lọc cấu hình riêng hoặc nhận điều khiển từ template variables của dashboard. Các lựa chọn hiển thị của instance không phải toàn bộ định nghĩa dùng chung. Có thể detach để ngắt liên kết với Powerpack. Trước khi xác nhận cập nhật, đọc kỹ phạm vi instance bị ảnh hưởng. [Sử dụng và cập nhật Powerpack](https://docs.datadoghq.com/dashboards/widgets/powerpack/#using-powerpacks)
+An instance can use its own filter config or be driven by dashboard template variables. Instance display choices are distinct from the shared definition. You can detach to break the link with the Powerpack. Before confirming updates, carefully review affected instances. [Using and updating Powerpacks](https://docs.datadoghq.com/dashboards/widgets/powerpack/#using-powerpacks)
 
-Ví dụ thiết kế:
+Design example:
 
-| Tham số | Cách điều khiển đề xuất | Lý do |
+| Parameter | Recommended control | Reason |
 | --- | --- | --- |
-| environment | Biến chung của dashboard | Chuyển prod/staging đồng bộ với phần ứng dụng |
-| runtime_service | Giá trị instance hoặc ánh xạ rõ | Tên runtime có thể khác tên API |
-| cluster | Giá trị instance | Giới hạn khối vào tài nguyên đã biết |
-| location | Chỉ nối biến chung nếu cùng ý nghĩa | Tránh nhầm app region và cluster region |
+| environment | Shared dashboard variable | Switches prod/staging in sync with app panels |
+| runtime_service | Instance value or explicit mapping | Runtime name may differ from API name |
+| cluster | Instance value | Scopes block to known resources |
+| location | Bind shared variable only if meaning matches | Avoids mixing app region and cluster region |
 
-Nếu một đội cần thay đổi sâu cách đo hoặc nội dung để phù hợp với mô hình riêng, hãy đánh giá tạo khối khác hoặc detach có chủ đích. Một khối dùng chung với quá nhiều nhánh ngoại lệ sẽ khó hiểu hơn vài khối nhỏ có trách nhiệm rõ.
+If one team needs deep changes to measurements or content for a unique model, evaluate building a separate block or detaching intentionally. A shared block packed with exception branches is harder to understand than a few focused blocks.
 
-### 7.4. Mô tả một Powerpack đủ để người khác dùng
+### 7.4. Document a Powerpack Enough for Others to Use
 
-Khối dùng chung nên giải thích được dữ liệu, đầu vào và giới hạn của chính nó. Tài liệu Datadog khuyến nghị nội dung tự giải thích bằng tiêu đề rõ, Notes và marker; tên, mô tả và danh mục tìm kiếm giúp người khác tìm thấy Powerpack. Các biến cấu hình giúp người dùng áp dụng vào phạm vi của họ. [Hướng dẫn thiết kế Powerpack](https://docs.datadoghq.com/dashboards/guide/powerpacks-best-practices/)
+Shared blocks should explain their own data, inputs, and limits. Datadog docs recommend self-explanatory content via clear titles, Notes, and markers; good names, descriptions, and search tags help others discover Powerpacks. Configurable variables help users apply their scope. [Powerpack Design Best Practices](https://docs.datadoghq.com/dashboards/guide/powerpacks-best-practices/)
 
-Một mô tả mẫu do nhóm tự xây có thể là:
+A team-written sample description could be:
 
 ```text
-Tên: API connection pool
-Mục đích: nhận biết sử dụng và thời gian chờ pool của một runtime.
-Đầu vào: environment, runtime_service, pool_name.
-Điều kiện: đã thu thập metric pool cùng đơn vị và tag theo quy ước.
-Ngoại lệ: không suy ra sức khỏe database chỉ từ mức dùng pool.
-Đọc tiếp: traces chậm và dashboard database liên quan.
-Chủ sở hữu: đội runtime.
+Name: API connection pool
+Purpose: detect connection pool usage and wait time for a runtime.
+Inputs: environment, runtime_service, pool_name.
+Prerequisites: pool metrics collected with agreed units and tags.
+Exceptions: do not infer database health solely from pool usage.
+Read next: slow traces and related database dashboard.
+Owner: runtime team.
 ```
 
-Đây là bản mô tả thiết kế để điều chỉnh vào các trường và ghi chú phù hợp trong giao diện, không phải payload gửi trực tiếp vào API.
+This is a design description to adapt into appropriate UI fields and notes, not a payload sent directly to the API.
 
-## 8. Một quy trình xây dựng dashboard có thể bàn giao
+## 8. A Handoff-Ready Dashboard Building Process
 
-### Bước 1: Chốt điểm vào và câu hỏi chính
+### Step 1: Lock Down Entry Point and Primary Question
 
-Với ví dụ Inventory, điểm vào là cảnh báo lỗi hoặc độ trễ API. Dashboard không cố trả lời toàn bộ câu hỏi về PostgreSQL, Redis và Kubernetes. Nó dẫn tới đúng nơi khi cần chuyên sâu.
+In the Inventory example, the entry point is an API error or latency alert. The dashboard does not try to answer everything about PostgreSQL, Redis, and Kubernetes. It routes to the right places when deep inspection is needed.
 
-Viết một câu mô tả: “Dùng để đánh giá ảnh hưởng của Inventory API và khoanh vùng request cần điều tra theo environment, region và endpoint”.
+Write one purpose statement: "Used to assess Inventory API impact and isolate requests for investigation by environment, region, and endpoint."
 
-### Bước 2: Tạo nhóm tác động trước
+### Step 2: Build the Impact Group First
 
-Thêm request, lỗi và latency. Xác nhận chúng dùng cùng tập request hoặc giải thích khác biệt. Thêm ghi chú định nghĩa, rồi mới tạo phần khoanh vùng.
+Add requests, errors, and latency. Verify they use the same request population or document discrepancies. Add definition notes before building isolation panels.
 
-Không nhân một widget sai scope thành nhiều biến thể. Việc hoàn thiện trước một nhóm nhỏ giúp giảm số chỗ phải chỉnh sau này.
+Do not multiply an out-of-scope widget into many variants. Getting a small group right first cuts down rework later.
 
-### Bước 3: Thêm phần khoanh vùng có ý nghĩa
+### Step 3: Add Meaningful Isolation Breakdowns
 
-Chọn một hoặc hai chiều thường dùng trong sự cố: region và endpoint ở ví dụ này. Với mỗi chiều, để người đọc thấy cả mức ảnh hưởng và quy mô dữ liệu.
+Pick one or two dimensions used routinely in incidents: region and endpoint in this example. For each dimension, show both impact severity and data scale.
 
-Một endpoint có tỷ lệ lỗi cao trên hai request cần được phân biệt với endpoint có hàng nghìn request thất bại. Dashboard nên cung cấp đủ dữ kiện để người trực quyết định thứ tự điều tra.
+An endpoint with a high error rate across two requests must be distinguished from one with thousands of failed requests. Dashboards should supply enough facts for on-call engineers to prioritize investigation order.
 
-### Bước 4: Thêm dependency và tài nguyên có đường liên hệ rõ
+### Step 4: Add Clearly Mapped Dependencies and Resources
 
-Chỉ thêm nhóm mà bạn biết cách nối từ API sang tài nguyên tương ứng. Nếu chưa có mapping database, đặt liên kết và hướng dẫn tìm dependency từ trace trước; không hiển thị toàn bộ database trong tổ chức rồi gọi đó là “Database của Inventory”.
+Only add groups where you know how to map from the API to the matching resource. Without a database mapping yet, provide links and instructions to find dependencies from traces first; never show every database in the org and call it "Inventory Databases."
 
-### Bước 5: Đặt liên kết ngay tại điểm phát sinh câu hỏi
+### Step 5: Place Links Where Questions Arise
 
-Liên kết traces chậm đặt ở widget latency hoặc khối dependency. Liên kết logs lỗi đặt ở widget lỗi. Runbook chung có thể nằm ở Notes and Links của đầu dashboard.
+Put slow-trace links on the latency widget or dependency group. Put error-log links on the error widget. General runbooks belong in Notes and Links at the top.
 
-Một khối “Links” ở cuối vẫn hữu ích, nhưng không nên là cách duy nhất để người đọc tìm đích điều tra của một series cụ thể.
+A "Links" block at the bottom still helps, but it should not be the only way readers find the investigative target for a specific series.
 
-### Bước 6: Kiểm tra ba lựa chọn scope
+### Step 6: Test Three Scope Selections
 
-Dùng tối thiểu:
+Test at minimum:
 
-- Một dịch vụ và một region có dữ liệu.
-- Tất cả region trong một môi trường.
-- Một lựa chọn hợp lệ nhưng hiện không có lưu lượng.
+- One service and one region with data.
+- All regions in one environment.
+- One valid selection currently receiving no traffic.
 
-Kết quả thứ ba giúp kiểm tra thông điệp No Data và tránh biến nó thành trạng thái thành công. Đồng thời xem widget cố định hoặc Powerpack có theo bộ lọc như thiết kế không.
+The third tests No Data messaging and prevents turning missing data into healthy status. Also check whether fixed widgets or Powerpacks follow filters as designed.
 
-### Bước 7: Chuyển giao trách nhiệm
+### Step 7: Hand Off Ownership
 
-Người nhận cần biết ai sửa dashboard, ai sở hữu Powerpack, ai quản lý đường thu thập và liên kết nào trỏ đến runbook. Nếu có nhiều nơi cùng quản lý cấu hình, quy định nơi nào là nguồn cấu hình chính để tránh sửa giao diện rồi bị ghi đè ở lần triển khai tiếp theo.
+Recipients must know who edits the dashboard, who owns Powerpacks, who manages collection pipelines, and which link points to the runbook. If multiple places manage configuration, designate one source of truth so UI edits are not overwritten on the next deploy.
 
-## 9. Tình huống điều tra xuyên suốt
+## 9. End-to-End Investigation Scenario
 
-### 9.1. Quan sát ban đầu
+### 9.1. Initial Observations
 
-Trong ví dụ, người trực mở dashboard ở prod, tất cả region, khoảng 30 phút. Họ thấy:
+In the example, an on-call engineer opens the dashboard in prod, all regions, 30-minute range. They see:
 
-| Quan sát | Dữ liệu minh họa |
+| Observation | Illustrative data |
 | --- | --- |
-| Request rate | Gần mức thường lệ |
-| Error ratio | Tăng từ khoảng 0,2% lên 1,6% |
-| Duration p95 | Tăng từ khoảng 180 ms lên 950 ms |
-| Region | ap-northeast-1 có thay đổi rõ hơn |
-| Endpoint | Tuyến cập nhật tồn kho chịu phần lớn lỗi mới |
+| Request rate | Near normal levels |
+| Error ratio | Rose from approx. 0.2% to 1.6% |
+| Duration p95 | Rose from approx. 180 ms to 950 ms |
+| Region | ap-northeast-1 shows a sharper change |
+| Endpoint | Inventory update route carries most new errors |
 
-Những quan sát này đủ để ưu tiên điều tra region và endpoint liên quan. Chúng chưa cho biết nguyên nhân là database, pool, code mới hay sự cố mạng.
+These observations justify prioritizing that region and endpoint. They do not yet reveal whether the cause is the database, pool, new code, or network trouble.
 
-### 9.2. Mở traces từ nhóm latency
+### 9.2. Open Traces from the Latency Group
 
-Người trực chọn region và endpoint phù hợp, mở liên kết traces chậm. Trước khi xem chi tiết họ kiểm tra:
+The engineer selects the affected region and endpoint and opens the slow-traces link. Before inspecting spans, they check:
 
-- Dịch vụ và environment ở trang đích có đúng không?
-- Khoảng thời gian có bao gồm phần latency tăng không?
-- Điều kiện “chậm” ở trang đích được đặt như thế nào?
-- Traces tìm thấy là tập mẫu nào và có giới hạn gì?
+- Are service and environment correct on the target page?
+- Does the timeframe include the latency increase?
+- How is "slow" filtered on the target page?
+- Which sample set do found traces represent and what are its limits?
 
-Một trace mẫu cho thấy thời gian dài trước khi gửi query, nằm trong thao tác lấy kết nối. Điều đó gợi ý hướng kiểm tra pool. Nó chưa đủ để khẳng định query PostgreSQL chậm.
+A sample trace shows long duration before sending the query, inside the connection acquisition step. That points toward checking the pool. It is not yet enough to prove PostgreSQL queries themselves are slow.
 
-### 9.3. Đối chiếu nhóm pool và logs
+### 9.3. Cross-Check Pool Group and Logs
 
-Ở cùng runtime scope, số kết nối đang dùng gần giới hạn và thời gian chờ lấy kết nối tăng. Logs lỗi có thông báo timeout khi chờ kết nối.
+In the same runtime scope, active connections sit near the limit and connection wait times rise. Error logs show timeout messages waiting for a connection.
 
-Nếu link logs ban đầu chỉ mở một bucket rất hẹp, người trực mở rộng vài phút quanh sự kiện, giữ dịch vụ và region. Họ ghi rõ khoảng mới trong ghi chú điều tra để người khác có thể xem cùng bối cảnh.
+If the initial log link opened a very narrow bucket, the engineer widens it by a few minutes around the event while keeping service and region intact. They record the new range in investigation notes so others can view the same context.
 
-Lúc này, ba tín hiệu nhất quán hơn:
+Now three signals align:
 
-1. HTTP request chậm.
-2. Trace cho thấy chờ lấy kết nối.
-3. Pool và logs thể hiện thiếu slot hoặc thời gian chờ tăng.
+1. HTTP requests are slow.
+2. Traces show waiting to acquire a connection.
+3. Pool metrics and logs show slot exhaustion or rising wait times.
 
-Chúng xác định được khu vực điều tra ưu tiên. Để chọn biện pháp, nhóm vẫn cần xem mức đồng thời, cấu hình pool, tuổi kết nối, workload và thay đổi ứng dụng liên quan.
+They identify the priority area to investigate. To choose remediation, the team still needs to inspect concurrency, pool configuration, connection lifetime, workload, and related app changes.
 
-### 9.4. Đối chiếu thay đổi triển khai
+### 9.4. Check Deployment Changes
 
-Một deployment xuất hiện gần thời điểm bắt đầu vấn đề. Người trực so sánh version, xem thay đổi trong cách sử dụng kết nối và kiểm tra các region còn lại.
+A deployment appears near onset. The engineer compares versions, checks changes in connection handling, and inspects remaining regions.
 
-Mốc deployment tạo giả thuyết có thể kiểm tra. Không ghi “deployment gây lỗi” chỉ vì hai đường thời gian gần nhau. Có thể đồng thời có thay đổi lưu lượng, job nền hoặc trạng thái database.
+The deployment marker yields a testable hypothesis. Never write "deployment caused errors" merely because two lines sit close in time. Concurrent traffic shifts, background jobs, or database state changes may also be involved.
 
-### 9.5. Ghi nhận trong Notebook
+### 9.5. Record in a Notebook
 
-Một bản ghi điều tra có thể theo cấu trúc:
+An investigation record can follow this structure:
 
 ```text
-Sự cố: Inventory API chậm và tăng lỗi ở một region.
-Khoảng quan sát: ghi hai mốc tuyệt đối và múi giờ.
-Scope: prod / inventory-api / region cụ thể / endpoint cập nhật.
-Quan sát: HTTP p95 tăng, chờ pool tăng, logs timeout lấy kết nối.
-Giả thuyết: thay đổi vòng đời kết nối hoặc mức đồng thời.
-Bằng chứng: liên kết widget, trace mẫu, logs, cấu hình và deployment.
-Chưa xác minh: vì sao kết nối không trở lại pool đúng mức.
-Hành động: ghi quyết định và người chịu trách nhiệm.
-Kết quả: đối chiếu lỗi, latency và pool sau hành động.
+Incident: Inventory API slow with rising errors in one region.
+Observation window: record two absolute timestamps and timezone.
+Scope: prod / inventory-api / specific region / update endpoint.
+Observations: HTTP p95 rose, pool wait rose, connection-acquire timeout logs.
+Hypothesis: change in connection lifecycle or concurrency.
+Evidence: widget links, sample traces, logs, config, and deployment.
+Unverified: why connections are not returning to the pool promptly.
+Actions: record decisions and owners.
+Outcome: compare errors, latency, and pool after actions.
 ```
 
-Dashboard là điểm quan sát lặp lại. Notebook giữ mạch lý giải của lần điều tra cụ thể. Khi ghi nhận, phân biệt rõ dữ liệu đã quan sát, suy luận hiện tại và hành động đã thực hiện.
+Dashboards serve recurring observation. Notebooks hold the reasoning chain of a concrete investigation. When documenting, separate observed data, current inference, and executed actions.
 
-## 10. Quản lý mẫu để tránh sai lệch theo thời gian
+## 10. Govern Templates to Prevent Drift Over Time
 
-### 10.1. Mẫu phải có điều kiện áp dụng
+### 10.1. Templates Require Preconditions
 
-Một dashboard mẫu nên đi cùng danh sách đầu vào, chẳng hạn:
+A dashboard template should ship with an input checklist, such as:
 
-- Metric request và lỗi có cùng tập đếm.
-- Đơn vị latency đã xác nhận.
-- Các tag cần lọc tồn tại trong nguồn.
-- Mapping API sang workload và dependency đã được điền.
-- Liên kết Explorer đã kiểm tra với dữ liệu thực.
-- Chủ sở hữu định nghĩa lỗi và khối dùng chung đã rõ.
+- Request and error metrics share the same counted population.
+- Latency units are confirmed.
+- Filterable tags exist in the sources.
+- API-to-workload and dependency mappings are populated.
+- Explorer links are tested against real data.
+- Owners of error definitions and shared blocks are clear.
 
-Nếu một đội thiếu metric pool, họ có thể bỏ nhóm pool hoặc ghi rõ chưa thu thập. Không đổi tên một metric gần giống để làm đầy mẫu.
+If a team lacks pool metrics, they can drop the pool group or note it is uncollected. Never rename an unrelated metric to fill out the template.
 
-Đừng thêm một dimension có cardinality cao chỉ vì muốn liên kết tới mọi request từ dashboard. Dashboard tổng hợp thường khoanh vùng theo service, region và tuyến ổn định; việc xem từng request nên dựa vào trace/log có định danh tương ứng. Cân nhắc giá trị điều tra và chi phí thu thập trước khi bổ sung tag.
+Do not introduce a high-cardinality dimension just to link directly to individual requests from a dashboard. Summary dashboards usually isolate by service, region, and stable routes; per-request inspection belongs in traces/logs with appropriate IDs. Weigh investigative value against ingestion cost before adding tags.
 
-### 10.2. Ghi nhận ngoại lệ ngay trên giao diện
+### 10.2. Surface Exceptions Directly in the UI
 
-Ví dụ về những ngoại lệ cần nhìn thấy:
+Examples of visible exceptions:
 
-| Ngoại lệ | Cách thể hiện |
+| Exception | How to surface it |
 | --- | --- |
-| Widget so sánh mọi region | Ghi “Tất cả region — bỏ qua location” |
-| Database dùng scope riêng | Hiển thị instance và ghi mapping từ API |
-| Widget dùng thời gian riêng | Đưa khoảng thời gian vào tiêu đề hoặc ghi chú |
-| Logs chỉ bao phủ một tập dữ liệu | Nêu điều kiện thu thập hoặc lọc liên quan |
-| Chỉ số có độ trễ cập nhật | Nêu nguồn và giới hạn sử dụng khi điều tra gần hiện tại |
+| Widget compares all regions | Label "All regions — ignores location" |
+| Database uses separate scope | Display instance and note mapping from API |
+| Widget uses separate timeframe | Put timeframe in title or note |
+| Logs cover only a subset | State relevant collection or filter conditions |
+| Signal has update lag | Note source and caveats when debugging near-real-time |
 
-Không dùng ghi chú chung “số liệu có thể khác nhau” để thay thế mô tả một khác biệt đã biết.
+Do not use generic disclaimers like "numbers may differ" instead of describing a known discrepancy.
 
-### 10.3. Theo dõi thay đổi định nghĩa
+### 10.3. Track Definition Changes
 
-Những thay đổi cần người sở hữu xem xét gồm:
+Changes requiring owner review include:
 
-- Đổi cách phân loại request lỗi.
-- Đổi đơn vị hoặc kiểu metric.
-- Đổi tag hoặc tên resource trong instrumentation.
-- Đổi route giữa API và dependency.
-- Đổi cấu hình Powerpack dùng chung.
-- Đổi URL hoặc truy vấn ở trang đích.
+- Changing how failed requests are classified.
+- Changing metric units or types.
+- Changing tags or resource names in instrumentation.
+- Changing routes between API and dependencies.
+- Editing a shared Powerpack config.
+- Changing URLs or queries on target pages.
 
-Một dashboard có thể vẫn vẽ ra dữ liệu sau các thay đổi này, nhưng ý nghĩa đã lệch. Vì vậy, kiểm tra sau thay đổi nên xem kết quả điều tra thực tế, không chỉ xem widget còn hiển thị hay không.
+A dashboard may keep drawing lines after such edits while its meaning shifts silently. Post-change checks should verify real investigation flows, not just whether widgets render.
 
-Datadog cung cấp Version history để xem, khôi phục hoặc clone phiên bản dashboard. Import dashboard JSON ghi đè nội dung dashboard hiện tại, nên dùng trong một quy trình quản lý thay đổi có đích rõ ràng. [Cấu hình dashboard](https://docs.datadoghq.com/dashboards/configure/)
+Datadog provides Version history to view, restore, or clone dashboard versions. Importing dashboard JSON overwrites current dashboard contents, so use it within an explicit change-management workflow. [Dashboard Configuration](https://docs.datadoghq.com/dashboards/configure/)
 
-### 10.4. Đo hiệu quả bằng công việc của người dùng
+### 10.4. Measure Effectiveness by User Tasks
 
-Một mẫu tốt giúp người trực:
+A good template helps on-call engineers:
 
-- Nhận ra scope đang quan sát.
-- Tìm nhóm bất thường mà không hỏi tác giả.
-- Mở được bằng chứng phù hợp.
-- Hiểu khi nào dữ liệu chưa đủ để kết luận.
-- Bàn giao được mạch điều tra.
+- Recognize the active scope.
+- Spot abnormal groups without asking the author.
+- Open relevant evidence.
+- Understand when data is insufficient to conclude.
+- Hand off the investigation thread.
 
-Số widget hay số dashboard được clone không thể hiện đầy đủ những kết quả này. Khi người dùng thường phải sửa lại cùng một bộ lọc sau mỗi lần bấm link, đó là tín hiệu cần cải thiện đường điều tra.
+Widget count or clone count does not capture these outcomes. When users repeatedly re-enter the same filters after clicking links, that signals the investigation path needs improvement.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý phù hợp |
+| Symptom | Possible cause | Appropriate fix |
 | --- | --- | --- |
-| Mọi biểu đồ đều ở một trang dài | Chưa có thứ tự câu hỏi | Gom theo hành động, tách phần chuyên sâu |
-| Nhóm có tên theo nguồn nhưng khó dùng | Người xem phải tự nối nhiều câu hỏi | Đặt lại nhóm theo bước điều tra |
-| Bấm logs mất region đã chọn | Link không chuyển đúng ngữ cảnh | Kiểm tra giá trị nhóm và mapping ở đích |
-| Bấm series nhưng link mở toàn dịch vụ | Chỉ dùng biến dashboard, bỏ nhóm được bấm | Chọn nguồn ngữ cảnh theo ý định |
-| Link mở logs trống | Khoảng hẹp, sai trường hoặc thiếu dữ liệu | Kiểm tra thời gian và query trước khi kết luận |
-| Clone dùng metric staging | Bộ lọc cố định được sao chép | Chỉnh scope và thử lựa chọn prod |
-| Sửa mẫu nhưng dashboard khác không đổi | Các dashboard là clone độc lập | Quản lý bản sao hoặc dùng Powerpack phù hợp |
-| Sửa một khối ảnh hưởng nhiều dashboard | Đang sửa định nghĩa Powerpack | Xác định phạm vi cập nhật trước khi lưu |
-| Chọn service làm database trống | Service API không phải service database | Dùng mapping dependency và scope riêng |
-| Biểu đồ cạnh nhau nhưng khó đối chiếu | Khác thời gian, đơn vị hoặc tập dữ liệu | Làm rõ hợp đồng widget và ngoại lệ |
-| Màu xanh khi không có request | Gán thiếu dữ liệu thành giá trị tốt | Phân biệt không dữ liệu với hoạt động bình thường |
-| Dashboard dần mất tin cậy | Định nghĩa thay đổi nhưng hướng dẫn không đổi | Cập nhật truy vấn, mô tả và liên kết cùng nhau |
+| All charts sit on one long page | No question ordering | Group by action, split deep details |
+| Groups named by source are hard to use | Viewers must stitch questions manually | Regroup by investigation step |
+| Clicking logs loses selected region | Link fails to pass context | Verify group values and target mapping |
+| Clicking series opens whole service | Uses only dashboard vars, drops clicked group | Choose context source per intent |
+| Log link opens empty | Narrow range, wrong field, or missing data | Inspect timeframe and query before concluding |
+| Clone uses staging metrics | Fixed filters copied over | Update scopes and test prod selection |
+| Editing template leaves other dashboards unchanged | Dashboards are independent clones | Manage copies or use Powerpacks appropriately |
+| Editing one block alters multiple dashboards | Editing a Powerpack definition | Assess update blast radius before saving |
+| Using API service leaves database empty | API service is not database service | Use dependency mapping and separate scope |
+| Side-by-side charts are hard to compare | Different time, units, or datasets | Clarify widget contracts and exceptions |
+| Green color when zero requests | Missing data treated as healthy | Distinguish no data from normal traffic |
+| Dashboard loses trust over time | Definitions changed without updating guides | Update queries, notes, and links together |
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-### Phần A: Dựng đường đọc
+### Part A: Build the Reading Path
 
-Dùng một dịch vụ đã có dữ liệu trong môi trường học hoặc sandbox. Nếu dùng dữ liệu giả, ghi rõ trên dashboard.
+Use a service with existing data in a learning or sandbox environment. If using fabricated data, state so on the dashboard.
 
-1. Viết câu mô tả mục đích trong một dòng.
-2. Tạo nhóm tác động với tối đa vài chỉ số quan trọng.
-3. Tạo nhóm khoanh vùng theo một dimension có giá trị điều tra.
-4. Tạo nhóm tài nguyên hoặc dependency có mapping xác định.
-5. Thêm ghi chú định nghĩa lỗi, latency và xử lý No Data.
+1. Write a one-line purpose statement.
+2. Build an impact group with at most a few key metrics.
+3. Build an isolation group along a dimension with investigative value.
+4. Build a resource or dependency group with explicit mapping.
+5. Add notes defining errors, latency, and No Data handling.
 
-Sản phẩm cần có là một dashboard mà người khác có thể bắt đầu đọc từ đầu và chỉ ra được bước tiếp theo khi gặp lỗi hoặc độ trễ.
+Expected deliverable: a dashboard someone else can read top-to-bottom and name the next step when errors or latency appear.
 
-### Phần B: Kiểm tra liên kết
+### Part B: Test Links
 
-Chọn một widget được group by và thêm hoặc điều chỉnh hai liên kết: một liên kết bằng chứng chi tiết và một runbook.
+Pick a grouped widget and add or refine two links: one to detailed evidence and one to a runbook.
 
-Ghi bảng kết quả:
+Record a test table:
 
-| Thử nghiệm | Scope trước khi bấm | Kỳ vọng ở đích | Kết quả quan sát |
+| Test | Scope before click | Target expectation | Observed result |
 | --- | --- | --- | --- |
-| Một region | env, service, region | Giữ đúng region | Tự điền |
-| Tất cả region, bấm một series | env, service, series | Theo nhóm được bấm | Tự điền |
-| Khoảng thời gian ngắn | Hai mốc cụ thể | Hiểu thời gian đích | Tự điền |
-| Không có dữ liệu | Scope hợp lệ, không lưu lượng | Thể hiện rõ thiếu dữ liệu | Tự điền |
+| Single region | env, service, region | Preserves exact region | Fill in |
+| All regions, click one series | env, service, series | Follows clicked group | Fill in |
+| Short timeframe | Two concrete bounds | Target time understood | Fill in |
+| No data | Valid scope, zero traffic | Clearly shows missing data | Fill in |
 
-Không coi “trang đã mở” là hoàn thành thử nghiệm. Cần đọc truy vấn và thời gian ở trang đích.
+Do not mark a test passed merely because "the page opened." Inspect the query and timeframe on the target page.
 
-### Phần C: Áp dụng mẫu cho dịch vụ khác
+### Part C: Apply Template to Another Service
 
-Clone dashboard hoặc lấy một nhóm phù hợp sang dashboard của dịch vụ thứ hai. Liệt kê những phần phải thay: metric, tag, runtime mapping, dependency, runbook và chủ sở hữu.
+Clone the dashboard or take an appropriate group into a second service's dashboard. List everything that must change: metrics, tags, runtime mappings, dependencies, runbooks, and owner.
 
-Nếu dùng Powerpack, chọn rõ bộ lọc nào do dashboard điều khiển, bộ lọc nào cố định ở instance. Mô tả một thay đổi nên đồng bộ và một thay đổi chỉ nên áp dụng tại dashboard hiện tại.
+If using Powerpacks, specify which filters are dashboard-controlled vs. instance-fixed. Describe one change worth syncing globally and one change meant only for the local dashboard.
 
-### Phần D: Bàn giao một tình huống
+### Part D: Hand Off a Scenario
 
-Nhờ một người khác dùng dashboard để trả lời:
+Ask someone else to use the dashboard to answer:
 
-- Hiện họ đang xem môi trường và dịch vụ nào?
-- Region hoặc endpoint nào cần ưu tiên?
-- Họ sẽ mở traces hay logs trước, vì sao?
-- Dữ liệu nào còn thiếu để xác nhận nguyên nhân?
-- Họ sẽ ghi lại bằng chứng ở đâu?
+- Which environment and service are they currently viewing?
+- Which region or endpoint should be prioritized?
+- Will they open traces or logs first, and why?
+- Which data is still missing to confirm the cause?
+- Where will they record evidence?
 
-Các câu trả lời lệch nhau thường chỉ ra phần mô tả, cấu trúc hoặc liên kết cần làm rõ.
+Mismatched answers usually point to descriptions, structures, or links needing clarification.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khi nào một tập widget nên là Group, khi nào nên tách sang tab hoặc dashboard khác?
-2. Vì sao một liên kết mở đúng Log Explorer vẫn có thể không phục vụ tốt điều tra?
-3. Biến dashboard location và region của series được bấm khác nhau ở điểm nào?
-4. Vì sao cần kiểm tra thời gian sau khi bấm một điểm trên Timeseries?
-5. Clone dashboard có nhận cập nhật từ dashboard nguồn không?
-6. Sửa định nghĩa Powerpack khác gì thay một lựa chọn riêng của instance?
-7. Vì sao bộ lọc service của API có thể không dùng được cho metric database?
-8. Một mẫu cần mô tả điều gì ngoài bố cục và màu sắc?
+1. When should a set of widgets be a Group, and when should it move to another tab or dashboard?
+2. Why can a link opening the right Log Explorer still fail to help an investigation?
+3. How do a dashboard `location` variable and a clicked series' `region` differ?
+4. Why must you check timeframes after clicking a point on a Timeseries?
+5. Do cloned dashboards receive updates from the source dashboard?
+6. How does editing a Powerpack definition differ from changing an instance's own selection?
+7. Why might an API service filter fail on database metrics?
+8. What must a template document beyond layout and colors?
 
-Bạn đã áp dụng được bài học khi dashboard không chỉ cho thấy bất thường mà còn đưa người đọc đến bằng chứng trong phạm vi rõ ràng. Khả năng tái sử dụng của mẫu đến từ định nghĩa và đường điều tra được giải thích đầy đủ, cùng trách nhiệm bảo trì cụ thể.
+You have applied this lesson when a dashboard not only reveals anomalies but guides readers to evidence within an explicit scope. Template reusability comes from well-explained definitions and investigation paths paired with clear maintenance ownership.

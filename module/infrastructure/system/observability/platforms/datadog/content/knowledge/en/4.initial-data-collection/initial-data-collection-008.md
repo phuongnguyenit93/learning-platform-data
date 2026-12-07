@@ -1,282 +1,282 @@
-# Phân biệt dữ liệu chưa phát sinh, đang trễ và bị lỗi thu thập
+# Distinguishing Unemitted, Delayed, and Failed-Collection Data
 
-Một biểu đồ trống hoặc kết quả tìm kiếm bằng không chỉ cho biết bạn chưa quan sát được dữ liệu trong phạm vi đang xem. Nó chưa đủ để kết luận ứng dụng không có hoạt động, Agent hỏng hay Datadog xử lý chậm.
+An empty chart or a zero-result search only tells you that you have not observed data within the scope being viewed. It is not enough to conclude that the application has no activity, the Agent is broken, or Datadog is processing slowly.
 
-Trong lần thu thập đầu tiên, cần phân biệt ba tình huống: **nguồn chưa tạo dữ liệu**, **dữ liệu đã tạo nhưng chưa tới điểm quan sát**, và **một chặng thu thập hoặc chuyển tiếp gặp lỗi**. Ngoài ra, dữ liệu có thể đã đến nhưng bị bỏ ngoài kết quả do bộ lọc, quyền, thời gian hoặc chính sách dữ liệu.
+During initial collection, you must distinguish three situations: **the source has not generated data**, **data was generated but has not reached the observation point**, and **a collection or forwarding stage encountered an error**. In addition, data may have arrived but been excluded from results due to filters, permissions, timeframe, or data policies.
 
-Bài học xây dựng cách kiểm tra theo bằng chứng. Phương pháp áp dụng cho metrics, logs và APM traces, giúp bạn sửa đúng chặng, tránh tạo tải thử quá mức và không biến khoảng trống dữ liệu thành kết luận sai về hệ thống.
+This lesson builds an evidence-based verification method. The approach applies to metrics, logs, and APM traces, helping you fix the right stage, avoid generating excessive test load, and avoid turning data gaps into wrong conclusions about the system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt không có sự kiện, dữ liệu đến muộn và lỗi pipeline.
-- Tách dữ liệu bằng 0 khỏi không có mẫu dữ liệu.
-- Đọc thời gian phát sinh, thu thập và xuất hiện để điều tra độ trễ.
-- Thiết kế một phép thử nhỏ có dấu mốc nhận diện.
-- Xác định ranh giới giữa chặng đã có bằng chứng và chặng chưa có bằng chứng.
-- Nhận diện dữ liệu bị lọc, sampling, hết thời gian lưu hoặc tìm sai phạm vi.
-- Đưa ra kết luận có mức chắc chắn phù hợp.
+- Distinguish absent events, delayed data, and pipeline failures.
+- Separate a zero value from having no data samples.
+- Read generation, collection, and appearance timestamps to investigate latency.
+- Design a small test with an identifying marker.
+- Draw the boundary between stages with evidence and stages without evidence.
+- Recognize data excluded by filters, sampling, retention expiration, or wrong search scope.
+- State conclusions with an appropriate level of certainty.
 
-Bạn nên biết đường dữ liệu cơ bản: nguồn phát, thành phần thu thập, chuyển tiếp, Datadog và truy vấn của người dùng. Không cần tạo tải lớn hoặc thay cấu hình production để học bài.
+You should know the basic data path: emitter, collection component, forwarding, Datadog, and user query. You do not need to generate heavy load or change production configuration to study this lesson.
 
-## 2. Ba trạng thái và bằng chứng cần có
+## 2. Three States and Required Evidence
 
-| Trạng thái đang xem xét | Ý nghĩa | Bằng chứng ủng hộ | Điều chưa đủ để kết luận |
+| State Under Review | Meaning | Supporting Evidence | Insufficient to Conclude |
 | --- | --- | --- | --- |
-| Chưa phát sinh | Điều kiện tạo telemetry chưa xảy ra hoặc nguồn chưa chạy đến điểm phát dữ liệu | Lịch công việc chưa đến, nhánh xử lý chưa được gọi, nguồn xác nhận không có sự kiện tương ứng | Một biểu đồ trống |
-| Đang trễ | Dữ liệu đã được tạo và chưa xuất hiện ở điểm quan sát đúng thời điểm mong đợi | Có bản ghi tại nguồn, hàng đợi hoặc đệm có dữ liệu, sau đó quan sát được dữ liệu đến muộn | Một lần retry trong quá khứ |
-| Có lỗi thu thập hoặc chuyển tiếp | Một chặng không thực hiện được công việc dự kiến | Lỗi đọc nguồn, lỗi xác thực, kết nối bị từ chối, dữ liệu bị loại do lỗi xử lý | Tiến trình vẫn còn chạy hoặc một luồng khác vẫn có dữ liệu |
+| Not yet emitted | Condition to produce telemetry has not occurred or source has not reached emission point | Job schedule has not arrived, code branch not invoked, source confirms no matching event | An empty chart |
+| Delayed | Data was generated and has not yet appeared at observation point at expected time | Record exists at source, queue or buffer holds data, data later observed arriving late | A single past retry |
+| Collection or forwarding error | A stage fails to perform its expected work | Source read error, authentication error, connection refused, data dropped due to processing error | Process still running or another stream still having data |
 
-Các trạng thái có thể liên quan nhau. Một lỗi mạng có thể tạo backlog, khiến dữ liệu đến muộn sau khi kết nối phục hồi. Nếu vượt giới hạn đệm, một phần dữ liệu có thể mất và không bao giờ đến.
+These states can be interrelated. A network error can create a backlog, causing data to arrive late after connectivity recovers. If buffer limits are exceeded, some data may be lost and never arrive.
 
-Vì vậy, đừng ép mọi trường hợp vào một nhãn duy nhất quá sớm. Có thể cần ghi nhận “đã có lỗi chuyển tiếp, đang chờ xác nhận phần dữ liệu nào được gửi bù”.
+Therefore, do not force every case into a single label too early. You may need to record "forwarding error occurred; awaiting confirmation of which data was backfilled".
 
-### Một nhóm nguyên nhân cần kiểm tra riêng
+### A Separate Group of Causes to Check Independently
 
-Dữ liệu có thể đã tới nhưng không thuộc tập bạn đang nhìn:
+Data may have arrived but not belong to the set you are viewing:
 
-- Sai organization hoặc site.
-- Lọc sai `env`, `service`, `version` hoặc nguồn.
-- Khoảng thời gian không bao phủ thời điểm sự kiện.
-- Người dùng thiếu quyền xem dữ liệu liên quan.
-- Sampling, bộ lọc hoặc chính sách giữ dữ liệu không giữ sự kiện đó.
-- Dữ liệu đã hết phạm vi lưu giữ hoặc khả năng truy vấn tương ứng.
+- Wrong organization or site.
+- Wrong `env`, `service`, `version`, or source filter.
+- Timeframe does not cover the event timestamp.
+- User lacks permission to view relevant data.
+- Sampling, filters, or retention policy excluded the event.
+- Data exceeded retention scope or corresponding queryability.
 
-Đây không nhất thiết là lỗi thu thập. Tách nhóm này giúp tránh sửa một pipeline đang hoạt động đúng thiết kế.
+This is not necessarily a collection failure. Separating this group prevents modifying a pipeline that is working as designed.
 
-## 3. Không có mẫu dữ liệu khác giá trị bằng 0
+## 3. No Data Samples Differs from a Zero Value
 
-Giả sử bạn theo dõi số công việc hoàn tất của một worker.
+Suppose you monitor the number of jobs completed by a worker.
 
 ```text
-Trường hợp A:
-Nguồn gửi một mẫu xác nhận số công việc trong khoảng là 0.
+Case A:
+Source sends a sample confirming the number of jobs in the interval is 0.
 
-Trường hợp B:
-Không nhận được mẫu nào trong khoảng.
+Case B:
+No samples are received during the interval.
 ```
 
-Ở A, có dữ liệu về trạng thái không phát sinh công việc theo cách đo đã thiết kế. Ở B, chưa biết worker không có việc, worker dừng, đường thu thập lỗi hay nguồn chỉ phát dữ liệu khi có sự kiện.
+In A, there is data about a state with zero jobs occurring under the designed measurement. In B, it is unknown whether the worker had no jobs, the worker stopped, the collection path failed, or the source only emits data when events occur.
 
-### Nguồn định kỳ và nguồn theo sự kiện
+### Periodic Sources vs. Event-Driven Sources
 
-| Kiểu nguồn | Ví dụ | Kỳ vọng về khoảng trống |
+| Source Type | Example | Expectation About Gaps |
 | --- | --- | --- |
-| Gửi định kỳ | Một phép đo tài nguyên hoặc heartbeat theo chu kỳ | Khoảng trống vượt mức dự kiến có thể là dấu hiệu cần điều tra |
-| Gửi khi có sự kiện | Log lỗi hoặc sự kiện hoàn tất đơn hàng | Không có bản ghi có thể hoàn toàn bình thường khi không có sự kiện |
-| Chạy theo lịch | Job ban đêm | Ngoài lịch chạy có thể không có dữ liệu mới |
-| Dữ liệu được chọn lọc | Traces có sampling hoặc sự kiện qua bộ lọc | Một sự kiện thực tế có thể không nằm trong tập dữ liệu được giữ |
+| Periodic emission | A resource measurement or periodic heartbeat | Gaps exceeding expected intervals may signal something to investigate |
+| Event-driven emission | Error logs or order completion events | Having no records can be completely normal when no events occur |
+| Scheduled runs | Nightly job | Outside the schedule there may be no new data |
+| Selectively sampled data | Sampled traces or filtered events | An actual event may not be in the retained dataset |
 
-Không áp cùng một tiêu chí “không có dữ liệu sau một phút là lỗi” cho mọi nguồn.
+Do not apply the same rule of "no data after one minute is an error" to every source.
 
-### Cẩn thận với hiển thị lấp khoảng trống
+### Be Careful with Gap-Filling Display Modes
 
-Một truy vấn hoặc biểu đồ có thể được cấu hình nội suy, giữ giá trị hoặc điền giá trị cho khoảng không có mẫu. Cách hiển thị này có thể hữu ích cho mục đích phân tích, nhưng không biến khoảng trống thành mẫu nguồn thật.
+A query or chart may be configured to interpolate, hold previous values, or fill values for intervals with no samples. This display method can be helpful for analysis, but it does not turn a gap into a real source sample.
 
-Khi điều tra freshness, cần biết biểu đồ đang dùng dữ liệu mới, dữ liệu tổng hợp hay cách lấp khoảng trống. Một đường biểu diễn liên tục chưa đủ để chứng minh nguồn gửi liên tục.
+When investigating freshness, know whether the chart shows fresh data, aggregated data, or gap-filling. A continuous line on screen is not enough to prove the source is sending continuously.
 
-## 4. Bốn mốc thời gian để điều tra
+## 4. Four Timestamps for Investigation
 
-Có thể mô tả đường đi bằng các mốc khái niệm:
+The path can be described using conceptual milestones:
 
 ```text
-t_event: sự kiện xảy ra hoặc giá trị được đo tại nguồn.
-t_collect: thành phần thu thập đọc hoặc nhận dữ liệu.
-t_receive: một điểm tiếp nhận phía sau nhận dữ liệu.
-t_visible: dữ liệu có thể được tìm thấy trong phép xem đang kiểm tra.
+t_event: the event occurred or value was measured at the source.
+t_collect: the collection component read or received the data.
+t_receive: a downstream intake point received the data.
+t_visible: data can be found in the view being checked.
 ```
 
-Không phải pipeline nào cũng cung cấp đầy đủ bốn mốc cho người dùng. Đây là mô hình để đặt câu hỏi; chỉ tính toán khi bạn thực sự có bằng chứng về các mốc tương ứng.
+Not every pipeline exposes all four timestamps to users. This is a model for asking questions; compute intervals only when you actually have evidence for the corresponding timestamps.
 
-### Ví dụ dữ liệu đến muộn
+### Delayed Data Example
 
-| Mốc minh họa | Thời điểm |
+| Illustrative Milestone | Timestamp |
 | --- | --- |
-| Ứng dụng ghi sự kiện | 09:00:00 UTC |
-| Bộ thu nhận đọc bản ghi | 09:00:01 UTC |
-| Điểm tiếp nhận phía sau nhận được dữ liệu | 09:03:04 UTC |
-| Người dùng tìm thấy trong truy vấn phù hợp | 09:03:10 UTC |
+| Application writes event | 09:00:00 UTC |
+| Collector reads record | 09:00:01 UTC |
+| Downstream intake receives data | 09:03:04 UTC |
+| User finds it in appropriate query | 09:03:10 UTC |
 
-Trong ví dụ, dữ liệu đã có ở nguồn từ 09:00. Không tìm thấy lúc 09:01 không chứng minh sự kiện chưa phát sinh. Nếu biết dữ liệu bị giữ ở chặng chuyển tiếp, có cơ sở để điều tra độ trễ ở chặng đó.
+In the example, data was already at the source at 09:00. Not finding it at 09:01 does not prove the event had not occurred. Knowing data was held at the forwarding stage gives grounds to investigate latency at that stage.
 
-Các thời gian trên chỉ minh họa; không phải mức trễ được đảm bảo hoặc chấp nhận cho Datadog.
+The times above are illustrative only; they are not guaranteed or accepted latency levels for Datadog.
 
-### Độ trễ chỉ có ý nghĩa khi đồng hồ và ngữ nghĩa phù hợp
+### Latency Only Makes Sense When Clocks and Semantics Align
 
-Nếu có các mốc đáng tin cậy, có thể xem:
-
-```text
-Độ trễ từ nguồn tới điểm nhận = t_receive - t_event
-```
-
-Trước khi diễn giải, kiểm tra:
-
-- Các mốc có cùng múi giờ hoặc đã được quy đổi đúng không?
-- Đồng hồ các máy có sai lệch không?
-- `timestamp` trong payload có thực sự là thời điểm xảy ra sự kiện không?
-- Có bước parse làm thay đổi cách diễn giải thời gian không?
-
-Một kết quả âm có thể phản ánh sai lệch đồng hồ hoặc sai cách hiểu timestamp. Nó không chứng minh dữ liệu đi ngược thời gian.
-
-### Thời điểm đến khác thời điểm dùng để tìm kiếm
-
-Một log vừa được tiếp nhận có thể mang timestamp cũ. Nếu truy vấn chỉ nhìn thời gian rất gần hiện tại, bản ghi có thể nằm ngoài kết quả dù vừa tới hệ thống.
-
-Khi nghi ngờ đến muộn, mở rộng phạm vi theo thời điểm sự kiện đã biết và kiểm tra cách pipeline xác định timestamp. Không chỉ liên tục refresh cửa sổ “vài phút gần nhất”.
-
-## 5. Xác định kỳ vọng trước khi gọi là chậm
-
-Để nói dữ liệu đang trễ, cần một kỳ vọng có căn cứ:
-
-- Nguồn phát theo chu kỳ hay theo sự kiện?
-- Agent hoặc thư viện gom dữ liệu theo khoảng nào?
-- Có hàng đợi hoặc bộ đệm trung gian không?
-- Dữ liệu được xử lý và làm sẵn cho truy vấn như thế nào?
-- Trong điều kiện bình thường, đã quan sát thời gian đến ra sao?
-- Mức freshness nào cần thiết cho vận hành dịch vụ?
-
-Không chọn một thời gian chờ tùy ý rồi coi quá thời gian đó chắc chắn là lỗi. Có thể kết luận “vượt kỳ vọng vận hành và cần điều tra”, nhưng nguyên nhân vẫn cần bằng chứng.
-
-### Hai loại freshness khác nhau
-
-Tuổi của sự kiện nghiệp vụ mới nhất có thể cao vì không có hoạt động. Tuổi của heartbeat mới nhất lại đo một kỳ vọng nguồn còn phát tín hiệu định kỳ.
+If reliable timestamps exist, you can inspect:
 
 ```text
-Tuổi sự kiện mới nhất:
-Hiện tại trừ thời điểm sự kiện nghiệp vụ gần nhất.
-
-Tuổi heartbeat mới nhất:
-Hiện tại trừ thời điểm tín hiệu định kỳ gần nhất.
+Latency from source to intake = t_receive - t_event
 ```
 
-Hai chỉ số phục vụ hai câu hỏi khác nhau. Với một dịch vụ ít lưu lượng, heartbeat hoặc trạng thái nguồn có thể giúp phân biệt im lặng bình thường với mất thu thập, nếu chúng được thiết kế và quan sát phù hợp.
+Before interpreting, check:
 
-## 6. Vẽ đường dữ liệu và đặt bằng chứng ở từng chặng
+- Are timestamps in the same timezone or properly converted?
+- Do the machines have clock skew?
+- Is `timestamp` in the payload truly when the event occurred?
+- Did a parsing step change how the time is interpreted?
+
+A negative result can reflect clock skew or timestamp misinterpretation. It does not prove data traveled backward in time.
+
+### Arrival Time Differs from Search Time
+
+A newly ingested log may carry an older timestamp. If the query only looks at very recent time, the record can fall outside results even though it just arrived in the system.
+
+When suspecting late arrival, expand the range around the known event time and check how the pipeline determines timestamps. Do not merely keep refreshing the "last few minutes" window.
+
+## 5. Defining Expectations Before Calling Something Slow
+
+To say data is delayed, you need a grounded expectation:
+
+- Does the source emit periodically or per event?
+- At what interval does the Agent or library batch data?
+- Are there intermediate queues or buffers?
+- How is data processed and made available for queries?
+- Under normal conditions, what arrival times have been observed?
+- What freshness level is needed for operating the service?
+
+Do not pick an arbitrary wait time and treat exceeding it as a guaranteed failure. You can conclude "exceeded operational expectations and requires investigation", while the root cause still requires evidence.
+
+### Two Different Types of Freshness
+
+Age of the latest business event can be high because there is no activity. Age of the latest heartbeat measures an expectation that the source still emits a periodic signal.
+
+```text
+Age of latest event:
+Now minus timestamp of the most recent business event.
+
+Age of latest heartbeat:
+Now minus timestamp of the most recent periodic signal.
+```
+
+The two metrics answer two different questions. For a low-traffic service, a heartbeat or source health check can help distinguish normal quiet periods from lost collection, if properly designed and observed.
+
+## 6. Diagramming the Data Path and Placing Evidence at Each Stage
 
 ```mermaid
 flowchart LR
-    A[Điều kiện nghiệp vụ hoặc lịch chạy] --> B[Nguồn tạo dữ liệu]
-    B --> C[Agent / SDK / bộ thu nhận]
-    C --> D[Đệm và chuyển tiếp]
-    D --> E[Tiếp nhận và xử lý tại Datadog]
-    E --> F[Dữ liệu có thể truy vấn]
-    F --> G[Người dùng với quyền và bộ lọc]
+    A[Business condition or run schedule] --> B[Data source]
+    B --> C[Agent / SDK / collector]
+    C --> D[Buffering and forwarding]
+    D --> E[Ingestion and processing in Datadog]
+    E --> F[Queryable data]
+    F --> G[User with permissions and filters]
 ```
 
-Với mỗi mũi tên, hỏi:
+For each arrow, ask:
 
-1. Có bằng chứng dữ liệu đã tới đầu chặng không?
-2. Có bằng chứng nó đã đi qua chặng không?
-3. Nếu không, dữ liệu có thể đang chờ, bị loại hay chặng đó đang lỗi?
+1. Is there evidence data reached the start of the stage?
+2. Is there evidence it passed through the stage?
+3. If not, could data be waiting, dropped, or is that stage failing?
 
-Bằng chứng nên cụ thể: một bản ghi, dấu hiệu bộ thu nhận đã nhận payload, trạng thái instance, lỗi forwarding hoặc kết quả tìm kiếm đúng phạm vi.
+Evidence should be concrete: a record, signs the receiver accepted a payload, instance status, forwarding errors, or search results in the exact scope.
 
-“Ứng dụng vẫn chạy” quá rộng để chứng minh một sự kiện đã được tạo. “Agent có CPU metrics” cũng quá rộng để chứng minh logs hoặc traces của ứng dụng đã được nhận.
+"The application is still running" is too broad to prove an event was generated. "The Agent has CPU metrics" is also too broad to prove application logs or traces were received.
 
-### Xác định ranh giới chắc chắn
+### Defining Solid Boundaries
 
-Ví dụ:
+Example:
 
 ```text
-Đã xác nhận:
-Bản ghi có trong file ứng dụng lúc 09:00 UTC.
+Confirmed:
+The record is in the application file at 09:00 UTC.
 
-Chưa xác nhận:
-Agent đã đọc bản ghi đó.
+Not yet confirmed:
+The Agent read that record.
 
-Bước tiếp theo:
-Kiểm tra nguồn file, quyền đọc, trạng thái tailing và bộ lọc logs.
+Next step:
+Check the file source, read permissions, tailing status, and log filters.
 ```
 
-Cách ghi này giúp chọn đúng bước tiếp theo, thay vì vừa đổi API key, vừa restart ứng dụng, vừa mở rộng truy vấn mà không biết thay đổi nào có tác dụng.
+Recording things this way helps choose the exact next step, instead of changing the API key, restarting the application, and widening queries simultaneously without knowing which change had an effect.
 
-## 7. Kiểm tra tình huống “dữ liệu chưa phát sinh”
+## 7. Checking the "Data Not Yet Emitted" Scenario
 
-Bắt đầu từ điều kiện tạo dữ liệu:
+Start from the condition that creates data:
 
-- Endpoint đã được gọi thật chưa?
-- Công việc theo lịch đã chạy chưa?
-- Nhánh ghi log hoặc tạo metric có được thực thi không?
-- Nguồn chỉ ghi khi lỗi nhưng tình huống lỗi đã xảy ra chưa?
-- Ứng dụng đã được instrument cho thao tác cần quan sát chưa?
+- Was the endpoint actually called?
+- Did the scheduled job run?
+- Was the branch that logs or creates metrics executed?
+- Does the source only log on errors, and has the error scenario occurred?
+- Is the application instrumented for the operation you want to observe?
 
-Một request HTTP thành công không chứng minh mọi log hoặc span mong đợi đã được tạo. Có thể mã chỉ phát sự kiện ở một nhánh khác hoặc instrumentation chưa bao phủ thao tác đó.
+A successful HTTP request does not prove all expected logs or spans were created. The code might only emit events in another branch or instrumentation may not cover that operation.
 
-### Ví dụ: tìm log lỗi khi chưa tạo lỗi
+### Example: Searching for Error Logs Before Generating an Error
 
-Bạn bật thu thập log cho một ứng dụng và chỉ tìm `level:error`. Lab mới chạy các request thành công nên không có log phù hợp.
+You enable log collection for an application and search only for `level:error`. The lab has only run successful requests so far, so there are no matching logs.
 
-Trước khi sửa Agent, tìm log bình thường cùng dịch vụ trong khoảng thời gian đó. Nếu có, bạn đã xác nhận được một phần pipeline. Sau đó tạo một tình huống lỗi được phép nếu mục tiêu bài thử yêu cầu log lỗi.
+Before modifying the Agent, search for normal logs from the same service in that timeframe. If present, you have confirmed part of the pipeline. Then trigger an authorized error scenario if the test objective requires error logs.
 
-### Ví dụ: job chưa tới lịch
+### Example: Job Not Yet Scheduled to Run
 
-Một job chỉ phát metrics khi xử lý lúc ban đêm. Buổi chiều không có mẫu mới chưa đủ để kết luận mất thu thập. Cần so với lịch chạy, lần thực thi thực tế và thiết kế tín hiệu định kỳ nếu có.
+A job only emits metrics during nightly processing. Having no new samples in the afternoon is insufficient to conclude collection is lost. Compare against the run schedule, actual execution, and periodic signal design if any.
 
-Kết luận phù hợp là “chưa có sự kiện theo điều kiện đã biết”, không phải “pipeline chắc chắn khỏe”. Muốn xác nhận pipeline vẫn cần bằng chứng khác hoặc một phép thử thích hợp.
+The proper conclusion is "no events yet under known conditions", not "pipeline is definitely healthy". Confirming the pipeline still requires other evidence or an appropriate test.
 
-## 8. Kiểm tra tình huống “dữ liệu đang trễ”
+## 8. Checking the "Data Delayed" Scenario
 
-Độ trễ có thể xuất hiện ở nhiều nơi:
+Latency can occur at multiple points:
 
-| Chặng | Ví dụ nguyên nhân cần xem xét | Bằng chứng cần tìm |
+| Stage | Example Causes to Examine | Evidence to Look For |
 | --- | --- | --- |
-| Nguồn tới bộ thu nhận | Buffer ứng dụng, flush chưa diễn ra, bộ đọc chưa bắt kịp file | Dữ liệu có ở nguồn và trạng thái bộ thu nhận |
-| Bộ thu nhận tới đích | Mạng gián đoạn, retry, backlog | Lỗi theo thời gian, hàng đợi hoặc dữ liệu chờ nếu có |
-| Tiếp nhận và xử lý | Xử lý chưa hoàn tất hoặc điều kiện dữ liệu chưa đáp ứng | Trạng thái và bằng chứng phù hợp với sản phẩm |
-| Tới kết quả truy vấn | Cửa sổ thời gian, độ phân giải hoặc cách truy vấn | Kết quả với phạm vi phù hợp và thời điểm xuất hiện |
+| Source to collector | Application buffer, flush not yet triggered, reader hasn't caught up in file | Data present at source and collector status |
+| Collector to destination | Network interruption, retries, backlog | Errors over time, queues or pending data if exposed |
+| Ingestion and processing | Processing incomplete or data conditions unmet | Status and evidence appropriate to the product |
+| To query results | Time window, resolution, or query method | Results with matching scope and time of appearance |
 
-Không giả định Agent giữ mọi dữ liệu vô thời hạn. Cơ chế đệm và retry có giới hạn khác nhau theo pipeline. Backlog vượt giới hạn có thể dẫn đến mất dữ liệu, không chỉ tăng độ trễ.
+Do not assume the Agent holds all data indefinitely. Buffering and retry mechanisms have different limits per pipeline. Backlogs exceeding limits can cause data loss, not just higher latency.
 
-### Bằng chứng mạnh cho dữ liệu đến muộn
+### Strong Evidence of Late-Arriving Data
 
-Một sự kiện có dấu mốc rõ ràng đã có tại nguồn ở thời điểm T, không xuất hiện trong phép xem đúng phạm vi lúc T cộng một khoảng, rồi sau đó xuất hiện với cùng dấu mốc và timestamp gốc. Kết hợp trạng thái pipeline có thể giúp xác định chặng gây trễ.
+An event with a clear marker existed at the source at time T, did not appear in the properly scoped view at T plus an interval, and then later appeared with the same marker and original timestamp. Combining pipeline status can help identify the stage causing the delay.
 
-Tuy nhiên, việc một sự kiện đến muộn không chứng minh mọi sự kiện trong cùng khoảng đã đến. Cần kiểm tra số lượng, phạm vi hoặc cơ chế đảm bảo phù hợp nếu yêu cầu là tính đầy đủ.
+However, one event arriving late does not prove every event in the same interval arrived. Check counts, coverage, or appropriate guarantees if completeness is required.
 
-Khi tính thống kê độ trễ trên dữ liệu đã nhận, nhớ rằng các sự kiện mất vĩnh viễn không có trong tập đó. Một độ trễ trung bình thấp không tự chứng minh không mất dữ liệu.
+When computing latency statistics on received data, remember that permanently lost events are absent from that set. A low average latency does not automatically prove no data was lost.
 
-## 9. Kiểm tra tình huống “lỗi thu thập hoặc chuyển tiếp”
+## 9. Checking the "Collection or Forwarding Error" Scenario
 
-Tìm lỗi ở đúng thành phần:
+Look for errors in the right component:
 
-- Logs: nguồn file, quyền đọc, đường dẫn, định dạng và bộ lọc.
-- Integration metrics: cấu hình check, instance, quyền hoặc xác thực vào nguồn.
-- Traces: instrumentation, đích gửi của tracer, đầu vào Trace Agent và chuyển tiếp.
-- Mọi luồng liên quan: site, organization, endpoint, proxy, DNS và TLS theo đường kết nối thực tế.
+- Logs: file source, read permissions, path, format, and filters.
+- Integration metrics: check configuration, instance, permissions, or authentication to the source.
+- Traces: instrumentation, tracer target, Trace Agent intake, and forwarding.
+- All relevant flows: site, organization, endpoint, proxy, DNS, and TLS along the actual connection path.
 
-Trên một số triển khai Linux, các lệnh sau hỗ trợ đọc trạng thái và cấu hình integration:
+On some Linux deployments, the following commands help inspect status and integration configuration:
 
 ```bash
 sudo datadog-agent status
 sudo datadog-agent configcheck
 ```
 
-Cách gọi và output khác nhau theo môi trường. Hãy đọc trạng thái của đúng Agent và instance, đặc biệt là lần thực thi gần nhất, lần thành công gần nhất và lỗi hiện tại.
+Invocation and output vary by environment. Read the status of the exact Agent and instance, especially the last run, last successful run, and current errors.
 
-### Phân biệt lỗi nguồn với lỗi đích
+### Distinguishing Source Errors from Destination Errors
 
-Một check báo không đăng nhập được cơ sở dữ liệu có thể đang lỗi ở tài khoản nguồn. Đổi API key Datadog không giải quyết được chặng đó.
+A check reporting it cannot log into a database may be failing at the source account. Changing the Datadog API key will not fix that stage.
 
-Một check thu thập thành công nhưng forwarder không kết nối được đích là lỗi ở chặng sau. Khởi động lại cơ sở dữ liệu cũng không phải hành động có cơ sở chỉ từ bằng chứng này.
+A check collecting successfully while the forwarder cannot reach the destination is an error at a downstream stage. Restarting the database is also not a grounded action from that evidence alone.
 
-### Lỗi hiện tại khác lỗi lịch sử
+### Current Errors Differ from Historical Errors
 
-Bộ đếm lỗi tích lũy có thể còn lớn sau khi vấn đề đã được sửa. Cần kiểm tra thời gian, lỗi mới có tiếp diễn không và dữ liệu mới đã đến chưa.
+Cumulative error counters may remain high after an issue has been fixed. Check timestamps, whether new errors continue occurring, and whether fresh data has arrived.
 
-Tương tự, tổng số lần gửi thành công lớn không loại trừ lỗi mới phát sinh. Mọi kết luận cần gắn với cửa sổ điều tra.
+Similarly, a high total count of successful sends does not rule out a newly arisen error. Every conclusion must be tied to the investigation window.
 
-## 10. Thiết kế một phép thử nhỏ có dấu mốc
+## 10. Designing a Small Test with a Marker
 
-Khi dữ liệu tự nhiên quá ít hoặc khó nhận diện, tạo một sự kiện lab trong phạm vi được phép. Phép thử nên có:
+When natural data is too sparse or hard to identify, generate a lab event within authorized scope. The test should have:
 
-- Thời điểm bắt đầu và kết thúc có múi giờ.
-- Nguồn, dịch vụ, môi trường rõ ràng.
-- Một dấu mốc nhận diện đặt ở nơi phù hợp.
-- Kỳ vọng về loại dữ liệu sẽ được tạo.
-- Số lượng nhỏ và điều kiện kết thúc.
+- Start and end times with timezone.
+- Clear source, service, and environment.
+- An identifying marker placed appropriately.
+- Expectations about the data type to be created.
+- Small quantity and a termination condition.
 
-Ví dụ bản ghi nguồn minh họa:
+Illustrative source record example:
 
 ```json
 {
@@ -288,142 +288,142 @@ Ví dụ bản ghi nguồn minh họa:
 }
 ```
 
-Dấu mốc `lab_event_id` ở đây giúp tìm một sự kiện cụ thể trong logs. Nó không tự trở thành trace ID Datadog và không tạo liên kết tracing tự động.
+Here the `lab_event_id` marker helps find a specific event in logs. It does not automatically become a Datadog trace ID and does not create automatic trace linking.
 
-Không đưa một ID mới cho từng phép thử vào tag của mọi metric. Định danh chi tiết phù hợp hơn với dữ liệu sự kiện được thiết kế cho việc tìm từng bản ghi; tag metric nên có cardinality được kiểm soát.
+Do not put a new ID per test into tags of every metric. Detailed identifiers belong in event data designed for finding individual records; metric tags should have controlled cardinality.
 
-### Quy trình phép thử
+### Test Procedure
 
-1. Ghi lại trạng thái và phạm vi trước khi tạo sự kiện.
-2. Tạo một hoặc vài sự kiện đúng loại, không chứa dữ liệu nhạy cảm.
-3. Xác nhận chúng đã được tạo tại nguồn.
-4. Kiểm tra chặng thu nhận và chuyển tiếp phù hợp.
-5. Tìm trong Datadog với đúng organization, thời gian và ngữ cảnh.
-6. Ghi thời điểm xuất hiện hoặc ranh giới cuối cùng đã có bằng chứng.
-7. Kết thúc phép thử và trả cấu hình chẩn đoán tạm thời về trạng thái phù hợp.
+1. Record state and scope before creating the event.
+2. Create one or a few events of the right type, containing no sensitive data.
+3. Confirm they were created at the source.
+4. Check appropriate collection and forwarding stages.
+5. Search in Datadog with the right organization, timeframe, and context.
+6. Record the appearance time or the last boundary with evidence.
+7. End the test and return temporary diagnostic configs to their proper state.
 
-Không tiếp tục tạo thêm tải chỉ vì chưa thấy dữ liệu. Nếu một sự kiện có dấu mốc đã đủ để kiểm tra đường đi, hãy dùng bằng chứng đó để khoanh vùng.
+Do not keep generating more load just because data is not visible yet. If a single marked event is enough to test the path, use that evidence to narrow down the issue.
 
-## 11. Ba kết quả minh họa của cùng phép thử
+## 11. Three Illustrative Outcomes of the Same Test
 
-### Kết quả A: chưa có bản ghi ở nguồn
+### Outcome A: No Record at the Source Yet
 
-Bạn dự kiến ứng dụng ghi log nhưng kiểm tra mã hoặc output nguồn cho thấy nhánh xử lý chưa được gọi.
+You expected the application to write a log, but checking code or source output shows the handling branch was never called.
 
-Kết luận hiện tại: chưa xác nhận dữ liệu đã phát sinh. Bước tiếp theo là tạo đúng điều kiện hoặc kiểm tra instrumentation. Chưa có cơ sở đổ lỗi cho pipeline logs.
+Current conclusion: data emission is not yet confirmed. Next step is creating the right condition or checking instrumentation. There are no grounds yet to blame the logs pipeline.
 
-### Kết quả B: có ở nguồn, sau đó mới xuất hiện
+### Outcome B: Present at Source, Appears Later
 
-Bản ghi có ở nguồn lúc 09:00 UTC. Pipeline có lỗi chuyển tiếp tạm thời và retry. Sau khi kết nối phục hồi, bản ghi xuất hiện trong khoảng thời gian sự kiện gốc.
+The record existed at the source at 09:00 UTC. The pipeline had a temporary forwarding error and retried. After connectivity recovered, the record appeared within the original event timeframe.
 
-Kết luận: có bằng chứng dữ liệu đến muộn cùng lỗi chuyển tiếp trong khoảng điều tra. Tiếp tục kiểm tra phần dữ liệu còn thiếu và giới hạn đệm; không khẳng định đã gửi bù toàn bộ chỉ từ một bản ghi.
+Conclusion: there is evidence of delayed data alongside a forwarding error in the investigation window. Continue checking for missing data and buffer limits; do not claim all data was backfilled solely from one record.
 
-### Kết quả C: có ở nguồn, Agent không đọc được
+### Outcome C: Present at Source, Agent Cannot Read
 
-Nguồn đã có file và bản ghi, nhưng Agent báo không có quyền đọc đường dẫn đó. Dữ liệu chưa tới chặng thu nhận.
+The source already has the file and record, but the Agent reports no read permission for that path. Data has not reached the collection stage.
 
-Kết luận: có lỗi thu thập tại quyền truy cập nguồn. Sau khi sửa quyền theo phạm vi cần thiết, kiểm tra Agent đọc được bản ghi mới và xác nhận kết quả đầu cuối.
+Conclusion: there is a collection error at source access permissions. After fixing permissions within the needed scope, verify the Agent reads new records and confirm end-to-end results.
 
-Ba kết quả cho thấy cùng một màn hình trống có thể cần những hành động khác nhau.
+The three outcomes show that the same empty screen can require very different actions.
 
-## 12. Đừng nhầm dữ liệu bị chọn lọc với dữ liệu đang chờ
+## 12. Do Not Confuse Filtered Data with Waiting Data
 
-Một trace không được giữ do sampling có thể không xuất hiện dù request đã được xử lý. Một log bị loại theo quy tắc có thể không đến tập truy vấn. Dữ liệu quá cũ có thể nằm ngoài thời gian lưu tương ứng.
+A trace dropped due to sampling may never appear even though the request was processed. A log excluded by a rule may never reach the query set. Data that is too old may fall outside corresponding retention.
 
-Trong các trường hợp này, chờ lâu hơn không làm dữ liệu tự xuất hiện. Cần kiểm tra chính sách và thời điểm áp dụng.
+In these cases, waiting longer will not make data appear on its own. Check policies and when they apply.
 
-Hãy phân biệt:
+Distinguish:
 
 ```text
-Chưa tới:
-Có khả năng dữ liệu còn trên đường hoặc trong hàng đợi.
+Not yet arrived:
+Data may still be in transit or queued.
 
-Không được giữ trong tập quan sát:
-Dữ liệu có thể đã bị loại theo chính sách hoặc hết phạm vi lưu.
+Not retained in the observation set:
+Data may have been dropped by policy or exceeded retention scope.
 
-Không tìm đúng:
-Dữ liệu có thể đang có nhưng truy vấn, quyền hoặc ngữ cảnh không phù hợp.
+Not searched properly:
+Data may exist, but query, permissions, or context do not match.
 ```
 
-Mỗi trạng thái cần bằng chứng. Không dùng sampling làm lời giải thích mặc định cho mọi trace bị thiếu, cũng không tắt lọc toàn hệ thống trước khi biết dữ liệu đang bị loại ở đâu.
+Each state requires evidence. Do not use sampling as the default explanation for every missing trace, nor disable filtering system-wide before knowing where data is being dropped.
 
-## 13. Kết luận và thông báo thiếu dữ liệu theo bối cảnh
+## 13. Contextualizing Missing-Data Conclusions and Alerts
 
-Khi thiết kế dashboard hoặc cảnh báo, xác định trước cách diễn giải thiếu dữ liệu. Tùy loại monitor và khả năng được hỗ trợ, có thể cần cấu hình hoặc quy trình xử lý riêng cho no-data.
+When designing dashboards or alerts, decide in advance how missing data should be interpreted. Depending on the monitor type and supported features, separate configuration or handling procedures for no-data may be needed.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Nguồn có được kỳ vọng phát dữ liệu đều đặn không?
-- Khoảng chờ nào phản ánh freshness cần thiết?
-- Ai phụ trách nguồn và ai phụ trách pipeline?
-- Thiếu dữ liệu có cần đánh thức người trực hay chỉ cần điều tra trong giờ làm việc?
-- Có tín hiệu độc lập nào giúp phân biệt ứng dụng ngừng hoạt động với đường thu thập ngừng hoạt động?
+- Is the source expected to emit data steadily?
+- What wait interval reflects the required freshness?
+- Who owns the source and who owns the pipeline?
+- Does missing data need to wake someone on call or be investigated during business hours?
+- Is there an independent signal to distinguish an application outage from a collection pipeline outage?
 
-Không điền giá trị 0 chỉ để dashboard trông đầy đủ nếu điều đó che đi khả năng mất telemetry. Cũng không coi mọi khoảng không có log lỗi là dấu hiệu pipeline khỏe.
+Do not fill in 0 values just to make a dashboard look complete if doing so hides potential telemetry loss. Also do not treat every interval without error logs as a sign of a healthy pipeline.
 
-Một cảnh báo thiếu dữ liệu có ích cần mô tả kỳ vọng bị vi phạm và hướng kiểm tra ban đầu, thay vì chỉ ghi “không có dữ liệu”.
+A useful missing-data alert should describe the violated expectation and initial investigation direction, rather than merely saying "no data".
 
-## 14. Mẫu báo cáo điều tra ngắn
+## 14. Short Investigation Report Template
 
 ```text
-Nguồn / dịch vụ / môi trường:
+Source / service / environment:
 Organization / site:
-Loại dữ liệu:
-Khoảng thời gian và múi giờ:
-Kỳ vọng phát dữ liệu và căn cứ:
+Data type:
+Timeframe and timezone:
+Emission expectation and basis:
 
-Đã xác nhận phát sinh tại nguồn:
-Bằng chứng thu nhận:
-Bằng chứng chuyển tiếp:
-Kết quả truy vấn và bộ lọc:
-Chính sách lọc / sampling / lưu giữ liên quan:
+Confirmed emitted at source:
+Collection evidence:
+Forwarding evidence:
+Query results and filters:
+Relevant filtering / sampling / retention policies:
 
-Ranh giới cuối cùng đã xác nhận:
-Phân loại hiện tại:
-Điều còn chưa biết:
-Bước kiểm tra tiếp theo:
+Last confirmed boundary:
+Current classification:
+What remains unknown:
+Next verification step:
 ```
 
-Ví dụ một kết luận vừa đủ:
+Example of a well-scoped conclusion:
 
-> Đã xác nhận bản ghi lab có ở nguồn lúc 09:00 UTC. Chưa xác nhận Agent đọc được bản ghi. Nguồn file có thông báo lỗi quyền truy cập. Kiểm tra tiếp quyền của tài khoản Agent và trạng thái nguồn sau khi điều chỉnh.
+> Confirmed lab record exists at source at 09:00 UTC. Not yet confirmed Agent read the record. File source has an access permission error message. Next step is checking Agent account permissions and source status after adjustment.
 
-Kết luận này cụ thể hơn “logs bị trễ” và chỉ rõ việc cần làm. Nó cũng tránh khẳng định một chặng phía sau đã lỗi khi chưa có dữ liệu tới chặng đó.
+This conclusion is more specific than "logs are delayed" and clearly indicates what to do. It also avoids claiming a downstream stage failed when no data has reached that stage yet.
 
-Không đưa secret hoặc payload nhạy cảm vào báo cáo. Chỉ bật debug trong phạm vi cần thiết, kiểm tra nội dung output và dừng cấu hình tạm thời khi phép thử kết thúc.
+Do not include secrets or sensitive payloads in the report. Only enable debug within the needed scope, review output content, and stop temporary configurations once the test finishes.
 
-## 15. Bài tập thực hành tư duy
+## 15. Conceptual Practice Exercise
 
-Phân loại các tình huống dưới đây và nêu bằng chứng tiếp theo cần tìm:
+Classify the scenarios below and state the next piece of evidence to look for:
 
-1. Không có log lỗi sau khi chỉ chạy request thành công.
-2. Log có trong file, Agent báo lỗi quyền đọc.
-3. Log có timestamp cũ nhưng vừa xuất hiện sau khi mạng phục hồi.
-4. Request có phản hồi, nhưng ứng dụng chưa có instrumentation cho thao tác muốn trace.
-5. Có traces trong organization A, người điều tra đang xem organization B.
-6. Metric định kỳ không có mẫu mới, nhưng biểu đồ vẫn nối đường bằng cấu hình hiển thị.
-7. Một trace đã bị loại theo chính sách giữ dữ liệu của luồng đang dùng.
-8. Agent có metrics CPU nhưng không có logs ứng dụng.
+1. No error logs after running only successful requests.
+2. Log exists in the file; Agent reports a read permission error.
+3. Log has an old timestamp but just appeared after network recovery.
+4. Request returns a response, but the application lacks instrumentation for the operation to be traced.
+5. Traces exist in organization A; the investigator is viewing organization B.
+6. A periodic metric has no new samples, yet the chart still connects the line via display settings.
+7. A trace was dropped under the data retention policy of the pipeline in use.
+8. The Agent has CPU metrics but no application logs.
 
-Với mỗi trường hợp, viết:
+For each case, write:
 
-- Điều đã biết.
-- Điều chưa được chứng minh.
-- Nhãn phân loại tạm thời phù hợp.
-- Một bước kiểm tra có khả năng phân biệt các giả thuyết.
+- What is already known.
+- What is not yet proven.
+- An appropriate provisional classification label.
+- One check capable of distinguishing between hypotheses.
 
-Bài làm đạt yêu cầu khi không coi màn hình trống là bằng chứng duy nhất, không xem giá trị nội suy là mẫu mới và không dùng dữ liệu CPU để xác nhận toàn bộ pipeline logs hoặc traces.
+Your work meets expectations when you do not treat an empty screen as sole evidence, do not treat interpolated values as new samples, and do not use CPU data to confirm the entire logs or traces pipeline.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Không có mẫu dữ liệu khác một mẫu có giá trị 0 như thế nào?
-2. Vì sao cần biết nguồn phát theo chu kỳ hay theo sự kiện?
-3. Bốn mốc thời gian trong bài giúp tách các loại độ trễ ra sao?
-4. Vì sao log vừa đến có thể nằm ngoài cửa sổ “gần đây” đang xem?
-5. Cần bằng chứng gì để nói dữ liệu đã phát sinh tại nguồn?
-6. Khi backlog có giới hạn, vì sao lỗi mạng có thể gây cả trễ lẫn mất dữ liệu?
-7. Vì sao một bản ghi đến muộn chưa chứng minh toàn bộ dữ liệu đã được gửi bù?
-8. Những trường hợp nào chờ thêm sẽ không làm dữ liệu xuất hiện?
-9. Khi nào nên kết luận “chưa đủ bằng chứng” thay vì chọn một nguyên nhân chắc chắn?
+1. How does having no data samples differ from a sample with a value of 0?
+2. Why is it important to know whether a source emits periodically or per event?
+3. How do the four timestamps in this lesson help separate types of latency?
+4. Why can a newly arrived log fall outside the "recent" window being viewed?
+5. What evidence is needed to state that data was emitted at the source?
+6. When backlogs have limits, why can a network error cause both delay and data loss?
+7. Why does one late-arriving record not prove all data was backfilled?
+8. In which cases will waiting longer not make data appear?
+9. When should you conclude "insufficient evidence" instead of choosing a definitive cause?
 
-Hãy trả lời bằng nguồn phát, mốc thời gian, chặng đã xác nhận và bước kiểm tra tiếp theo. Cách tiếp cận này giúp dữ liệu quan sát trở thành bằng chứng vận hành thay vì một màn hình để suy đoán.
+Answer in terms of the emitter, timestamps, confirmed stages, and next verification step. This approach turns observed data into operational evidence rather than a screen for guessing.

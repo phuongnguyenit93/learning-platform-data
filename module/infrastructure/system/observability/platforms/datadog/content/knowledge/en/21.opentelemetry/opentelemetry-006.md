@@ -1,99 +1,99 @@
-# Gửi trực tiếp đến OTLP intake trong trường hợp phù hợp
+# Sending Directly to OTLP Intake When Appropriate
 
-Gửi trực tiếp nghĩa là OpenTelemetry SDK hoặc exporter của nền tảng chuyển telemetry qua HTTPS đến Datadog, không đi qua Datadog Agent hay OpenTelemetry Collector do bạn vận hành. Lựa chọn này hữu ích khi không thể đặt thêm tiến trình thu thập cạnh ứng dụng, nhưng các trách nhiệm về cấu hình, dữ liệu và độ tin cậy sẽ nằm gần ứng dụng hơn.
+Direct ingestion means the OpenTelemetry SDK or platform exporter sends telemetry over HTTPS directly to Datadog, without passing through a Datadog Agent or OpenTelemetry Collector that you operate. This option is useful when an extra collection process cannot run alongside the application, though responsibilities for configuration, data hygiene, and reliability move closer to the application.
 
-Bài học tập trung vào ba tín hiệu metrics, logs và traces: chọn đúng đường gửi, cấu hình exporter, kiểm chứng dữ liệu phục vụ điều tra và nhận biết khi nào cần chuyển sang Collector.
+This lesson focuses on the three signals—metrics, logs, and traces: choosing the right path, configuring exporters, verifying data for investigation, and recognizing when to move to a Collector.
 
-## 1. Chọn direct intake dựa trên ràng buộc triển khai
+## 1. Choose direct intake based on deployment constraints
 
-Datadog khuyến nghị Agent hoặc Collector cho hệ thống production có thể triển khai các thành phần này. Chúng cung cấp nơi tập trung để bổ sung metadata, xử lý tín hiệu và điều khiển sampling. Direct intake phù hợp khi môi trường hạn chế tiến trình phụ, như function ngắn hạn hoặc nền tảng managed. Hãy kiểm tra danh sách managed platform trước khi chọn endpoint theo tín hiệu. [Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/).
+Datadog recommends the Agent or Collector for production systems that can deploy those components. They provide a centralized place to enrich metadata, process signals, and control sampling. Direct intake fits environments that restrict auxiliary processes, such as short-lived functions or managed platforms. Check the managed platforms list before choosing per-signal endpoints. [Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/).
 
-Ví dụ, nhóm thanh toán chạy một tác vụ đối soát trên dịch vụ managed. Nền tảng cho phép khai báo OTLP exporter nhưng không cho chạy sidecar. Nhóm vẫn cần biết tác vụ nào thất bại, bản phát hành nào gây chậm và bước gọi ngân hàng mất bao lâu. Gửi trực tiếp là một phương án triển khai có thể đánh giá.
+For example, the payments team runs a reconciliation job on a managed service. The platform allows declaring an OTLP exporter but prohibits running a sidecar. The team still needs to know which jobs failed, which release caused slowdowns, and how long the bank call took. Direct ingestion is an architectural option worth evaluating.
 
-Một nhóm khác quản lý toàn bộ Kubernetes cluster, có nhiều dịch vụ và cần xóa thuộc tính nhạy cảm theo chính sách chung. Với bối cảnh đó, chi phí vận hành một Collector có thể đổi lại việc kiểm soát dữ liệu thuận tiện hơn.
+Another team manages an entire Kubernetes cluster with many services and needs to strip sensitive attributes under a unified policy. In that context, the operational cost of running a Collector may pay off through more convenient centralized data control.
 
-| Câu hỏi về hệ thống | Dấu hiệu direct intake phù hợp | Dấu hiệu nên cân nhắc Collector |
+| System question | Sign direct intake fits | Sign to consider a Collector |
 |---|---|---|
-| Có được chạy tiến trình thu thập riêng không? | Nền tảng không cho phép | Có thể vận hành sidecar, daemon hoặc gateway |
-| Metadata cần bổ sung ở đâu? | SDK hoặc nền tảng đã cung cấp đủ | Cần phát hiện tài nguyên và chuẩn hóa chung |
-| Chính sách thay đổi thường xuyên không? | Ít dịch vụ, cấu hình tương đối ổn định | Nhiều nhóm cần một chính sách áp dụng tập trung |
-| Khóa truy cập được giữ ở đâu? | Backend tin cậy hoặc secret của nền tảng | Cần thu hẹp nơi phân phối khóa |
-| Khi mạng gián đoạn, có yêu cầu giữ dữ liệu lâu không? | Chấp nhận mức mất dữ liệu đã định lượng | Cần hàng đợi và cơ chế lưu bền phù hợp |
-| Có cần xử lý trace trước khi quyết định giữ không? | Sampling tại SDK đáp ứng nhu cầu | Cần quyết định dựa trên thông tin của cả trace |
+| Can a separate collector process run? | Platform does not allow it | Can operate sidecar, daemon, or gateway |
+| Where must metadata be enriched? | SDK or platform already supplies enough | Need resource detection and shared normalization |
+| Do policies change frequently? | Few services, relatively stable config | Many teams need centrally enforced policy |
+| Where are access keys held? | Trusted backend or platform secret store | Need to narrow secret distribution |
+| During network outages, must data persist long? | Quantified data loss is acceptable | Need queues and appropriate persistence |
+| Must whole traces be inspected before keeping? | SDK sampling meets requirements | Decisions require whole-trace information |
 
-Đây là các câu hỏi thiết kế. Một câu trả lời thuận lợi chưa đủ để quyết định thay toàn bộ pipeline.
+These are design questions. One favorable answer is not enough to dictate replacing an entire pipeline.
 
-## 2. Đặt ranh giới rõ giữa instrumentation và export
+## 2. Draw a clear boundary between instrumentation and export
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu hoặc tác vụ] --> I[Instrumentation]
+    R[Request or job] --> I[Instrumentation]
     I --> S[OpenTelemetry SDK]
-    S --> B[Batch và bộ đệm trong tiến trình]
+    S --> B[In-process batching and buffer]
     B --> E[OTLP HTTP exporter]
-    E --> D[Datadog intake theo site và tín hiệu]
-    D --> Q[Truy vấn và điều tra]
+    E --> D[Datadog intake by site and signal]
+    D --> Q[Query and investigation]
 ```
 
-Instrumentation tạo span, ghi phép đo hoặc phát log record. SDK xử lý những bản ghi đó. Exporter mã hóa và gửi chúng đến backend. Thay endpoint chỉ thay đích gửi; nó không tự bổ sung instrumentation còn thiếu.
+Instrumentation creates spans, records measurements, or emits log records. The SDK processes those records. The exporter encodes and sends them to the backend. Changing the endpoint only changes the destination; it does not add missing instrumentation.
 
-Ví dụ:
+For example:
 
-- Có HTTP server instrumentation nhưng không có instrumentation cho thư viện truy cập cơ sở dữ liệu: trace có thể thiếu đoạn truy vấn.
-- Có metric exporter nhưng ứng dụng chưa đăng ký meter hoặc periodic reader: chưa có cơ sở để mong đợi custom metric.
-- Có log exporter nhưng logging framework chưa nối vào OpenTelemetry: dòng ghi ra console chưa chắc trở thành OTLP log record.
-- Có biến môi trường exporter nhưng SDK khởi tạo thủ công bỏ qua chúng: cấu hình triển khai chưa tác động đến SDK đang chạy.
+- HTTP server instrumentation exists, but database client library instrumentation is missing: traces may lack query segments.
+- Metric exporter exists, but the app has not registered a meter or periodic reader: no basis to expect custom metrics.
+- Log exporter exists, but the logging framework is not bridged to OpenTelemetry: console lines will not automatically become OTLP log records.
+- Exporter env vars are set, but a manually initialized SDK ignores them: deployment config is not affecting the running SDK.
 
-Trước khi điều tra mạng, hãy xác định cụ thể SDK nào được khởi tạo, provider nào đã đăng ký và instrumentation nào tạo dữ liệu.
+Before troubleshooting networking, verify specifically which SDK is initialized, which providers are registered, and which instrumentation generates data.
 
-## 3. Chọn endpoint theo nền tảng, site và tín hiệu
+## 3. Select endpoints by platform, site, and signal
 
-Endpoint là một phần của cấu hình định tuyến. Cần xác định đồng thời:
+The endpoint is part of routing configuration. Determine simultaneously:
 
-1. Nền tảng có endpoint chuyên biệt được Datadog công bố hay không.
-2. Organization đang dùng Datadog site nào.
-3. Đang gửi traces, metrics hay logs.
-4. Exporter thực tế dùng giao thức nào.
+1. Whether the platform has a dedicated endpoint published by Datadog.
+2. Which Datadog site the organization uses.
+3. Whether sending traces, metrics, or logs.
+4. Which protocol the exporter actually uses.
 
-Direct trace intake hỗ trợ OTLP qua HTTP với Protobuf hoặc JSON; không hỗ trợ gRPC. Trong bài này dùng `http/protobuf` để giữ ví dụ nhất quán. [Datadog OTLP traces intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
+Direct trace intake supports OTLP over HTTP with Protobuf or JSON; it does not support gRPC. This lesson uses `http/protobuf` for consistent examples. [Datadog OTLP traces intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
 
-Không dùng hostname lấy từ một organization khác chỉ vì tên sản phẩm giống nhau. Cũng không suy rằng ba tín hiệu luôn dùng cùng hostname. Mở trang cấu hình chính thức tương ứng, chọn đúng site rồi lấy URL đầy đủ:
+Do not reuse hostnames copied from another organization just because the product name looks similar. Nor should you assume all three signals share the exact same hostname. Open the official configuration page for each, select the right site, and copy the full URL:
 
-| Giá trị cần chuẩn bị | Trang lấy cấu hình | Phần đường dẫn tín hiệu |
+| Value to prepare | Configuration page | Signal path suffix |
 |---|---|---|
-| URL traces | [OTLP traces](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/) | `/v1/traces` |
-| URL metrics | [OTLP metrics](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/) | `/v1/metrics` |
-| URL logs | [OTLP logs](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/) | `/v1/logs` |
-| URL dành cho nền tảng managed | [Managed platforms](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/managed_platforms/) | Theo hướng dẫn của nền tảng và tín hiệu |
+| Traces URL | [OTLP traces](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/) | `/v1/traces` |
+| Metrics URL | [OTLP metrics](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/) | `/v1/metrics` |
+| Logs URL | [OTLP logs](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/) | `/v1/logs` |
+| URL for managed platforms | [Managed platforms](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/managed_platforms/) | Per platform and signal guidance |
 
-### Phân biệt endpoint gốc và endpoint riêng từng tín hiệu
+### Distinguish base endpoint from signal-specific endpoint
 
-Với OTLP/HTTP, biến chung `OTEL_EXPORTER_OTLP_ENDPOINT` là URL gốc để SDK xây dựng đường dẫn tín hiệu. Biến riêng như `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` chứa URL cho traces, gồm đường dẫn cần thiết. Khả năng đọc biến môi trường còn tùy SDK. [Cấu hình OTLP exporter của OpenTelemetry](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
+With OTLP/HTTP, the generic variable `OTEL_EXPORTER_OTLP_ENDPOINT` is a base URL from which the SDK constructs signal paths. Signal-specific variables like `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` hold the URL for traces, including the required path. Environment variable support also depends on the SDK. [OpenTelemetry OTLP exporter configuration](https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/).
 
-Ví dụ minh họa quy tắc URL, không phải địa chỉ Datadog thực:
+Example illustrating URL rules, not an actual Datadog address:
 
 ```text
-Biến chung:
+Generic variable:
 OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-backend.example.invalid
-SDK HTTP xây dựng:
+HTTP SDK builds:
 https://otel-backend.example.invalid/v1/traces
 
-Biến riêng:
+Signal-specific variable:
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://otel-backend.example.invalid/v1/traces
-SDK dùng URL riêng đã cấu hình.
+SDK uses the configured specific URL.
 ```
 
-Địa chỉ có hậu tố `.invalid` chỉ dùng giải thích. Không triển khai nguyên ví dụ này.
+Addresses with `.invalid` are for explanation only. Do not deploy this example literally.
 
-Một lỗi thường gặp là đặt URL đã có `/v1/traces` vào biến endpoint gốc, rồi exporter bổ sung đường dẫn thêm lần nữa. Khi chẩn đoán, kiểm tra URL đích cuối cùng sau khi SDK áp dụng cấu hình.
+A common mistake is putting a URL that already includes `/v1/traces` into the base endpoint variable, causing the exporter to append the path a second time. When debugging, inspect the final target URL after the SDK applies configuration.
 
-## 4. Cấu hình ví dụ cho một backend tin cậy
+## 4. Example configuration for a trusted backend
 
-Ví dụ sau dùng PowerShell, phù hợp với ứng dụng đã có OpenTelemetry SDK hoặc cơ chế tự cấu hình tương thích. Ba placeholder phải được thay bằng URL HTTPS thật lấy từ tài liệu đúng site. Khóa `DD_API_KEY` phải được hệ thống quản lý secret cung cấp sẵn.
+The following example uses PowerShell, suited for an application that already has an OpenTelemetry SDK or compatible autoconfiguration. The three placeholders must be replaced with real HTTPS URLs from documentation for the right site. `DD_API_KEY` must already be supplied by a secret management system.
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:DD_API_KEY)) {
-    throw 'Thiếu Datadog API key trong môi trường tiến trình'
+    throw 'Missing Datadog API key in process environment'
 }
 
 $env:OTEL_SERVICE_NAME = 'reconciliation-worker'
@@ -113,133 +113,133 @@ $env:OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = '<YOUR_OTLP_LOGS_ENDPOINT>'
 $env:OTEL_EXPORTER_OTLP_LOGS_HEADERS = 'dd-api-key=' + $env:DD_API_KEY
 ```
 
-Khởi động ứng dụng từ môi trường đã thiết lập hoặc khai báo các biến tương ứng bằng cơ chế của nền tảng triển khai. Thiết lập biến trong một cửa sổ terminal không thay đổi môi trường của tiến trình đã chạy trước đó.
+Launch the application from the configured environment or declare the corresponding variables via the deployment platform's mechanism. Setting variables in a terminal window does not alter the environment of an already-running process.
 
-Mẫu cấu hình này cần được thu gọn theo tín hiệu thực sự sử dụng. Nếu mới triển khai traces, chỉ bật traces và xác nhận trước khi mở rộng.
+This template should be trimmed to only the signals actually in use. If just rolling out traces, enable traces only and verify before expanding.
 
-Các điểm cần hiểu khi áp dụng:
+Key points when applying:
 
-- `OTEL_SERVICE_NAME` đặt tên dịch vụ ổn định để tìm kiếm và nhóm dữ liệu.
-- Resource attributes mô tả môi trường và phiên bản của tiến trình.
-- Header `dd-api-key` dùng khóa Datadog cho intake.
-- `compute_stats=true` yêu cầu tính trace metrics trên đường direct trace intake.
-- Temporality của metrics phải được SDK thực hiện thật; khai báo biến chưa chứng minh SDK đã áp dụng.
-- Các biến trên không cài SDK, không tự đăng ký provider và không tự tạo log bridge.
+- `OTEL_SERVICE_NAME` sets a stable service name for search and grouping.
+- Resource attributes describe the environment and version of the process.
+- The `dd-api-key` header supplies the Datadog intake key.
+- `compute_stats=true` requests trace metric computation on the direct trace intake path.
+- Metric temporality must actually be enforced by the SDK; declaring the variable does not prove the SDK honored it.
+- These variables do not install an SDK, register providers, or create log bridges.
 
-Nếu SDK được cấu hình bằng mã, hãy ánh xạ từng giá trị sang API của phiên bản đang dùng. Một số API nhận URL đầy đủ; một số tách host và URL path. Đọc chữ ký phương thức thay vì chuyển nguyên chuỗi giữa các ngôn ngữ.
+If configuring the SDK in code, map each value to the API of your version. Some APIs accept a full URL; others separate host and URL path. Read method signatures rather than transferring strings verbatim across languages.
 
-Không đưa API key vào mã nguồn, ví dụ gửi cho đồng nghiệp, ảnh chụp cấu hình hoặc log debug. Khi kiểm tra, chỉ ghi nhận khóa có được nạp hay chưa, không in nội dung header.
+Never place API keys in source code, snippets sent to colleagues, config screenshots, or debug logs. When checking, log only whether the key is loaded, never print header contents.
 
-## 5. Managed platform và serverless cần cấu hình riêng
+## 5. Managed platforms and serverless need tailored configuration
 
-### Managed platform có endpoint chuyên biệt
+### Managed platforms with dedicated endpoints
 
-Nếu nền tảng xuất hiện trong danh sách hỗ trợ, dùng endpoint chuyên biệt của nó. Datadog chỉ rõ nhóm endpoint này không dùng header `dd-otlp-source`; cần bỏ header đó khi chuyển từ cấu hình generic. Metadata host gửi đến đây không tự đưa host vào Infrastructure Host List. [OTLP intake cho managed platforms](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/managed_platforms/).
+If the platform appears on the supported list, use its dedicated endpoint. Datadog specifies that this endpoint group does not use the `dd-otlp-source` header; remove that header when switching from generic configurations. Host metadata sent here does not automatically add hosts to the Infrastructure Host List. [OTLP intake for managed platforms](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/managed_platforms/).
 
-Trong thực tế có hai chủ thể có thể xuất dữ liệu:
+In practice, two actors might export data:
 
-| Chủ thể export | Nơi khai báo endpoint và key | Việc cần xác nhận |
+| Exporting actor | Where endpoint and key are configured | What to confirm |
 |---|---|---|
-| Exporter do nền tảng quản lý | Trang tích hợp hoặc secret của nền tảng | Nền tảng xuất những tín hiệu nào và gắn metadata nào |
-| SDK chạy trong ứng dụng | Môi trường hoặc mã khởi tạo ứng dụng | SDK có tương thích cấu hình endpoint chuyên biệt không |
+| Platform-managed exporter | Platform integration page or secrets | Which signals the platform exports and what metadata it attaches |
+| In-app SDK | Application environment or init code | Whether the SDK is compatible with dedicated endpoint config |
 
-Trước khi bật exporter trong ứng dụng, kiểm tra nền tảng đã gửi cùng dữ liệu hay chưa. Một log có thể được xuất từ nền tảng và từ SDK cùng lúc; hai đường thành công vẫn có thể tạo bản ghi trùng.
+Before enabling an in-app exporter, check whether the platform already sends the same data. A log might be exported by both the platform and the SDK simultaneously; two successful paths can still produce duplicate records.
 
-### Serverless theo hướng dẫn cloud tương ứng
+### Serverless per corresponding cloud guide
 
-Hướng dẫn serverless của Datadog dùng các header traces `dd-api-key`, `dd-otlp-source=serverless` và `compute_stats=true`. SDK phải cung cấp resource attributes theo từng nền tảng; dùng thuộc tính platform để nhận diện workload. [OTLP intake cho serverless](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/serverless/).
+Datadog's serverless guidance uses trace headers `dd-api-key`, `dd-otlp-source=serverless`, and `compute_stats=true`. The SDK must supply platform-specific resource attributes; use platform attributes to identify the workload. [OTLP intake for serverless](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/serverless/).
 
-Ví dụ sửa riêng dòng header traces khi đã xác định đúng nhánh serverless:
+Example updating only the traces header line once the serverless branch is confirmed:
 
 ```powershell
 $env:OTEL_EXPORTER_OTLP_TRACES_HEADERS = 'dd-api-key=' + $env:DD_API_KEY + ',dd-otlp-source=serverless,compute_stats=true'
 ```
 
-Không áp dụng dòng này đồng loạt cho mọi managed endpoint. Tên gọi “serverless” trong kiến trúc nội bộ không đủ để suy ra bộ header; cần bám theo đường cấu hình được Datadog công bố cho nền tảng thực tế.
+Do not apply this line uniformly to every managed endpoint. An internal architectural label of "serverless" is insufficient to infer headers; follow the configuration published by Datadog for the actual platform.
 
-Với function ngắn hạn, còn phải thử trường hợp kết thúc rất nhanh và trường hợp timeout. Bộ đệm nằm trong tiến trình có thể chưa kịp gửi khi runtime dừng hoặc đóng băng. Tích hợp vòng đời, flush và shutdown phải theo SDK cùng runtime đang dùng, có thời hạn rõ ràng.
+For short-lived functions, also test very fast exits and timeouts. In-process buffers may not finish sending before the runtime stops or freezes. Lifecycle integration, flushing, and shutdown must follow the SDK and runtime in use, with explicit timeouts.
 
-## 6. Metrics: temporality phải đúng trước khi gửi
+## 6. Metrics: temporality must be right before sending
 
-Direct metrics intake yêu cầu delta đối với dữ liệu có aggregation temporality; cumulative bị từ chối. Nếu SDK hỗ trợ, dùng `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`; nếu không, cấu hình bằng API của SDK. Theo tài liệu hiện hành từ ngày 01/09/2026, explicit và exponential histogram được lưu native; các trường `histograms`, `summaries` trong header metric config bị bỏ qua. [Datadog OTLP metrics intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
+Direct metrics intake requires delta for data with aggregation temporality; cumulative is rejected. If supported by the SDK, use `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`; otherwise configure via the SDK API. Per current documentation effective 01/09/2026, explicit and exponential histograms are stored natively; `histograms` and `summaries` fields in metric config headers are ignored. [Datadog OTLP metrics intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
 
-### Hiểu delta qua một ví dụ đếm
+### Understanding delta through a counting example
 
-Giả sử tác vụ ghi một phép tăng counter cho mỗi hồ sơ xử lý. Ba khoảng liên tiếp xử lý 8, 5 và 9 hồ sơ:
+Suppose a job records a counter increment for each record processed. Three consecutive intervals process 8, 5, and 9 records:
 
-| Khoảng quan sát | Hồ sơ trong khoảng | Tổng từ lúc khởi động |
+| Observation interval | Records in interval | Total since startup |
 |---|---:|---:|
-| 0–10 giây | 8 | 8 |
-| 10–20 giây | 5 | 13 |
-| 20–30 giây | 9 | 22 |
+| 0–10 seconds | 8 | 8 |
+| 10–20 seconds | 5 | 13 |
+| 20–30 seconds | 9 | 22 |
 
-Dãy delta là 8, 5, 9, đi cùng cửa sổ thời gian tương ứng. Dãy cumulative là 8, 13, 22, cùng tích lũy từ điểm bắt đầu. Nếu đổi nhãn temporality của dãy cumulative thành delta mà giữ nguyên giá trị, phép cộng sẽ thành 43 thay vì 22.
+The delta sequence is 8, 5, 9 paired with the respective time windows. The cumulative sequence is 8, 13, 22 accumulating from the start point. Relabeling the cumulative sequence as delta without changing values would sum to 43 instead of 22.
 
-Temporality thuộc mô hình Sum, Histogram và ExponentialHistogram. Gauge biểu diễn giá trị lấy mẫu ở một thời điểm, không có cùng ý nghĩa tích lũy đó. Vì vậy không lấy hiệu giữa hai giá trị nhiệt độ hoặc số kết nối hiện tại chỉ để “đổi gauge sang delta”. [Mô hình dữ liệu metrics của OpenTelemetry](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
+Temporality applies to Sum, Histogram, and ExponentialHistogram models. A Gauge represents a sampled value at a point in time without that cumulative semantics. Therefore, do not subtract two temperature or active-connection readings just to "convert a gauge to delta." [OpenTelemetry metrics data model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
 
-Ví dụ trên là phép minh họa số học, không phải yêu cầu ứng dụng tự trừ counter. SDK phù hợp sẽ quản lý phép tổng hợp cùng mốc thời gian.
+The arithmetic above illustrates the concept, not a requirement for the application to subtract counters manually. A compliant SDK manages aggregations and timestamps.
 
-### Đừng kiểm chứng bằng việc “thấy một đường trên biểu đồ”
+### Do not verify just by "seeing a line on a chart"
 
-Với custom metric đối soát, cần trả lời:
+For a custom reconciliation metric, answer:
 
-- Phép đo đại diện cho hồ sơ bắt đầu, hoàn tất hay thất bại?
-- Một lần retry có tạo phép đo mới không?
-- Đơn vị của duration là giây hay mili giây?
-- Khi tiến trình khởi động lại, chuỗi dữ liệu được nhận diện thế nào?
-- Metric có gắn mã hồ sơ hoặc request ID khiến số chuỗi tăng mạnh không?
-- Số liệu từ một workload có đang đi qua cả direct exporter và pipeline cũ không?
+- Does the measurement represent records started, completed, or failed?
+- Does a retry create a new measurement?
+- Is the duration unit seconds or milliseconds?
+- When the process restarts, how is the data series identified?
+- Does the metric include record IDs or request IDs that cause series explosion?
+- Is the same workload reporting through both a direct exporter and an older pipeline?
 
-Đặt tên metric và dimensions trước khi cấu hình dashboard. Ví dụ dùng trạng thái hữu hạn `result=success|failure` sẽ dễ kiểm soát hơn dùng toàn bộ thông báo exception làm dimension.
+Define metric names and dimensions before building dashboards. For instance, using a bounded status `result=success|failure` is far easier to control than using full exception messages as a dimension.
 
-Khi xem percentile histogram, kiểm tra kiểu metric, đơn vị và cấu trúc bucket phù hợp với thời gian cần phân tích. Một p99 có hình dáng hợp lý chưa chứng minh dữ liệu gốc có độ phân giải phù hợp gần ngưỡng cảnh báo.
+When inspecting histogram percentiles, check metric type, unit, and bucket structure for the time range under analysis. A plausible-looking p99 does not prove the underlying data has adequate resolution near alert thresholds.
 
-## 7. Traces và số liệu APM là hai kết quả cần xác minh
+## 7. Traces and APM stats are two results to verify
 
-Datadog không mặc định tính trace metrics cho traces gửi trực tiếp. Header `compute_stats=true` bật việc tính này; hướng Collector được khuyến nghị có thể tính APM trace metrics trước sampling. [Cấu hình trace metrics khi direct ingest](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
+Datadog does not calculate trace metrics by default for directly ingested traces. The `compute_stats=true` header enables this calculation; the recommended Collector path can compute APM trace metrics before sampling. [Configuring trace metrics for direct ingest](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/traces/).
 
-Đặt ba điểm quan sát trong một ví dụ:
+Consider three observation points in an example:
 
 ```text
-100 yêu cầu đến ứng dụng
+100 requests arrive at the application
     |
-    +-- SDK quyết định ghi/xuất 10 trace
+    +-- SDK decides to record/export 10 traces
               |
-              +-- Direct intake nhận các span đã xuất
+              +-- Direct intake receives the exported spans
                          |
-                         +-- Thống kê từ dữ liệu intake nhận được
+                         +-- Stats computed from received intake data
 ```
 
-Đây là tình huống giả định để nhận diện giới hạn dữ liệu. Nếu SDK loại bỏ thông tin trước exporter, một header gửi đến backend không thể tạo lại các span chưa từng được xuất. Không suy ra rằng bật tính thống kê sẽ phục hồi đầy đủ mọi yêu cầu đã bị sampling loại bỏ.
+This is a hypothetical scenario to highlight data limits. If the SDK drops information before the exporter, a header sent to the backend cannot reconstruct spans never exported. Do not assume enabling stats computation restores every request dropped by sampling.
 
-Vì vậy, tách hai tiêu chí nghiệm thu:
+Therefore, separate two acceptance criteria:
 
-| Tiêu chí | Cách đánh giá trong thử nghiệm nhỏ |
+| Criterion | How to evaluate in a small test |
 |---|---|
-| Có trace để điều tra | Tìm được request thử, xem các span và quan hệ cha con |
-| Có số liệu lưu lượng, lỗi, độ trễ phù hợp | So với số yêu cầu và lỗi chủ động tạo, có xét sampling và cửa sổ thời gian |
+| Traces exist for investigation | Locate the test request, inspect spans and parent-child relationships |
+| Suitable throughput, error, latency stats exist | Compare against known synthetic requests and errors, accounting for sampling and time windows |
 
-Một trace có thể gồm lời gọi API ngoài, truy vấn dữ liệu và xử lý nội bộ. Khi debug, đối chiếu span name, span kind, status, thời gian và quan hệ giữa các dịch vụ. Cùng tên service chưa chứng minh context đã truyền xuyên qua HTTP hoặc hàng đợi.
+A trace can include external API calls, database queries, and internal processing. When debugging, check span name, span kind, status, timing, and inter-service links. Sharing a service name does not prove context propagated across HTTP or queues.
 
-Nếu mục tiêu là SLO dựa trên toàn bộ yêu cầu, cần chọn nguồn đo bảo toàn ý nghĩa đó. Có thể dùng metric nghiệp vụ hoặc HTTP metric được thiết kế độc lập với việc giữ trace, rồi đối chiếu với traces phục vụ điều tra.
+If the goal is an SLO covering all requests, choose a measurement source preserving that meaning. You can use business metrics or HTTP metrics independent of trace retention, alongside traces for investigation.
 
-## 8. Logs cần một đường tạo OTLP log record thực sự
+## 8. Logs need an actual path producing OTLP log records
 
-OTLP logs intake nhận dữ liệu qua exporter HTTP. Tài liệu còn mô tả tùy chọn `keep_raw_message`: mặc định body JSON có thể được phân tách thành thuộc tính; bật tùy chọn này giữ body dưới dạng chuỗi `message`. Chỉ thay đổi khi có nhu cầu parsing rõ ràng. [Datadog OTLP logs intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/).
+OTLP logs intake receives data via the HTTP exporter. Documentation also describes the `keep_raw_message` option: by default a JSON body may be parsed into attributes; enabling this option keeps the body as a `message` string. Only change it when there is a clear parsing need. [Datadog OTLP logs intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/).
 
-Từ phía ứng dụng, cần phân biệt:
+On the application side, distinguish:
 
 ```text
 Logging framework
-    -> bridge hoặc appender OpenTelemetry
-    -> LoggerProvider và processor
+    -> OpenTelemetry bridge or appender
+    -> LoggerProvider and processor
     -> OTLP log exporter
     -> Datadog logs intake
 ```
 
-Ghi JSON ra stdout có thể là một pipeline khác, phụ thuộc nền tảng có thu console log hay không. Một HTTP POST chứa JSON tùy ý cũng không tự trở thành OTLP/HTTP JSON hợp lệ.
+Writing JSON to stdout may belong to a separate pipeline depending on whether the platform collects console logs. Nor does an arbitrary HTTP POST containing JSON automatically constitute valid OTLP/HTTP JSON.
 
-Ví dụ log phục vụ đối soát nên thể hiện kết quả và ngữ cảnh kỹ thuật:
+An example reconciliation log should express outcome and technical context:
 
 ```json
 {
@@ -250,204 +250,204 @@ Ví dụ log phục vụ đối soát nên thể hiện kết quả và ngữ c�
 }
 ```
 
-Đây chỉ là body minh họa, không phải envelope để gửi trực tiếp vào OTLP endpoint. SDK tạo resource, scope, timestamp và các trường chuẩn của log record.
+This is only an illustrative body, not an envelope to POST directly to the OTLP endpoint. The SDK constructs resource, scope, timestamp, and standard log record fields.
 
-Khi log được tạo trong context của một span, kiểm tra SDK/bridge có đưa trace ID và span ID vào trường tương ứng hay không. Nếu xử lý chuyển sang luồng hoặc tác vụ bất đồng bộ, context phải đi cùng công việc. Không tự sinh một trace ID mới cho log rồi kỳ vọng nó liên kết với trace hiện có.
+When logs are emitted within a span context, check whether the SDK/bridge injects trace ID and span ID into the appropriate fields. If work hops across threads or async tasks, context must travel with the work. Do not invent a new trace ID for a log and expect it to link to an existing trace.
 
-Trong thử nghiệm, tạo một lỗi chủ động, lấy trace của request đó và tìm log liên quan. Nếu không liên kết được, kiểm tra context và mapping trước khi sửa mọi log pipeline cùng lúc.
+During testing, induce a controlled error, grab the request's trace, and search for the related log. If linkage fails, inspect context and mapping before changing every log pipeline at once.
 
-## 9. Metadata quyết định khả năng tìm lại dữ liệu
+## 9. Metadata governs whether data can be found again
 
-Ở đường direct, resource detection cần thực hiện trong SDK hoặc nền tảng trước khi export. Datadog hướng dẫn dùng resource attributes của platform cho serverless và managed workloads thay vì đặt `host.name` tùy tiện. [Hostname và tagging cho direct OTLP intake](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
+On the direct path, resource detection must happen in the SDK or platform prior to export. Datadog advises using platform resource attributes for serverless and managed workloads rather than setting an arbitrary `host.name`. [Hostname and tagging for direct OTLP intake](https://docs.datadoghq.com/opentelemetry/config/hostname_tagging/).
 
-Một bộ nhận diện tối thiểu trong ví dụ:
+A minimal identification set in the example:
 
-| Ý nghĩa | Giá trị minh họa | Mục đích |
+| Meaning | Illustrative value | Purpose |
 |---|---|---|
-| Dịch vụ | `reconciliation-worker` | Tìm workload |
-| Môi trường | `staging` | Tách thử nghiệm và vận hành |
-| Phiên bản | `2026.11.29` | So sánh bản phát hành |
-| Nền tảng | Thuộc tính đúng với cloud/runtime | Gắn telemetry vào tài nguyên phù hợp |
-| Kết quả nghiệp vụ | Tập hữu hạn đã định nghĩa | Phân tích tỷ lệ thành công |
+| Service | `reconciliation-worker` | Locate workload |
+| Environment | `staging` | Separate testing from operations |
+| Version | `2026.11.29` | Compare releases |
+| Platform | Attributes matching cloud/runtime | Attach telemetry to proper resource |
+| Business outcome | Defined finite set | Analyze success rates |
 
-Các giá trị minh họa không thay danh sách resource attributes bắt buộc của nền tảng. Dùng detector được SDK hỗ trợ hoặc khai báo theo hướng dẫn tương ứng.
+Illustrative values do not replace required platform resource attribute lists. Use SDK-supported detectors or declare them per corresponding guidance.
 
-Đừng tạo một hostname mới cho mỗi lần gọi function chỉ để dễ tìm. Nếu cần phân biệt một execution, chọn trường phù hợp và xem xét nơi trường đó xuất hiện. Một định danh hữu ích để tìm trace chưa chắc nên được biến thành dimension của mọi metric.
+Do not invent a fresh hostname on every function invocation just to make searching easier. If you need to distinguish an execution, choose an appropriate field and verify where it surfaces. An identifier useful for finding a trace should not necessarily become a dimension on every metric.
 
-Cũng cần kiểm tra dữ liệu hiển thị sau ingestion. Một thuộc tính có trong payload chưa chứng minh nó được lập chỉ mục hoặc trở thành tag theo cách nhóm đang truy vấn.
+Also verify how data displays after ingestion. An attribute existing in a payload does not prove it is indexed or becomes a tag the way the team queries it.
 
-## 10. Bộ đệm, batch và vòng đời là phần của thiết kế
+## 10. Buffers, batching, and lifecycle are part of the design
 
-Direct export sử dụng tài nguyên và kết nối mạng của tiến trình ứng dụng. Khi đường truyền chậm, đội vận hành cần biết dữ liệu chờ ở đâu, chờ tối đa bao lâu và bị bỏ ở điều kiện nào.
+Direct export consumes resources and network connections of the application process. When transport slows down, operations must know where data queues, how long it waits at most, and under what conditions it is dropped.
 
-Giả sử một workload tạo trung bình 120 span mỗi giây. Nếu đích không nhận trong 20 giây thì phát sinh 2.400 span chờ gửi. Với kích thước giả định 1 KiB mỗi span, riêng phần dữ liệu xấp xỉ 2,34 MiB, chưa gồm đối tượng trong bộ nhớ, metadata và overhead. Đây là ước lượng dung lượng cho bài tập, không phải số mặc định của SDK.
+Suppose a workload generates an average of 120 spans per second. If the destination cannot ingest for 20 seconds, 2,400 spans back up waiting to send. At an assumed 1 KiB per span, payload data alone is roughly 2.34 MiB, excluding in-memory objects, metadata, and overhead. This is a sizing estimate for exercise purposes, not an SDK default.
 
-Từ đó cần thử:
+From there, test:
 
-- Kích thước queue hữu hạn và hành vi khi queue đầy.
-- Batch size cùng khoảng export có phù hợp lưu lượng không.
-- Timeout của exporter có làm tác vụ giữ tài nguyên quá lâu không.
-- Flush khi shutdown có bị giới hạn bởi thời gian nền tảng cho phép không.
-- Lỗi exporter có quan sát được mà không tạo vòng lặp log lỗi liên tục không.
+- Finite queue size and behavior when full.
+- Whether batch size and export interval suit throughput.
+- Whether exporter timeouts hold resources on tasks too long.
+- Whether shutdown flush is bounded by platform time limits.
+- Whether exporter errors are observable without creating an infinite error-log loop.
 
-Batch lớn giảm số request nhưng tăng dữ liệu có thể nằm trong một lần gửi. Batch nhỏ giảm thời gian chờ ở tải thấp nhưng tăng số request. Chọn theo số đo của workload, không chỉ theo throughput lúc tải cao.
+Large batches reduce request counts but increase the amount of data in a single send. Small batches reduce wait time at low traffic but increase request counts. Tune using workload measurements, not solely peak-load throughput.
 
-Không gọi flush đồng bộ sau mọi request chỉ để chắc chắn “đã gửi”. Nếu tích hợp nền tảng yêu cầu flush ở một ranh giới vòng đời, hãy giới hạn thời gian và đo tác động đến độ trễ thực tế.
+Do not call synchronous flush after every request just to feel sure it "was sent." If platform integration requires flushing at a lifecycle boundary, bound the timeout and measure actual latency impact.
 
-### Giới hạn payload của intake
+### Intake payload limits
 
-Theo tài liệu hiện hành, giới hạn mỗi request trước nén là:
+Per current documentation, uncompressed per-request limits are:
 
-| Tín hiệu | Kích thước tối đa |
+| Signal | Maximum size |
 |---|---:|
-| Metrics | 5,1 MiB |
-| Logs | 5,1 MiB |
+| Metrics | 5.1 MiB |
+| Logs | 5.1 MiB |
 | Traces | 15 MiB |
 
-HTTP 413 yêu cầu giảm kích thước batch hoặc điều chỉnh tần suất flush. Nén payload không làm mất giới hạn tính trên kích thước chưa nén. [Giới hạn Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/).
+HTTP 413 requires reducing batch size or adjusting flush frequency. Payload compression does not bypass limits calculated on uncompressed size. [Datadog OTLP intake limits](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/).
 
-Một log exception quá lớn có thể làm hỏng cả giả định “mỗi batch chỉ có vài bản ghi”. Ngoài giới hạn số bản ghi, cần kiểm soát kích thước thuộc tính và body từ nguồn.
+A single oversized exception log can break assumptions like "each batch only has a few records." Beyond record count limits, constrain attribute and body sizes at the source.
 
-## 11. Phân biệt chấp nhận giao thức và dữ liệu có thể sử dụng
+## 11. Distinguish protocol acceptance from usable data
 
-OTLP/HTTP có phản hồi partial success với mã HTTP 200 và số phần tử bị từ chối trong body. Theo đặc tả, client không retry toàn request khi nhận partial success. Vì vậy chỉ đếm HTTP thành công là chưa đủ. [Đặc tả phản hồi OTLP](https://opentelemetry.io/docs/specs/otlp/).
+OTLP/HTTP has a partial success response with HTTP 200 and a rejected item count in the body. Per specification, clients do not retry the whole request upon partial success. Thus counting HTTP successes alone is insufficient. [OTLP response specification](https://opentelemetry.io/docs/specs/otlp/).
 
-Không giả định mọi SDK đều hiển thị chẩn đoán ở cùng nơi. Xác định logger hoặc telemetry nội bộ của phiên bản đang dùng, rồi thu thập thông tin lỗi đã che khóa và payload nhạy cảm.
+Do not assume every SDK displays diagnostics in the same place. Locate the logger or internal telemetry of your version, then gather errors with keys and sensitive payloads redacted.
 
-| Hiện tượng | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | Remediation direction |
 |---|---|---|
-| Không có kết nối ra ngoài | DNS, route, proxy, chính sách egress | Thử từ đúng runtime chạy ứng dụng |
-| Lỗi TLS | Trust store, chứng chỉ, proxy | Sửa cấu hình tin cậy phù hợp |
-| HTTP 401 hoặc 403 | Key, site, endpoint cuối cùng | Đối chiếu cấu hình và quyền truy cập; không in key |
-| HTTP 404 | Hostname và URL path | Kiểm tra cách SDK ghép endpoint |
-| HTTP 400 | Encoding, envelope, kiểu dữ liệu | Xem lỗi chi tiết và cấu hình exporter |
-| HTTP 413 | Payload trước nén | Giảm batch và dữ liệu quá lớn |
-| HTTP 429 hoặc lỗi tạm thời | Chẩn đoán exporter, giới hạn và retry của SDK | Điều chỉnh tải, backoff và queue theo khả năng SDK |
-| Trace có nhưng số liệu APM thiếu | Header thống kê và sampling trước intake | Đối chiếu bằng lưu lượng thử đã biết |
-| Metrics thiếu | Temporality và periodic reader | Xác nhận dữ liệu SDK thực sự export |
-| Logs thiếu | Bridge, provider và vòng đời ứng dụng | Tạo log record thử có thể nhận diện |
+| No outbound connectivity | DNS, route, proxy, egress policy | Test from the exact runtime running the app |
+| TLS error | Trust store, certificates, proxy | Fix appropriate trust configuration |
+| HTTP 401 or 403 | Key, site, final endpoint | Verify config and permissions; do not print key |
+| HTTP 404 | Hostname and URL path | Check how the SDK builds the endpoint |
+| HTTP 400 | Encoding, envelope, data types | Inspect detailed error and exporter config |
+| HTTP 413 | Uncompressed payload | Reduce batching and oversized records |
+| HTTP 429 or transient error | Exporter diagnostics, limits, SDK retries | Adjust load, backoff, and queue per SDK capabilities |
+| Traces exist but APM stats missing | Stats header and pre-intake sampling | Cross-check with known synthetic traffic |
+| Metrics missing | Temporality and periodic reader | Confirm SDK actually exports data |
+| Logs missing | Bridge, provider, and app lifecycle | Emit an identifiable synthetic log record |
 
-Bảng là thứ tự điều tra gợi ý, không khẳng định mỗi mã lỗi chỉ có một nguyên nhân. Dùng body phản hồi và ngữ cảnh runtime để thu hẹp.
+This table is a suggested investigation order, not a claim that each status code has only one cause. Use response bodies and runtime context to narrow down.
 
-Khi mất kết nối sau khi gửi, client có thể không biết server đã nhận hay chưa. Đừng xây quy trình dựa trên giả định telemetry được giao chính xác một lần. Khả năng trùng dữ liệu là một giới hạn cần tính đến khi đổi đường xuất hoặc retry. [Giới hạn xác nhận và trùng dữ liệu của OTLP](https://opentelemetry.io/docs/specs/otlp/).
+When connectivity drops mid-send, the client may not know whether the server received the batch. Do not build workflows assuming exactly-once telemetry delivery. Potential data duplication is a constraint to account for when switching export paths or retrying. [OTLP confirmation and duplication limitations](https://opentelemetry.io/docs/specs/otlp/).
 
-## 12. Quản lý secret và dữ liệu ngay từ nguồn
+## 12. Manage secrets and data right at the source
 
-Đường direct đưa API key đến exporter của ứng dụng hoặc nền tảng. Dùng secret manager, kiểm soát nơi đọc secret và luân chuyển khóa theo quy trình của tổ chức.
+The direct path puts the API key in the application or platform exporter. Use a secret manager, restrict where secrets are read, and rotate keys according to organizational procedures.
 
-Không nhúng khóa Datadog intake vào JavaScript phát cho trình duyệt, ứng dụng client hoặc cấu hình có thể tải công khai. Với telemetry phía người dùng, chọn cơ chế sản phẩm phù hợp với môi trường client thay vì tái sử dụng mẫu backend trong bài.
+Never embed Datadog intake keys in browser-delivered JavaScript, client apps, or publicly downloadable configs. For client-side telemetry, choose product mechanisms suited to client environments rather than reusing this lesson's backend pattern.
 
-Trước khi export, xác định dữ liệu nào thực sự cần:
+Before exporting, decide which data is actually needed:
 
-| Dữ liệu | Lựa chọn cho ví dụ đối soát |
+| Data | Choice for reconciliation example |
 |---|---|
-| Kết quả xử lý | Tập hữu hạn success/failure |
-| Thời gian gọi dependency | Giá trị duration và đơn vị rõ ràng |
-| Token hoặc mật khẩu | Không thu thập |
-| Nội dung giao dịch đầy đủ | Không dùng làm log mặc định |
-| URL chứa định danh khách hàng | Chuẩn hóa route hoặc loại phần nhạy cảm |
-| Thông báo lỗi từ hệ thống ngoài | Giới hạn và xử lý trước khi ghi |
+| Processing outcome | Bounded set success/failure |
+| Dependency call timing | Duration value and clear unit |
+| Tokens or passwords | Do not collect |
+| Full transaction payloads | Do not log by default |
+| URLs with customer identifiers | Normalize route or strip sensitive parts |
+| Error messages from external systems | Bound and sanitize before recording |
 
-Bỏ Collector không có nghĩa bỏ được chính sách dữ liệu. Nếu không có điểm xử lý tập trung trước egress, thư viện instrumentation và mã ứng dụng cần thực hiện phần kiểm soát tương ứng.
+Dropping the Collector does not drop data governance. Without a central processing point before egress, instrumentation libraries and application code must enforce the corresponding controls.
 
-Datadog xử lý dữ liệu sau ingestion có thể giúp việc tìm kiếm và hiển thị, nhưng không thay thế mục tiêu ngăn dữ liệu nhạy cảm rời runtime ngay từ đầu.
+Datadog post-ingestion processing can help search and display, but does not replace preventing sensitive data from leaving the runtime in the first place.
 
-## 13. Thử nghiệm có số liệu đối chiếu
+## 13. Testing with baseline reference numbers
 
-Thiết kế một đợt thử nhỏ ở môi trường riêng. Không dùng số liệu production biến động để chứng minh cấu hình mới đúng.
+Design a small test in an isolated environment. Do not use fluctuating production numbers to prove a new configuration is right.
 
-### Chuẩn bị
+### Preparation
 
-Ghi lại service, environment, version, SDK/exporter, endpoint theo tín hiệu và thời gian thử. Chỉ ghi nhận tên secret hoặc trạng thái đã nạp; không lưu giá trị khóa trong biên bản.
+Record service, environment, version, SDK/exporter, per-signal endpoints, and test timestamps. Record only secret names or loaded status; never save key values in test notes.
 
-Chọn một đường gửi cho từng tín hiệu. Tạm thời không bật đồng thời đường nền tảng và SDK nếu chúng thu cùng nguồn.
+Pick one delivery path per signal. Temporarily avoid running platform and SDK paths simultaneously if they collect from the same source.
 
-### Tạo tải biết trước
+### Generate known load
 
-Một kịch bản minh họa:
+An illustrative scenario:
 
-1. Gửi 20 yêu cầu thành công.
-2. Gửi 2 yêu cầu tạo lỗi có chủ đích.
-3. Mỗi yêu cầu ghi một metric “đã hoàn tất”.
-4. Một lỗi tạo log với thông điệp nhận diện an toàn.
-5. Một yêu cầu gọi dependency chậm có kiểm soát.
-6. Đợi ít nhất các chu kỳ export đã cấu hình, sau đó kết thúc ứng dụng đúng vòng đời.
+1. Send 20 successful requests.
+2. Send 2 requests with intentional errors.
+3. Each request records one "completed" metric.
+4. One error emits a log with a safe identifying message.
+5. One request makes a controlled slow dependency call.
+6. Wait at least the configured export intervals, then shut down the application cleanly.
 
-Nếu muốn đối chiếu 22 trace trong đợt thử, phải cấu hình sampling thử tương ứng và biết instrumentation tạo những span nào. Không lấy số mọi span để so trực tiếp với số request.
+To match 22 traces in the test, configure test sampling accordingly and know which spans instrumentation generates. Do not compare total span count directly against request count.
 
-### Đối chiếu kết quả
+### Verify results
 
-| Tín hiệu hoặc hành vi | Bằng chứng mong đợi |
+| Signal or behavior | Expected evidence |
 |---|---|
-| Traces | Tìm được request chậm và vị trí thời gian tăng |
-| Lỗi | Request lỗi mang trạng thái và thông tin cần điều tra |
-| Logs | Tìm được log thử, kiểm tra context liên quan |
-| Counter nghiệp vụ | Tổng theo cửa sổ phù hợp với 22 lần hoàn tất |
-| Histogram duration | Đơn vị đúng, phản ánh request chậm |
-| Nhận diện | Service, môi trường và phiên bản đúng |
-| Exporter | Không có lỗi lặp, partial rejection chưa xử lý hoặc queue đầy |
-| Shutdown | Tác vụ ngắn không mất dữ liệu cuối theo mức chấp nhận đã đặt |
+| Traces | Locate slow request and where time increased |
+| Errors | Failed requests carry expected status and debugging details |
+| Logs | Find test log, verify linked context |
+| Business counter | Window sum matches 22 completions |
+| Duration histogram | Accurate unit, reflects slow request |
+| Identification | Accurate service, environment, and version |
+| Exporter | No recurring errors, unhandled partial rejections, or full queues |
+| Shutdown | Short-lived job does not lose final data beyond acceptable tolerance |
 
-Thử thêm một lần chặn egress trong thời gian ngắn, rồi khôi phục. Quan sát bộ nhớ, độ trễ ứng dụng, lỗi exporter và phần dữ liệu bị mất hoặc trùng. Mục tiêu là đo giới hạn của cấu hình, không tạo kỳ vọng lưu bền từ queue trong RAM.
+Also test blocking egress briefly, then restoring it. Observe memory, app latency, exporter errors, and lost or duplicated data. The goal is measuring configuration limits, not expecting durable storage from an in-RAM queue.
 
-## 14. Đánh giá chi phí bằng dữ liệu thu được
+## 14. Evaluate cost using collected data
 
-Direct intake giảm một thành phần do nhóm vận hành, nhưng vẫn phát sinh telemetry, request mạng, tài nguyên SDK và công sức duy trì cấu hình.
+Direct intake removes one team-operated component, yet still incurs telemetry volume, network requests, SDK resources, and configuration maintenance.
 
-Trong ví dụ đối soát, thu thập ít nhất:
+In the reconciliation example, collect at least:
 
-- Số span, log record và metric series theo môi trường.
-- Lượng dữ liệu xuất theo giờ và lúc cao điểm.
-- Số request export, tỷ lệ lỗi và thời gian retry.
-- CPU, bộ nhớ và độ trễ tác vụ trước/sau khi bật telemetry.
-- Thuộc tính nào tạo nhiều giá trị nhất nhưng ít được dùng để điều tra.
+- Span, log record, and metric series counts by environment.
+- Hourly and peak exported data volume.
+- Export request count, error rate, and retry duration.
+- Task CPU, memory, and latency before/after enabling telemetry.
+- Which attributes create the most unique values while rarely aiding investigations.
 
-Không suy tổng hóa đơn từ số request OTLP. Cách tính sản phẩm, loại dữ liệu và chính sách lưu giữ cần được xem theo tài khoản thực tế. Mục tiêu ở đây là tạo đầu vào đủ tốt cho quyết định thu thập.
+Do not infer total billing solely from OTLP request counts. Product pricing, data types, and retention policies must be reviewed against your actual account. The goal here is creating solid inputs for collection decisions.
 
-Một điều chỉnh có thể là bỏ log thành công quá chi tiết nhưng giữ metric tổng và trace cần thiết. Một điều chỉnh khác là chuẩn hóa route trước khi ghi span để tránh cardinality từ đường dẫn có mã giao dịch. Mỗi thay đổi cần giữ được câu hỏi vận hành mà tín hiệu phải trả lời.
+One adjustment might be dropping verbose success logs while keeping total metrics and needed traces. Another adjustment is normalizing routes before recording spans to prevent cardinality from paths containing transaction IDs. Every adjustment must preserve the operational questions the signal is meant to answer.
 
-## 15. Khi nào chuyển khỏi direct intake
+## 15. When to move off direct intake
 
-Xem lại quyết định khi xuất hiện các nhu cầu như:
+Revisit the decision when needs such as these emerge:
 
-- Nhiều dịch vụ phải lặp lại cùng chính sách redaction và resource attributes.
-- API key phải phân phối đến quá nhiều runtime.
-- Cần xử lý tín hiệu hoặc quyết định sampling tập trung.
-- Bộ đệm trong ứng dụng không đáp ứng thời gian gián đoạn dự kiến.
-- Nhóm cần thu thêm tín hiệu hạ tầng và quản lý metadata thống nhất.
+- Multiple services repeat the same redaction and resource attribute policies.
+- API keys must be distributed to too many runtimes.
+- Centralized signal processing or sampling decisions are needed.
+- In-app buffering cannot cover expected outage durations.
+- The team needs additional infrastructure signals and unified metadata management.
 
-Khi chuyển sang Agent hoặc Collector, lập bảng một đường xuất chủ sở hữu cho mỗi tín hiệu. Thử trên một nhóm instance nhỏ, so sánh cùng tải và thời gian, rồi tắt đường direct cũ theo kế hoạch. Không dựa vào việc backend sẽ tự khử trùng dữ liệu từ hai pipeline.
+When migrating to an Agent or Collector, map one owning export path per signal. Test on a small group of instances, compare under equal load and time, then retire the old direct path as planned. Do not rely on the backend automatically deduplicating data from two pipelines.
 
-Một bản ghi quyết định ngắn có thể gồm:
+A brief decision record might include:
 
 ```text
 Workload: reconciliation-worker
-Lý do chọn direct: runtime không cho chạy Collector
-Tín hiệu: traces, metrics nghiệp vụ, logs lỗi
-Nguồn endpoint: tài liệu đúng platform và Datadog site
-Secret: cấp qua cơ chế quản lý secret của nền tảng
-SDK: ghi rõ ngôn ngữ và phiên bản đã thử
-Sampling: ghi rõ chính sách và ảnh hưởng đến phép đo
-Mất dữ liệu: có giới hạn được kiểm chứng bằng thử gián đoạn
-Chủ sở hữu: nhóm vận hành dịch vụ
-Điều kiện xem lại: thêm dịch vụ hoặc cần xử lý tập trung
+Reason for direct: runtime prohibits running a Collector
+Signals: traces, business metrics, error logs
+Endpoint source: documentation for exact platform and Datadog site
+Secret: supplied via platform secret management
+SDK: note exact language and tested version
+Sampling: note policy and impact on measurements
+Data loss: bounded and verified via interruption test
+Owner: service operations team
+Review trigger: adding services or needing centralized processing
 ```
 
-## 16. Bài tập vận dụng
+## 16. Application exercise
 
-Bạn có một function thực hiện gọi API ngoài rồi ghi kết quả vào kho dữ liệu. Function chạy ngắn, nền tảng có tùy chọn xuất OTLP và ứng dụng cũng đã có SDK.
+You have a function that calls an external API and writes results to a data store. The function is short-lived, the platform offers an OTLP export option, and the app also contains an SDK.
 
-Hãy thiết kế phương án bằng cách trả lời:
+Design the approach by answering:
 
-1. Đường xuất hiện tại do nền tảng hay SDK sở hữu? Có tín hiệu nào bị xuất hai lần?
-2. Có endpoint chuyên biệt cho nền tảng không? URL đã chọn thuộc đúng site chưa?
-3. Exporter dùng HTTP/Protobuf và đường dẫn từng tín hiệu thế nào?
-4. Metrics có temporality và đơn vị nào?
-5. Trace metrics được tính ở đâu, từ những span nào?
-6. Function kết thúc nhanh thì dữ liệu cuối được xử lý ra sao?
-7. Thuộc tính nào cần để tìm workload, thuộc tính nào không nên thành metric dimension?
-8. Một request chậm có thể được lần từ trace sang log bằng bằng chứng gì?
-9. Nếu mạng gián đoạn 30 giây, lượng dữ liệu chờ và mức mất có thể chấp nhận là bao nhiêu?
-10. Điều kiện nào khiến nhóm phải chuyển sang Collector?
+1. Does the platform or the SDK own the current export path? Is any signal exported twice?
+2. Is there a dedicated endpoint for the platform? Does the chosen URL match the right site?
+3. How do the exporter's HTTP/Protobuf settings and per-signal paths work?
+4. What temporality and unit do metrics have?
+5. Where are trace metrics calculated, and from which spans?
+6. When the function exits quickly, how is trailing data handled?
+7. Which attributes are needed to locate the workload, and which should not become metric dimensions?
+8. Using what evidence can a slow request be traced from trace to log?
+9. If the network drops for 30 seconds, how much queued data and loss are acceptable?
+10. What condition would require the team to move to a Collector?
 
-Kết quả tốt là một sơ đồ đường đi, cấu hình đã điền đúng endpoint, danh sách secret được tham chiếu, kịch bản thử và kết quả đối chiếu. Khả năng tìm được một trace là bước đầu; phương án vận hành cần giải thích được ý nghĩa dữ liệu, giới hạn mất dữ liệu và chi phí của toàn bộ đường gửi.
+A solid result includes a path diagram, a configuration filled with the right endpoints, a referenced secret inventory, a test scenario, and comparison results. Finding one trace is the starting point; an operational plan must explain data semantics, loss limits, and the cost of the entire delivery path.

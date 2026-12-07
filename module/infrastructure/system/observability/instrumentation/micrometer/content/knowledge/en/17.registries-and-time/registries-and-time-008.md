@@ -1,113 +1,113 @@
-# Ảnh hưởng của ứng dụng dừng, registry đóng hoặc đích nhận gián đoạn
+# Impact of Application Shutdown, Registry Closing, or Destination Outages
 
-Metrics của Micrometer trước hết tồn tại trong tiến trình ứng dụng. Mã instrumentation cập nhật Counter, Gauge, Timer hoặc meter khác; MeterRegistry giữ và chuyển các phép đo theo cơ chế của registry; exporter hoặc endpoint đưa dữ liệu đến hệ thống giám sát. Nếu ứng dụng dừng, registry bị đóng hoặc backend mất kết nối, một phần dữ liệu có thể không đến được nơi lưu trữ.
+Micrometer metrics first exist inside the application process. Instrumentation code updates Counter, Gauge, Timer, or other meters; MeterRegistry holds and translates measurements according to the registry's mechanism; an exporter or endpoint delivers data to the monitoring system. If the application stops, the registry is closed, or the backend loses connectivity, some data may not reach storage.
 
-Điểm quan trọng là metrics phục vụ quan sát vận hành và thường có tính chất best-effort. MeterRegistry không phải hàng đợi sự kiện bền vững hay sổ cái giao dịch. Mức độ mất dữ liệu phụ thuộc vào mô hình pull hay push, loại registry, chu kỳ publish, khả năng retry/buffer của implementation và cách ứng dụng shutdown.
+The key point is that metrics serve operational observability and are typically best-effort. MeterRegistry is not a durable event queue or a transaction ledger. The degree of data loss depends on pull vs. push model, registry type, publishing cadence, implementation retry/buffering capabilities, and how the application shuts down.
 
-## 1. Theo dõi đường đi của một phép đo
+## 1. Tracing the path of a measurement
 
-Một phép đo đi qua nhiều thành phần trước khi có thể xuất hiện trên dashboard:
+A measurement passes through several components before it can appear on a dashboard:
 
 ~~~mermaid
 flowchart LR
-    A["Mã ứng dụng"] --> B["Meter"]
+    A["Application code"] --> B["Meter"]
     B --> C["MeterRegistry"]
-    C --> D["Exporter hoặc scrape endpoint"]
-    D --> E["Backend metrics"]
-    E --> F["Dashboard và cảnh báo"]
-    G["Ứng dụng dừng / registry close"] -.-> C
-    H["Mạng hoặc backend gián đoạn"] -.-> D
+    C --> D["Exporter or scrape endpoint"]
+    D --> E["Metrics backend"]
+    E --> F["Dashboards and alerts"]
+    G["App stops / registry closes"] -.-> C
+    H["Network or backend outage"] -.-> D
 ~~~
 
-Mỗi thành phần có một vai trò riêng:
+Each component has a distinct role:
 
-- **Mã ứng dụng** ghi nhận sự kiện hoặc trạng thái. Nếu mã không cập nhật meter, registry không có dữ liệu mới để xuất.
-- **MeterRegistry** giữ meter và các giá trị đo trong phạm vi vòng đời của registry.
-- **Exporter hoặc endpoint** chuyển dữ liệu theo giao thức mà backend hỗ trợ.
-- **Backend** tiếp nhận, lưu trữ, lập chỉ mục và cung cấp dữ liệu cho truy vấn.
+- **Application code** records events or state. If code does not update a meter, the registry has no new data to export.
+- **MeterRegistry** holds meters and measured values within the registry's lifecycle.
+- **Exporter or endpoint** transfers data using a protocol supported by the backend.
+- **Backend** ingests, stores, indexes, and serves data for queries.
 
-Một lần gọi **increment()** thành công chỉ xác nhận meter trong tiến trình đã được cập nhật. Nó không chứng minh backend đã nhận dữ liệu. Tương tự, endpoint scrape trả dữ liệu không có nghĩa Prometheus đã lưu thành công mẫu đó; việc scrape và ghi dữ liệu là hai bước riêng.
+A successful **increment()** call only confirms the meter in the process was updated. It does not prove the backend has received the data. Similarly, a scrape endpoint returning data does not mean Prometheus has successfully persisted that sample; scraping and writing data are two separate steps.
 
-## 2. Phân biệt registry pull và registry push
+## 2. Distinguishing pull registries and push registries
 
-Cách ứng dụng tương tác với backend quyết định điều gì xảy ra khi đích nhận gián đoạn.
+How the application interacts with the backend determines what happens when the destination is disrupted.
 
-| Mô hình | Cách dữ liệu được chuyển | Ví dụ | Khi đích nhận gián đoạn |
+| Model | How data is transferred | Example | When destination is disrupted |
 |---|---|---|---|
-| Pull | Backend chủ động đọc endpoint của ứng dụng theo chu kỳ | Prometheus | Lần scrape thất bại sẽ không có mẫu ở thời điểm đó; ứng dụng có thể không biết scraper đang lỗi |
-| Push hoặc step | Registry chủ động gửi dữ liệu theo chu kỳ | Một số registry cho StatsD, Datadog hoặc backend push khác | Publisher có thể gặp lỗi kết nối; retry, buffer và xử lý step phụ thuộc implementation |
-| In-memory | Registry chỉ giữ dữ liệu trong bộ nhớ | SimpleMeterRegistry | Dữ liệu chỉ tồn tại trong tiến trình và không được xuất đến backend |
+| Pull | Backend actively reads the application's endpoint periodically | Prometheus | Failed scrapes yield no sample at that time; the application may be unaware the scraper is failing |
+| Push or step | Registry actively sends data periodically | Some registries for StatsD, Datadog, or other push backends | Publisher may hit connection errors; retries, buffering, and step handling depend on the implementation |
+| In-memory | Registry only holds data in memory | SimpleMeterRegistry | Data exists only inside the process and is never exported to a backend |
 
-Prometheus là ví dụ điển hình của mô hình pull. Ứng dụng cần cung cấp endpoint để Prometheus scrape; trong Spring Boot, Actuator có thể tự cấu hình endpoint Prometheus khi dependency phù hợp có mặt. Nếu endpoint không truy cập được, Prometheus không lấy được mẫu ở lần scrape đó. [Tài liệu Prometheus của Micrometer](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html)
+Prometheus is the classic pull example. The application must expose an endpoint for Prometheus to scrape; in Spring Boot, Actuator can auto-configure the Prometheus endpoint when the required dependency is present. If the endpoint is unreachable, Prometheus gets no sample for that scrape. [Micrometer Prometheus Documentation](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html)
 
-Với registry push hoặc step, registry thường có tác vụ publish chạy định kỳ. Dữ liệu được gửi theo chu kỳ và quy tắc của từng backend. Không thể suy ra rằng mọi registry push đều có cùng chính sách retry, lưu đệm hoặc gửi lại dữ liệu bị lỗi.
+With a push or step registry, the registry normally runs a periodic publish task. Data is sent according to each backend's schedule and rules. You cannot assume every push registry shares the same retry, buffering, or failed-data resend policy.
 
-## 3. Khi ứng dụng dừng
+## 3. When the application stops
 
-Khi tiến trình dừng, các giá trị meter lưu trong bộ nhớ của tiến trình cũng kết thúc theo vòng đời đó. Sự khác biệt lớn nằm ở việc ứng dụng có đủ thời gian shutdown có trật tự hay bị kết thúc đột ngột.
+When the process stops, meter values stored in process memory end with that lifecycle. The big difference lies in whether the application has enough time for an orderly shutdown or is terminated abruptly.
 
-### Shutdown có trật tự
+### Orderly shutdown
 
-Trong graceful shutdown, ứng dụng có cơ hội:
+During graceful shutdown, the application has an opportunity to:
 
-1. Ngừng nhận công việc mới.
-2. Chờ request đang xử lý và message đang thực thi hoàn tất trong giới hạn thời gian.
-3. Dừng scheduler hoặc worker do ứng dụng sở hữu.
-4. Cho registry hoàn thành những hoạt động publish đang được hỗ trợ.
-5. Đóng registry và tài nguyên exporter theo lifecycle.
+1. Stop accepting new work.
+2. Wait for in-flight requests and active messages to finish within a timeout.
+3. Stop application-owned schedulers or workers.
+4. Let the registry complete supported publish operations.
+5. Close the registry and exporter resources according to the lifecycle.
 
-Nếu công việc vẫn ghi meter sau khi registry đã đóng, số đo có thể không được ghi nhận hoặc không được xuất. Vì vậy, registry cần sống cho đến khi những thành phần sử dụng nó đã ngừng hoạt động.
+If work keeps recording meters after the registry has closed, measurements may not be recorded or exported. Therefore, the registry must outlive the components that use it until they have stopped running.
 
-Graceful shutdown làm giảm nguy cơ bỏ dở công việc đang xử lý, nhưng không bảo đảm mọi metrics đều đến backend. Nếu backend đang mất kết nối hoặc chu kỳ publish chưa đến, dữ liệu cuối vẫn có thể chưa được chuyển.
+Graceful shutdown reduces the risk of cutting off in-flight work, yet it does not guarantee every metric reaches the backend. If the backend is disconnected or the publish interval has not arrived yet, final data may still go untransferred.
 
-### Shutdown đột ngột
+### Abrupt shutdown
 
-Khi tiến trình bị kill cưỡng bức, JVM crash, máy chủ mất điện hoặc container hết thời gian termination, mã cleanup có thể không chạy. Những dữ liệu chỉ còn trong bộ nhớ và chưa được scrape/publish sẽ mất cùng tiến trình.
+When a process is force-killed, the JVM crashes, a server loses power, or a container exceeds its termination grace period, cleanup code may not run. Data held only in memory that has not yet been scraped or published is lost along with the process.
 
-Không nên dựa vào shutdown hook để bảo đảm xuất toàn bộ metrics. Shutdown hook cũng không chạy trong mọi tình huống như kill cưỡng bức hoặc mất điện. Hãy dùng lifecycle của framework và coi việc gửi metrics cuối là best-effort.
+Do not rely on a shutdown hook to guarantee exporting all metrics. Shutdown hooks do not run in every scenario, such as force kills or power loss. Use the framework lifecycle and treat final metric delivery as best-effort.
 
-## 4. Pull registry khi ứng dụng dừng
+## 4. Pull registries when the application stops
 
-Với mô hình pull, ứng dụng không gửi một gói dữ liệu cuối đến Prometheus. Nó chỉ cung cấp dữ liệu hiện tại qua endpoint. Prometheus định kỳ truy cập endpoint này và lưu mẫu nếu scrape thành công.
+With the pull model, the application does not send a final data packet to Prometheus. It simply serves current data via an endpoint. Prometheus periodically accesses this endpoint and stores samples if scraping succeeds.
 
-Khi ứng dụng chuẩn bị dừng:
+When the application prepares to stop:
 
-- Nếu Prometheus scrape thành công trước khi endpoint ngừng phục vụ, mẫu cuối cùng có thể được lưu.
-- Nếu endpoint dừng trước lần scrape tiếp theo, lần scrape đó thất bại và không có mẫu mới.
-- Nếu ứng dụng khởi động lại ở địa chỉ hoặc target identity tương ứng, Prometheus sẽ scrape các giá trị mới của tiến trình mới.
-- Không có thao tác flush chung ở phía ứng dụng để buộc Prometheus lưu một mẫu cuối.
+- If Prometheus scrapes successfully before the endpoint stops serving, the last sample can be stored.
+- If the endpoint stops before the next scrape, that scrape fails and no new sample is recorded.
+- If the application restarts at the corresponding address or target identity, Prometheus scrapes the new process's fresh values.
+- There is no generic application-side flush operation to force Prometheus to store a final sample.
 
-Trong Spring Boot, endpoint Prometheus của Actuator cần được expose và bảo vệ phù hợp. Nếu dùng HTTP server riêng để phục vụ PrometheusMeterRegistry.scrape(), lifecycle của HTTP server cũng cần được quản lý; đóng registry không nhất thiết thay thế bước dừng server riêng do ứng dụng tạo.
+In Spring Boot, the Actuator Prometheus endpoint must be exposed and secured appropriately. If running a dedicated HTTP server to serve PrometheusMeterRegistry.scrape(), that HTTP server's lifecycle must also be managed; closing the registry does not necessarily replace stopping an application-created server.
 
-Một khoảng trống scrape khi target dừng không đồng nghĩa giá trị metrics bằng 0. Nó có nghĩa backend không nhận được mẫu mới. Dashboard và cảnh báo nên phân biệt rõ **zero** với **no data** hoặc target không khả dụng.
+A scrape gap when a target stops does not mean metric values are 0. It means the backend received no new samples. Dashboards and alerts should clearly distinguish **zero** from **no data** or an unavailable target.
 
-## 5. Push và step registry khi ứng dụng dừng
+## 5. Push and step registries when the application stops
 
-Registry push thường có publisher chạy theo chu kỳ. Một phần dữ liệu có thể đang nằm trong trạng thái tích lũy của step hiện tại khi ứng dụng bắt đầu shutdown.
+Push registries typically have a periodic publisher. Some data may be sitting in the accumulation state of the current step when the application begins shutting down.
 
-Không nên giả định lời gọi **close()** luôn phát một lần publish cuối. Contract chung của **MeterRegistry.close()** là giải phóng tài nguyên; sau khi đóng, registry không nhận meter mới và hoạt động publishing dừng. Contract này không hứa rằng mọi giá trị chưa gửi sẽ được flush thành công trước khi đóng. [MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
+Do not assume calling **close()** always triggers a final publish. The general contract of **MeterRegistry.close()** is to release resources; once closed, the registry accepts no new meters and publishing stops. This contract does not promise that all unsent values will be flushed successfully before closing. [MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
 
-Một số registry hoặc exporter cụ thể có thể cung cấp thao tác flush, shutdown hoặc publish riêng. Hãy kiểm tra tài liệu của đúng implementation và phiên bản đang sử dụng. Nếu có bước publish cuối, bước đó vẫn cần thời gian, kết nối mạng và backend sẵn sàng; nó không thể bảo đảm thành công khi đích nhận đang gián đoạn.
+Some specific registries or exporters may offer dedicated flush, shutdown, or publish operations. Check the documentation for the exact implementation and version in use. Even if a final publish step exists, it still requires time, network connectivity, and an available backend; it cannot guarantee success while the destination is disrupted.
 
-Với registry step, cách tính và publish dữ liệu theo cửa sổ phụ thuộc implementation. Nếu tiến trình dừng trước chu kỳ publish tiếp theo, dữ liệu thuộc step chưa gửi có thể không đến backend. Hãy kiểm thử tình huống shutdown ở giữa step thay vì suy đoán rằng registry sẽ tự gửi phần còn lại.
+With step registries, how windowed data is computed and published depends on the implementation. If the process stops before the next publish cycle, data in the unsent step may not reach the backend. Test mid-step shutdown scenarios rather than assuming the registry automatically sends the remainder.
 
-## 6. Đóng MeterRegistry có ý nghĩa gì?
+## 6. What does closing MeterRegistry mean?
 
-**MeterRegistry.close()** là thao tác kết thúc vòng đời của registry. Theo API chung, registry đã đóng sẽ không nhận meter mới và hoạt động publishing sẽ dừng. Một số implementation còn phải giải phóng scheduler, thread, client hoặc tài nguyên riêng. [MeterRegistry Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
+**MeterRegistry.close()** ends the lifecycle of the registry. Per the general API, a closed registry stops accepting new meters and halts publishing. Some implementations also release schedulers, threads, clients, or dedicated resources. [MeterRegistry Javadoc](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
 
-Đóng registry chỉ kết thúc việc thu thập và xuất dữ liệu từ registry đó. Nó không xóa những mẫu đã được backend tiếp nhận; thời gian lưu các mẫu cũ tuân theo retention policy của backend.
+Closing a registry only ends collection and export from that registry. It does not delete samples already ingested by the backend; retention of older samples follows the backend's retention policy.
 
-Sau khi đóng:
+After closing:
 
-- Không tiếp tục sử dụng registry để đăng ký meter mới.
-- Không kỳ vọng các lần ghi mới tiếp tục được publish.
-- Không dùng lại registry đã đóng khi ứng dụng khởi động lại một phần; hãy tạo registry mới theo lifecycle mới.
-- Không gọi close từ một service chỉ đang sử dụng registry được inject.
-- Chỉ chủ sở hữu registry hoặc container quản lý lifecycle mới chịu trách nhiệm đóng nó.
+- Do not continue using the registry to register new meters.
+- Do not expect new recordings to continue being published.
+- Do not reuse a closed registry when partially restarting an application; create a new registry tied to the new lifecycle.
+- Do not call close from a service that merely uses an injected registry.
+- Only the registry owner or lifecycle-managing container should be responsible for closing it.
 
-Trong Spring Boot, registry được quản lý như bean và được đóng khi ApplicationContext kết thúc. Component nghiệp vụ chỉ nên nhận registry qua dependency injection. Trong ứng dụng Java độc lập, nơi tạo registry phải chịu trách nhiệm đóng registry khi chương trình kết thúc.
+In Spring Boot, the registry is managed as a bean and closed when the ApplicationContext ends. Business components should only receive the registry via dependency injection. In standalone Java applications, the code that creates the registry must take responsibility for closing it when the program exits.
 
-Ví dụ quản lý registry thủ công:
+Example of manual registry management:
 
 ~~~java
 MeterRegistry registry = createRegistry();
@@ -119,55 +119,55 @@ try {
 }
 ~~~
 
-Ví dụ này thể hiện quyền sở hữu vòng đời. Nếu registry có yêu cầu publish cuối, hãy thực hiện bằng API được registry cụ thể hỗ trợ trước khi close và dành đủ thời gian cho thao tác đó. Không gọi một phương thức **flush()** giả định trên MeterRegistry chung, vì API đó không tồn tại như một contract phổ quát.
+This example demonstrates lifecycle ownership. If a registry requires a final publish, perform it using the API supported by that specific registry before calling close, and allow sufficient time for that operation. Do not call an assumed **flush()** method on the generic MeterRegistry, as that API does not exist as a universal contract.
 
-## 7. Đích nhận metrics bị gián đoạn
+## 7. When the metrics destination is disrupted
 
-Backend có thể tạm thời không nhận dữ liệu vì mất mạng, DNS lỗi, TLS hoặc chứng chỉ hết hạn, thông tin xác thực sai, giới hạn tốc độ, quota, timeout hoặc backend đang bảo trì.
+The backend may temporarily fail to receive data due to network loss, DNS failure, expired TLS or certificates, bad credentials, rate limits, quotas, timeouts, or backend maintenance.
 
-Ảnh hưởng phụ thuộc mô hình xuất:
+The impact depends on the export model:
 
-### Với pull
+### With pull
 
-Ứng dụng thường chỉ phục vụ endpoint. Nếu Prometheus hoặc scraper không thể kết nối, lần scrape thất bại. Ứng dụng có thể vẫn xử lý request và tiếp tục cập nhật meter bình thường, nhưng backend không có mẫu ở khoảng thời gian bị mất kết nối.
+The application usually just serves the endpoint. If Prometheus or the scraper cannot connect, the scrape fails. The application can continue handling requests and updating meters normally, while the backend has no samples during the disconnection period.
 
-Khi scraper hoạt động trở lại, nó lấy trạng thái hiện tại của registry. Những trạng thái trung gian đã xảy ra rồi kết thúc giữa hai lần scrape không thể được tái tạo từ Gauge hiện tại.
+Once the scraper recovers, it retrieves the current state of the registry. Intermediate states that rose and fell between two scrapes cannot be reconstructed from a current Gauge.
 
-### Với push
+### With push
 
-Publisher gửi dữ liệu và có thể nhận lỗi từ mạng hoặc backend. Việc retry, backoff, buffering, giới hạn số lần thử và cách xử lý dữ liệu của step đã thất bại tùy thuộc registry hoặc exporter.
+The publisher sends data and may encounter network or backend errors. Retries, backoff, buffering, retry limits, and handling of failed step data depend on the registry or exporter.
 
-Không có bảo đảm chung rằng Micrometer sẽ lưu vô hạn các batch bị lỗi rồi gửi lại sau khi backend phục hồi. Một registry có thể giữ trạng thái tích lũy trong bộ nhớ; registry khác có thể dùng dữ liệu theo step hoặc buffer giới hạn. Khi buffer đầy, publisher có thể bỏ dữ liệu, chặn tác vụ hoặc báo lỗi tùy implementation.
+There is no general guarantee that Micrometer buffers failed batches indefinitely and replays them once the backend recovers. One registry may retain cumulative state in memory; another may use step-based data or bounded buffers. When a buffer fills up, the publisher may drop data, block tasks, or log errors depending on the implementation.
 
-### Giá trị nào có thể còn và giá trị nào không?
+### Which values may survive and which may not?
 
-| Loại dữ liệu | Trong lúc backend mất kết nối | Sau khi kết nối lại |
+| Data type | While backend is disconnected | After reconnecting |
 |---|---|---|
-| Gauge | Chỉ phản ánh trạng thái hiện tại trong tiến trình | Có thể xuất giá trị hiện tại; trạng thái trung gian đã qua không được phát lại |
-| Counter tích lũy | Giá trị trong tiến trình có thể tiếp tục tăng | Registry/backend có thể quan sát mức tích lũy mới nếu implementation giữ được; không bảo đảm cho mọi step registry |
-| Timer count và total time | Có thể tiếp tục tích lũy trong registry | Khả năng phục hồi phụ thuộc registry, cửa sổ thống kê và cơ chế publish |
-| Histogram hoặc percentile | Trạng thái phân phối được giữ theo cách của implementation | Không có cam kết chung về replay đầy đủ các bucket bị lỡ |
-| Log hoặc sự kiện nghiệp vụ bền vững | Có thể tồn tại trong kho riêng | Có thể phát lại theo chính sách của kho đó |
+| Gauge | Reflects only current state in the process | Can export current value; past intermediate states are not replayed |
+| Cumulative counter | In-process value can continue increasing | Registry/backend can observe the new cumulative level if the implementation retains it; not guaranteed for all step registries |
+| Timer count and total time | Can continue accumulating in the registry | Recovery depends on the registry, statistical windows, and publish mechanism |
+| Histogram or percentile | Distribution state is kept as implemented | No universal guarantee of replaying missed buckets in full |
+| Durable logs or business events | Can persist in a separate store | Can be replayed according to that store's policy |
 
-Đối với pull, bảng này cần hiểu theo nghĩa backend chỉ nhìn thấy giá trị khi scrape. Đối với push, việc dữ liệu còn trong registry hay được giữ trong buffer không đồng nghĩa dữ liệu đã được lưu bền vững.
+For pull, this table should be read with the understanding that the backend sees values only when scraping. For push, data remaining in the registry or buffer does not equate to durable persistence.
 
-## 8. Ảnh hưởng khi ứng dụng khởi động lại
+## 8. Impact when the application restarts
 
-Meter lưu trong bộ nhớ thường bắt đầu lại cùng tiến trình mới. Counter và các phép đo tích lũy như Timer count/total time có thể reset. Đây là hành vi bình thường của metrics gắn với một process.
+In-memory meters normally restart along with a new process. Counters and cumulative measurements such as Timer count/total time can reset. This is normal behavior for metrics tied to a process.
 
-Với Prometheus, các phép toán như **rate()** được thiết kế để xử lý counter reset khi backend quan sát được mẫu trước và sau lần reset. Tuy nhiên, rate() không thể tái tạo những mẫu chưa từng được scrape trong khoảng ứng dụng dừng hoặc backend mất kết nối.
+With Prometheus, operations like **rate()** are designed to handle counter resets when the backend observes samples before and after the reset. However, rate() cannot reconstruct samples that were never scraped while the application was stopped or the backend was disconnected.
 
-Ví dụ, một instance đã đếm 1.000 request rồi restart. Counter ở process mới có thể bắt đầu lại từ 0 và tiếp tục tăng. Truy vấn rate có thể nhận diện reset dựa trên các mẫu đã lưu, nhưng biểu đồ counter thô sẽ có bước giảm. Đây không phải dấu hiệu nghiệp vụ đã đảo ngược.
+For example, an instance counted 1,000 requests and then restarted. The new process's counter may restart from 0 and keep climbing. Rate queries can detect the reset from stored samples, while raw counter charts show a drop. This does not indicate business events were reversed.
 
-Gauge có ngữ nghĩa khác. Sau restart, Gauge đọc trạng thái hiện tại của process mới. Nó có thể thấp hơn, cao hơn hoặc bằng giá trị trước đó. Không dùng Gauge để tính mức tăng tích lũy qua nhiều lần khởi động.
+Gauges have different semantics. After a restart, a Gauge reads the current state of the new process. It may be lower, higher, or equal to the previous value. Do not use a Gauge to compute cumulative growth across restarts.
 
-Để phân tích triển khai và restart, nên giữ các chiều nhận diện ổn định như service, environment và một định danh instance phù hợp. Cần phân biệt thời điểm bắt đầu process với danh tính của service; không dùng request ID hoặc định danh có cardinality cao làm tag.
+For deployment and restart analysis, maintain stable identifying dimensions such as service, environment, and an appropriate instance identifier. Distinguish process start time from service identity; never use request IDs or high-cardinality identifiers as tags.
 
-## 9. Thiết kế graceful shutdown trong Spring Boot
+## 9. Designing graceful shutdown in Spring Boot
 
-Spring Boot hỗ trợ graceful shutdown cho web server nhúng. Trong giai đoạn shutdown, server ngừng nhận request mới và cho request đang xử lý cơ hội hoàn tất trong khoảng timeout được cấu hình. Cơ chế cụ thể và mặc định có thể khác giữa phiên bản Spring Boot và web server. [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
+Spring Boot supports graceful shutdown for embedded web servers. During shutdown, the server stops accepting new requests and gives in-flight requests a chance to finish within a configured timeout. Exact mechanisms and defaults can vary across Spring Boot versions and web servers. [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
 
-Ví dụ cấu hình cho các phiên bản hỗ trợ explicit graceful mode:
+Example configuration for versions supporting explicit graceful mode:
 
 ~~~yaml
 server:
@@ -178,111 +178,110 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Timeout cần được chọn dựa trên thời gian xử lý request, worker nền và những bước shutdown thực tế. Không đặt timeout nhỏ hơn thời gian cần để hoàn tất công việc đang chạy. Trong môi trường container, termination grace period của nền tảng cũng phải đủ dài để chứa thời gian drain, shutdown của ứng dụng và phần dự phòng.
+The timeout should be chosen based on request processing times, background workers, and actual shutdown steps. Do not set a timeout shorter than the time required to finish running work. In container environments, the platform's termination grace period must also be long enough to accommodate draining, application shutdown, and margin.
 
-Một thứ tự shutdown thực tế:
+A practical shutdown sequence:
 
-1. Đánh dấu instance không nhận traffic mới hoặc loại nó khỏi service discovery.
-2. Ngừng nhận request, message hoặc job mới.
-3. Chờ request và worker đang chạy hoàn tất trong giới hạn.
-4. Dừng scheduler và producer do ứng dụng sở hữu.
-5. Thực hiện publish cuối nếu registry cụ thể có hỗ trợ và backend đang sẵn sàng.
-6. Đóng MeterRegistry cùng tài nguyên exporter.
-7. Đóng HTTP server hoặc transport riêng nếu ứng dụng tự tạo.
-8. Kết thúc tiến trình.
+1. Mark the instance out of rotation or deregister it from service discovery.
+2. Stop accepting new requests, messages, or jobs.
+3. Wait for running requests and workers to finish within limits.
+4. Stop application-owned schedulers and producers.
+5. Perform a final publish if the specific registry supports it and the backend is available.
+6. Close MeterRegistry along with exporter resources.
+7. Close custom HTTP servers or transports if created by the application.
+8. Terminate the process.
 
-Không cần thêm một JVM shutdown hook tự quản lý registry nếu Spring ApplicationContext đã sở hữu lifecycle. Nhiều cơ chế cleanup cạnh tranh có thể khiến registry bị đóng sớm hoặc đóng lặp.
+Do not add a custom JVM shutdown hook to manage the registry if the Spring ApplicationContext already owns its lifecycle. Competing cleanup mechanisms can close the registry prematurely or repeatedly.
 
-## 10. Không dùng metrics làm kho dữ liệu bền vững
+## 10. Do not use metrics as durable data storage
 
-Metrics có thể mất mẫu do scrape thất bại, push thất bại, buffer đầy, process restart hoặc shutdown đột ngột. Đây là đặc tính cần tính đến khi thiết kế hệ thống quan sát.
+Metrics can lose samples due to failed scrapes, failed pushes, full buffers, process restarts, or abrupt shutdowns. This is a property to factor into observability system design.
 
-Không dùng Counter làm nguồn duy nhất cho:
+Do not use a Counter as the sole source of truth for:
 
-- Đối soát thanh toán.
-- Sổ cái kế toán.
-- Lịch sử đơn hàng hoặc trạng thái giao dịch.
-- Bằng chứng kiểm toán cần đầy đủ từng sự kiện.
-- Hàng đợi công việc cần xử lý lại sau crash.
+- Payment reconciliation.
+- Accounting ledgers.
+- Order history or transaction status.
+- Audit trails requiring completeness for every event.
+- Work queues requiring reprocessing after crashes.
 
-Nếu cần bảo đảm không mất sự kiện nghiệp vụ, hãy lưu sự kiện trong database, transactional outbox, message broker hoặc event log có durability. Metrics có thể được tổng hợp từ nguồn bền vững hoặc phát song song để hỗ trợ dashboard và cảnh báo.
+If zero loss of business events is required, store events in a database, transactional outbox, message broker, or durable event log. Metrics can be derived from durable sources or emitted alongside them to support dashboards and alerts.
 
-Một Counter trong Micrometer cho biết số lượng sự kiện đã được instrumentation ghi nhận trong phạm vi vòng đời của registry. Nó không thay thế transaction commit, message acknowledgement hay cơ chế lưu trữ bền vững.
+A Counter in Micrometer indicates how many events instrumentation recorded within the registry's lifetime. It does not replace transaction commits, message acknowledgements, or durable storage mechanisms.
 
-## 11. Theo dõi chính đường xuất metrics
+## 11. Monitoring the metric export pipeline itself
 
-Khi backend mất kết nối, đội vận hành cần biết exporter có đang gửi thành công hay không. Nếu chỉ nhìn dashboard nghiệp vụ, khoảng trống dữ liệu có thể bị nhầm với lưu lượng bằng 0.
+When the backend loses connectivity, operations teams need to know whether the exporter is sending successfully. Looking only at business dashboards can mistake a data gap for zero traffic.
 
-Nên theo dõi các dấu hiệu sau bằng log, health check hoặc telemetry độc lập:
+Monitor the following signals via logs, health checks, or independent telemetry:
 
-- Lần publish thành công gần nhất và độ trễ kể từ lần đó.
-- Số lần publish lỗi, timeout hoặc bị backend từ chối.
-- Số batch đang chờ và dung lượng buffer nếu exporter cung cấp.
-- Số batch bị bỏ hoặc số lần retry vượt giới hạn.
-- Thời gian xử lý một lần publish.
-- Trạng thái target scrape và lỗi scrape ở phía backend.
-- Trạng thái tiến trình, readiness và thời điểm restart.
+- Last successful publish time and elapsed delay since then.
+- Number of failed publishes, timeouts, or backend rejections.
+- Pending batch count and buffer usage if exposed by the exporter.
+- Dropped batches or retries exceeding limits.
+- Processing duration of a publish attempt.
+- Scrape target status and scrape errors on the backend side.
+- Process status, readiness, and restart times.
 
-Nếu metrics exporter tự báo lỗi qua chính backend đang mất kết nối, cảnh báo đó cũng có thể không đến nơi. Vì vậy, log cục bộ, health endpoint hoặc giám sát ở tầng agent/sidecar có thể là kênh độc lập cần thiết.
+If the exporter reports its own errors solely through the disconnected backend, those alerts may never arrive either. Therefore, local logs, health endpoints, or agent/sidecar-level monitoring may be necessary independent channels.
 
-Không thêm tag có giá trị tùy ý như URL đầy đủ, exception message hoặc request ID vào các metrics exporter. Các tag này làm cardinality tăng và khiến chính hệ thống quan sát khó vận hành hơn.
+Do not attach arbitrary values such as full URLs, exception messages, or request IDs as tags on exporter metrics. Those tags drive up cardinality and make the observability system itself harder to operate.
 
-## 12. Kiểm thử shutdown và gián đoạn backend
+## 12. Testing shutdown and backend outages
 
-Kiểm thử instrumentation cần bao phủ cả vòng đời registry và đường truyền dữ liệu. Có thể dùng registry trong bộ nhớ để kiểm tra trạng thái meter, nhưng cần thêm kiểm thử tích hợp với exporter/backend khi muốn xác minh hành vi publish.
+Instrumentation testing should cover both registry lifecycle and data transport paths. An in-memory registry can verify meter state, but integration tests with an exporter/backend are needed when verifying publishing behavior.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Graceful shutdown | Request đang chạy hoàn tất trong timeout; worker ngừng trước khi registry đóng |
-| Shutdown đột ngột | Xác định dữ liệu in-memory chưa publish bị mất và dashboard thể hiện khoảng trống |
-| Đóng registry | Registry chuyển sang closed, không còn publish và không được sử dụng lại |
-| Push backend timeout | Lỗi được ghi nhận, retry/buffer đúng cấu hình của exporter |
-| Backend phục hồi | Xác minh dữ liệu nào được tiếp tục gửi và dữ liệu nào đã mất |
-| Pull scrape thất bại | Scraper báo lỗi hoặc thiếu mẫu; ứng dụng không bị nhầm là có metric bằng 0 |
-| Restart process | Counter reset được xử lý đúng trong truy vấn rate; Gauge phản ánh trạng thái process mới |
-| Shutdown giữa step | Xác minh hành vi của registry cụ thể với phần dữ liệu chưa đến chu kỳ publish |
+| Graceful shutdown | Running requests finish within timeout; workers stop before registry closes |
+| Abrupt shutdown | Confirm unpublished in-memory data is lost and dashboards show a gap |
+| Closing registry | Registry transitions to closed, stops publishing, and is not reused |
+| Push backend timeout | Errors are logged; retries/buffering follow exporter configuration |
+| Backend recovery | Verify which data resumes sending and which data was lost |
+| Pull scrape failure | Scraper reports an error or missing sample; application is not misread as having zero metrics |
+| Process restart | Counter resets are handled properly in rate queries; Gauges reflect the new process state |
+| Mid-step shutdown | Verify the specific registry's behavior for data that has not yet reached its publish cycle |
 
-Một kiểm thử tích hợp cho registry push nên dùng endpoint HTTP giả lập để lần lượt trả thành công, timeout hoặc lỗi server. Kiểm tra số lần gọi, thời gian chờ, retry và việc đóng publisher. Với pull registry, có thể scrape endpoint trước khi shutdown, dừng server rồi xác nhận scraper không thể lấy mẫu ở lần tiếp theo.
+An integration test for a push registry should use a mock HTTP endpoint returning success, timeouts, and server errors in sequence. Verify call counts, wait times, retries, and publisher shutdown. With a pull registry, scrape the endpoint before shutdown, stop the server, and confirm the scraper cannot fetch samples afterward.
 
-Đừng dựa vào Thread.sleep() dài để kiểm tra chính xác lịch publish. Nếu implementation hỗ trợ clock hoặc scheduler có thể điều khiển trong test, hãy dùng chúng; nếu không, đặt timeout rõ ràng và kiểm tra kết quả quan sát được thay vì giả định thời điểm tuyệt đối.
+Do not rely on long Thread.sleep() calls to verify exact publish schedules. If the implementation supports controllable clocks or schedulers in tests, use them; otherwise set explicit timeouts and assert on observable outcomes rather than assuming exact wall-clock moments.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Nghĩ increment() đồng nghĩa backend đã lưu | Đánh giá sai độ bền dữ liệu | Phân biệt cập nhật meter, publish/scrape và lưu backend |
-| Đóng registry trước khi worker kết thúc | Mất các phép đo cuối hoặc publisher dừng sớm | Drain công việc trước khi close |
-| Giả định close() luôn flush | Dữ liệu step cuối có thể không được gửi | Kiểm tra API và hành vi registry cụ thể |
-| Cho rằng Prometheus sẽ scrape sau khi app dừng | Không có endpoint để scrape | Cho scrape trước shutdown nếu cần và chấp nhận giới hạn thời điểm |
-| Giả định mọi push registry retry vô hạn | Mất batch khi buffer đầy hoặc process dừng | Xem chính sách retry/buffer của implementation |
-| Xem khoảng trống metrics là giá trị 0 | Dashboard và cảnh báo sai | Phân biệt no data, target down và zero |
-| Dùng Counter làm sổ giao dịch | Không bảo đảm đầy đủ sau crash/restart | Lưu sự kiện trong hệ thống bền vững |
-| Đóng registry được inject từ service | Các component khác mất khả năng publish | Để chủ sở hữu hoặc Spring quản lý lifecycle |
-| Không giám sát exporter | Không phát hiện dữ liệu ngừng đến backend | Theo dõi lỗi publish, scrape và thời điểm thành công gần nhất |
+| Thinking increment() means the backend persisted it | Overestimates data durability | Separate meter update, publish/scrape, and backend storage |
+| Closing the registry before workers finish | Loses final measurements or stops publisher early | Drain work before closing |
+| Assuming close() always flushes | Final step data may go unsent | Check API and behavior of the specific registry |
+| Assuming Prometheus scrapes after app stops | No endpoint left to scrape | Scrape before shutdown if needed and accept timing limits |
+| Assuming every push registry retries infinitely | Drops batches when buffer fills or process stops | Check the implementation's retry/buffer policy |
+| Treating a metrics gap as zero | Wrong dashboards and alerts | Distinguish no data, target down, and zero |
+| Using a Counter as a transaction ledger | Incomplete after crash/restart | Persist events in a durable system |
+| Closing an injected registry from a service | Other components lose publishing capability | Let the owner or Spring manage the lifecycle |
+| Not monitoring the exporter | Fails to notice data stopped reaching the backend | Monitor publish errors, scrapes, and last success time |
 
-## 14. Checklist vận hành
+## 14. Operational checklist
 
-- [ ] Xác định registry đang dùng mô hình pull, push hay chỉ in-memory.
-- [ ] Biết chu kỳ scrape hoặc publish và thời gian timeout của exporter.
-- [ ] Xác định rõ ai sở hữu MeterRegistry và ai gọi close.
-- [ ] Không đóng registry khi request hoặc worker vẫn còn ghi meter.
-- [ ] Không giả định close() thực hiện final flush.
-- [ ] Kiểm tra API flush/publish riêng của backend nếu yêu cầu có lần gửi cuối.
-- [ ] Cấu hình graceful shutdown và timeout phù hợp với workload.
-- [ ] Đặt termination grace period của container đủ dài cho quy trình shutdown.
-- [ ] Có cảnh báo riêng cho target down, scrape failure hoặc publish failure.
-- [ ] Hiểu cách Counter và Timer reset khi process restart.
-- [ ] Phân biệt zero với no data trên dashboard.
-- [ ] Lưu sự kiện nghiệp vụ quan trọng trong hệ thống có durability.
-- [ ] Kiểm thử backend outage, shutdown giữa step và restart trước khi triển khai.
+- [ ] Identified whether the registry uses pull, push, or in-memory only.
+- [ ] Know the scrape or publish interval and exporter timeout.
+- [ ] Clearly defined who owns MeterRegistry and who calls close.
+- [ ] Do not close the registry while requests or workers are still recording meters.
+- [ ] Do not assume close() performs a final flush.
+- [ ] Checked backend-specific flush/publish APIs if a final send is required.
+- [ ] Configured graceful shutdown and timeouts suited to the workload.
+- [ ] Set container termination grace period long enough for the shutdown sequence.
+- [ ] Have separate alerts for target down, scrape failure, or publish failure.
+- [ ] Understand how Counter and Timer reset upon process restart.
+- [ ] Distinguish zero from no data on dashboards.
+- [ ] Persist critical business events in durable storage.
+- [ ] Tested backend outages, mid-step shutdowns, and restarts before deployment.
 
-Ứng dụng dừng, registry đóng và backend gián đoạn đều có thể tạo khoảng trống trong metrics, nhưng nguyên nhân và cách xử lý khác nhau. Hãy xác định mô hình pull/push, quản lý registry theo đúng lifecycle, drain công việc trước khi close và kiểm chứng hành vi publish của registry cụ thể. Với dữ liệu cần đầy đủ tuyệt đối, hãy dùng hệ thống lưu sự kiện bền vững; metrics giữ vai trò tín hiệu quan sát vận hành.
+Application shutdowns, registry closures, and backend disruptions can all create gaps in metrics, yet their causes and remedies differ. Identify your pull/push model, manage registry lifecycles properly, drain work before closing, and verify the publishing behavior of your specific registry. For data requiring absolute completeness, use a durable event store; metrics serve as operational observability signals.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html)
 - [MeterRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/instrument/MeterRegistry.html)
 - [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
 - [Spring Boot Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
-

@@ -1,63 +1,63 @@
-# Độ phân giải, lưu giữ dữ liệu và rollup theo thời gian
+# Resolution, data retention, and time-based rollup
 
-Một đỉnh CPU có thể nhìn rất rõ khi xem 15 phút nhưng gần như biến mất khi xem một tuần. Điều đó chưa đủ để kết luận dữ liệu đã bị xóa. Có thể biểu đồ đang gom nhiều điểm vào một bucket lớn và lấy trung bình.
+A CPU spike can be clearly visible when viewing 15 minutes yet nearly disappear when viewing one week. That is not enough to conclude data was deleted. The graph may be grouping many points into a large bucket and taking the average.
 
-Ngược lại, thu hẹp biểu đồ về một giây cũng không tạo ra phép đo một giây nếu nguồn chỉ ghi trạng thái thưa hơn. Để đọc lịch sử đúng, cần phân biệt độ phân giải ở nguồn, khoảng gửi, khả năng dữ liệu còn được giữ và cách query tổng hợp theo thời gian.
+Conversely, narrowing a graph down to one second will not create one-second measurements if the source only records state less frequently. To read history accurately, separate source resolution, submission interval, how long data remains retained, and how the query aggregates over time.
 
-## 1. Những khái niệm thời gian khác nhau
+## 1. Distinct time concepts
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Chu kỳ đo ở nguồn | Nguồn thực sự quan sát hoặc phát mẫu bao lâu một lần? |
-| Khoảng tổng hợp hoặc gửi | Các mẫu được gom và xuất theo khoảng nào? |
-| Độ phân giải dữ liệu khả dụng | Có thể truy vấn chi tiết đến mức nào với loại dữ liệu đó? |
-| Khoảng rollup | Mỗi điểm hiển thị đại diện một bucket dài bao lâu? |
-| Retention | Dữ liệu còn được giữ và truy vấn trong thời gian bao lâu? |
-| Tần suất refresh | Giao diện cập nhật kết quả bao lâu một lần? |
+| Source measurement cycle | How often does the source actually observe or emit samples? |
+| Aggregation or submission interval | On what interval are samples batched and exported? |
+| Available data resolution | Down to what granularity can that data type be queried? |
+| Rollup interval | How long of a bucket does each displayed point represent? |
+| Retention | How long is data kept and queryable? |
+| Refresh frequency | How often does the UI update results? |
 
-Các khoảng này có thể khác nhau. Một trang refresh thường xuyên không chứng minh nguồn đo thường xuyên tương ứng.
+These intervals can differ. A page refreshing frequently does not prove the source measures just as frequently.
 
-Datadog công bố thông tin về collection interval và minimum resolution theo nguồn. Không nên áp một giá trị duy nhất cho metrics Agent, trace metrics và mọi loại dữ liệu khác. [Datadog Data Collection and Resolution](https://docs.datadoghq.com/extend/guide/data-collection-resolution/)
+Datadog publishes information on collection intervals and minimum resolution by source. Do not apply a single value across Agent metrics, trace metrics, and all other data types. [Datadog Data Collection and Resolution](https://docs.datadoghq.com/extend/guide/data-collection-resolution/)
 
-## 2. Độ phân giải bắt đầu từ hợp đồng đo
+## 2. Resolution starts with the measurement contract
 
-### 2.1. Gauge có thể bỏ lỡ biến động giữa các mẫu
+### 2.1. Gauges can miss fluctuations between samples
 
-Giả sử một gauge CPU được chụp tại:
+Suppose a CPU gauge is captured at:
 
 ```text
 09:00:00 -> 10%
 09:00:15 -> 10%
 ```
 
-Trong thời gian giữa hai mẫu, có thể đã có một đợt tăng ngắn mà cách đo không ghi nhận.
+In the time between the two samples, there may have been a brief surge that the measurement did not capture.
 
-Một query lấy max của hai điểm trên vẫn chỉ có thể trả max của dữ liệu đã được ghi. Nó không biết đầy đủ mọi giá trị đã tồn tại giữa hai mốc.
+A query taking the max of those two points can still only return the max of the recorded data. It does not fully know every value that existed between the two timestamps.
 
-Đây là giới hạn đo lường, khác với việc biểu đồ cố ý làm mượt dữ liệu có sẵn.
+This is a measurement limitation, distinct from a graph intentionally smoothing available data.
 
-### 2.2. Count theo khoảng có giới hạn khác
+### 2.2. Interval counts have different limits
 
-Nếu ứng dụng đếm mọi sự kiện rồi gửi tổng của một khoảng, một burst ngắn vẫn có thể được phản ánh trong tổng. Tuy nhiên, bạn không nhất thiết biết thời điểm chính xác của từng sự kiện bên trong khoảng đó.
+If an application counts every event and sends an interval total, a short burst can still be reflected in the total. However, you do not necessarily know the exact timestamp of each individual event within that interval.
 
-Vì vậy, “khoảng gửi dài” không có cùng hệ quả với mọi type:
+Thus, a "long submission interval" does not have the same consequence for every type:
 
-| Cách đo | Thông tin có thể giữ | Thông tin có thể thiếu |
+| Measurement method | Information potentially kept | Information potentially missing |
 |---|---|---|
-| Gauge chụp trạng thái | Trạng thái ở các lần đo | Biến động giữa các lần đo |
-| Count sự kiện trong khoảng | Tổng sự kiện của khoảng | Thời điểm từng sự kiện |
-| Rate đại diện khoảng | Cường độ theo khoảng và hợp đồng nguồn | Chi tiết biến động bên trong khoảng |
-| Phân bố được ghi phù hợp | Đặc điểm phân bố của mẫu nhận | Những mẫu nguồn chưa ghi hoặc chưa gửi |
+| State-capturing gauge | State at measurement times | Fluctuations between measurements |
+| In-interval event count | Total events of the interval | Timestamp of individual events |
+| Interval-representing rate | Intensity per interval and source contract | Variation details inside the interval |
+| Properly recorded distribution | Distribution characteristics of received samples | Unrecorded or unsent source samples |
 
-Không thể dùng một công thức rollup để phục hồi thông tin mà nguồn chưa cung cấp.
+You cannot use a rollup formula to recover information the source never provided.
 
-## 3. Rollup là tổng hợp theo thời gian
+## 3. Rollup is aggregation over time
 
-Rollup gom các điểm vào những bucket và dùng một phép tổng hợp như avg, min, max hoặc sum theo type phù hợp.
+Rollup groups points into buckets and applies an aggregation such as `avg`, `min`, `max`, or `sum` per the appropriate type.
 
-Ví dụ, trong một phút có sáu mẫu gauge cách đều:
+For example, within one minute there are six evenly spaced gauge samples:
 
-| Vị trí mẫu | CPU |
+| Sample position | CPU |
 |---|---:|
 | 1 | 10% |
 | 2 | 10% |
@@ -66,319 +66,319 @@ Ví dụ, trong một phút có sáu mẫu gauge cách đều:
 | 5 | 10% |
 | 6 | 10% |
 
-Một bucket một phút có thể cho:
+A one-minute bucket can produce:
 
 ```text
-avg = (10 + 10 + 90 + 10 + 10 + 10) / 6 ≈ 23,33%
+avg = (10 + 10 + 90 + 10 + 10 + 10) / 6 ≈ 23.33%
 max = 90%
 min = 10%
 ```
 
-Cả ba kết quả đều đúng với những mẫu đã cho, nhưng trả lời những câu hỏi khác nhau.
+All three results are valid for the given samples, yet answer different questions.
 
-- Avg cho biết mức trung bình của mẫu trong bucket.
-- Max giữ giá trị lớn nhất đã quan sát.
-- Min giữ giá trị nhỏ nhất đã quan sát.
+- `avg` indicates the average level of samples in the bucket.
+- `max` preserves the highest observed value.
+- `min` preserves the lowest observed value.
 
-Max không nói CPU ở mức 90% trong bao lâu. Avg cũng không chứng minh chưa từng có một đỉnh 90%.
+`max` does not tell how long CPU stayed at 90%. `avg` also does not prove there was never a 90% spike.
 
-## 4. Rollup tự động và rollup tùy chỉnh trong Datadog
+## 4. Automatic rollup and custom rollup in Datadog
 
-Datadog tổng hợp dữ liệu để giới hạn số điểm cần trình bày. Khoảng mặc định phụ thuộc thời gian xem và cách hiển thị. Có thể dùng rollup để chọn cách tổng hợp và khoảng, nhưng khoảng tùy chỉnh phải tuân theo giới hạn query. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
+Datadog aggregates data to limit the number of points to render. The default interval depends on the viewing range and visualization. You can use `rollup` to choose the aggregation method and interval, though custom intervals must obey query limits. [Rollup](https://docs.datadoghq.com/dashboards/functions/rollup/)
 
-Với một host đã xác minh:
+For a verified host:
 
 ```text
 avg:system.cpu.user{host:learning-lab-01}.rollup(avg,60)
 ```
 
-đề nghị lấy trung bình theo bucket 60 giây.
+requests the average over 60-second buckets.
 
-Để xem giá trị lớn nhất theo thời gian trong bucket:
+To see the maximum value over time within the bucket:
 
 ```text
 avg:system.cpu.user{host:learning-lab-01}.rollup(max,60)
 ```
 
-Ở đây, cố định một host giúp tập trung vào khác biệt theo thời gian. Trong một query nhiều host, phép tổng hợp theo nguồn còn ảnh hưởng kết quả.
+Here, pinning a single host focuses on differences over time. In a multi-host query, cross-source aggregation also affects the result.
 
-### 4.1. Hai vị trí của phép tổng hợp
+### 4.1. Two places where aggregation occurs
 
 ```text
 avg:<metric>{scope}.rollup(max,60)
 ```
 
-không có nghĩa chỉ có một phép max duy nhất.
+does not mean there is only one single `max` operation.
 
-Cần đọc riêng:
+Read separately:
 
-- Phạm vi và tổng hợp giữa các chuỗi nguồn.
-- Phép tổng hợp các điểm theo thời gian.
-- Chiều group by nếu có.
+- Scope and aggregation across source series.
+- Aggregation of points over time.
+- Grouping dimensions if present.
 
-Nếu bạn đang hỏi “host nào có đỉnh cao nhất?”, việc trung bình nhiều host trước khi đọc biểu đồ có thể che host bất thường.
+If you are asking "which host had the highest peak?", averaging multiple hosts before inspecting the graph can hide the anomalous host.
 
-### 4.2. Khoảng nhỏ hơn không tự tạo thêm mẫu
+### 4.2. Smaller intervals do not create extra samples
 
-Đặt rollup 1 giây không biến một nguồn thưa thành dữ liệu đầy đủ mỗi giây. Query còn chịu giới hạn nền tảng và dữ liệu nguồn.
+Setting a 1-second rollup does not turn a sparse source into complete per-second data. Queries remain subject to platform limits and source data.
 
-Nếu biểu đồ có nhiều điểm hơn số mẫu bạn kỳ vọng, xem có interpolation hoặc cách trình bày nào đang tham gia không.
+If a graph has more points than expected from your sample count, check whether interpolation or presentation behavior is involved.
 
-## 5. Retention khác độ phân giải hiển thị
+## 5. Retention differs from display resolution
 
-Retention trả lời dữ liệu còn khả dụng trong bao lâu. Rollup trả lời query đang gom dữ liệu như thế nào.
+Retention answers how long data remains available. Rollup answers how the query groups data.
 
-Theo bảng mặc định của Datadog tại thời điểm soạn bài, Metrics có thời gian giữ tags và values là 15 tháng. Những loại dữ liệu khác như logs và spans có chính sách riêng. Khi thiết kế thực tế, đối chiếu loại dữ liệu và điều kiện áp dụng của tổ chức với tài liệu hiện hành. [Data Retention Periods](https://docs.datadoghq.com/data_security/data_retention_periods/)
+According to Datadog's default table at the time of writing, Metrics retain tags and values for 15 months. Other data types such as logs and spans have their own policies. In real designs, verify the data types and applicable terms for your organization against current documentation. [Data Retention Periods](https://docs.datadoghq.com/data_security/data_retention_periods/)
 
-Không suy ra các kết luận sau chỉ từ hình dạng một biểu đồ:
+Do not draw the following conclusions solely from a graph's shape:
 
-- Đường một tuần mượt hơn nghĩa là mọi điểm chi tiết đã bị xóa.
-- Metric còn giữ nghĩa là raw logs hoặc từng trace cũng còn.
-- Một dashboard được lưu nghĩa là dữ liệu của nó được giữ mãi.
-- Truy vấn lịch sử không có kết quả nghĩa là chắc chắn đã hết retention.
+- A smoother one-week line means all granular points were deleted.
+- Retained metrics mean raw logs or individual traces are also still retained.
+- A saved dashboard means its underlying data is kept forever.
+- A historical query returning no results means retention has definitely expired.
 
-### 5.1. Dữ liệu nguồn và dữ liệu dẫn xuất có thể khác vòng đời
+### 5.1. Source data and derived data can have different lifecycles
 
-Một metric được tạo từ logs hoặc traces có thể còn truy vấn được khi từng sự kiện nguồn không còn trong phạm vi lưu tương ứng.
+A metric generated from logs or traces may still be queryable when individual source events are no longer within their corresponding retention scope.
 
-Metric cho biết xu hướng hoặc tổng hợp, nhưng không tái tạo đầy đủ nội dung sự kiện, request hay thông báo lỗi đã mất.
+Metrics show trends or aggregates, yet cannot reconstruct full lost event payloads, requests, or error messages.
 
-Nếu có nhu cầu điều tra một sự kiện cụ thể sau thời gian dài, phải thiết kế loại dữ liệu và cơ chế lưu phù hợp từ trước.
+If there is a need to investigate a specific event long afterward, design suitable data types and retention mechanisms up front.
 
-### 5.2. Lưu dashboard không lưu một bản sao mọi điểm
+### 5.2. Saving a dashboard does not save a copy of every point
 
-Dashboard chủ yếu lưu cấu hình góc nhìn và query. Khi mở lại, dữ liệu phụ thuộc những gì còn khả dụng theo thời gian và phạm vi.
+A dashboard mainly saves view configuration and queries. When reopened, data depends on what remains available for that time and scope.
 
-Ảnh chụp có thể giữ bằng chứng trực quan tại thời điểm xem, nhưng không thay thế một tập số liệu đầy đủ nếu cần phân tích lại bằng phép tính khác.
+Screenshots can preserve visual evidence at viewing time, yet do not replace a complete dataset if you need to re-analyze with a different calculation.
 
-## 6. Độ phân giải lịch sử và nested queries
+## 6. Historical resolution and nested queries
 
-Không nên dùng một quy tắc đơn giản rằng “cứ dữ liệu cũ là chỉ còn một độ phân giải cố định”.
+Do not apply a simplistic rule that "old data only exists at a single fixed resolution".
 
-Datadog có nested queries để áp dụng nhiều lớp tổng hợp và hỗ trợ những góc nhìn lịch sử có độ phân giải cao hơn theo khả năng được hỗ trợ. [Nested Queries](https://docs.datadoghq.com/metrics/nested_queries/)
+Datadog provides nested queries to apply multiple aggregation layers and support higher-resolution historical views per supported capabilities. [Nested Queries](https://docs.datadoghq.com/metrics/nested_queries/)
 
-Khi cần xem một bất thường cũ:
+When inspecting an older anomaly:
 
-1. Xác định metric và khoảng tuyệt đối.
-2. Thu hẹp quanh mốc cần điều tra.
-3. Kiểm tra rollup hiện tại và type.
-4. Xem khả năng query được hỗ trợ.
-5. Đối chiếu với dữ liệu khác còn khả dụng.
-6. Ghi giới hạn về những gì có thể kết luận.
+1. Identify the metric and absolute range.
+2. Narrow down around the timestamp to investigate.
+3. Check the current rollup and type.
+4. Check supported query capabilities.
+5. Cross-check against other still-available data.
+6. Note limits on what can be concluded.
 
-Nested query không tạo ra những mẫu nguồn chưa từng phát. Nó thay đổi cách làm việc với dữ liệu khả dụng, không vượt qua giới hạn của phép đo ban đầu.
+Nested queries do not generate source samples that were never emitted. They change how available data is worked with, without bypassing the limits of the original measurement.
 
-## 7. Count và rate khi đổi bucket
+## 7. Count and rate when changing buckets
 
-Giả sử nguồn có rate ổn định 2 yêu cầu/giây và dữ liệu đủ theo hợp đồng:
+Suppose a source has a steady rate of 2 requests/second and data is complete per contract:
 
 ```text
-10 giây -> 20 yêu cầu
-60 giây -> 120 yêu cầu
+10 seconds -> 20 requests
+60 seconds -> 120 requests
 ```
 
-Dạng count theo bucket sẽ có giá trị lớn hơn khi bucket dài hơn, dù tốc độ không đổi.
+The per-bucket count form will have larger values when buckets are longer, even though the rate is unchanged.
 
-Ví dụ xem lượng theo bucket cho metric đã được gửi đúng:
+Example viewing per-bucket volume for a properly submitted metric:
 
 ```text
 sum:learning.requests.completed{env:staging}.as_count().rollup(sum,60)
 ```
 
-Trước khi dùng, xác nhận type và đường gửi. as_count và as_rate có hành vi phụ thuộc type cùng metadata; chúng không phải cách sửa mọi metric thành đúng ý nghĩa. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
+Before using it, verify type and submission path. `as_count` and `as_rate` behave depending on type and metadata; they are not a way to fix every metric into the right meaning. [Metric Type Modifiers](https://docs.datadoghq.com/metrics/custom_metrics/type_modifiers/)
 
-### 7.1. Một burst có thể bị làm phẳng về rate
+### 7.1. A burst can be smoothed out in a rate
 
-Giả sử counts của sáu khoảng 10 giây là:
+Suppose counts across six 10-second intervals are:
 
 ```text
 2, 2, 20, 2, 2, 2
 ```
 
-Tổng một phút là 30 sự kiện, tương ứng rate chung 0,5/giây. Khoảng có 20 sự kiện lại có rate 2/giây.
+The one-minute total is 30 events, corresponding to an overall rate of 0.5/second. Yet the interval with 20 events had a rate of 2/second.
 
-Một query phút phù hợp để xem lưu lượng chung nhưng không mô tả đầy đủ cường độ của burst 10 giây.
+A one-minute query works well for overall traffic, yet does not fully describe the intensity of the 10-second burst.
 
-Cần chọn độ phân giải theo câu hỏi thay vì chỉ giữ một biểu đồ cho mọi nhu cầu.
+Choose resolution based on the question rather than keeping one graph for every need.
 
-### 7.2. Tổng sự kiện và số điểm là hai đại lượng
+### 7.2. Event total and point count are two different quantities
 
-Nếu mỗi điểm chứa count của một khoảng, cộng các count khác với đếm số điểm.
+If each point holds the count for an interval, summing the counts differs from counting the number of points.
 
-Có sáu điểm không có nghĩa chỉ có sáu request. Ngược lại, cộng các snapshot gauge không tự thành số sự kiện.
+Having six points does not mean there were only six requests. Conversely, summing gauge snapshots does not turn into an event count.
 
-## 8. Bucket cố định và cửa sổ trượt
+## 8. Fixed buckets and sliding windows
 
-### 8.1. Bucket cố định
+### 8.1. Fixed buckets
 
-Dữ liệu được chia theo những khoảng có ranh giới. Một sự kiện sát ranh giới có thể rơi vào bucket khác với sự kiện ngay trước đó.
+Data is divided into bounded intervals. An event near a boundary can fall into a different bucket than an event right before it.
 
-### 8.2. Cửa sổ trượt
+### 8.2. Sliding windows
 
-Một phép tính có thể dùng dữ liệu trong khoảng gần nhất tính từ từng thời điểm. Nó giúp nhìn hành vi gần hiện tại nhưng làm các cửa sổ liên tiếp chồng lấn.
+A calculation may use data within the most recent interval relative to each timestamp. This helps view near-real-time behavior, yet causes consecutive windows to overlap.
 
-Vì vậy, không cộng tùy ý kết quả của nhiều cửa sổ trượt để tính tổng dài hạn: cùng dữ liệu có thể được dùng lại.
+Therefore, do not arbitrarily sum the results of multiple sliding windows to compute a long-term total: the same data can be reused.
 
-### 8.3. Mốc thời gian phải rõ
+### 8.3. Timestamps must be explicit
 
-Khi chia sẻ kết quả, ghi:
+When sharing results, record:
 
-- Bắt đầu và kết thúc.
-- Múi giờ.
-- Độ dài bucket.
-- Phép tổng hợp.
-- Khoảng nào chưa hoàn chỉnh.
-- Query có dùng cửa sổ trượt hay không.
+- Start and end times.
+- Timezone.
+- Bucket length.
+- Aggregation method.
+- Which intervals are incomplete.
+- Whether the query uses a sliding window.
 
-Một nhãn “trong ngày” còn cần xác định ngày theo múi giờ nào.
+A label like "today" also requires specifying which timezone defines the day.
 
-## 9. Bucket cuối chưa hoàn chỉnh
+## 9. Incomplete final bucket
 
-Nếu đang xem đến hiện tại, bucket mới nhất có thể chưa đủ dữ liệu.
+When viewing up to the present moment, the latest bucket may not have complete data yet.
 
-Ví dụ, một bucket một phút mới đi qua 10 giây. Số sự kiện hiện có thấp hơn bucket trước chưa đủ chứng minh lưu lượng giảm.
+For example, a one-minute bucket is only 10 seconds in. Having fewer events than the previous bucket is not yet proof that traffic dropped.
 
-Cần xem:
+Check:
 
-- Bucket đã hoàn tất chưa?
-- Dữ liệu có đến muộn không?
-- Query trình bày count hay rate?
-- Có cơ chế điều chỉnh theo khoảng chưa hoàn chỉnh không?
+- Has the bucket completed?
+- Is data arriving late?
+- Does the query present count or rate?
+- Is there an adjustment for incomplete intervals?
 
-Không tự nhân dữ liệu còn thiếu thành dự báo mà không nêu giả định. Một phần đầu phút không bảo đảm đại diện phần còn lại.
+Do not extrapolate missing data into a forecast without stating assumptions. The first part of a minute is not guaranteed to represent the rest.
 
-## 10. Interpolation và khoảng trống
+## 10. Interpolation and gaps
 
-Interpolation có thể tạo giá trị dùng trong query giữa những mẫu, theo cơ chế và tùy chọn được áp dụng. Nó hỗ trợ việc làm việc với các chuỗi không đồng bộ, nhưng không phải phép đo mới từ nguồn. [Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/)
+Interpolation can generate query-time values between samples per the applied mechanism and options. It helps when working with unaligned series, yet is not a new measurement from the source. [Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/)
 
-Ba tình huống cần phân biệt:
+Three situations to distinguish:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 |---|---|
-| Một điểm đo bằng 0 | Nguồn báo giá trị 0 theo hợp đồng |
-| Không có điểm | Chưa có bằng chứng mới trong phạm vi đó |
-| Giá trị được nội suy hoặc điền | Query tạo biểu diễn theo cấu hình |
+| A measured point equal to 0 | Source reported value 0 per contract |
+| No point | No new evidence yet in that scope |
+| Interpolated or filled value | Query generated a representation per configuration |
 
-Một đường liền không tự chứng minh nguồn gửi liên tục. Khi kiểm chứng độ mới hoặc điều tra mất telemetry, cần xem dấu thời gian và cơ chế fill.
+A continuous line does not prove the source emits continuously. When verifying freshness or investigating telemetry loss, inspect timestamps and fill behavior.
 
-Ngược lại, một khoảng trống không tự chứng minh nguồn hạ tầng đã ngừng hoạt động; có thể đường thu hoặc xử lý gặp vấn đề.
+Conversely, a gap does not prove the infrastructure source went down; the collection or processing path may have hit an issue.
 
-## 11. Rollup trong monitor cần được xem riêng
+## 11. Rollup in monitors must be reviewed separately
 
-Một biểu đồ phục vụ quan sát và một monitor có lịch đánh giá không phải cùng một cơ chế.
+An observation chart and a monitor with an evaluation schedule are not the same mechanism.
 
-Rollup cố định có thể không khớp ranh giới cửa sổ monitor. Khi đánh giá trúng một bucket chưa hoàn chỉnh, kết quả có thể thiếu dữ liệu hoặc khác kỳ vọng. Tài liệu Datadog khuyến nghị tránh rollup không cần thiết trong monitor và xem evaluation delay khi dùng. [Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
+A fixed rollup may not align with monitor window boundaries. When evaluating over an incomplete bucket, results can lack data or differ from expectations. Datadog documentation recommends avoiding unnecessary rollups in monitors and checking evaluation delay when using them. [Troubleshooting No Data in Monitors](https://docs.datadoghq.com/monitors/guide/troubleshooting-no-data/)
 
-### Ví dụ
+### Example
 
-Một monitor đánh giá cửa sổ ngắn nhưng query dùng bucket dài. Có thể chưa có đủ bucket hoàn chỉnh để đáp ứng cách đánh giá đã chọn.
+A monitor evaluates a short window yet the query uses a long bucket. There may not yet be enough complete buckets to satisfy the chosen evaluation mode.
 
-Không sửa bằng cách giảm ngưỡng tùy ý. Cần đối chiếu:
+Do not fix this by arbitrarily lowering thresholds. Cross-check:
 
-- Khoảng thu của nguồn.
-- Độ trễ dữ liệu.
+- Source collection interval.
+- Data latency.
 - Rollup.
-- Cửa sổ đánh giá.
-- Tùy chọn đủ dữ liệu.
-- Chính sách missing data.
+- Evaluation window.
+- Data sufficiency options.
+- Missing-data policy.
 
-Một dashboard hiển thị số liệu không tự chứng minh monitor dùng cùng cách tổng hợp.
+A dashboard showing numbers does not prove a monitor uses the exact same aggregation.
 
-## 12. Quy trình điều tra một đỉnh “biến mất”
+## 12. Procedure for investigating a "disappeared" spike
 
-Giả sử một đợt tăng CPU có ở ảnh chụp ca trực nhưng không rõ trên biểu đồ một tuần.
+Suppose a CPU spike appears in an on-call shift screenshot yet is unclear on a one-week chart.
 
-### Bước 1: Cố định cùng khoảng và phạm vi
+### Step 1: Fix the same scope and range
 
-Chọn cùng host, metric, múi giờ và thời điểm. Đừng so hai ảnh có bộ lọc khác nhau.
+Select the exact same host, metric, timezone, and timestamp. Do not compare two screenshots with different filters.
 
-### Bước 2: Thu hẹp thời gian
+### Step 2: Narrow the time window
 
-Mở khoảng ngắn bao quanh bất thường. Kiểm tra số điểm và dấu thời gian.
+Open a short range surrounding the anomaly. Check point counts and timestamps.
 
-### Bước 3: So avg với max theo thời gian
+### Step 3: Compare avg vs max over time
 
-Nếu max giữ đỉnh còn avg thấp, giải thích được tác động tổng hợp. Vẫn cần biết đỉnh chỉ có trong một mẫu hay kéo dài.
+If `max` retains the spike while `avg` is low, the aggregation effect is explained. You still need to know whether the spike appeared in a single sample or lasted longer.
 
-### Bước 4: Xem tổng hợp theo nguồn
+### Step 4: Inspect cross-source aggregation
 
-Nếu nhiều host bị gộp, tách host hoặc chiều phù hợp để xác định có nguồn bất thường bị trung bình che đi không.
+If multiple hosts are combined, split by host or suitable dimension to see if an anomalous source was masked by averaging.
 
-### Bước 5: Đối chiếu loại dữ liệu
+### Step 5: Cross-check data types
 
-Nếu cần giải thích request cụ thể, tìm logs hoặc traces trong phạm vi còn khả dụng. Metrics tài nguyên không tự tái tạo nội dung request.
+If you need to explain a specific request, look for logs or traces within the still-available scope. Resource metrics do not reconstruct request contents on their own.
 
-### Bước 6: Xác định giới hạn
+### Step 6: Identify limits
 
-Ghi phần nào được quan sát, phần nào bị tổng hợp ở query và phần nào không có trong dữ liệu nguồn. Không quy mọi giới hạn cho retention.
+Document what was observed, what was aggregated at query time, and what was absent from source data. Do not blame every limit on retention.
 
-## 13. Chọn độ phân giải theo mục tiêu
+## 13. Choosing resolution by goal
 
-| Mục tiêu | Điều cần ưu tiên |
+| Goal | What to prioritize |
 |---|---|
-| Xác minh nguồn mới gửi | Điểm mới, khoảng ngắn và ngữ cảnh đúng |
-| Điều tra burst ngắn | Khoảng gần mốc, độ chi tiết và phép tổng hợp phù hợp |
-| So sánh triển khai | Hai phía của mốc thay đổi và cùng phạm vi |
-| Xem xu hướng dài hạn | Cách tổng hợp ổn định, đơn vị và mùa vụ |
-| Báo cáo tổng sự kiện | Type đúng, cửa sổ rõ, lượng không trùng |
-| Đặt ngưỡng monitor | Khoảng đánh giá phù hợp tốc độ và độ trễ nguồn |
-| Điều tra lịch sử | Loại dữ liệu còn giữ và khả năng truy vấn tương ứng |
+| Verify a newly emitting source | Fresh points, short range, and right context |
+| Investigate a short burst | Range near timestamp, detail level, and matching aggregation |
+| Compare deployments | Both sides of the change mark and same scope |
+| View long-term trends | Stable aggregation, units, and seasonality |
+| Report total events | Right type, clear window, non-duplicate volume |
+| Set monitor thresholds | Evaluation window matching source rate and latency |
+| Historical investigation | Retained data types and corresponding query capabilities |
 
-Tăng tần suất thu có thể dùng thêm tài nguyên và dữ liệu, nhưng không tự làm mọi câu hỏi được trả lời tốt hơn. Chọn tín hiệu và độ chi tiết theo hiện tượng cần quan sát.
+Increasing collection frequency can consume more resources and data, yet does not automatically answer every question better. Choose signals and granularity according to the phenomenon you need to observe.
 
-Cũng cần giữ metadata về khoảng gửi đúng với nguồn, thay vì đổi để biểu đồ có nhiều điểm hơn.
+Also keep submission interval metadata accurate to the source, rather than changing it just to make a graph show more points.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercise
 
-### Yêu cầu 1: Lập bản đồ thời gian
+### Requirement 1: Build a time map
 
-Chọn một metric được giao và ghi chu kỳ nguồn, khoảng gửi nếu biết, phạm vi retention áp dụng, khoảng xem và rollup đang dùng.
+Pick an assigned metric and record its source cycle, submission interval if known, applicable retention scope, viewing range, and active rollup.
 
-Nếu chưa biết một mục, ghi chưa xác nhận thay vì suy ra từ đường biểu đồ.
+If an item is unknown, record it as unconfirmed rather than guessing from the chart line.
 
-### Yêu cầu 2: So sánh ba phép tổng hợp
+### Requirement 2: Compare three aggregations
 
-Với một gauge phù hợp, cố định nguồn và thời gian. So avg, max và min theo một bucket được chọn. Giải thích mỗi kết quả.
+With a suitable gauge, fix the source and time range. Compare `avg`, `max`, and `min` over a chosen bucket. Explain each result.
 
-### Yêu cầu 3: Đổi khoảng xem
+### Requirement 3: Change the viewing range
 
-Xem cùng metric trong một khoảng ngắn và dài hơn. Ghi rollup hoặc độ chia thay đổi ra sao và điều đó ảnh hưởng kết luận gì.
+View the same metric over a shorter and a longer range. Record how rollup or granularity changes and how that affects conclusions.
 
-### Yêu cầu 4: Kiểm tra count/rate
+### Requirement 4: Inspect count/rate
 
-Với metric có hợp đồng rõ, xem lượng theo bucket và dạng mỗi giây. Không nhầm cột count lớn hơn với lưu lượng tăng khi bucket dài hơn.
+With a metric having a clear contract, view both per-bucket volume and per-second form. Do not mistake taller count bars for higher traffic when buckets are longer.
 
-### Yêu cầu 5: Tìm giới hạn
+### Requirement 5: Identify limits
 
-Xác định một câu hỏi không thể trả lời từ metric hiện tại, chẳng hạn thời điểm chính xác từng request. Nêu loại dữ liệu khác cần có.
+Identify a question that cannot be answered from the current metric, such as the exact timestamp of each individual request. State what other data type is needed.
 
-### Yêu cầu 6: Ghi bằng chứng
+### Requirement 6: Record evidence
 
-Báo cáo:
+Report:
 
 ```text
-Metric, type và nguồn:
-Khoảng thời gian và múi giờ:
-Chu kỳ nguồn hoặc khoảng gửi đã xác nhận:
-Query và bộ lọc:
-Rollup và phép tổng hợp:
-Cách xử lý khoảng trống:
-Retention áp dụng:
-Kết quả quan sát:
-Giới hạn kết luận:
+Metric, type, and source:
+Time range and timezone:
+Confirmed source cycle or submission interval:
+Query and filters:
+Rollup and aggregations:
+Gap-handling behavior:
+Applicable retention:
+Observed results:
+Conclusion limits:
 ```
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Chu kỳ đo, khoảng gửi, rollup và refresh khác nhau như thế nào?
-2. Vì sao rollup một giây không tạo dữ liệu nguồn một giây?
-3. Avg và max của một bucket giữ những thông tin nào khác nhau?
-4. Một đường lịch sử mượt có đủ chứng minh điểm chi tiết đã bị xóa không?
-5. Retention metric có bảo đảm raw logs và traces còn không?
-6. Vì sao count theo bucket tăng khi bucket dài hơn dù rate không đổi?
-7. Có thể cộng các cửa sổ trượt chồng lấn để tính tổng không?
-8. Vì sao bucket cuối có thể thấp hơn những bucket đã hoàn chỉnh?
-9. Giá trị nội suy khác điểm đo mới ở đâu?
-10. Rollup có thể làm monitor khác dashboard theo những cách nào?
+1. How do measurement cycle, submission interval, rollup, and refresh differ?
+2. Why does a one-second rollup not create one-second source data?
+3. What different information do a bucket's `avg` and `max` retain?
+4. Is a smooth historical line enough proof that granular points were deleted?
+5. Does metric retention guarantee raw logs and traces are still available?
+6. Why does a per-bucket count increase when the bucket is longer even if the rate stays constant?
+7. Can overlapping sliding windows be summed to compute a total?
+8. Why can the final bucket be lower than completed buckets?
+9. How does an interpolated value differ from a newly measured point?
+10. In what ways can rollup cause a monitor to differ from a dashboard?
 
-Độ phân giải và retention chỉ có ý nghĩa khi đặt cạnh hợp đồng nguồn cùng cách query. Giữ rõ các lớp thời gian giúp bạn phân biệt một biến động thực, một hiệu ứng tổng hợp và một giới hạn dữ liệu khi quan sát Datadog.
+Resolution and retention are only meaningful when placed alongside the source contract and query behavior. Keeping the time layers clear helps you distinguish a real fluctuation, an aggregation effect, and a data limit when observing Datadog.

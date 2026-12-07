@@ -1,22 +1,22 @@
-# SimpleMeterRegistry để kiểm tra count, tag và giá trị trong bộ nhớ
+# SimpleMeterRegistry for Testing Counts, Tags, and Values in Memory
 
-`SimpleMeterRegistry` là registry gọn nhẹ của Micrometer, lưu meter trong bộ nhớ và cho phép đọc trực tiếp giá trị đã ghi. Nó phù hợp cho unit test và ví dụ nhỏ vì không cần Prometheus, OTLP collector hoặc backend giám sát. Test có thể tạo registry mới, ghi dữ liệu, tìm meter theo tên và tag, rồi kiểm tra count, value hoặc tổng lượng đã ghi.
+`SimpleMeterRegistry` is Micrometer's lightweight registry that stores meters in memory and allows reading recorded values directly. It is suitable for unit tests and small examples because it does not require Prometheus, an OTLP collector, or a monitoring backend. Tests can create a new registry, record data, look up meters by name and tags, and then verify counts, values, or total recorded amounts.
 
-Một bài test tốt cần xác minh ba điều: meter được đăng ký với đúng identity, tag có giá trị mong đợi, và phép đo phản ánh chính xác thao tác đã thực hiện. Bài này dùng JUnit 5, AssertJ và các meter phổ biến gồm Counter, Gauge, Timer và DistributionSummary.
+A good test should verify three things: the meter is registered with the right identity, tags have the expected values, and the measurement accurately reflects the operation performed. This article uses JUnit 5, AssertJ, and common meters including Counter, Gauge, Timer, and DistributionSummary.
 
-## 1. SimpleMeterRegistry là gì?
+## 1. What is SimpleMeterRegistry?
 
-Micrometer tách API instrumentation khỏi backend xuất dữ liệu. Ứng dụng ghi vào `MeterRegistry`; registry cụ thể quyết định cách lưu trữ và xuất meter.
+Micrometer separates the instrumentation API from the export backend. The application records to a `MeterRegistry`; the specific registry implementation determines how meters are stored and exported.
 
-`SimpleMeterRegistry` là implementation trong bộ nhớ:
+`SimpleMeterRegistry` is an in-memory implementation:
 
-- Giữ meter trong chính tiến trình test.
-- Cho phép truy vấn meter và giá trị trực tiếp.
-- Không gửi dữ liệu đến hệ thống giám sát bên ngoài.
-- Không cần khởi động exporter hoặc collector.
-- Có thể đóng và tạo mới giữa các test để tránh dùng chung state.
+- Keeps meters inside the test process itself.
+- Allows querying meters and values directly.
+- Does not send data to external monitoring systems.
+- Does not require starting an exporter or collector.
+- Can be closed and recreated between tests to avoid shared state.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -24,19 +24,19 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
 ~~~
 
-Khi test kết thúc, đóng registry để giải phóng tài nguyên mà registry quản lý:
+When the test finishes, close the registry to release resources managed by it:
 
 ~~~java
 registry.close();
 ~~~
 
-Trong JUnit 5, có thể tạo registry trong từng test hoặc dùng lifecycle method `@BeforeEach` và `@AfterEach`. Tạo registry riêng cho từng test giúp kết quả không phụ thuộc thứ tự chạy.
+In JUnit 5, you can create a registry inside each test or use `@BeforeEach` and `@AfterEach` lifecycle methods. Creating a separate registry for each test keeps results independent of execution order.
 
-## 2. Dependency cần thiết
+## 2. Required Dependencies
 
-`SimpleMeterRegistry` nằm trong artifact `micrometer-core`. Nếu ứng dụng đã dùng Spring Boot Actuator hoặc một Micrometer registry, dependency này thường đã có trong runtime/test classpath.
+`SimpleMeterRegistry` resides in the `micrometer-core` artifact. If the application already uses Spring Boot Actuator or a Micrometer registry, this dependency is usually already on the runtime/test classpath.
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -45,24 +45,24 @@ Với Maven:
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 implementation("io.micrometer:micrometer-core")
 ~~~
 
-Nếu Spring Boot quản lý dependency, để BOM của Spring Boot chọn phiên bản Micrometer tương thích. Tránh khai báo một phiên bản `micrometer-core` khác với các module Micrometer còn lại.
+If Spring Boot manages dependencies, let the Spring Boot BOM select compatible Micrometer versions. Avoid declaring a `micrometer-core` version that differs from the remaining Micrometer modules.
 
-Các test bên dưới dùng JUnit Jupiter và AssertJ:
+The tests below use JUnit Jupiter and AssertJ:
 
 ~~~kotlin
 testImplementation("org.junit.jupiter:junit-jupiter")
 testImplementation("org.assertj:assertj-core")
 ~~~
 
-## 3. Identity của một meter
+## 3. Identity of a Meter
 
-Trong Micrometer, một meter được nhận diện chủ yếu bằng tên và tập tag key-value. Hai lần đăng ký cùng tên và cùng tag values sẽ tìm đến cùng meter. Khi một tag value thay đổi, đó là một meter khác.
+In Micrometer, a meter is identified primarily by its name and set of key-value tags. Two registrations with the same name and the same tag values resolve to the same meter. When a tag value changes, it is a different meter.
 
 ~~~java
 Counter web = registry.counter(
@@ -76,9 +76,9 @@ Counter mobile = registry.counter(
 );
 ~~~
 
-Hai Counter trên có cùng tên nhưng khác tag `channel`, vì vậy là hai meter riêng.
+The two Counters above share the same name but have different `channel` tags, so they are two separate meters.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Counter first = registry.counter(
@@ -93,13 +93,13 @@ Counter second = registry.counter(
 assertThat(second).isSameAs(first);
 ~~~
 
-Lời gọi thứ hai lấy lại meter đã đăng ký với cùng identity. Đây là đặc điểm quan trọng khi kiểm thử: hãy xác minh đúng tên và tag, không chỉ kiểm tra rằng một Counter nào đó tồn tại.
+The second call retrieves the already registered meter with the same identity. This is an important characteristic when testing: verify the exact name and tags, rather than just checking that some Counter exists.
 
-Không đưa ID thay đổi theo từng request vào tag. Mỗi giá trị mới có thể tạo thêm meter và làm cardinality tăng nhanh.
+Do not put per-request changing IDs into tags. Each new value can create an additional meter and rapidly increase cardinality.
 
-## 4. Tạo registry mới cho mỗi test
+## 4. Creating a New Registry for Each Test
 
-Một test cơ bản có thể tạo registry trong phương thức test:
+A basic test can create the registry inside the test method:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -121,13 +121,13 @@ class SimpleMeterRegistryTest {
 }
 ~~~
 
-Registry mới bắt đầu không có meter do test tạo. Một số môi trường có thể đăng ký meter mặc định qua cấu hình ứng dụng; với unit test trực tiếp như trên, chỉ có các meter được tạo từ registry này.
+A new registry starts with no meters created by the test. Some environments may register default meters via application configuration; in direct unit tests like the one above, only meters created from this registry are present.
 
-Nếu nhiều test cùng dùng một registry ở field static hoặc singleton, count và tag values từ test trước có thể còn tồn tại. Tạo registry mới cho mỗi test hoặc reset state theo cách rõ ràng.
+If multiple tests share a registry in a static field or singleton, counts and tag values from previous tests can persist. Create a new registry for each test or reset state explicitly.
 
-## 5. Kiểm tra Counter count
+## 5. Testing Counter Count
 
-Counter phù hợp với sự kiện chỉ tăng, ví dụ số đơn hàng được tạo hoặc số lần retry.
+Counter fits monotonically increasing events, such as the number of orders created or retry counts.
 
 ~~~java
 @Test
@@ -149,9 +149,9 @@ void recordsCounterCount() {
 }
 ~~~
 
-`count()` trả về `double`, vì vậy assertion dùng `3.0`. Counter không dùng để giảm giá trị; khi cần biểu diễn số lượng hiện tại có thể tăng hoặc giảm, hãy cân nhắc Gauge.
+`count()` returns a `double`, so the assertion uses `3.0`. Counters are not meant for decrementing values; when you need to represent a current quantity that can go up or down, consider a Gauge.
 
-Có thể truy vấn lại Counter từ registry:
+You can query the Counter back from the registry:
 
 ~~~java
 Counter found = registry.find("orders.created")
@@ -162,13 +162,13 @@ assertThat(found).isNotNull();
 assertThat(found.count()).isEqualTo(3.0);
 ~~~
 
-Việc truy vấn lại xác minh meter được đăng ký đúng tên và tag thay vì chỉ kiểm tra object mà test đang giữ.
+Re-querying verifies that the meter was registered under the right name and tags rather than only checking the object reference held by the test.
 
-Thực hiện truy vấn trước khi đóng registry. Sau `registry.close()`, không tiếp tục dùng registry như nguồn dữ liệu của test.
+Perform queries before closing the registry. After `registry.close()`, do not continue using the registry as a data source for the test.
 
-## 6. Kiểm tra tag values và số meter
+## 6. Checking Tag Values and Meter Count
 
-Ví dụ đăng ký Counter cho hai kênh:
+Example registering Counters for channels:
 
 ~~~java
 registry.counter("orders.created", "channel", "web").increment();
@@ -176,7 +176,7 @@ registry.counter("orders.created", "channel", "mobile").increment();
 registry.counter("orders.created", "channel", "partner").increment();
 ~~~
 
-Kiểm tra từng tag:
+Checking each tag:
 
 ~~~java
 assertThat(registry.find("orders.created")
@@ -190,7 +190,7 @@ assertThat(registry.find("orders.created")
         .count()).isEqualTo(1.0);
 ~~~
 
-Kiểm tra số meter cùng tên:
+Checking the number of meters with the same name:
 
 ~~~java
 long orderMeters = registry.getMeters().stream()
@@ -200,17 +200,17 @@ long orderMeters = registry.getMeters().stream()
 assertThat(orderMeters).isEqualTo(3);
 ~~~
 
-Số meter ở đây là số tổ hợp tag đã đăng ký, không phải tổng số lần Counter tăng.
+The meter count here is the number of registered tag combinations, not the total number of Counter increments.
 
-## 7. Dùng registry.find khi meter có thể chưa tồn tại
+## 7. Using registry.find When a Meter May Not Exist Yet
 
-`registry.find(name)` hỗ trợ truy vấn không bắt buộc phải có meter. Có thể kiểm tra meter vắng mặt:
+`registry.find(name)` supports queries where the meter is not required to exist. You can verify the absence of a meter:
 
 ~~~java
 assertThat(registry.find("orders.cancelled").counter()).isNull();
 ~~~
 
-Sau khi đăng ký:
+After registration:
 
 ~~~java
 registry.counter("orders.cancelled", "reason", "customer").increment();
@@ -220,11 +220,11 @@ assertThat(registry.find("orders.cancelled")
         .counter()).isNotNull();
 ~~~
 
-Nếu dùng API tìm kiếm dạng `registry.get(name)`, Micrometer kỳ vọng meter tồn tại; truy vấn meter chưa được đăng ký có thể ném exception. Với test kiểm tra sự vắng mặt, `find` diễn đạt ý định rõ hơn.
+If you use a lookup API like `registry.get(name)`, Micrometer expects the meter to exist; querying an unregistered meter can throw an exception. For tests verifying absence, `find` expresses the intent more clearly.
 
-## 8. Kiểm tra Gauge value thay đổi
+## 8. Testing Changing Gauge Values
 
-Gauge đo giá trị hiện tại của một object hoặc hàm đọc. Nó phù hợp với queue depth, số connection đang dùng hoặc số tác vụ đang chờ.
+Gauge measures the current value of an object or reader function. It is suitable for queue depth, active connections, or pending task count.
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -253,13 +253,13 @@ void readsCurrentGaugeValue() {
 }
 ~~~
 
-Gauge không cộng dồn các lần thay đổi. Khi object đổi từ 3 sang 8, giá trị Gauge được đọc là 8; nó không trở thành 11.
+A Gauge does not accumulate changes. When the object changes from 3 to 8, the read Gauge value is 8; it does not become 11.
 
-Giữ tham chiếu mạnh đến object được Gauge quan sát trong suốt test. Một số Gauge giữ tham chiếu yếu đến object để tránh ngăn garbage collection; nếu object bị thu hồi, giá trị có thể trở thành `NaN`.
+Keep a strong reference to the object observed by the Gauge throughout the test. Some Gauges hold a weak reference to the object to avoid preventing garbage collection; if the object is collected, the value can become `NaN`.
 
-## 9. Kiểm tra Gauge bằng collection
+## 9. Testing Gauge with a Collection
 
-Có thể đo kích thước một collection:
+You can measure the size of a collection:
 
 ~~~java
 List<String> pendingJobs = new ArrayList<>();
@@ -274,11 +274,11 @@ assertThat(registry.find("worker.pending.jobs")
         .value()).isEqualTo(2.0);
 ~~~
 
-Gauge chỉ đọc giá trị khi được lấy mẫu. Với collection đồng thời, hãy dùng cấu trúc dữ liệu thread-safe hoặc một hàm đọc an toàn với concurrency của ứng dụng.
+Gauge only reads the value when sampled. For concurrent collections, use a thread-safe data structure or a reader function safe for the application's concurrency.
 
-## 10. Kiểm tra Timer count và total time
+## 10. Testing Timer Count and Total Time
 
-Timer ghi nhận số lần thực hiện và tổng thời gian. Có thể kiểm tra bằng cách ghi một Duration cố định, không cần ngủ thread:
+Timer records the number of executions and total elapsed time. You can test by recording a fixed Duration without sleeping the thread:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -306,13 +306,13 @@ void recordsTimerCountAndTotalTime() {
 }
 ~~~
 
-Ghi Duration trực tiếp giúp test xác định: tổng thời gian kỳ vọng không phụ thuộc scheduler hoặc độ trễ của máy test.
+Recording a Duration directly keeps the test deterministic: the expected total time does not depend on the scheduler or test machine latency.
 
-Không dùng `Thread.sleep(120)` rồi mong Timer trả đúng 120 ms. Scheduler, GC và tải máy có thể làm thời gian thực tế khác nhau.
+Do not use `Thread.sleep(120)` and expect the Timer to return exactly 120 ms. The scheduler, GC, and machine load can cause actual elapsed time to vary.
 
-## 11. Kiểm tra Timer qua tag
+## 11. Testing Timer via Tags
 
-Nếu Timer được phân loại theo kết quả:
+If the Timer is categorized by outcome:
 
 ~~~java
 registry.timer("orders.processing", "result", "success")
@@ -321,7 +321,7 @@ registry.timer("orders.processing", "result", "failure")
         .record(Duration.ofMillis(250));
 ~~~
 
-Truy vấn từng meter:
+Querying each meter:
 
 ~~~java
 Timer success = registry.find("orders.processing")
@@ -338,17 +338,17 @@ assertThat(failure.count()).isEqualTo(1);
 assertThat(failure.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(250.0);
 ~~~
 
-Tag `result` có tập giá trị hữu hạn. Không thay nó bằng exception message hoặc request ID vì mỗi giá trị động có thể tạo một meter mới.
+The `result` tag has a bounded set of values. Do not replace it with an exception message or request ID because each dynamic value can create a new meter.
 
-## 12. Đo code bằng Timer.record
+## 12. Timing Code with Timer.record
 
-Timer có thể tự đo thời gian thực thi của Runnable hoặc Callable:
+Timer can automatically measure the execution time of a Runnable or Callable:
 
 ~~~java
 timer.record(() -> service.process());
 ~~~
 
-Đây là API tiện lợi cho code production, nhưng test chỉ nên kiểm tra rằng callback được thực thi và Timer count tăng. Không assert một duration cố định khi đo thời gian thực.
+This is a convenient API for production code, but tests should only verify that the callback ran and the Timer count increased. Do not assert a fixed duration when measuring real wall-clock time.
 
 ~~~java
 AtomicBoolean invoked = new AtomicBoolean();
@@ -359,11 +359,11 @@ assertThat(invoked).isTrue();
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-Nếu cần kiểm tra tổng thời gian chính xác, dùng `timer.record(Duration)` hoặc API có thể điều khiển clock.
+If you need to verify an exact total time, use `timer.record(Duration)` or an API with a controllable clock.
 
-## 13. Kiểm tra DistributionSummary count và total amount
+## 13. Testing DistributionSummary Count and Total Amount
 
-DistributionSummary đo phân phối của một đại lượng số không phải thời gian, ví dụ payload size hoặc số item trong batch.
+DistributionSummary measures the distribution of a non-time numeric quantity, such as payload size or number of items in a batch.
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -389,7 +389,7 @@ void recordsDistributionCountAndTotalAmount() {
 }
 ~~~
 
-Count là số quan sát; total amount là tổng các giá trị đã ghi. Đơn vị cần được thể hiện rõ trong tên hoặc `baseUnit`, ví dụ bytes:
+Count is the number of observations; total amount is the sum of recorded values. The unit should be clearly reflected in the name or `baseUnit`, such as bytes:
 
 ~~~java
 DistributionSummary.builder("http.request.payload.size")
@@ -397,9 +397,9 @@ DistributionSummary.builder("http.request.payload.size")
         .register(registry);
 ~~~
 
-## 14. Kiểm tra meter identity bằng tên và tag
+## 14. Verifying Meter Identity by Name and Tags
 
-Một helper có thể giúp test truy vấn meter nhất quán:
+A helper can make meter lookups consistent across tests:
 
 ~~~java
 static Counter findCounter(
@@ -413,7 +413,7 @@ static Counter findCounter(
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 Counter counter = findCounter(
@@ -427,11 +427,11 @@ assertThat(counter).isNotNull();
 assertThat(counter.count()).isEqualTo(4.0);
 ~~~
 
-Helper nên giữ đơn giản. Đừng viết một framework test riêng chỉ để bọc vài lời gọi `registry.find`; dùng API trực tiếp nếu test chỉ có một hoặc hai meter.
+Keep helpers simple. Do not write a custom test framework just to wrap a few `registry.find` calls; use the API directly if the test only has one or two meters.
 
-## 15. Kiểm tra tag đầy đủ, không chỉ một tag
+## 15. Checking Full Tags, Not Just One Tag
 
-Với meter có nhiều tag, lọc theo tất cả chiều quan trọng:
+For meters with multiple tags, filter by all important dimensions:
 
 ~~~java
 Timer timer = registry.find("http.server.requests")
@@ -445,13 +445,13 @@ Timer timer = registry.find("http.server.requests")
 assertThat(timer).isNotNull();
 ~~~
 
-Truy vấn theo một tag có thể trả về meter đầu tiên phù hợp trong tập kết quả. Khi test yêu cầu một tổ hợp cụ thể, chỉ rõ đủ tag để tránh chọn nhầm meter.
+Querying by a single tag may return the first matching meter in the result set. When a test expects a specific combination, specify enough tags to avoid picking the wrong meter.
 
-Tag values nên được kiểm tra đúng như instrumentation đã đăng ký. Nếu ứng dụng chuẩn hóa URI, test phải xác minh URI template thay vì URL chứa ID thực.
+Tag values should be verified exactly as registered by the instrumentation. If the application normalizes URIs, the test must verify the URI template rather than a URL containing an actual ID.
 
-## 16. Kiểm tra service ghi meter
+## 16. Testing a Service That Records Meters
 
-Nên kiểm tra cả hành vi service và kết quả trong registry. Ví dụ service ghi Counter khi đơn hàng được tạo:
+You should test both service behavior and results in the registry. For example, a service recording a Counter when an order is created:
 
 ~~~java
 final class OrderService {
@@ -462,7 +462,7 @@ final class OrderService {
     }
 
     void create(String channel) {
-        // Thực hiện nghiệp vụ tạo đơn hàng tại đây.
+        // Perform order creation business logic here.
         registry.counter(
                 "orders.created",
                 "channel", channel
@@ -499,11 +499,11 @@ void recordsOrderByChannel() {
 }
 ~~~
 
-Test này xác minh instrumentation ở cấp service, không chỉ kiểm tra API Counter hoạt động. Trong ứng dụng thực tế, nghiệp vụ có thể được giả lập bằng dependency hoặc repository mock.
+This test verifies instrumentation at the service level, not just that the Counter API works. In a real application, business logic can be stubbed using fake dependencies or repository mocks.
 
-## 17. Kiểm tra exception path với Timer
+## 17. Testing the Exception Path with Timer
 
-Nếu Timer đo một thao tác có thể ném exception, cần xác minh count vẫn tăng khi thao tác kết thúc lỗi:
+If a Timer measures an operation that can throw an exception, verify that the count still increments when the operation ends in error:
 
 ~~~java
 Timer timer = registry.timer("orders.validation");
@@ -517,9 +517,9 @@ assertThatThrownBy(() ->
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-`Timer.record(Runnable)` dừng Timer khi Runnable kết thúc, kể cả khi ném RuntimeException, rồi ném lại exception. Test nên kiểm tra cả hai điều: thời lượng được ghi và exception nghiệp vụ vẫn đến caller.
+`Timer.record(Runnable)` stops the Timer when the Runnable finishes, even if it throws a RuntimeException, and then rethrows the exception. The test should verify both: the duration is recorded and the business exception still reaches the caller.
 
-Nếu tự quản lý `Timer.Sample`, dùng `try/finally` để bảo đảm sample được dừng:
+If managing `Timer.Sample` manually, use `try/finally` to ensure the sample is stopped:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -530,54 +530,54 @@ try {
 }
 ~~~
 
-Không đặt `sample.stop` chỉ ở nhánh thành công nếu mục tiêu là đo mọi lần hoàn tất.
+Do not place `sample.stop` only in the success branch if the goal is to measure every completion.
 
-## 18. Phân biệt test SimpleMeterRegistry với test exporter
+## 18. Distinguishing SimpleMeterRegistry Tests from Exporter Tests
 
-`SimpleMeterRegistry` kiểm tra meter trong bộ nhớ. Nó không chứng minh exporter xuất dữ liệu đúng định dạng.
+`SimpleMeterRegistry` tests meters in memory. It does not prove that the exporter outputs data in the right format.
 
-| Nội dung | SimpleMeterRegistry | Registry exporter thật |
+| Aspect | SimpleMeterRegistry | Real exporter registry |
 |---|---|---|
-| Counter count | Có | Có |
-| Gauge value | Có | Có, theo quy tắc exporter |
-| Timer count/total time | Có | Có |
-| DistributionSummary count/total amount | Có | Có |
-| Tên metric sau chuẩn hóa backend | Không | Có thể kiểm tra |
-| Prometheus scrape format | Không | Có |
-| OTLP payload và temporality | Không | Có |
-| Histogram bucket do exporter hỗ trợ | Không xác minh đầy đủ | Có thể kiểm tra |
-| Kết nối collector/backend | Không | Có thể kiểm tra tích hợp |
+| Counter count | Yes | Yes |
+| Gauge value | Yes | Yes, per exporter rules |
+| Timer count/total time | Yes | Yes |
+| DistributionSummary count/total amount | Yes | Yes |
+| Backend-normalized metric name | No | Can be tested |
+| Prometheus scrape format | No | Yes |
+| OTLP payload and temporality | No | Yes |
+| Exporter-supported histogram buckets | Not fully verified | Can be tested |
+| Collector/backend connectivity | No | Can be integration-tested |
 
-Unit test bằng SimpleMeterRegistry nhanh và cô lập. Với yêu cầu về naming convention, histogram, resource attributes, export interval hoặc giao thức, hãy viết integration test dùng registry/exporter thật hoặc test server tương ứng.
+Unit tests with SimpleMeterRegistry are fast and isolated. For requirements covering naming conventions, histograms, resource attributes, export intervals, or protocols, write integration tests using the real registry/exporter or a corresponding test server.
 
-## 19. SimpleMeterRegistry không mô phỏng toàn bộ Spring Boot
+## 19. SimpleMeterRegistry Does Not Simulate All of Spring Boot
 
-Nếu service nhận `MeterRegistry` qua constructor, có thể truyền SimpleMeterRegistry trong unit test:
+If a service accepts `MeterRegistry` via constructor, you can pass SimpleMeterRegistry in unit tests:
 
 ~~~java
 OrderService service = new OrderService(new SimpleMeterRegistry());
 ~~~
 
-Trong Spring Boot integration test, ứng dụng có thể dùng registry do Actuator auto-configure, thường là composite hoặc registry exporter cụ thể. Tạo một SimpleMeterRegistry riêng trong test mà không inject vào service sẽ không thấy các meter mà ứng dụng ghi ở registry khác.
+In a Spring Boot integration test, the application may use an Actuator auto-configured registry, often a composite or a specific exporter registry. Creating a separate SimpleMeterRegistry in the test without injecting it into the service will not observe meters recorded by the application to another registry.
 
-Hãy chọn một trong hai cách:
+Choose one of two approaches:
 
-- Unit test: tạo SimpleMeterRegistry và inject trực tiếp vào class đang kiểm thử.
-- Spring context test: lấy MeterRegistry từ ApplicationContext và truy vấn chính registry đó.
+- Unit test: create a SimpleMeterRegistry and inject it directly into the class under test.
+- Spring context test: retrieve the MeterRegistry from the ApplicationContext and query that exact registry.
 
-Không kiểm tra một registry trong khi code thực tế ghi vào registry khác.
+Do not inspect one registry while the actual code records to another.
 
-## 20. Quy tắc cô lập state giữa các test
+## 20. Rules for Isolating State Between Tests
 
-Các meter giữ count và state trong registry. Để test độc lập:
+Meters retain counts and state in the registry. To keep tests independent:
 
-1. Tạo registry mới cho mỗi test.
-2. Không dùng static registry chia sẻ giữa các test.
-3. Đóng registry sau test.
-4. Không phụ thuộc thứ tự test.
-5. Dùng tag cố định và dữ liệu đầu vào xác định.
+1. Create a new registry for each test.
+2. Do not use a static registry shared across tests.
+3. Close the registry after the test.
+4. Do not depend on test execution order.
+5. Use fixed tags and deterministic input data.
 
-Ví dụ với JUnit:
+Example with JUnit:
 
 ~~~java
 class OrderMetricsTest {
@@ -603,29 +603,29 @@ class OrderMetricsTest {
 }
 ~~~
 
-Không dùng `registry.clear()` như cách mặc định để reset mọi state nếu API đó không có trong phiên bản Micrometer của dự án. Tạo registry mới thường rõ ràng và ít phụ thuộc phiên bản hơn.
+Do not rely on `registry.clear()` as the default way to reset all state if that API is unavailable in the project's Micrometer version. Creating a new registry is usually clearer and less version-dependent.
 
-## 21. Tránh kiểm thử bằng giá trị thời gian không xác định
+## 21. Avoiding Tests with Non-Deterministic Time Values
 
-Các test sau dễ chập chờn:
+Tests like the following are flaky:
 
 ~~~java
 timer.record(() -> Thread.sleep(100));
 assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(100.0);
 ~~~
 
-Thời gian thực tế có thể dài hơn 100 ms do scheduler, GC hoặc tải máy. Cách tốt hơn:
+Actual elapsed time may exceed 100 ms due to the scheduler, GC, or machine load. A better approach:
 
 ~~~java
 timer.record(Duration.ofMillis(100));
 assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(100.0);
 ~~~
 
-Nếu cần kiểm thử code sử dụng clock để tạo duration, dùng `MockClock` và registry nhận clock đó. Điều này giúp kiểm soát thời gian mà không phụ thuộc tốc độ máy test.
+If you need to test code that uses a clock to compute duration, use `MockClock` and a registry configured with that clock. This gives control over time without depending on the speed of the test machine.
 
-## 22. Kiểm tra đơn vị và tên meter
+## 22. Checking Meter Units and Names
 
-Meter có thể khai báo base unit:
+A meter can declare a base unit:
 
 ~~~java
 Counter.builder("orders.created")
@@ -638,7 +638,7 @@ DistributionSummary.builder("http.request.payload.size")
         .register(registry);
 ~~~
 
-Test có thể kiểm tra metadata:
+Tests can verify metadata:
 
 ~~~java
 Meter meter = registry.find("http.request.payload.size").meter();
@@ -647,11 +647,11 @@ assertThat(meter).isNotNull();
 assertThat(meter.getId().getBaseUnit()).isEqualTo("bytes");
 ~~~
 
-Metadata như description và base unit giúp tài liệu hóa meter. Không phải backend nào cũng giữ nguyên mọi metadata; kiểm tra trực tiếp ở registry chỉ xác minh phần Micrometer đã đăng ký.
+Metadata such as description and base unit help document meters. Not every backend preserves all metadata; checking directly on the registry only verifies what Micrometer registered.
 
-## 23. Kiểm tra cardinality cơ bản
+## 23. Checking Basic Cardinality
 
-Một test có thể xác minh cùng một tập tag hữu hạn tạo đúng số meter:
+A test can verify that a finite tag set creates the exact expected number of meters:
 
 ~~~java
 for (String channel : List.of("web", "mobile", "partner")) {
@@ -665,55 +665,55 @@ long meterCount = registry.getMeters().stream()
 assertThat(meterCount).isEqualTo(3);
 ~~~
 
-Đây là kiểm tra cấu trúc cho một tập đầu vào xác định. Nó không thay thế HighCardinalityTagsDetector hoặc kiểm tra tải với dữ liệu production-like, nhưng có thể bắt lỗi vô tình thêm tag động trong instrumentation.
+This is a structural check for a deterministic input set. It does not replace `HighCardinalityTagsDetector` or load testing with production-like data, but it can catch bugs where dynamic tags are accidentally added in instrumentation.
 
-## 24. Các lỗi thường gặp
+## 24. Common Mistakes
 
-**Dùng registry dùng chung giữa test.** Count từ test trước còn tồn tại. Tạo registry mới cho mỗi test.
+**Using a shared registry across tests.** Counts from previous tests remain. Create a new registry for each test.
 
-**Chỉ assert object Counter vừa tạo.** Test có thể bỏ sót sai tag hoặc sai tên. Truy vấn lại bằng `registry.find(name).tag(...)`.
+**Only asserting the newly created Counter object.** The test may miss wrong tags or wrong names. Query back with `registry.find(name).tag(...)`.
 
-**Nhầm count với số meter.** Counter count là số lần sự kiện; số meter là số identity name/tag đã đăng ký.
+**Confusing count with meter count.** Counter count is the number of events; meter count is the number of registered name/tag identities.
 
-**Nghĩ Gauge cộng dồn.** Gauge đọc giá trị hiện tại của object; thay đổi object làm value đổi theo.
+**Assuming Gauge accumulates.** Gauge reads the current value of the object; mutating the object changes the value accordingly.
 
-**Để object Gauge bị garbage collection.** Giữ tham chiếu mạnh đến object được quan sát trong test.
+**Letting the Gauge object be garbage collected.** Keep a strong reference to the observed object in the test.
 
-**Dùng Thread.sleep để kiểm tra Timer chính xác.** Dùng Duration cố định hoặc MockClock.
+**Using Thread.sleep to test exact Timer values.** Use a fixed Duration or MockClock.
 
-**Không kiểm tra tag đầy đủ.** Cùng tên có thể có nhiều meter theo các tag combinations khác nhau. Lọc theo đủ tag cần thiết.
+**Not checking full tags.** The same name can have multiple meters across different tag combinations. Filter by all required tags.
 
-**Tạo SimpleMeterRegistry riêng nhưng service ghi vào registry khác.** Inject đúng registry vào class đang test hoặc lấy registry từ Spring context.
+**Creating a separate SimpleMeterRegistry while the service writes to another registry.** Inject the right registry into the class under test or retrieve the registry from the Spring context.
 
-**Cho rằng SimpleMeterRegistry kiểm tra được Prometheus/OTLP.** Nó không kiểm tra scrape format, payload, temporality hoặc backend.
+**Assuming SimpleMeterRegistry verifies Prometheus/OTLP.** It does not test scrape format, payload, temporality, or backend.
 
-**Đưa ID vào tag trong test rồi quên bỏ ở production.** Test nên phản ánh chính sách cardinality của instrumentation thật.
+**Putting IDs into tags in tests and forgetting to remove them in production.** Tests should reflect the cardinality policy of real instrumentation.
 
-## 25. Checklist viết test với SimpleMeterRegistry
+## 25. Checklist for Writing Tests with SimpleMeterRegistry
 
-Trước khi hoàn thành test, hãy xác minh:
+Before finishing a test, verify:
 
-- [ ] Mỗi test có registry độc lập hoặc state được reset rõ ràng.
-- [ ] Registry được đóng sau test.
-- [ ] Meter name đúng với hợp đồng instrumentation.
-- [ ] Tag keys và values được truy vấn chính xác.
-- [ ] Counter count phản ánh số lần increment.
-- [ ] Gauge value thay đổi theo object được quan sát.
-- [ ] Timer count và total time được kiểm tra bằng Duration xác định.
-- [ ] DistributionSummary count và total amount được xác minh.
-- [ ] Exception path vẫn ghi duration và giữ nguyên exception.
-- [ ] Không dùng sleep để assert thời gian chính xác.
-- [ ] Object được Gauge tham chiếu còn sống trong thời gian test.
-- [ ] Test dùng đúng registry mà service thực sự ghi vào.
-- [ ] Yêu cầu exporter/backend được kiểm tra bằng integration test riêng.
+- [ ] Each test has an independent registry or explicitly reset state.
+- [ ] The registry is closed after the test.
+- [ ] Meter names match the instrumentation contract.
+- [ ] Tag keys and values are queried accurately.
+- [ ] Counter count reflects the number of increments.
+- [ ] Gauge value changes according to the observed object.
+- [ ] Timer count and total time are tested using deterministic Durations.
+- [ ] DistributionSummary count and total amount are verified.
+- [ ] The exception path still records duration and preserves the exception.
+- [ ] No sleep is used to assert exact durations.
+- [ ] Objects referenced by Gauges remain alive for the duration of the test.
+- [ ] The test uses the same registry that the service actually writes to.
+- [ ] Exporter/backend requirements are tested in separate integration tests.
 
-## 26. Kết luận
+## 26. Conclusion
 
-`SimpleMeterRegistry` giúp kiểm tra instrumentation Micrometer trong bộ nhớ mà không cần backend. Hãy dùng nó để xác minh identity của meter theo tên và tag, Counter count, Gauge value hiện tại, Timer count/total time và DistributionSummary count/total amount. Truy vấn lại meter bằng `registry.find` để chắc chắn tên và tag đúng.
+`SimpleMeterRegistry` enables testing Micrometer instrumentation in memory without needing a backend. Use it to verify meter identity by name and tags, Counter counts, current Gauge values, Timer counts/total times, and DistributionSummary counts/total amounts. Re-query meters with `registry.find` to ensure names and tags are correct.
 
-Giữ test xác định bằng cách tạo registry riêng, ghi Duration cố định, giữ tham chiếu đến object Gauge và không dựa vào `Thread.sleep`. SimpleMeterRegistry phù hợp cho unit test về hành vi meter; khi cần xác minh format, histogram, temporality, exporter hoặc kết nối backend, bổ sung integration test với registry tương ứng.
+Keep tests deterministic by creating isolated registries, recording fixed Durations, retaining references to Gauge objects, and avoiding `Thread.sleep`. SimpleMeterRegistry is well suited for unit tests of meter behavior; when you need to verify format, histograms, temporality, exporters, or backend connectivity, add integration tests with the corresponding registry.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Registry concepts](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)

@@ -1,70 +1,70 @@
-# Quản lý lịch gửi, tài nguyên nền và đóng registry khi dừng ứng dụng
+# Managing Publishing Schedules, Background Resources, and Closing Registries on Shutdown
 
-Micrometer có thể tạo công việc nền để gửi metrics định kỳ, trong khi chính ứng dụng cũng có thể dùng scheduler cho batch job, refresh cache hoặc tác vụ nghiệp vụ có ghi metrics. Các công việc này cần chu kỳ phù hợp, executor có giới hạn và quy trình dừng rõ ràng. Nếu bỏ quên lifecycle, ứng dụng có thể giữ thread hoặc network client sau khi dừng, mất dữ liệu chưa gửi, chạy job trùng trên nhiều replica hoặc tiếp tục ghi meter vào registry đã đóng.
+Micrometer can create background work to publish metrics periodically, while the application itself can also use schedulers for batch jobs, cache refreshes, or business tasks that record metrics. These jobs need appropriate intervals, bounded executors, and a clear shutdown procedure. If lifecycle management is overlooked, the application may retain threads or network clients after stopping, lose unsent data, run duplicate jobs across multiple replicas, or continue recording meters into a closed registry.
 
-Cần phân biệt ba cơ chế: push registry tự lên lịch publish; pull registry như Prometheus chờ hệ thống giám sát scrape; còn `@Scheduled` là lịch chạy công việc của ứng dụng. Chúng có thể cùng tồn tại nhưng có chủ sở hữu và cách đóng khác nhau.
+Three mechanisms must be distinguished: push registries schedule publishing themselves; pull registries such as Prometheus wait for the monitoring system to scrape; and `@Scheduled` is the application's job schedule. They can coexist, but they have different owners and shutdown paths.
 
-## 1. Ba loại lịch chạy cần phân biệt
+## 1. Three Types of Schedules to Distinguish
 
-| Cơ chế | Ai kích hoạt? | Công việc | Vòng đời |
+| Mechanism | Who triggers it? | Work performed | Lifecycle |
 |---|---|---|---|
-| Push registry scheduler | Registry hoặc exporter | Gom và gửi metrics theo step | Thuộc registry/exporter |
-| Pull scrape | Prometheus hoặc collector | Đọc snapshot metrics qua endpoint | Thuộc hệ thống giám sát |
-| Application scheduler | Spring hoặc executor của ứng dụng | Chạy batch, refresh, cleanup, polling | Thuộc application context hoặc service |
+| Push registry scheduler | Registry or exporter | Aggregates and sends metrics by step | Belongs to the registry/exporter |
+| Pull scrape | Prometheus or collector | Reads a metrics snapshot via an endpoint | Belongs to the monitoring system |
+| Application scheduler | Spring or application executor | Runs batches, refreshes, cleanup, polling | Belongs to the application context or service |
 
-Với Prometheus pull, ứng dụng không cần tạo một scheduler chỉ để đẩy metrics. Prometheus chủ động gọi endpoint scrape theo chu kỳ cấu hình ở Prometheus server. Mỗi lần scrape, registry cung cấp snapshot hiện tại; Gauge thường được đọc tại thời điểm scrape.
+With Prometheus pull, the application does not need to create a scheduler solely to push metrics. Prometheus actively calls the scrape endpoint at the interval configured on the Prometheus server. On each scrape, the registry supplies the current snapshot; a `Gauge` is typically read at scrape time.
 
-Với push registry, implementation thường có lịch publish theo step. Registry gom các phép đo trong cửa sổ thời gian rồi gửi tới backend. Một số registry tự quản lý scheduler và thread; một số cần được start theo API của implementation hoặc được framework khởi tạo.
+With push registries, the implementation normally has a step-based publish schedule. The registry aggregates measurements over a time window and sends them to the backend. Some registries manage their own scheduler and threads; others must be started via an implementation-specific API or initialized by the framework.
 
-`@Scheduled` của Spring phục vụ công việc ứng dụng. Ví dụ, job đồng bộ tồn kho có thể chạy mỗi 30 giây và cập nhật Counter, Timer. Lịch job này không phải lịch export metrics của registry.
+Spring's `@Scheduled` serves application tasks. For example, an inventory sync job can run every 30 seconds and update a `Counter` and `Timer`. That job schedule is not the registry's metrics export schedule.
 
-## 2. Step, export interval và scrape interval
+## 2. Step, Export Interval, and Scrape Interval
 
-Ba khái niệm thời gian có liên quan nhưng không đồng nghĩa:
+Three related timing concepts are not synonymous:
 
-- **Registry step:** khoảng thời gian push registry gom dữ liệu trước một lần publish.
-- **Export interval:** chu kỳ exporter gửi batch dữ liệu tới collector/backend; tên và cách cấu hình phụ thuộc registry.
-- **Scrape interval:** chu kỳ Prometheus hoặc collector pull endpoint.
+- **Registry step:** the time window over which a push registry aggregates data before a publish.
+- **Export interval:** the cycle on which an exporter sends batches of data to a collector/backend; the name and configuration depend on the registry.
+- **Scrape interval:** the cycle on which Prometheus or a collector pulls the endpoint.
 
-Ví dụ, push registry có step 30 giây thì mỗi cửa sổ 30 giây được xuất theo semantics của registry. Nếu Prometheus scrape endpoint mỗi 15 giây thì scrape interval là 15 giây, không làm push registry tự đổi step thành 15 giây.
+For example, if a push registry has a 30-second step, each 30-second window is exported according to the registry's semantics. If Prometheus scrapes the endpoint every 15 seconds, the scrape interval is 15 seconds—it does not automatically change a push registry's step to 15 seconds.
 
-Chọn chu kỳ theo yêu cầu độ trễ quan sát và chi phí:
+Choose intervals based on observability latency requirements and cost:
 
-- Chu kỳ ngắn giúp dữ liệu mới xuất hiện sớm hơn nhưng tăng tần suất serialize, network và ingest.
-- Chu kỳ dài giảm tần suất gửi nhưng làm dashboard và alert cập nhật chậm hơn.
-- Scrape quá nhanh có thể đọc cùng một trạng thái nhiều lần mà không đem lại thêm giá trị.
-- Step và scrape interval không cần bằng nhau, nhưng phải hiểu cách backend tổng hợp dữ liệu theo từng cửa sổ.
+- Short intervals surface new data sooner but increase serialization, network, and ingest frequency.
+- Long intervals reduce send frequency but make dashboards and alerts update more slowly.
+- Scraping too fast can read the exact same state multiple times without adding value.
+- Step and scrape intervals do not need to be equal, but you must understand how the backend aggregates data across windows.
 
-Không giả định mọi registry xử lý counter, timer và histogram theo cùng cách. Step registry có thể xuất delta theo cửa sổ, trong khi registry khác giữ cumulative state. Kiểm tra semantics của backend đang dùng trước khi diễn giải rate hoặc reset.
+Do not assume every registry handles counters, timers, and histograms the same way. Step registries may emit per-window deltas, whereas other registries maintain cumulative state. Check the semantics of the backend in use before interpreting rates or resets.
 
-## 3. Cấu hình lịch publish của push registry
+## 3. Configuring the Push Registry Publish Schedule
 
-Với push registry, step thường được cấu hình qua config của registry hoặc property do Spring Boot cung cấp. Tên property khác nhau giữa Datadog, Wavefront, StatsD, OTLP và các implementation khác; dùng đúng tài liệu của registry và phiên bản dependency.
+For push registries, `step` is typically configured via registry config or properties provided by Spring Boot. Property names differ across Datadog, Wavefront, StatsD, OTLP, and other implementations; consult the documentation for the exact registry and dependency version.
 
-Một số implementation có API start/stop hoặc scheduler riêng. Khi tự tạo registry, cần khởi động publisher theo lifecycle mà implementation yêu cầu và dừng nó khi registry không còn được dùng. Không gọi start nhiều lần cho cùng một registry nếu API không cho phép.
+Some implementations provide start/stop APIs or dedicated schedulers. When creating a registry manually, start the publisher according to the implementation's lifecycle requirements and stop it when the registry is no longer used. Do not call start multiple times on the same registry unless the API permits it.
 
-Với Spring Boot, ưu tiên để auto-configuration quản lý registry và publisher. Không tự tạo một scheduler thứ hai chỉ để gửi lại cùng meter. Nếu cần tùy chỉnh thread factory, step hoặc export behavior, dùng hook cấu hình mà registry hỗ trợ thay vì can thiệp vào thread nội bộ.
+With Spring Boot, prefer letting auto-configuration manage the registry and publisher. Do not create a second scheduler manually just to resend the same meters. If you need to customize the thread factory, step, or export behavior, use the configuration hooks supported by the registry rather than interfering with internal threads.
 
-Với Prometheus pull, không cấu hình một push scheduler cho PrometheusMeterRegistry chỉ để phục vụ scrape. Hãy expose endpoint và cấu hình Prometheus scrape ở phía server.
+With Prometheus pull, do not configure a push scheduler on `PrometheusMeterRegistry` just for scraping. Expose the endpoint and configure Prometheus scraping on the server side.
 
-## 4. Quản lý scheduler và executor dùng chung
+## 4. Managing Shared Schedulers and Executors
 
-Mỗi scheduler hoặc exporter có thể sở hữu thread, queue, timer, socket và client riêng. Nên quản lý chúng theo vòng đời cấp ứng dụng:
+Each scheduler or exporter can own threads, queues, timers, sockets, and clients. Manage them with application-level lifecycles:
 
-- Tạo executor một lần khi application context khởi động.
-- Chọn pool size theo số lượng và thời gian chạy của task.
-- Dùng queue có giới hạn cho executor xử lý công việc được submit; với scheduler, giới hạn số trigger được đăng ký và tránh tạo lịch động vô hạn.
-- Đặt thread name prefix để dễ nhận diện trong thread dump.
-- Định nghĩa hành vi khi queue đầy hoặc task bị từ chối.
-- Dừng nhận task mới và chờ task đang chạy hoàn tất khi shutdown.
+- Create executors once when the application context starts.
+- Size pools according to task count and execution duration.
+- Use bounded queues for executors handling submitted work; for schedulers, limit registered triggers and avoid creating unbounded dynamic schedules.
+- Set a thread name prefix so threads are easy to identify in thread dumps.
+- Define behavior when queues are full or tasks are rejected.
+- Stop accepting new tasks and wait for running tasks to complete on shutdown.
 
-Không tạo `ScheduledExecutorService` trong mỗi request hoặc mỗi lần ghi metric. Không đăng ký meter mới với tên/tag động mỗi lần task chạy; đăng ký meter một lần rồi tái sử dụng reference.
+Do not create a `ScheduledExecutorService` per request or per metric recording. Do not register new meters with dynamic names/tags on every task execution; register meters once and reuse the references.
 
-Nếu exporter có scheduler riêng, để exporter quản lý scheduler đó. Scheduler của application job chỉ nên phục vụ các job ứng dụng. Chỉ hợp nhất scheduler khi thư viện và lifecycle cho phép, đồng thời bảo đảm một task chậm không làm trễ việc gửi metrics.
+If an exporter has its own scheduler, let the exporter manage that scheduler. The application job scheduler should serve only application jobs. Consolidate schedulers only when the library and lifecycle allow it, and ensure a slow task cannot delay metrics publishing.
 
-## 5. Chạy application job bằng Spring @Scheduled
+## 5. Running Application Jobs with Spring `@Scheduled`
 
-Spring hỗ trợ `@Scheduled` để chạy công việc theo fixed delay, fixed rate hoặc cron. Cần bật scheduling và dùng một bean do Spring quản lý.
+Spring supports `@Scheduled` to run work on a fixed delay, fixed rate, or cron schedule. Enable scheduling and use a Spring-managed bean.
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -76,7 +76,7 @@ class SchedulingConfiguration {
 }
 ~~~
 
-Ví dụ job refresh dữ liệu có ghi nhận kết quả:
+Example data-refresh job that records outcomes:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -120,19 +120,19 @@ public class InventoryRefreshJob {
 }
 ~~~
 
-Ví dụ trên đo thời gian mỗi lần chạy, tăng Counter thành công sau khi service hoàn tất và tăng Counter lỗi nếu có exception. Registry và meter được inject/tạo ở constructor; mỗi lần chạy chỉ cập nhật meter đã đăng ký.
+This example measures each run's duration, increments the success `Counter` after the service completes, and increments the failure `Counter` on exceptions. The registry and meters are injected/created in the constructor; each run only updates pre-registered meters.
 
-Trong ứng dụng thật, hãy định nghĩa rõ cách xử lý exception của scheduled task. Ghi log hoặc phát cảnh báo khi job thất bại; không âm thầm bỏ lỗi khiến job ngừng hoạt động hoặc dữ liệu cũ kéo dài mà không ai biết.
+In a real application, explicitly define how scheduled task exceptions are handled. Log or alert when a job fails; do not silently swallow errors, leaving the job broken or data stale without anyone noticing.
 
-## 6. Fixed delay, fixed rate và cron
+## 6. Fixed Delay, Fixed Rate, and Cron
 
-| Kiểu lịch | Mốc tính thời gian | Phù hợp |
+| Schedule type | Timing reference | Best suited for |
 |---|---|---|
-| fixedDelay | Tính từ lúc lần chạy trước hoàn tất | Job cần khoảng nghỉ sau mỗi lần chạy |
-| fixedRate | Theo mốc bắt đầu định kỳ | Job cần nhịp chạy đều |
-| cron | Theo biểu thức thời gian lịch | Job theo giờ/ngày/tuần |
+| fixedDelay | Measured from when the previous run finishes | Jobs needing a rest interval after each run |
+| fixedRate | Based on periodic start timestamps | Jobs needing a steady cadence |
+| cron | Based on calendar time expressions | Hourly/daily/weekly jobs |
 
-Ví dụ:
+Examples:
 
 ~~~java
 @Scheduled(fixedDelay = 30_000)
@@ -151,13 +151,13 @@ void reconcileEveryFiveMinutes() {
 }
 ~~~
 
-Với fixedDelay 30 giây, lần kế tiếp được lên lịch sau khi lần trước kết thúc và chờ thêm 30 giây. Với fixedRate 60 giây, scheduler cố gắng giữ nhịp theo mốc định kỳ; nếu một lần chạy kéo dài, lần kế tiếp có thể bị trễ. Cơ chế scheduler của Spring/JDK không mặc định chạy đồng thời hai lần của cùng một periodic task, nhưng nhiều trigger, nhiều bean, nhiều replica hoặc việc submit công việc sang executor bất đồng bộ vẫn có thể tạo chồng lấn.
+With a 30-second `fixedDelay`, the next run is scheduled after the previous run finishes plus a 30-second wait. With a 60-second `fixedRate`, the scheduler tries to maintain a periodic cadence; if one run takes longer, the next run may be delayed. Spring/JDK scheduler mechanisms do not by default execute two runs of the same periodic task concurrently, but multiple triggers, multiple beans, multiple replicas, or offloading work to an async executor can still cause overlap.
 
-Dùng fixedDelay cho polling hoặc refresh có thời gian chạy thay đổi. Dùng fixedRate khi cần nhịp định kỳ. Dùng cron cho lịch theo giờ lịch và timezone. Với job dài, hãy đo duration và kiểm soát overlap rõ ràng thay vì chỉ tăng pool size.
+Use `fixedDelay` for polling or refreshes with variable execution times. Use `fixedRate` when a regular cadence is needed. Use `cron` for calendar-based schedules and time zones. For long jobs, measure duration and control overlap explicitly rather than merely increasing pool size.
 
-## 7. Cấu hình thread pool cho scheduled tasks
+## 7. Configuring the Thread Pool for Scheduled Tasks
 
-Spring có thể dùng `ThreadPoolTaskScheduler` để chạy các method `@Scheduled`. Pool size mặc định có thể không phù hợp nếu nhiều job cùng chạy hoặc một job mất nhiều thời gian.
+Spring can use `ThreadPoolTaskScheduler` to run `@Scheduled` methods. The default pool size may be inadequate when multiple jobs run or one job takes a long time.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -179,22 +179,22 @@ class JobSchedulerConfiguration {
 }
 ~~~
 
-Nếu bean này là scheduler mặc định cho Spring scheduling, mọi method `@Scheduled` dùng scheduler đó sẽ chia sẻ pool. Chọn pool size theo tổng thời gian chạy và số job có thể đến cùng lúc. Đặt pool quá nhỏ làm job chờ; đặt quá lớn làm tăng thread, stack memory và tranh chấp CPU.
+If this bean is the default scheduler for Spring scheduling, all `@Scheduled` methods using that scheduler share the pool. Choose pool size based on total execution time and how many jobs may trigger simultaneously. Too small a pool causes jobs to queue; too large a pool increases thread count, stack memory, and CPU contention.
 
-Không dùng scheduler thread để thực hiện công việc blocking kéo dài nếu còn nhiều job cần chạy đúng giờ. Có thể để scheduled method chỉ kích hoạt công việc và chuyển phần xử lý sang một executor riêng có giới hạn. Khi làm vậy, cần theo dõi queue, rejection và bảo đảm task bất đồng bộ không bị submit vô hạn.
+Do not use scheduler threads for long blocking work if other jobs must run on time. You can have the scheduled method simply trigger work and hand processing off to a separate bounded executor. When doing so, monitor queues and rejections, and ensure async tasks cannot be submitted unboundedly.
 
-`ThreadPoolTaskScheduler` có lifecycle do Spring quản lý. Cấu hình chờ task hoàn tất khi shutdown giúp giảm nguy cơ dừng giữa chừng; thời gian chờ cần phù hợp với giới hạn dừng của container hoặc orchestrator.
+`ThreadPoolTaskScheduler` has a Spring-managed lifecycle. Configuring it to wait for tasks to complete on shutdown reduces the risk of mid-flight interruption; the wait duration must fit within the container or orchestrator stop budget.
 
-## 8. Ngăn job chồng lấn trong cùng một instance
+## 8. Preventing Overlapping Jobs Within a Single Instance
 
-Nếu một job có thể chạy lâu hơn chu kỳ mong muốn, hãy xác định chính sách khi lần trước chưa xong:
+If a job can run longer than its desired period, define the policy when the previous run has not finished:
 
-- Bỏ qua lần kích hoạt mới.
-- Chờ lần trước hoàn tất.
-- Đưa lần mới vào queue có giới hạn.
-- Cho phép chạy song song nếu nghiệp vụ an toàn.
+- Skip the new trigger.
+- Wait for the previous run to finish.
+- Enqueue the new trigger in a bounded queue.
+- Allow concurrent runs if business logic is safe.
 
-Ví dụ dùng AtomicBoolean để bỏ qua lần mới khi job đang chạy:
+Example using `AtomicBoolean` to skip a new trigger while the job is running:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -223,30 +223,30 @@ public class ReconciliationJob {
 }
 ~~~
 
-Đây là khóa trong một JVM. Nó không ngăn hai replica cùng chạy job. Nếu task được submit sang executor bất đồng bộ, cờ phải bao trùm toàn bộ thời gian xử lý thật, không chỉ thời gian submit.
+This is a single-JVM lock. It does not prevent two replicas from running the job at the same time. If the task is submitted to an async executor, the flag must cover the entire actual execution time, not just submission time.
 
-Nếu bỏ qua lần chạy, nên có metric như `reconciliation.skipped` để vận hành biết lịch đã bị bỏ qua. Đừng tăng Counter thành công cho lần không thực hiện.
+If runs are skipped, expose a metric such as `reconciliation.skipped` so operations knows schedules are being skipped. Never increment the success `Counter` for a skipped run.
 
-## 9. Job chạy trên nhiều replica
+## 9. Jobs Running Across Multiple Replicas
 
-Mỗi instance của ứng dụng thường có scheduler riêng. Nếu triển khai 4 replica và mỗi replica có một `@Scheduled(cron = ...)`, cùng một job có thể chạy 4 lần vào thời điểm đó.
+Each application instance typically runs its own scheduler. If 4 replicas are deployed and each has `@Scheduled(cron = ...)`, the same job can execute 4 times at that moment.
 
-Điều này phù hợp với công việc cần xử lý độc lập theo từng instance hoặc từng partition. Nhưng với tác vụ toàn cục như đối soát toàn bộ dữ liệu, gửi báo cáo hằng ngày hoặc cleanup một tập dữ liệu dùng chung, chạy trùng có thể gây duplicate side effect và tăng tải database.
+This is appropriate for work that runs independently per instance or per partition. However, for global tasks such as full data reconciliation, daily reporting, or cleaning up a shared dataset, duplicate execution can cause duplicate side effects and higher database load.
 
-Các cách phối hợp:
+Coordination approaches:
 
-- **Distributed lock:** chỉ một instance giữ lock được phép chạy trong một thời điểm.
-- **Leader election:** chỉ leader thực hiện công việc toàn cục.
-- **Partitioning:** chia dữ liệu theo shard để mỗi instance xử lý phần riêng.
-- **Idempotency:** thiết kế thao tác an toàn khi cùng một công việc được thực hiện lại.
+- **Distributed lock:** only the single instance holding the lock is allowed to run at a time.
+- **Leader election:** only the leader performs global work.
+- **Partitioning:** split data by shard so each instance handles its own portion.
+- **Idempotency:** design operations to be safe if the same work runs again.
 
-Lock cần có lease/timeout và cơ chế phục hồi nếu instance giữ lock bị crash. Không dùng AtomicBoolean hoặc synchronized để thay distributed lock.
+Locks need leases/timeouts and a recovery mechanism if the lock-holding instance crashes. Do not use `AtomicBoolean` or `synchronized` in place of a distributed lock.
 
-Nếu job thực sự chạy trên mọi replica, metrics nên phản ánh đúng phạm vi. Ví dụ Counter theo instance có thể cộng lại ở backend để ra tổng số lần xử lý; nhưng nếu job đáng lẽ chỉ chạy một lần toàn cục, tổng Counter cao hơn dự kiến là dấu hiệu cần điều tra chứ không phải chỉ là vấn đề hiển thị.
+If a job truly runs on all replicas, metrics should accurately reflect that scope. For instance, per-instance counters can be summed in the backend to get total processed count; if a job is supposed to run only once globally, a higher-than-expected total `Counter` is a signal to investigate, not merely a display issue.
 
-## 10. Gauge không cần scheduler riêng để đọc giá trị
+## 10. Gauges Do Not Need a Dedicated Scheduler to Read Values
 
-Gauge thường đọc giá trị của object được theo dõi khi registry scrape hoặc khi backend yêu cầu giá trị. Không cần tạo một scheduled task chỉ để gọi Gauge mỗi vài giây nếu nguồn dữ liệu đã có thể đọc trực tiếp.
+A `Gauge` typically reads the monitored object's value when the registry scrapes or when the backend requests the value. There is no need to create a scheduled task just to call a `Gauge` every few seconds if the data source can be read directly.
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -265,7 +265,7 @@ public class QueueMetrics {
                 pendingJobs,
                 AtomicInteger::get
             )
-            .description("Số job đang chờ xử lý")
+            .description("Number of jobs waiting to be processed")
             .register(registry);
     }
 
@@ -275,34 +275,34 @@ public class QueueMetrics {
 }
 ~~~
 
-Giữ reference tới object được Gauge quan sát trong bean có vòng đời ổn định. Một số Gauge giữ weak reference; nếu object bị garbage collection, Gauge có thể trả về giá trị không còn hữu ích.
+Keep a strong reference to the object observed by the `Gauge` in a bean with a stable lifecycle. Some gauges hold weak references; if the object is garbage-collected, the `Gauge` may stop returning useful values.
 
-Chỉ dùng scheduler để refresh nguồn dữ liệu khi việc đọc nguồn đó thực sự cần chạy định kỳ, ví dụ gọi API ngoài hoặc tổng hợp trạng thái từ hệ thống khác. Khi đó, tách metric cho lần refresh thành công, thất bại, thời lượng và thời điểm refresh gần nhất.
+Only use a scheduler to refresh a data source when reading that source genuinely requires periodic execution, such as calling an external API or aggregating state from another system. When doing so, maintain separate metrics for refresh successes, failures, duration, and last refresh timestamp.
 
-## 11. Ghi metrics cho trạng thái job và lỗi nền
+## 11. Recording Metrics for Job Status and Background Errors
 
-Metrics giúp phân biệt job không chạy, job chạy chậm, job thất bại và job bị bỏ qua. Một bộ meter hữu ích có thể gồm:
+Metrics help distinguish jobs that are not running, running slowly, failing, or being skipped. A useful meter set can include:
 
-| Meter | Ý nghĩa |
+| Meter | Meaning |
 |---|---|
-| `job.run.completed` | Số lần job hoàn tất |
-| `job.run.failed` | Số lần job thất bại |
-| `job.run.skipped` | Số lần bỏ qua do đang chạy hoặc không có lock |
-| `job.run.duration` | Thời gian thực thi |
-| `job.last.success.timestamp` | Thời điểm thành công gần nhất |
-| `job.queue.depth` | Số công việc đang chờ |
+| `job.run.completed` | Number of completed job runs |
+| `job.run.failed` | Number of failed job runs |
+| `job.run.skipped` | Number of runs skipped because a run was active or lock was unavailable |
+| `job.run.duration` | Execution duration |
+| `job.last.success.timestamp` | Timestamp of last successful run |
+| `job.queue.depth` | Number of queued work items |
 
-Dùng tag có cardinality thấp như job name từ enum, outcome hoặc partition class. Không đưa job execution ID, payload ID hoặc exception message vào tag.
+Use low-cardinality tags such as job name from an enum, outcome, or partition class. Do not put job execution IDs, payload IDs, or exception messages into tags.
 
-Gauge timestamp có thể dùng để cảnh báo khi lần thành công gần nhất quá cũ. Counter failure dùng để theo dõi xu hướng lỗi; Timer duration giúp phát hiện job kéo dài bất thường. Không chỉ kiểm tra Counter tăng mà bỏ qua việc job có còn chạy theo lịch hay không.
+The timestamp `Gauge` can trigger alerts when the last success becomes too old. The failure `Counter` tracks error trends; the duration `Timer` detects abnormally long runs. Do not just check whether a `Counter` increments without verifying whether the job is still running on schedule.
 
-Với nhiều replica, phân biệt metric theo instance nếu cần chẩn đoán, nhưng tránh tạo một tag tự do cho mỗi lần chạy. Các tag instance thường do common tags hoặc backend target labels quản lý.
+With multiple replicas, distinguish metrics by instance if needed for diagnostics, while avoiding creating a free-form tag per run. Instance tags are typically managed by common tags or backend target labels.
 
-## 12. Đóng MeterRegistry đúng vòng đời
+## 12. Closing MeterRegistry According to Its Lifecycle
 
-`MeterRegistry` có lifecycle và có thể giữ tài nguyên tùy implementation. Push registry hoặc registry tích hợp exporter có thể quản lý publisher, scheduler, client và buffer. Khi registry không còn được dùng, gọi close theo ownership của nó để giải phóng tài nguyên.
+`MeterRegistry` has a lifecycle and may hold resources depending on the implementation. Push registries or exporter-backed registries can manage publishers, schedulers, clients, and buffers. When a registry is no longer used, call `close()` according to its ownership to release resources.
 
-Trong chương trình độc lập, có thể dùng try-with-resources:
+In a standalone program, you can use try-with-resources:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -312,9 +312,9 @@ try (SimpleMeterRegistry registry = new SimpleMeterRegistry()) {
 }
 ~~~
 
-Với Spring Boot, MeterRegistry thường là bean do auto-configuration quản lý. Inject và sử dụng bean đó; không gọi `registry.close()` từ controller, scheduled job hoặc service nghiệp vụ. Application context sẽ quản lý destruction theo lifecycle của bean.
+With Spring Boot, `MeterRegistry` is usually a bean managed by auto-configuration. Inject and use that bean; do not call `registry.close()` from controllers, scheduled jobs, or business services. The application context manages destruction according to the bean lifecycle.
 
-Nếu tự tạo registry như một bean riêng, khai báo destroy method hoặc cơ chế lifecycle tương ứng để đóng đúng một lần:
+If you create a registry manually as a separate bean, declare a destroy method or corresponding lifecycle hook so it closes exactly once:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -327,28 +327,28 @@ MeterRegistry customMeterRegistry() {
 }
 ~~~
 
-Đoạn này chỉ dành cho registry do ứng dụng tự sở hữu. Không tạo thêm registry riêng nếu registry auto-configured đã đáp ứng nhu cầu.
+This snippet is only for an application-owned registry. Do not create extra custom registries if the auto-configured registry already meets your needs.
 
-## 13. Thứ tự graceful shutdown
+## 13. Graceful Shutdown Order
 
-Khi ứng dụng dừng, registry cần còn hoạt động trong lúc các request hoặc background task cuối cùng vẫn có thể ghi meter. Một trình tự shutdown hợp lý:
+When the application stops, the registry needs to remain active while the final requests or background tasks may still record meters. A sensible shutdown sequence:
 
-1. Đánh dấu instance không còn nhận traffic mới và ngừng nhận công việc mới.
-2. Hủy lịch kích hoạt job mới hoặc dừng scheduler của ứng dụng.
-3. Chờ request và job đang chạy hoàn tất trong giới hạn thời gian.
-4. Nếu exporter hỗ trợ flush rõ ràng, thực hiện flush cuối khi network và collector vẫn còn sẵn sàng.
-5. Đóng các executor do ứng dụng sở hữu và các tài nguyên nền không còn được dùng.
-6. Đóng registry/exporter để dừng publisher, giải phóng buffer và client.
+1. Mark the instance out of service for new traffic and stop accepting new work.
+2. Cancel new job triggers or stop the application scheduler.
+3. Wait for in-flight requests and running jobs to complete within a time limit.
+4. If the exporter supports an explicit flush, perform a final flush while the network and collector are still available.
+5. Shut down application-owned executors and unused background resources.
+6. Close the registry/exporter to stop publishers and release buffers and clients.
 
-Thứ tự thực tế phụ thuộc framework và quan hệ dependency giữa các bean. Đảm bảo scheduled job không còn ghi vào registry sau khi registry đóng. Nếu task phụ thuộc MeterRegistry, để lifecycle của task kết thúc trước lifecycle của registry.
+The exact order depends on the framework and bean dependency relationships. Ensure scheduled jobs stop writing to the registry before the registry closes. If tasks depend on `MeterRegistry`, ensure task lifecycles finish before the registry lifecycle.
 
-Không giả định `close()` luôn gửi hết dữ liệu còn trong buffer. Hành vi final flush khác nhau giữa registry và exporter. Nếu cần bảo đảm gửi batch cuối, kiểm tra API của implementation và gọi flush khi được hỗ trợ; nếu không có bảo đảm đó, thiết kế shutdown với giới hạn mất dữ liệu có thể chấp nhận.
+Do not assume `close()` always sends all remaining buffered data. Final flush behavior varies across registries and exporters. If sending the final batch is required, check the implementation's API and call flush where supported; if no guarantee exists, design shutdown around an acceptable loss bound.
 
-Shutdown cũng cần có timeout. Container thường chỉ cho process một khoảng grace period trước khi gửi tín hiệu kill. Thời gian chờ job, flush exporter và đóng client phải nằm trong ngân sách đó.
+Shutdown also needs a timeout. Containers normally give a process only a finite grace period before sending a kill signal. Time spent waiting for jobs, flushing exporters, and closing clients must fit within that budget.
 
-## 14. Dừng ScheduledExecutorService tự quản lý
+## 14. Stopping a Self-Managed ScheduledExecutorService
 
-Nếu ứng dụng tự tạo executor ngoài Spring, chính ứng dụng phải dừng nó. Mẫu shutdown:
+If the application creates an executor outside Spring, the application itself must stop it. Shutdown pattern:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -378,63 +378,60 @@ void stopExecutor(ExecutorService executor) {
 }
 ~~~
 
-`shutdown()` ngừng nhận task mới và cho task đã submit cơ hội hoàn tất. `shutdownNow()` yêu cầu các task đang chạy dừng bằng interrupt và trả về các task chưa bắt đầu; task chỉ dừng nếu code hợp tác với interruption.
+`shutdown()` stops accepting new tasks and gives submitted tasks a chance to complete. `shutdownNow()` requests running tasks to stop via interruption and returns unstarted tasks; tasks stop only if the code cooperates with interruption.
 
-Không bỏ qua InterruptedException rồi tiếp tục chạy như chưa có gì. Khôi phục interrupt flag để tầng lifecycle phía trên có thể xử lý tín hiệu dừng.
+Do not ignore `InterruptedException` and continue as if nothing happened. Restore the interrupt flag so higher lifecycle layers can process the stop signal.
 
-Nếu dùng Spring-managed scheduler hoặc executor bean, để Spring quản lý shutdown theo cấu hình bean. Không gọi shutdown thủ công từ nhiều component khác nhau vì có thể dừng pool khi component khác vẫn cần dùng.
+If using a Spring-managed scheduler or executor bean, let Spring manage shutdown via bean configuration. Do not call shutdown manually from multiple components, as that can stop a pool while another component still needs it.
 
-## 15. Kiểm tra tài nguyên nền khi vận hành
+## 15. Checking Background Resources in Operations
 
-Các dấu hiệu nên theo dõi:
+Signs to monitor:
 
-- Số thread tăng dần sau mỗi lần deploy hoặc reload context.
-- Scheduled task bắt đầu trễ so với lịch.
-- Queue hoặc số task chờ tăng liên tục.
-- Job duration tăng, vượt chu kỳ hoặc vượt shutdown timeout.
-- Push exporter báo lỗi gửi, retry kéo dài hoặc buffer tăng.
-- Scrape duration tăng khi số meter/series tăng.
-- Application shutdown bị kéo dài hoặc process bị kill trước khi hoàn tất.
-- Registry vẫn được truy cập sau khi context đã đóng.
+- Thread count steadily rising after every deployment or context reload.
+- Scheduled tasks starting late relative to their schedule.
+- Queues or pending task counts growing continuously.
+- Job durations growing, exceeding their period or exceeding the shutdown timeout.
+- Push exporters reporting send failures, prolonged retries, or growing buffers.
+- Scrape duration increasing as meter/series counts grow.
+- Application shutdown dragging out or processes getting killed before completion.
+- Registry still being accessed after the context has closed.
 
-Đặt thread name rõ ràng như `application-jobs-` hoặc tên do exporter cung cấp để phân biệt thread trong thread dump. Có thể dùng binder phù hợp để theo dõi executor metrics, nhưng cần tránh instrument chính scheduler bằng một job quá dày làm tăng thêm tải.
+Set clear thread names such as `application-jobs-` or exporter-provided names to distinguish threads in thread dumps. You can use an appropriate binder to track executor metrics, while avoiding instrumenting the scheduler itself with an overly frequent job that adds load.
 
-Khi một job chạy chậm, kiểm tra cả thời gian xử lý, queue wait, downstream latency và lock contention. Chỉ tăng pool size có thể làm nhiều công việc đồng thời tranh CPU hoặc database hơn mà không giải quyết nguyên nhân.
+When a job slows down, check processing time, queue wait time, downstream latency, and lock contention. Simply increasing pool size may cause more concurrent work to contend for CPU or the database without fixing the root cause.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-- **Nhầm scrape interval với push registry step:** hai lịch thuộc hai phía khác nhau.
-- **Tạo scheduler riêng cho từng meter:** lãng phí thread và làm lifecycle phức tạp.
-- **Tạo registry trong mỗi job:** meter bị phân mảnh và tài nguyên khó thu hồi.
-- **Để scheduled task chạy trên mọi replica dù chỉ cần một lần:** side effect bị lặp.
-- **Dùng fixedRate cho job dài mà không có chính sách overlap:** task có thể bị trễ hoặc bị submit chồng qua executor khác.
-- **Không theo dõi task bị bỏ qua:** lịch có thể không đạt tần suất mong muốn mà dashboard không thể hiện.
-- **Dùng Gauge với object không còn reference mạnh:** giá trị Gauge có thể mất nguồn dữ liệu.
-- **Đóng registry trước khi job dừng:** lần ghi cuối có thể thất bại hoặc bị mất.
-- **Giả định close luôn flush:** dữ liệu cuối có thể chưa được gửi tùy implementation.
-- **Đóng cùng executor từ nhiều bean:** component khác có thể mất tài nguyên đang dùng.
-- **Không dành shutdown timeout:** orchestrator có thể kill process trước khi flush và đóng tài nguyên.
-- **Nuốt lỗi scheduled task:** job ngừng tạo kết quả nhưng không có tín hiệu vận hành rõ ràng.
+- **Confusing scrape interval with push registry step:** the two schedules belong to opposite sides.
+- **Creating a separate scheduler per meter:** wastes threads and complicates lifecycles.
+- **Creating a registry inside every job:** fragments meters and makes resource cleanup difficult.
+- **Letting scheduled tasks run on all replicas when only once is needed:** side effects repeat.
+- **Using `fixedRate` for long jobs without an overlap policy:** tasks may fall behind or overlap through another executor.
+- **Not monitoring skipped tasks:** schedules may miss their target cadence without dashboards showing it.
+- **Using a `Gauge` on an object without a strong reference:** the Gauge value can lose its data source.
+- **Closing the registry before jobs stop:** final writes may fail or be lost.
+- **Assuming `close()` always flushes:** final data may remain unsent depending on implementation.
+- **Shutting down the same executor from multiple beans:** another component may lose a resource still in use.
+- **Omitting shutdown timeouts:** the orchestrator may kill the process before flushing and closing resources.
+- **Swallowing scheduled task errors:** jobs stop producing results with no clear operational signal.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Phân biệt push registry schedule, pull scrape và application scheduling.
-- [ ] Chọn registry step/export interval theo backend và độ trễ mong muốn.
-- [ ] Không tạo push scheduler cho Prometheus pull chỉ để scrape.
-- [ ] Dùng scheduler/executor có vòng đời cấp ứng dụng.
-- [ ] Chọn pool size và chính sách queue/rejection phù hợp.
-- [ ] Dùng fixedDelay, fixedRate hoặc cron theo semantics công việc.
-- [ ] Đo duration, completed, failed và skipped cho background job.
-- [ ] Kiểm soát overlap trong instance và duplicate giữa các replica.
-- [ ] Dùng distributed lock, leader election hoặc partitioning khi job toàn cục.
-- [ ] Giữ reference của Gauge source và tránh scheduler chỉ để đọc Gauge.
-- [ ] Để Spring quản lý MeterRegistry bean do Boot tạo.
-- [ ] Đóng custom registry đúng một lần theo ownership.
-- [ ] Dừng job trước khi đóng registry và exporter.
-- [ ] Flush cuối chỉ khi implementation hỗ trợ và còn thời gian.
-- [ ] Kiểm tra thread, queue, exporter failure và shutdown duration.
+- [ ] Distinguish push registry schedules, pull scrapes, and application scheduling.
+- [ ] Choose registry step/export intervals based on backend and desired latency.
+- [ ] Do not create a push scheduler for Prometheus pull just for scraping.
+- [ ] Use schedulers/executors with application-level lifecycles.
+- [ ] Choose appropriate pool sizes and queue/rejection policies.
+- [ ] Use `fixedDelay`, `fixedRate`, or `cron` according to job semantics.
+- [ ] Measure duration, completed, failed, and skipped counts for background jobs.
+- [ ] Control overlap within an instance and duplicates across replicas.
+- [ ] Use distributed locks, leader election, or partitioning for global jobs.
+- [ ] Retain references to Gauge sources and avoid schedulers solely to read Gauges.
+- [ ] Let Spring manage Boot's auto-configured `MeterRegistry` bean.
+- [ ] Close custom registries exactly once according to ownership.
+- [ ] Stop jobs before closing registries and exporters.
+- [ ] Perform final flushes only when supported by the implementation and within time budgets.
+- [ ] Monitor threads, queues, exporter failures, and shutdown duration.
 
-Quản lý lịch gửi và tài nguyên nền là một phần của vận hành metrics. Push registry cần publisher theo step, Prometheus pull chỉ cần endpoint được scrape, còn job nghiệp vụ thuộc scheduler của ứng dụng. Dùng chung tài nguyên có giới hạn, đo trạng thái job, kiểm soát chạy trùng và dừng công việc trước khi đóng MeterRegistry để tránh rò rỉ thread, mất dữ liệu cuối hoặc ghi meter sau shutdown.
-
-
-
+Managing publishing schedules and background resources is part of metrics operations. Push registries require step-based publishers, Prometheus pull only needs a scrapeable endpoint, and business jobs belong to the application scheduler. Share bounded resources, measure job status, control duplicate execution, and stop work before closing `MeterRegistry` to avoid thread leaks, lost final data, or recording meters after shutdown.

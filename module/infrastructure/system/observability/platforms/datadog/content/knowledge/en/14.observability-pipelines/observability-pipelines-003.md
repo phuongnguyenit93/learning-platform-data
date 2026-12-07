@@ -1,186 +1,186 @@
-# Kết nối source, processor và destination được hỗ trợ
+# Connecting Supported Sources, Processors, and Destinations
 
-Một Observability Pipeline có thể nhìn rất đơn giản trên canvas: nguồn dữ liệu, một vài bước xử lý và nơi nhận. Tuy nhiên, nối được các khối chưa đủ để chứng minh dữ liệu đi đúng đường và giữ đúng ý nghĩa.
+An Observability Pipeline can look very simple on a canvas: a data source, a few processing steps, and a receiver. However, connecting the blocks is not enough to prove data travels the right path and keeps the right meaning.
 
-Bài này hướng dẫn chọn thành phần được hỗ trợ, kiểm tra hợp đồng dữ liệu giữa các thành phần và xác nhận một luồng log hoạt động từ đầu tới cuối. Ví dụ chính dùng **Datadog Agent → Edit Fields → Datadog Logs** trong môi trường lab.
+This lesson walks through selecting supported components, checking the data contract between components, and verifying a log flow from end to end. The main example uses **Datadog Agent → Edit Fields → Datadog Logs** in a lab environment.
 
-Observability Pipelines Worker chạy trong hạ tầng của tổ chức để thu nhận, xử lý và định tuyến dữ liệu. Giao diện Datadog dùng để cấu hình và quản lý pipeline; dữ liệu đi qua Worker theo triển khai đã chọn. [Tài liệu Observability Pipelines](https://docs.datadoghq.com/observability_pipelines/)
+The Observability Pipelines Worker runs in the organization's infrastructure to ingest, process, and route data. The Datadog UI is used to configure and manage the pipeline; data flows through the Worker according to the chosen deployment. [Observability Pipelines Documentation](https://docs.datadoghq.com/observability_pipelines/)
 
-Các hostname, tên pipeline và sự kiện dưới đây là minh họa. Bài không cài Worker, đổi Agent hoặc gửi dữ liệu thật.
+Hostnames, pipeline names, and events below are illustrative. This lesson does not install a Worker, modify an Agent, or send real data.
 
-## 1. Hiểu hợp đồng giữa ba loại thành phần
+## 1. Understanding the contract across three component types
 
-| Thành phần | Vai trò | Những điều phải xác định |
+| Component | Role | What must be specified |
 |---|---|---|
-| Source | Nhận dữ liệu vào Worker | Loại tín hiệu, giao thức, địa chỉ, xác thực, định dạng |
-| Processor | Biến đổi hoặc quyết định xử lý sự kiện | Trường đầu vào, filter, thứ tự, kiểu dữ liệu và đầu ra |
-| Destination | Gửi dữ liệu ra khỏi Worker | Hệ thống đích, schema, endpoint, quyền ghi, cách kiểm chứng |
+| Source | Receives data into the Worker | Signal type, protocol, address, authentication, format |
+| Processor | Transforms or decides how to handle events | Input fields, filter, order, data types, and output |
+| Destination | Sends data out of the Worker | Target system, schema, endpoint, write permissions, verification method |
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng lab"] --> B["Datadog Agent"]
+    A["Lab application"] --> B["Datadog Agent"]
     B --> C["Worker: Datadog Agent source"]
-    C --> D["Edit Fields: thêm pipeline_lab"]
+    C --> D["Edit Fields: add pipeline_lab"]
     D --> E["Datadog Logs destination"]
     E --> F["Datadog Log Management"]
 ```
 
-Một cạnh trong sơ đồ biểu diễn ý định truyền dữ liệu. Để cạnh đó hoạt động, cần cả cấu hình hợp lệ lẫn đường mạng, thông tin xác thực và dữ liệu tương thích.
+An edge in the diagram represents data-transfer intent. For that edge to work, you need valid configuration as well as network reachability, authentication credentials, and compatible data.
 
-Ba trạng thái khác nhau cần phân biệt:
+Three distinct states must be kept separate:
 
 ```text
-Đã dựng cấu hình
-Đã triển khai cấu hình tới Worker
-Đã quan sát dữ liệu phù hợp ở đích
+Configuration built
+Configuration deployed to Worker
+Expected data observed at destination
 ```
 
-Không gộp chúng thành một câu “pipeline đã chạy” khi mới hoàn thành bước đầu.
+Do not merge them into a single statement like "the pipeline is running" when only the first step is done.
 
-## 2. Chọn thành phần theo danh mục hiện tại
+## 2. Choosing components from the current catalog
 
-Danh mục source có các lựa chọn như Datadog Agent, Kafka, Fluentd/Fluent Bit, HTTP và OpenTelemetry. Danh mục destination có các đích như Datadog Logs, Kafka, các hệ thống lưu trữ cloud và công cụ phân tích khác. Cần chọn đúng loại tín hiệu và tài liệu của từng connector. [Danh mục Sources](https://docs.datadoghq.com/observability_pipelines/sources/), [Danh mục Destinations](https://docs.datadoghq.com/observability_pipelines/destinations/)
+The source catalog includes options such as Datadog Agent, Kafka, Fluentd/Fluent Bit, HTTP, and OpenTelemetry. The destination catalog includes targets such as Datadog Logs, Kafka, cloud storage systems, and other analytics tools. You must match the right signal type and review each connector's documentation. [Sources Catalog](https://docs.datadoghq.com/observability_pipelines/sources/), [Destinations Catalog](https://docs.datadoghq.com/observability_pipelines/destinations/)
 
-Đánh giá một kết nối qua các câu hỏi:
+Evaluate a connection using these questions:
 
-| Khía cạnh | Câu hỏi kiểm tra |
+| Aspect | Verification question |
 |---|---|
-| Loại tín hiệu | Thành phần này hỗ trợ logs, metrics hay một loại dữ liệu khác? |
-| Phiên bản | Worker đang chạy có hỗ trợ lựa chọn hoặc tùy chọn cần dùng không? |
-| Giao thức | Bên gửi dùng đúng giao thức source nhận không? |
-| Định dạng | Payload có đúng cấu trúc mà source giải mã được không? |
-| Xác thực | Worker và hệ thống đích có dùng đúng cơ chế được connector hỗ trợ không? |
-| Quyền | Có quyền nhận, đọc hoặc ghi đúng tài nguyên không? |
-| Ngữ nghĩa | Một event đầu vào sẽ trở thành gì sau xử lý? |
-| Kiểm chứng | Có cách nhận diện event đó ở đầu ra không? |
+| Signal type | Does this component support logs, metrics, or another data type? |
+| Version | Does the running Worker support the required option or setting? |
+| Protocol | Does the sender use the exact protocol the source accepts? |
+| Format | Does the payload match the structure the source can decode? |
+| Authentication | Do the Worker and target system use a mechanism supported by the connector? |
+| Permissions | Are permissions present to receive, read, or write the right resources? |
+| Semantics | What will an input event become after processing? |
+| Verification | Is there a way to identify that event in the output? |
 
-Không suy ra khả năng tương thích chỉ vì hai sản phẩm đều có HTTP hoặc đều có chữ JSON.
+Do not infer compatibility just because two products both mention HTTP or both mention JSON.
 
-Ví dụ, một endpoint nhận giao thức riêng của Agent không phải endpoint nhận tùy ý mọi JSON do một HTTP client gửi tới. Nếu dùng một nguồn tổng quát, phải cấu hình theo hợp đồng của chính nguồn đó.
+For example, an endpoint accepting the Agent's proprietary protocol is not an endpoint for arbitrary JSON sent by any HTTP client. If you use a generic source, you must configure it according to that source's own contract.
 
-### Chú ý cách thu thập thực tế
+### Note on actual collection paths
 
-Nếu dữ liệu được thu qua OpenTelemetry Collector đi kèm Datadog Agent, tài liệu hướng dẫn dùng OpenTelemetry source cho đường đó. Không chọn Datadog Agent source chỉ vì trên máy cũng có Datadog Agent. [Tài liệu Datadog Agent Source](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/)
+If data is collected via an OpenTelemetry Collector bundled with the Datadog Agent, the documentation instructs using the OpenTelemetry source for that path. Do not select the Datadog Agent source simply because the Datadog Agent is also on the host. [Datadog Agent Source Documentation](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/)
 
-Trong bài, giả định đang dùng đường thu thập log thông thường của Agent và source tương ứng được Worker hiện tại hỗ trợ.
+In this lesson, assume the standard Agent log collection path is used and the corresponding source is supported by the current Worker.
 
-## 3. Lập kế hoạch cho một luồng tối thiểu
+## 3. Planning a minimal flow
 
-Mục tiêu lab:
+Lab objective:
 
-> Một log từ Agent đi qua Worker, được thêm thuộc tính nhận diện bằng processor, rồi xuất hiện trong Datadog Logs với message ban đầu còn đọc được.
+> A log from the Agent passes through the Worker, gets an identifying attribute added by a processor, and appears in Datadog Logs with its original message still readable.
 
-Cấu hình mục tiêu:
+Target configuration:
 
-| Hạng mục | Giá trị minh họa |
+| Item | Illustrative value |
 |---|---|
 | Pipeline | `lab-agent-to-datadog` |
-| Source | Datadog Agent cho logs |
-| Địa chỉ Worker phía Agent truy cập | `opw.lab.internal:8282` |
-| Processor | Edit Fields, thao tác Add field |
-| Filter processor | `*` trong luồng lab tối thiểu |
-| Thuộc tính thêm | `pipeline_lab` |
-| Giá trị | `connect-v1` |
+| Source | Datadog Agent for logs |
+| Worker address accessed by Agent | `opw.lab.internal:8282` |
+| Processor | Edit Fields, Add field operation |
+| Processor filter | `*` in the minimal lab flow |
+| Added attribute | `pipeline_lab` |
+| Value | `connect-v1` |
 | Destination | Datadog Logs |
-| Message nhận diện | `OPWLABCONNECT42` |
+| Identifying message | `OPWLABCONNECT42` |
 
-Bắt đầu với một processor không làm mất dữ liệu giúp kiểm tra kết nối trước khi thêm parse, filter hoặc sampling.
+Starting with a non-destructive processor lets you verify connectivity before adding parsing, filtering, or sampling.
 
-Không nên cùng lúc:
+Do not simultaneously:
 
-- Đổi nguồn thu thập.
-- Thêm nhiều bước đổi schema.
-- Loại một phần dữ liệu.
-- Gửi ra nhiều đích.
-- Đổi toàn bộ tag và trường dành riêng.
+- Change the collection source.
+- Add multiple schema transformation steps.
+- Drop a subset of data.
+- Fan out to multiple destinations.
+- Change all tags and reserved fields.
 
-Khi có nhiều biến thay đổi, rất khó biết sự kiện biến mất vì kết nối, điều kiện filter hay biến đổi dữ liệu.
+When multiple variables change at once, it is very hard to tell whether events disappeared due to connectivity, filter conditions, or data transformation.
 
-### Ghi trạng thái trước khi chuyển tuyến
+### Record state before rerouting
 
-Trước khi hướng Agent qua Worker, ghi:
+Before pointing the Agent through the Worker, record:
 
 ```text
-Agent đang gửi đi đâu?
-Luồng lab có những loại log nào?
-Đích Datadog thuộc tổ chức/site nào?
-Worker nào sẽ nhận cấu hình?
-Phiên bản Worker và phiên bản cấu hình là gì?
-Có đường gửi trực tiếp nào vẫn chạy song song không?
+Where is the Agent currently sending?
+Which log types are in the lab stream?
+Which Datadog organization/site is the destination?
+Which Worker will receive the configuration?
+What are the Worker version and configuration version?
+Is any direct send path still running in parallel?
 ```
 
-Điều này giúp nhận ra dữ liệu trùng khi cùng một sự kiện đi hai đường.
+This helps spot duplicate data when the same event travels two paths.
 
-## 4. Phân biệt địa chỉ lắng nghe và địa chỉ kết nối
+## 4. Distinguishing listen addresses from connection addresses
 
-Hai địa chỉ thường bị nhầm:
+Two addresses are frequently confused:
 
-| Loại | Ví dụ | Ai dùng |
+| Type | Example | Who uses it |
 |---|---|---|
-| Bind address | `0.0.0.0:8282` | Worker dùng để mở listener trong môi trường của nó |
-| URL kết nối | `http://opw.lab.internal:8282` | Agent dùng để tìm tới Worker |
+| Bind address | `0.0.0.0:8282` | Used by the Worker to open a listener in its environment |
+| Connection URL | `http://opw.lab.internal:8282` | Used by the Agent to reach the Worker |
 
-`0.0.0.0` trong bind address không phải hostname để mọi Agent đưa vào URL gửi dữ liệu.
+`0.0.0.0` in a bind address is not a hostname for every Agent to put in its outbound URL.
 
-Nếu Worker chạy trong container hoặc Kubernetes, cần xét thêm:
+If the Worker runs in a container or Kubernetes, also consider:
 
 ```text
-Cổng trong Worker
-Cổng được publish hoặc service port
-DNS mà Agent phân giải được
-Đường mạng từ Agent tới listener
-Load balancer, nếu có
-Giao thức HTTP hoặc HTTPS phù hợp cấu hình TLS
+Port inside the Worker
+Published port or service port
+DNS resolvable by the Agent
+Network path from the Agent to the listener
+Load balancer, if any
+HTTP or HTTPS scheme matching TLS configuration
 ```
 
-Một Worker có listener nội bộ hoạt động nhưng chưa được service hoặc firewall cho phép truy cập vẫn chưa nhận được log từ Agent khác máy.
+A Worker with an active internal listener that is not yet exposed by a service or firewall still will not receive logs from an Agent on another machine.
 
-### Endpoint phía source khác endpoint phía destination
+### Source-side endpoints differ from destination-side endpoints
 
-Trong ví dụ:
+In the example:
 
 ```text
 Agent → Worker:
 opw.lab.internal:8282
 
 Worker → Datadog:
-endpoint intake của Datadog site và cấu hình tương ứng
+intake endpoint for the corresponding Datadog site and configuration
 ```
 
-Không đặt URL intake Datadog vào ô bind address của source. Cũng không đặt địa chỉ Worker làm đích Datadog Logs rồi kỳ vọng dữ liệu tự chuyển sang cloud.
+Do not put a Datadog intake URL into the source's bind address field. Similarly, do not set the Worker's address as the Datadog Logs destination and expect data to automatically forward to the cloud.
 
-Ví dụ URL HTTP trong bài dành cho đường lab đã được tổ chức xác định. Khi triển khai có TLS, dùng scheme, chứng chỉ và hostname khớp cấu hình; kiểm tra theo tài liệu connector thay vì chỉ đổi chữ http thành https.
+The HTTP URL example in this lesson is for an organization-defined lab path. When deploying with TLS, use the scheme, certificates, and hostname matching your configuration; check the connector documentation instead of just changing `http` to `https`.
 
-## 5. Tạo source Datadog Agent trên Worker
+## 5. Creating a Datadog Agent source on the Worker
 
-Source Datadog Agent nhận log từ Agent. Với biến môi trường mặc định, `DD_OP_SOURCE_DATADOG_AGENT_ADDRESS` xác định socket mà Worker lắng nghe. [Tài liệu Datadog Agent Source](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/#secret-defaults)
+The Datadog Agent source receives logs from the Agent. With default environment variables, `DD_OP_SOURCE_DATADOG_AGENT_ADDRESS` sets the socket on which the Worker listens. [Datadog Agent Source Documentation](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/#secret-defaults)
 
-Mô tả cấu hình lab:
+Lab configuration description:
 
 ```text
 Source type: Datadog Agent
 Signal: Logs
 Address identifier: SOURCE_DATADOG_AGENT_ADDRESS
-Giá trị lúc Worker chạy: 0.0.0.0:8282
+Runtime value on the Worker: 0.0.0.0:8282
 ```
 
-Khi dùng cơ chế secret identifiers trong giao diện, nhập tên định danh theo hướng dẫn, không nhập nhầm giá trị vào ô dành cho định danh. Giá trị thật được cung cấp cho Worker bằng phương thức triển khai đã chọn.
+When using secret identifiers in the UI, enter the identifier name per the instructions, and do not mistakenly enter the actual value in the identifier field. The real value is supplied to the Worker through the chosen deployment method.
 
-Sau khi cài hoặc cập nhật Worker, kiểm tra:
+After installing or updating the Worker, verify:
 
-1. Worker khởi động được.
-2. Listener mở ở địa chỉ và cổng dự kiến.
-3. DNS và mạng từ Agent tới listener hoạt động.
-4. Worker đã nhận đúng pipeline.
-5. Không có lỗi bind cổng hoặc lỗi cấu hình source.
+1. The Worker starts cleanly.
+2. The listener opens on the expected address and port.
+3. DNS and network reachability from the Agent to the listener work.
+4. The Worker received the right pipeline.
+5. There are no port bind errors or source configuration errors.
 
-Một cổng đang mở mới chứng minh một phần kết nối mạng. Cần gửi log đúng giao thức và xem source thực sự nhận event.
+An open port only proves part of the network connection. You must send logs using the right protocol and confirm the source actually receives events.
 
-## 6. Hướng Agent gửi log qua Worker
+## 6. Pointing the Agent to send logs through the Worker
 
-Đoạn cấu hình Agent minh họa theo tài liệu:
+Illustrative Agent configuration snippet per the documentation:
 
 ```yaml
 observability_pipelines_worker:
@@ -189,29 +189,29 @@ observability_pipelines_worker:
     url: "http://opw.lab.internal:8282"
 ```
 
-Sau khi cập nhật cấu hình Agent, áp dụng bằng quy trình restart hoặc triển khai phù hợp môi trường. [Tài liệu kết nối Agent tới Worker](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/#connect-the-datadog-agent-to-the-observability-pipelines-worker)
+After updating the Agent configuration, apply it using the restart or deployment procedure appropriate for your environment. [Connect the Agent to the Worker Documentation](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/#connect-the-datadog-agent-to-the-observability-pipelines-worker)
 
-Đây là trích đoạn cho đường logs, không phải một file cấu hình Agent đầy đủ. Giữ các phần khác theo cấu hình thực tế của lab.
+This is an excerpt for the logs path, not a complete Agent configuration file. Keep other sections according to your actual lab configuration.
 
-Kiểm tra ở phía Agent:
+Check on the Agent side:
 
-- Đã thu được dòng log thử từ nguồn ứng dụng chưa?
-- Cấu hình mới có thực sự được nạp không?
-- URL trỏ tới Worker, không phải hostname cũ?
-- Nếu có load balancer, cổng và giao thức có khớp không?
-- Có lỗi kết nối, TLS hoặc xác thực không?
+- Have test log lines been collected from the application source?
+- Was the new configuration actually loaded?
+- Does the URL point to the Worker rather than an old hostname?
+- If there is a load balancer, do the port and protocol match?
+- Are there any connection, TLS, or authentication errors?
 
-### Tránh tự thu lại telemetry của Worker
+### Avoid re-collecting the Worker's own telemetry
 
-Với Agent trong container, tài liệu yêu cầu loại log Observability Pipelines khỏi đường thu thập tương ứng để tránh trùng, vì Worker tự gửi telemetry của nó tới Datadog. Sử dụng cấu hình exclude phù hợp với Docker hoặc Helm theo hướng dẫn. [Tài liệu Datadog Agent Source](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/)
+For Agents running in containers, the documentation requires excluding Observability Pipelines logs from the corresponding collection path to avoid duplication, because the Worker sends its own telemetry to Datadog. Use the appropriate exclude configuration for Docker or Helm as documented. [Datadog Agent Source Documentation](https://docs.datadoghq.com/observability_pipelines/sources/datadog_agent/)
 
-Khi kiểm chứng, dùng một message lab riêng biệt để không nhầm log ứng dụng với log nội bộ của Worker.
+During verification, use a distinct lab message so application logs are not confused with internal Worker logs.
 
-## 7. Thêm processor và xác định đầu ra mong muốn
+## 7. Adding a processor and defining expected output
 
-Edit Fields hỗ trợ thêm, xóa và đổi tên trường. Thao tác Add field lưu giá trị dưới dạng chuỗi; nếu trường đã tồn tại, Worker ghi lỗi và giữ giá trị cũ. [Tài liệu Edit Fields Processor](https://docs.datadoghq.com/observability_pipelines/processors/edit_fields/)
+Edit Fields supports adding, removing, and renaming fields. The Add field operation stores values as strings; if the field already exists, the Worker logs an error and keeps the old value. [Edit Fields Processor Documentation](https://docs.datadoghq.com/observability_pipelines/processors/edit_fields/)
 
-Cấu hình cho bài tập:
+Configuration for the exercise:
 
 ```text
 Processor: Edit Fields
@@ -221,7 +221,7 @@ Field: pipeline_lab
 Value: connect-v1
 ```
 
-Ví dụ một phần event tại Worker trước xử lý:
+Example partial event at the Worker before processing:
 
 ```json
 {
@@ -232,9 +232,9 @@ Ví dụ một phần event tại Worker trước xử lý:
 }
 ```
 
-Đây là mô hình event để đọc hiểu, không phải payload giao thức dùng để tự gửi trực tiếp vào source.
+This is an event model for comprehension, not a protocol payload to send directly to the source.
 
-Đầu ra mong muốn sau processor:
+Expected output after the processor:
 
 ```json
 {
@@ -246,54 +246,54 @@ Ví dụ một phần event tại Worker trước xử lý:
 }
 ```
 
-Thuộc tính mới là dấu hiệu cho biết event đã đi qua bước xử lý mong muốn. Chỉ tìm được message mà không có thuộc tính chưa đủ chứng minh nó đã đi đúng nhánh; message có thể đến từ đường gửi khác.
+The new attribute proves the event went through the intended processing step. Finding only the message without the attribute does not prove it took the right branch; the message could have come from another send path.
 
-### Filter của processor thường không phải lệnh loại log
+### A processor filter is usually not a log-drop command
 
-Với phần lớn processor, filter xác định event nào được biến đổi; event không khớp tiếp tục đi tới bước sau mà không bị xử lý bởi processor đó.
+For most processors, the filter specifies which events are transformed; unmatched events continue to the next step without being processed by that processor.
 
-Filter Processor là trường hợp riêng: chỉ event khớp query được gửi tiếp, event không khớp bị loại. [Tài liệu Filter Processor](https://docs.datadoghq.com/observability_pipelines/processors/filter/)
+Filter Processor is the specific exception: only events matching the query are forwarded, while unmatched events are dropped. [Filter Processor Documentation](https://docs.datadoghq.com/observability_pipelines/processors/filter/)
 
-Ví dụ:
+Example:
 
-| Cấu hình | Event không khớp |
+| Configuration | Unmatched event |
 |---|---|
-| Add field chỉ áp dụng cho service A | Tiếp tục, không có trường được thêm bởi bước đó |
-| Filter Processor chỉ giữ service A | Không đi tiếp trong đường xử lý đó |
+| Add field applied only to service A | Continues without the field added by that step |
+| Filter Processor keeping only service A | Does not proceed further down that processing path |
 
-Nhầm hai cơ chế này có thể làm một nhánh tiếp tục gửi dữ liệu chưa được xử lý như mong muốn.
+Confusing these two mechanisms can cause a branch to keep sending data that was not processed as intended.
 
-## 8. Đọc schema và query theo đúng vị trí trong pipeline
+## 8. Reading schemas and queries for the exact pipeline stage
 
-Event trong Worker chưa chắc có cấu trúc giống khi nhìn ở Log Explorer.
+An event inside the Worker does not necessarily have the same structure as when viewed in Log Explorer.
 
-Đặc biệt, nguồn Datadog Agent dùng các trường `ddsource` và `ddtags`; không tự thay chúng bằng `source` và `tags` trong filter của Worker. [Tài liệu Logs Search Syntax của Observability Pipelines](https://docs.datadoghq.com/observability_pipelines/search_syntax/logs/#ddsource-and-ddtags)
+In particular, the Datadog Agent source uses the fields `ddsource` and `ddtags`; do not substitute `source` and `tags` in Worker filters. [Observability Pipelines Logs Search Syntax Documentation](https://docs.datadoghq.com/observability_pipelines/search_syntax/logs/#ddsource-and-ddtags)
 
-Ví dụ filter phía Worker:
+Example Worker-side filter:
 
 ```text
 service:opw-lab
 ```
 
-Nếu đang kiểm tra một thuộc tính mới được thêm:
+If checking a newly added attribute:
 
 ```text
 pipeline_lab:connect-v1
 ```
 
-Query của Observability Pipelines dùng cú pháp thuộc tính được tài liệu của sản phẩm này mô tả. Cần đối chiếu phiên bản Worker, vì cú pháp filter đã có thay đổi giữa các phiên bản. [Tài liệu Logs Search Syntax](https://docs.datadoghq.com/observability_pipelines/search_syntax/logs/)
+Observability Pipelines queries use the attribute syntax described in that product's documentation. Cross-check your Worker version, as filter syntax has changed across versions. [Logs Search Syntax Documentation](https://docs.datadoghq.com/observability_pipelines/search_syntax/logs/)
 
-Ở phía Log Explorer, một thuộc tính tùy chỉnh thường được tìm theo cú pháp của Log Management, chẳng hạn:
+On the Log Explorer side, a custom attribute is typically searched with Log Management syntax, such as:
 
 ```text
 service:opw-lab @pipeline_lab:"connect-v1" OPWLABCONNECT42
 ```
 
-Không coi hai ô query ở hai sản phẩm là một nơi duy nhất có thể sao chép mọi cú pháp qua lại.
+Do not treat the two query bars across two products as a single place where all syntax can be copy-pasted back and forth.
 
-### Khi thêm Parse JSON
+### When adding Parse JSON
 
-Giả sử message ban đầu là chuỗi JSON:
+Suppose the original message is a JSON string:
 
 ```json
 {
@@ -301,9 +301,9 @@ Giả sử message ban đầu là chuỗi JSON:
 }
 ```
 
-Parse JSON trên trường `message` chuyển nội dung đó thành object nằm tại chính trường `message`, không mặc nhiên làm phẳng mọi thuộc tính lên gốc. [Tài liệu Parse JSON Processor](https://docs.datadoghq.com/observability_pipelines/processors/parse_json/)
+Parse JSON on the `message` field turns that content into an object located at the `message` field itself, rather than automatically flattening all attributes to the root. [Parse JSON Processor Documentation](https://docs.datadoghq.com/observability_pipelines/processors/parse_json/)
 
-Đầu ra về mặt cấu trúc:
+Structural output:
 
 ```json
 {
@@ -314,137 +314,137 @@ Parse JSON trên trường `message` chuyển nội dung đó thành object nằ
 }
 ```
 
-Một processor chạy sau phải tham chiếu đúng đường dẫn, ví dụ `message.event_name`, hoặc có bước chuyển trường được thiết kế rõ.
+A subsequent processor must reference the exact path, such as `message.event_name`, or have an explicitly designed field-moving step.
 
-Nếu muốn message cuối cùng là chuỗi dễ đọc, cần thiết kế bước tiếp theo phù hợp. Không thêm parser rồi giả định mọi destination và pipeline phía sau đều chấp nhận cùng cách dùng trường message.
+If you want the final message to be a readable string, design the subsequent step accordingly. Do not add a parser and assume every downstream destination and pipeline accepts the same usage of the `message` field.
 
-## 9. Thứ tự processor là một phần của hợp đồng
+## 9. Processor order is part of the contract
 
-Các processor thực hiện theo thứ tự; bước sau nhận kết quả từ các bước trước. [Tài liệu Processors](https://docs.datadoghq.com/observability_pipelines/processors/)
+Processors execute in order; later steps receive the output of earlier steps. [Processors Documentation](https://docs.datadoghq.com/observability_pipelines/processors/)
 
-Ví dụ:
+Example:
 
 ```text
-Chuỗi JSON trong message
+JSON string in message
     → Parse JSON
-    → đọc message.event_name
-    → đổi hoặc bổ sung trường cần dùng
-    → gửi destination
+    → read message.event_name
+    → rename or add needed fields
+    → send to destination
 ```
 
-Nếu lọc `message.event_name` trước khi parse, trường đó có thể chưa tồn tại. Nếu xóa một trường trước rồi mới dựa vào nó để chọn nhánh, quyết định ở bước sau cũng thay đổi.
+If you filter on `message.event_name` before parsing, that field may not exist yet. If you delete a field first and later rely on it to select a branch, the downstream decision also changes.
 
-Khi thêm mỗi processor, xác định:
+When adding each processor, determine:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Nó cần trường nào? | `message.event_name` |
-| Trường đó đã tồn tại ở bước này chưa? | Chỉ có sau Parse JSON |
-| Nó thay đổi kiểu dữ liệu nào? | Message từ chuỗi thành object |
-| Nó có thể giảm số event không? | Filter, sampling hoặc reduce tùy cấu hình |
-| Nó có thể làm tăng số event không? | Tùy processor và thiết kế |
-| Đích có cần trường cũ không? | Cần message hoặc metadata để đọc và định tuyến |
+| Which fields does it need? | `message.event_name` |
+| Do those fields already exist at this step? | Only after Parse JSON |
+| Which data types does it change? | `message` from string to object |
+| Can it reduce event count? | Filter, sampling, or reduce depending on configuration |
+| Can it increase event count? | Depends on processor and design |
+| Does the destination need old fields? | Needs `message` or metadata for reading and routing |
 
-Với luồng lab đầu tiên, chỉ dùng Add field để giảm số giả định phải kiểm tra. Sau khi xác nhận kết nối, thêm từng bước và cập nhật đầu ra mong muốn.
+For the first lab flow, use only Add field to reduce the number of assumptions to test. After confirming connectivity, add steps one by one and update the expected output.
 
-## 10. Chọn destination theo mục đích, không chỉ theo tên hệ thống
+## 10. Choosing a destination by purpose, not just system name
 
-Datadog Logs destination gửi log đã xử lý vào Datadog Log Management. Cần đối chiếu tổ chức, site và cấu hình triển khai Worker để biết dữ liệu đang đi tới đâu. [Tài liệu Datadog Logs Destination](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/)
+The Datadog Logs destination sends processed logs into Datadog Log Management. Cross-check the organization, site, and Worker deployment configuration to know where data is going. [Datadog Logs Destination Documentation](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_logs/)
 
-Trong lab, chọn một tổ chức và một đường gửi đã xác định. Chưa cần mở rộng sang nhiều tổ chức.
+In the lab, pick one organization and one defined delivery path. There is no need to expand to multiple organizations yet.
 
-Một số lựa chọn có tên gần nhau nhưng khác mục tiêu:
+Some options have similar names but different purposes:
 
-| Mục tiêu | Connector cần xem |
+| Goal | Connector to examine |
 |---|---|
-| Đưa log vào Log Management | Datadog Logs |
-| Gửi dữ liệu tới một hệ thống Kafka | Kafka destination |
-| Ghi file theo định dạng thông thường lên S3 | Amazon S3 destination |
-| Tạo archive ở định dạng Datadog có thể dùng lại | Datadog Archives destination |
+| Send logs into Log Management | Datadog Logs |
+| Send data to a Kafka system | Kafka destination |
+| Write files in standard formats to S3 | Amazon S3 destination |
+| Create archives in reusable Datadog format | Datadog Archives destination |
 
-Datadog Archives destination cung cấp định dạng archive có thể rehydrate; Amazon S3 destination phục vụ các định dạng như JSON hoặc Parquet. Không suy ra một object bất kỳ trong S3 tự trở thành Datadog archive có thể tìm hoặc rehydrate. [Tài liệu Datadog Archives Destination](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_archives/)
+The Datadog Archives destination provides an archive format that can be rehydrated; the Amazon S3 destination serves formats like JSON or Parquet. Do not assume any object in S3 automatically becomes a Datadog archive that can be searched or rehydrated. [Datadog Archives Destination Documentation](https://docs.datadoghq.com/observability_pipelines/destinations/datadog_archives/)
 
-### Kiểm tra lại xử lý phía sau destination
+### Check processing downstream of the destination
 
-Log đã tới Datadog còn có thể chịu pipeline, index filter, exclusion và chính sách truy vấn ở đó.
+Logs arriving in Datadog can still undergo pipelines, index filters, exclusions, and query policies there.
 
-Bởi vậy:
+Therefore:
 
 ```text
-Worker đã gửi
+Worker sent it
 ≠
-Mọi người đều tìm được log trong mọi index
+Everyone can find the log in every index
 ```
 
-Khi có tag hoặc hành vi dành riêng cho đường Agent và Observability Pipelines trong tổ chức, đối chiếu tài liệu destination và các cấu hình phía Log Management trước khi chuyển tuyến. Đừng chỉ kiểm tra source rồi bỏ qua những bước sau intake.
+When the organization has tags or behaviors specific to Agent versus Observability Pipelines paths, review the destination documentation and Log Management configurations before rerouting. Do not check only the source and ignore post-intake steps.
 
-## 11. Cung cấp định danh và giá trị cấu hình đúng chỗ
+## 11. Providing identifiers and configuration values in the right place
 
-Một pipeline thường có hai nhóm cấu hình:
+A pipeline typically has two configuration groups:
 
-| Nhóm | Ví dụ | Nơi cần kiểm tra |
+| Group | Examples | Where to check |
 |---|---|---|
-| Định nghĩa pipeline | Source, processor, destination, filter | UI, API hoặc Terraform của pipeline |
-| Cấu hình chạy Worker | Pipeline ID, site, thông tin xác thực, giá trị endpoint | Môi trường triển khai Worker và cơ chế secrets |
+| Pipeline definition | Source, processor, destination, filter | Pipeline UI, API, or Terraform |
+| Worker runtime configuration | Pipeline ID, site, credentials, endpoint values | Worker deployment environment and secrets mechanism |
 
-Worker cần thông tin nhận diện pipeline và site phù hợp; hướng dẫn cài đặt cũng yêu cầu API key đáp ứng điều kiện Remote Configuration. [Tài liệu Install the Worker](https://docs.datadoghq.com/observability_pipelines/configuration/install_the_worker/)
+The Worker needs the right pipeline identifier and site; installation instructions also require an API key meeting Remote Configuration requirements. [Install the Worker Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/install_the_worker/)
 
-Không sao chép một lệnh cài của pipeline khác rồi chỉ sửa tên hiển thị. Pipeline ID mới quyết định Worker gắn với cấu hình nào.
+Do not copy an install command from another pipeline and only change the display name. The Pipeline ID determines which configuration the Worker binds to.
 
-### Secret identifier khác giá trị thực
+### Secret identifier vs. actual value
 
-Ví dụ:
+Example:
 
 ```text
-Định danh nhập khi cấu hình:
+Identifier entered during configuration:
 SOURCE_DATADOG_AGENT_ADDRESS
 
-Biến môi trường mặc định tương ứng:
+Corresponding default environment variable:
 DD_OP_SOURCE_DATADOG_AGENT_ADDRESS
 
-Giá trị lab của biến:
+Lab value of the variable:
 0.0.0.0:8282
 ```
 
-Cơ chế secrets cho phép Worker lấy giá trị từ giải pháp được hỗ trợ. Nếu chọn biến môi trường với định danh tùy chỉnh, tài liệu mô tả quy tắc đặt tên tương ứng cho Worker. [Tài liệu Secrets Management](https://docs.datadoghq.com/observability_pipelines/configuration/secrets_management/)
+Secrets management lets the Worker retrieve values from a supported solution. If you choose environment variables with custom identifiers, the documentation describes the corresponding naming rules for the Worker. [Secrets Management Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/secrets_management/)
 
-Một số endpoint không phải bí mật nhưng vẫn được cung cấp theo cùng cơ chế tham chiếu. Hãy đọc ý nghĩa từng ô trong giao diện thay vì suy từ chữ “address” hoặc “secret”.
+Some endpoints are not secrets yet are still supplied via the same reference mechanism. Read the meaning of each UI field rather than guessing from the words "address" or "secret".
 
-Nếu có nhiều source hay destination cùng loại nhưng cần giá trị khác nhau, dùng các định danh riêng theo hướng dẫn. Một biến mặc định không thể đại diện đồng thời cho hai endpoint khác nhau.
+If you have multiple sources or destinations of the same type needing different values, use distinct identifiers as documented. A single default variable cannot simultaneously represent two different endpoints.
 
-Không đưa API key hoặc password thật vào tài liệu bài tập, message log hay ảnh chụp dùng để bàn giao.
+Never put real API keys or passwords in exercise documents, log messages, or handover screenshots.
 
-## 12. Dựng và triển khai luồng lab trong giao diện
+## 12. Building and deploying the lab flow in the UI
 
-Datadog hỗ trợ cấu hình pipeline qua UI, API hoặc Terraform. Bài thực hành dùng UI để dễ quan sát đường dữ liệu. [Tài liệu Set Up Pipelines](https://docs.datadoghq.com/observability_pipelines/configuration/set_up_pipelines/)
+Datadog supports configuring pipelines via UI, API, or Terraform. This lab uses the UI to make the data path easy to observe. [Set Up Pipelines Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/set_up_pipelines/)
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Tạo pipeline log trong môi trường lab.
-2. Chọn source Datadog Agent.
-3. Xác định listener và cơ chế cung cấp giá trị lúc Worker chạy.
-4. Thêm Edit Fields vào nhóm processor.
-5. Dùng filter `*` và thêm `pipeline_lab=connect-v1`.
-6. Chọn Datadog Logs destination.
-7. Kiểm tra đường nối từ source qua processor tới destination.
-8. Hoàn tất phần cài Worker phù hợp nền tảng.
-9. Xác nhận Worker đang chạy đúng pipeline và cấu hình.
-10. Chuyển một Agent lab sang URL Worker.
-11. Tạo sự kiện thử và kiểm chứng kết quả.
+1. Create a logs pipeline in the lab environment.
+2. Select the Datadog Agent source.
+3. Define the listener and the mechanism providing the value at Worker runtime.
+4. Add Edit Fields in the processors group.
+5. Use filter `*` and add `pipeline_lab=connect-v1`.
+6. Select the Datadog Logs destination.
+7. Verify connections from source through processor to destination.
+8. Complete the Worker installation suitable for your platform.
+9. Verify the Worker is running the right pipeline and configuration.
+10. Point one lab Agent to the Worker URL.
+11. Generate test events and verify results.
 
-Cấu hình hiển thị trên canvas và cấu hình đang chạy cần được đối chiếu bằng trạng thái triển khai hoặc thông tin phiên bản phù hợp.
+The configuration shown on the canvas and the running configuration should be reconciled via deployment status or appropriate version info.
 
-Nếu dùng API hoặc Terraform sau này, bắt đầu từ schema hiện tại hoặc cấu hình được export từ sản phẩm. Không giả định một ví dụ YAML của phiên bản cũ còn là định dạng cấu hình đúng cho luồng đang dùng.
+If using the API or Terraform later, start from the current schema or a configuration exported from the product. Do not assume an older version's YAML example is still a valid configuration format for the current flow.
 
-### Khi đổi endpoint hoặc secrets
+### When changing endpoints or secrets
 
-Thay đổi giá trị môi trường source hoặc destination có thể cần cập nhật trực tiếp ở Worker. Tài liệu cập nhật pipeline nêu các thay đổi source, destination hoặc secrets tương ứng cần restart Worker để có hiệu lực. [Tài liệu Update Existing Pipelines](https://docs.datadoghq.com/observability_pipelines/configuration/update_existing_pipelines/)
+Changing source or destination environment values may require updating the Worker directly. Pipeline update documentation notes that changes to corresponding sources, destinations, or secrets require restarting the Worker to take effect. [Update Existing Pipelines Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/update_existing_pipelines/)
 
-Vì vậy, sau khi đổi endpoint, phải kiểm tra cả giá trị được triển khai lẫn trạng thái Worker sau áp dụng. Bấm lưu một ô trong UI chưa chứng minh tiến trình đã dùng endpoint mới.
+Therefore, after changing an endpoint, check both the deployed value and the Worker's status after applying. Clicking save on a UI field does not prove the running process is already using the new endpoint.
 
-## 13. Kiểm chứng bằng một tập sự kiện nhận diện được
+## 13. Verifying with an identifiable set of events
 
-Tạo một số dòng log thử qua nguồn mà Agent đang thu:
+Generate a few test log lines through the source the Agent is collecting from:
 
 ```text
 OPWLABCONNECT42 seq=1 kind=info
@@ -452,105 +452,105 @@ OPWLABCONNECT42 seq=2 kind=warning
 OPWLABCONNECT42 seq=3 kind=error
 ```
 
-Đây là nội dung thử, không phải lệnh gửi dữ liệu. Dùng nguồn log lab của ứng dụng để tạo từng dòng và xác nhận Agent đã đọc được.
+These are test contents, not data-sending commands. Use the application's lab log source to emit each line and confirm the Agent read it.
 
-Ở đích Datadog, tìm trong cửa sổ gần thời điểm thử:
+At the Datadog destination, search within a window close to the test time:
 
 ```text
 service:opw-lab OPWLABCONNECT42
 ```
 
-Sau đó kiểm tra thuộc tính:
+Then check the attribute:
 
 ```text
 service:opw-lab @pipeline_lab:"connect-v1" OPWLABCONNECT42
 ```
 
-Mục tiêu quan sát:
+Observation targets:
 
-| Kiểm tra | Ý nghĩa |
+| Check | Meaning |
 |---|---|
-| Message thử xuất hiện | Có dữ liệu phù hợp ở đích |
-| Có pipeline_lab đúng | Có bằng chứng bước Add field đã tác động |
-| Service còn đúng | Metadata phục vụ điều tra được giữ theo mong muốn |
-| Các seq dự kiến có mặt | Không bỏ sót rõ ràng trong tập thử |
-| Không có cùng seq lặp ngoài dự kiến | Chưa thấy dấu hiệu trùng trong phạm vi thử |
-| Timestamp và time range hợp lý | Không nhầm dữ liệu cũ hoặc cửa sổ khác |
+| Test message appears | Expected data reached the destination |
+| `pipeline_lab` is accurate | Evidence the Add field step took effect |
+| `service` remains accurate | Investigative metadata was preserved as intended |
+| Expected `seq` values present | No obvious drops in the test set |
+| No unexpected duplicate `seq` | No signs of duplication in the test scope |
+| Reasonable timestamps and time range | Not confusing old data or another window |
 
-Nếu source hoặc nhóm processor đang nhận các dữ liệu khác, tổng số event của component có thể lớn hơn ba. Dùng marker để phân biệt tập thử thay vì kỳ vọng mọi counter toàn pipeline phải bằng số dòng vừa tạo.
+If the source or processor group is receiving other data, total event counts on components may exceed three. Use markers to distinguish the test set rather than expecting every pipeline-wide counter to equal the number of lines just generated.
 
-### Kiểm tra các điểm dừng trong đường đi
+### Checking stops along the path
 
 ```text
-Ứng dụng đã ghi
-    → Agent đã đọc
-    → Source Worker nhận event
-    → Processor xử lý event phù hợp
-    → Destination gửi event
-    → Đích lưu hoặc cho phép tìm event
+Application wrote
+    → Agent read
+    → Worker source received event
+    → Processor handled matching event
+    → Destination sent event
+    → Destination stored or made event searchable
 ```
 
-Chỉ xác nhận được một điểm không chứng minh tất cả điểm sau đều hoàn tất.
+Confirming a single point does not prove all subsequent points completed.
 
-## 14. Dùng telemetry của component để khoanh vùng
+## 14. Using component telemetry to narrow down issues
 
-Các metric như `pipelines.component_received_events_total` và `pipelines.component_sent_events_total` giúp xem event vào và ra ở component. Có thể chia theo pipeline, Worker và component phù hợp. [Tài liệu Pipelines Usage Metrics](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
+Metrics such as `pipelines.component_received_events_total` and `pipelines.component_sent_events_total` show events entering and leaving components. They can be broken down by pipeline, Worker, and component as appropriate. [Pipelines Usage Metrics Documentation](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
 
-Tài liệu lưu ý metric kết thúc bằng `_total` báo số đếm cho từng khoảng, không phải một counter thô luôn tăng đơn điệu. Đọc metadata và kiểu metric trước khi tự áp dụng derivative hoặc rate. [Tài liệu Pipelines Usage Metrics](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
+The documentation notes that metrics ending in `_total` report interval counts rather than monotonically increasing raw counters. Check metadata and metric types before manually applying derivatives or rates. [Pipelines Usage Metrics Documentation](https://docs.datadoghq.com/observability_pipelines/monitoring_and_troubleshooting/pipeline_usage_metrics/)
 
-Ví dụ khoanh vùng:
+Narrowing-down examples:
 
-| Quan sát | Hướng điều tra tiếp |
+| Observation | Next investigation direction |
 |---|---|
-| Source không nhận event | Agent, DNS, listener, port, giao thức |
-| Source nhận nhưng processor không tác động | Filter, vị trí trường, thứ tự hoặc cấu hình chưa áp dụng |
-| Processor có đầu ra nhưng destination báo lỗi | Endpoint đích, quyền, xác thực, hạn mức |
-| Destination gửi nhưng Explorer không thấy | Site/tổ chức, thời gian, schema, index và quyền truy vấn |
-| Nhận nhiều hơn dự kiến | Đường gửi song song, replay, nhánh hoặc vòng thu thập |
-| Buffer tăng, gửi chậm | Khả năng xử lý, lỗi đích hoặc backpressure cần kiểm tra |
+| Source receives no events | Agent, DNS, listener, port, protocol |
+| Source receives, but processor has no effect | Filter, field location, ordering, or undeployed configuration |
+| Processor outputs, but destination reports errors | Target endpoint, permissions, authentication, quotas |
+| Destination sends, but Explorer shows nothing | Site/organization, time range, schema, index, and query permissions |
+| Receiving more than expected | Parallel send paths, replays, branches, or collection loops |
+| Buffer growing, slow sends | Processing capacity, destination errors, or backpressure to inspect |
 
-Số event ở các điểm không bắt buộc bằng nhau trong mọi pipeline. Filter, sampling, reduce, fan-out và các processor khác có thể làm thay đổi số lượng theo thiết kế.
+Event counts at each point do not have to be equal in every pipeline. Filters, sampling, reduce, fan-out, and other processors can change counts by design.
 
-Với luồng lab Add field không chủ đích giảm hoặc nhân event, sai khác đáng kể là tín hiệu cần điều tra, không tự khẳng định nguyên nhân.
+With a lab Add field flow that is not intended to drop or multiply events, significant discrepancies are a signal to investigate, not proof of a single cause by themselves.
 
-## 15. Mở rộng thành nhiều nhánh mà giữ rõ ý nghĩa
+## 15. Expanding into multiple branches while keeping clarity
 
-Sau khi luồng tối thiểu hoạt động, có thể bổ sung đích hoặc bộ xử lý theo nhu cầu.
+Once the minimal flow works, additional destinations or processors can be added as needed.
 
-Ví dụ thiết kế:
+Example design:
 
 ```mermaid
 flowchart LR
-    S["Source lab"] --> A["Nhánh vận hành: xử lý cần thiết"]
-    S --> B["Nhánh lưu trữ: xử lý cần thiết"]
+    S["Lab source"] --> A["Operational branch: required processing"]
+    S --> B["Storage branch: required processing"]
     A --> D["Datadog Logs"]
-    B --> E["Destination lưu trữ được chọn"]
+    B --> E["Selected storage destination"]
 ```
 
-Trước khi cấu hình, trả lời:
+Before configuring, answer:
 
-- Event nào đi từng nhánh?
-- Có được phép cùng một event đi cả hai không?
-- Bộ xử lý ở nhánh này có tác động tới đầu ra nhánh kia theo cấu trúc thực tế không?
-- Dữ liệu nào phải được xử lý trước khi tới từng đích?
-- Khi một đích chậm, quan sát hành vi buffer và lỗi ở đâu?
-- Cách đếm kiểm chứng có tính đến số bản gửi ở các nhánh không?
+- Which events go to each branch?
+- Is the same event allowed to go to both?
+- Do processors in one branch affect the output of the other branch in actual topology?
+- Which data must be processed before reaching each destination?
+- When one destination slows down, where are buffer behavior and errors observed?
+- Does verification counting account for deliveries across branches?
 
-Không dùng sơ đồ fan-out như bằng chứng rằng các filter tự tạo thành các tập không chồng lấn.
+Do not use a fan-out diagram as proof that filters automatically form non-overlapping sets.
 
-### Tắt processor không có nghĩa ngừng destination
+### Disabling processors does not stop a destination
 
-Tài liệu cấu hình nêu rằng tắt các processor liên quan không tự tắt destination; Worker vẫn có thể tiếp tục gửi tới destination đó. Muốn dừng đường gửi, phải điều chỉnh destination hoặc đường cấu hình tương ứng theo cách được hỗ trợ. [Tài liệu Set Up Pipelines](https://docs.datadoghq.com/observability_pipelines/configuration/set_up_pipelines/)
+Configuration documentation states that disabling related processors does not automatically disable a destination; the Worker can still continue sending to that destination. To stop a delivery path, you must adjust the destination or corresponding configuration path in a supported way. [Set Up Pipelines Documentation](https://docs.datadoghq.com/observability_pipelines/configuration/set_up_pipelines/)
 
-Điều này đặc biệt quan trọng khi một bước xử lý là điều kiện bắt buộc trước khi gửi dữ liệu ra ngoài nhánh.
+This is especially important when a processing step is a mandatory precondition before data leaves a branch.
 
-Sau mỗi thay đổi, tạo marker thử mới hoặc phiên thử mới để phân biệt dữ liệu trước và sau triển khai.
+After each change, create a new test marker or test run to separate pre- and post-deployment data.
 
-## 16. Bài tập và hồ sơ bàn giao
+## 16. Exercises and handover record
 
-### Bài tập A — luồng tối thiểu
+### Exercise A — minimal flow
 
-Thiết kế và kiểm chứng:
+Design and verify:
 
 ```text
 Datadog Agent source
@@ -558,49 +558,49 @@ Datadog Agent source
 → Datadog Logs destination
 ```
 
-Cần nộp:
+Items to submit:
 
-1. Tên và phiên bản Worker đang dùng.
-2. Source, listener và URL Agent truy cập.
-3. Processor, filter, trường thêm.
-4. Destination và tổ chức/site đích.
-5. Marker sự kiện thử.
-6. Bằng chứng event tới đích và có thuộc tính xử lý.
-7. Những lỗi hoặc giới hạn còn quan sát được.
+1. Worker name and version in use.
+2. Source, listener, and URL accessed by the Agent.
+3. Processor, filter, and added field.
+4. Destination and target organization/site.
+5. Test event marker.
+6. Evidence the event reached the destination with the processed attribute.
+7. Any observed errors or remaining limitations.
 
-Không cần ghi giá trị secrets thật trong hồ sơ.
+Do not record real secret values in the handover record.
 
-### Bài tập B — filter không khớp
+### Exercise B — unmatched filter
 
-Đổi filter của Add field sang một service khác không có trong tập thử. Event còn tới destination nhưng không có trường mới có hợp lý không?
+Change the Add field filter to a different service not in the test set. Is it reasonable for events to still arrive at the destination without the new field?
 
-Có thể hợp lý với semantics của processor: event không khớp được bỏ qua bước thêm trường và tiếp tục. Cần kiểm tra đúng loại processor, không suy ra nó đã bị loại chỉ vì không được biến đổi.
+It can be reasonable given processor semantics: unmatched events skip the field-addition step and continue. Verify the exact processor type rather than assuming events were dropped just because they were not transformed.
 
-### Bài tập C — parser và đường dẫn
+### Exercise C — parser and paths
 
-Thêm Parse JSON cho message chứa `event_name`, rồi một bước sau tìm `event_name` ở gốc. Tại sao có thể không khớp?
+Add Parse JSON for a message containing `event_name`, then a later step looks for `event_name` at the root. Why might it fail to match?
 
-Kết quả parse được đặt tại trường đã parse, nên cần kiểm tra `message.event_name` hoặc thiết kế bước chuyển trường phù hợp.
+The parsed result is placed inside the parsed field, so you need to inspect `message.event_name` or design an appropriate field-moving step.
 
-### Bài tập D — chọn đúng destination lưu trữ
+### Exercise D — choosing the right storage destination
 
-Đã có một bucket S3 chứa JSON do pipeline ghi. Có thể mặc nhiên dùng nó như Datadog archive để rehydrate không?
+An S3 bucket contains JSON written by the pipeline. Can it be assumed usable as a Datadog archive for rehydration?
 
-Không. Cần kiểm tra định dạng, connector và cấu hình archive phù hợp; tên dịch vụ lưu trữ không đủ để bảo đảm khả năng dùng lại theo Datadog Archives.
+No. You must verify the appropriate format, connector, and archive configuration; the storage service name alone does not guarantee compatibility with Datadog Archives.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Source, processor và destination thỏa thuận những gì về dữ liệu?
-2. Vì sao cùng dùng HTTP chưa đủ chứng minh hai thành phần tương thích?
-3. Bind address khác URL Agent truy cập như thế nào?
-4. Vì sao Worker phải được gắn đúng pipeline ID?
-5. Secret identifier khác giá trị thực ở đâu?
-6. Filter của Add field khác Filter Processor thế nào?
-7. Vì sao query trong Worker cần dựa trên schema ở thời điểm đó?
-8. Sau Parse JSON, trường con nằm ở đâu?
-9. Vì sao destination gửi thành công chưa đủ để mọi người tìm thấy log trong Explorer?
-10. Tắt các processor có ngừng đường gửi ra destination không?
-11. Marker thử và telemetry component bổ sung cho nhau thế nào?
-12. Khi thêm nhánh, cần thay đổi cách đối soát số event ra sao?
+1. What do sources, processors, and destinations agree on regarding data?
+2. Why is using HTTP on both sides not enough to prove two components are compatible?
+3. How does a bind address differ from the URL an Agent connects to?
+4. Why must the Worker be bound to the right pipeline ID?
+5. How does a secret identifier differ from its actual value?
+6. How does an Add field filter differ from Filter Processor?
+7. Why must queries inside the Worker be based on the schema at that stage?
+8. After Parse JSON, where do child fields live?
+9. Why is successful destination delivery not enough for everyone to find logs in Explorer?
+10. Does disabling processors stop outbound delivery to a destination?
+11. How do test markers and component telemetry complement each other?
+12. When adding branches, how must event-count reconciliation change?
 
-Bạn đã nắm được chủ đề khi có thể chọn đúng connector được hỗ trợ, giải thích từng hợp đồng trên đường dữ liệu và xác nhận một event đã được xử lý rồi tới đúng đích.
+You have mastered this topic when you can select the right supported connectors, explain each contract along the data path, and verify that an event was processed and delivered to the right destination.

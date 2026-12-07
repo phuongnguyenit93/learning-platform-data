@@ -1,187 +1,187 @@
-# Tìm kiếm span bằng Trace Explorer
+# Searching Spans with Trace Explorer
 
-Một trace có thể chứa nhiều service và nhiều loại thao tác. Khi cần tìm những lần checkout gọi phụ thuộc chậm hoặc những request của phiên bản mới có lỗi, đọc lần lượt mọi trace là không hiệu quả. Trace Explorer giúp chọn spans theo ngữ cảnh và thuộc tính, rồi mở đường thực thi liên quan để điều tra.
+A single trace can contain multiple services and multiple operation types. When you need to find checkout calls to slow dependencies or requests on a new version with errors, reading every trace one by one is inefficient. Trace Explorer helps select spans by context and attributes, then open the related execution path to investigate.
 
-Điều quan trọng là biết đang tìm span nào và trong tập dữ liệu nào. Một span không tự tương đương một request, điều kiện của một query không tự là phép nối giữa hai spans, và danh sách kết quả không tự đại diện mọi traffic của service.
+What matters is knowing which spans you are searching and in which dataset. One span does not automatically equal one request, conditions in a single query do not automatically join two different spans, and the result list does not automatically represent all traffic of the service.
 
-Bài học sử dụng service lab cùng các thuộc tính tổng hợp. Tên field, toán tử, phép phân tích và phạm vi dữ liệu cần được xác nhận trong triển khai Datadog thực tế.
+This lesson uses a lab service and synthetic attributes. Exact field names, operators, analytics, and data scopes must be confirmed in an actual Datadog deployment.
 
-## 1. Bắt đầu từ một câu hỏi tìm kiếm rõ
+## 1. Start from a clear search question
 
-Các câu hỏi phù hợp:
+Suitable questions:
 
-- Những spans vào endpoint checkout nào chậm trong khoảng sự cố?
-- Các lời gọi database nào ghi nhận lỗi ở service đang xét?
-- Nhóm version hoặc region nào có các trường hợp đáng điều tra?
-- Một trace cụ thể chứa thao tác và kết quả gì?
+- Which spans entering the checkout endpoint were slow during the incident window?
+- Which database calls recorded errors in the service under review?
+- Which version or region groups have cases worth investigating?
+- What operations and outcomes does a specific trace contain?
 
-Câu “tìm mọi thứ có lỗi” thường quá rộng. Cần thêm service/env, thời gian và đơn vị thao tác để kết quả dễ đọc.
+"Find everything with errors" is usually too broad. You need service/env, time, and unit of operation so results are readable.
 
-Một câu hỏi thiết kế tốt có thể là:
+A well-formed question might be:
 
 ```text
-Tìm spans xử lý request vào checkout ở production,
-resource POST /checkout, trong khoảng đã xác định,
-để xem các trường hợp lỗi và chậm của phiên bản mới.
+Find spans handling incoming requests to checkout in production,
+resource POST /checkout, within the specified window,
+to inspect error and slow cases on the new version.
 ```
 
-Câu này chưa tự xác định tên operation hoặc các fields có trong dữ liệu. Phần đó cần được kiểm tra từ instrumentation.
+This question does not yet specify operation names or fields present in the data. Those must be checked against instrumentation.
 
-## 2. Trace Explorer tìm dữ liệu của spans
+## 2. Trace Explorer searches span data
 
 ```mermaid
 flowchart LR
-    I[Spans từ instrumentation] --> C[Thu thập và lựa chọn dữ liệu theo tuyến]
-    C --> D[Tập spans khả dụng theo thời gian và chính sách]
-    D --> Q[Query Trace Explorer]
-    Q --> S[Spans hoặc kết quả phân tích phù hợp]
-    S --> T[Mở trace để đọc quan hệ và timeline]
+    I[Spans from instrumentation] --> C[Collection and data selection along pipeline]
+    C --> D[Available spans by time and policy]
+    D --> Q[Trace Explorer Query]
+    Q --> S[Matching spans or analytics results]
+    S --> T[Open trace to read relationships and timeline]
 ```
 
-Danh sách có thể được trình bày theo những góc nhìn khác nhau của giao diện, nhưng cần luôn biết các điều kiện đang áp lên tập nào.
+Results may be presented in different UI views, but you must always know which set the conditions are applied to.
 
-### 2.1. Một trace có nhiều spans
+### 2.1. One trace has many spans
 
-Một request checkout có thể tạo span vào service, span nghiệp vụ, ba lời gọi phụ thuộc và nhiều query. Đếm mọi span của service có thể lớn hơn số request.
+A checkout request may emit an entry span, a business span, three dependency calls, and multiple queries. Counting all spans for the service can exceed the request count.
 
-Nếu muốn tìm request vào, chọn loại span đại diện request theo instrumentation. Không chỉ filter service rồi coi mọi kết quả là request.
+If you want incoming requests, select the span type representing requests per instrumentation. Do not filter only by service and treat every result as a request.
 
-### 2.2. Trace được hiển thị có thể chưa đầy đủ
+### 2.2. Displayed traces may be incomplete
 
-Span thiếu có thể do instrumentation, propagation, lựa chọn dữ liệu, vận chuyển, thời gian lưu giữ hoặc quyền. Không thấy một thao tác chưa chứng minh nó không xảy ra.
+Missing spans can result from instrumentation, propagation, data selection, transport, retention, or permissions. Not seeing an operation does not prove it did not happen.
 
-Khi mở trace từ một span, kiểm tra thông tin về dữ liệu khả dụng và những quan hệ có thể thiếu thay vì mặc định cây là toàn bộ công việc thực tế.
+When opening a trace from a span, check notices about available data and potentially missing links instead of assuming the tree reflects all actual work.
 
-## 3. Chọn đúng thời gian và tập dữ liệu
+## 3. Select the right time and dataset
 
-Trước query, ghi:
+Before querying, note:
 
-| Nội dung | Cần xác định |
+| Item | Must be specified |
 | --- | --- |
-| Organization/site | Nơi nguồn gửi dữ liệu |
-| Environment | Lab/test/prod theo quy ước |
-| Cửa sổ thời gian | Khoảng sự kiện và timezone |
-| Phạm vi dữ liệu | Chế độ/tập spans đang được truy vấn theo giao diện |
-| Quyền | Danh tính hiện tại có đọc đúng tập không? |
-| Chính sách | Sampling, lựa chọn lưu giữ và giới hạn liên quan |
+| Organization/site | Where sources send data |
+| Environment | Lab/test/prod per convention |
+| Time window | Event range and timezone |
+| Data scope | Mode/set of spans being queried in the UI |
+| Permissions | Does the current identity read the right set? |
+| Policies | Sampling, retention choices, and related limits |
 
-Một số khả năng quan sát spans mới tiếp nhận và khả năng tìm lịch sử có thể dùng các tập hoặc cửa sổ khác nhau. Không mặc định đổi cửa sổ sẽ tìm được mọi spans từng đi qua intake.
+Some features for inspecting newly ingested spans and historical search may use different sets or windows. Do not assume changing the window will retrieve every span that ever passed through intake.
 
-### 3.1. Dữ liệu tiếp nhận, dữ liệu giữ và toàn traffic
+### 3.1. Ingested data, retained data, and total traffic
 
-Spans có thể đã bị lấy mẫu trước intake; trong nền tảng cũng có lựa chọn giữ để tìm chi tiết. Các trạng thái này không nên được gọi chung là “toàn bộ trace data”.
+Spans may be sampled before intake; the platform also has retention choices for detailed search. These states should not all be lumped together as "all trace data."
 
-Metric/thống kê APM có đường tạo riêng theo instrumentation và cấu hình. Count kết quả trong Explorer không tự thay thế throughput hoặc error rate của service.
+APM metrics/statistics have their own generation path per instrumentation and configuration. Result counts in Explorer do not replace service throughput or error rates.
 
-### 3.2. Thời gian tương đối có thể thay đổi khi chạy lại
+### 3.2. Relative times can shift when re-run
 
-Query “15 phút gần nhất” ở hai thời điểm khác nhau không xem cùng một tập. Khi chia sẻ kết quả điều tra, ghi khoảng tuyệt đối với timezone hoặc cách mở lại đúng khoảng đó.
+A "last 15 minutes" query run at two different times does not examine the same set. When sharing investigation findings, record absolute ranges with timezone or a way to reopen that exact window.
 
-Dữ liệu đến muộn có thể xuất hiện sau lần query đầu. Ghi thời điểm quan sát và giới hạn nếu việc này ảnh hưởng kết luận.
+Late-arriving data can appear after an initial query. Note observation time and limits if this affects conclusions.
 
-## 4. Bắt đầu với service và env
+## 4. Start with service and env
 
-Ví dụ:
+Example:
 
 ```text
 service:learning-checkout-api env:lab
 ```
 
-Dùng một service có dữ liệu đã kiểm chứng trước khi thêm điều kiện sâu. Nếu query cơ bản rỗng, cần xác định nguồn có spans hay không, tên service/env thật và thời gian.
+Use a service with verified data before adding deeper conditions. If the basic query is empty, determine whether the source has spans, the real service/env names, and the time range.
 
-### 4.1. Tên service phải lấy từ span thực tế
+### 4.1. Service names must come from actual spans
 
-Cùng một ứng dụng có thể bị đặt tên khác giữa các phiên bản hoặc tuyến instrumentation. Không thêm hàng loạt tên đoán để chữa một cấu hình chưa rõ.
+The same application can be named differently across versions or instrumentation paths. Do not add a list of guessed names to paper over an unclear config.
 
-Mở một span mẫu phù hợp khi có, đọc các trường và đối chiếu cấu hình tracer.
+Open a sample matching span when available, inspect its fields, and cross-check tracer configuration.
 
-### 4.2. Env giúp tránh trộn traffic
+### 4.2. Env avoids mixing traffic
 
-Một lỗi tổng hợp ở lab có thể có message giống production. Filter env làm rõ quần thể điều tra.
+A synthetic error in lab can share the same message as production. Filtering by env clarifies the investigation population.
 
-Nếu metadata môi trường thiếu/mâu thuẫn, ghi vấn đề dữ liệu. Không coi bộ lọc hiển thị là một hàng rào quyền truy cập.
+If environment metadata is missing/inconsistent, record a data issue. Do not treat a display filter as an access control boundary.
 
-## 5. Thu hẹp bằng operation và resource
+## 5. Narrow down by operation and resource
 
-Service nhận diện ứng dụng; operation mô tả loại thao tác; resource phân biệt công việc trong loại đó.
+Service identifies the application; operation describes the type of work; resource distinguishes work within that type.
 
-Ví dụ resource HTTP:
+Example HTTP resource:
 
 ```text
 service:learning-checkout-api env:lab resource_name:"POST /demo/checkout"
 ```
 
-`resource_name` phải khớp dữ liệu thực tế. Tên route được chuẩn hóa có thể khác ví dụ theo framework và tracer.
+`resource_name` must match actual data. Normalized route names may differ from the example depending on framework and tracer.
 
-### 5.1. Operation giúp chọn đơn vị quan sát
+### 5.1. Operation selects the unit of observation
 
-Một query minh họa với operation đã được xác định:
+An illustrative query with a known operation:
 
 ```text
 service:learning-checkout-api env:lab operation_name:"checkout.submit"
 ```
 
-`checkout.submit` ở đây là operation/span name mà lab được thiết kế để phát. Nếu instrumentation dùng tên khác, phải thay theo dữ liệu nhận được.
+`checkout.submit` here is the operation/span name the lab was designed to emit. If instrumentation uses another name, substitute what the data actually receives.
 
-Không gắn tên operation tùy ý vào query rồi coi kết quả rỗng là bằng chứng custom span chưa chạy.
+Do not plug an arbitrary operation name into a query and treat an empty result as proof the custom span never ran.
 
-### 5.2. Resource name khác URL đầy đủ
+### 5.2. Resource name differs from full URL
 
-`GET /orders/{order_id}` có thể là resource ổn định, trong khi URL cụ thể có mã đơn khác nhau. Dùng resource chuẩn hóa khi câu hỏi theo endpoint.
+`GET /orders/{order_id}` can be a stable resource, while concrete URLs carry distinct order IDs. Use normalized resources when the question is per endpoint.
 
-Nếu dữ liệu bị chia theo từng ID hoặc gộp mọi route, chất lượng resource cần được xem lại. Không giải quyết bằng việc export mọi URL/payload ra ngoài phạm vi điều tra.
+If data fragments by individual ID or collapses all routes, resource quality needs review. Do not solve it by exporting all raw URLs/payloads outside investigation scope.
 
-### 5.3. Root toàn trace khác span request vào service
+### 5.3. Global trace root differs from service entry span
 
-Global root có thể ở frontend. Request vào checkout có thể là một span có parent từ frontend.
+The global root may sit in the frontend. A request entering checkout may be a span whose parent comes from the frontend.
 
-Nếu mục tiêu là request của checkout, không mặc định phải chọn root toàn trace. Cần dùng loại span/operation phù hợp với ranh giới đó.
+If the goal is checkout's incoming requests, do not default to picking only the global trace root. Use the span/operation type matching that boundary.
 
-## 6. Lọc lỗi, duration và thuộc tính
+## 6. Filtering errors, duration, and attributes
 
-### 6.1. Lỗi theo trạng thái được nhận diện
+### 6.1. Errors by recognized status
 
-Một query bắt đầu có thể là:
+A starting query could be:
 
 ```text
 service:learning-checkout-api env:lab status:error
 ```
 
-Status phải được instrumentation và đường xử lý nhận diện theo định nghĩa thực tế. Một outcome declined của nghiệp vụ không nhất thiết có cùng error flag với exception kỹ thuật.
+Status must be recognized by instrumentation and the processing path per actual definitions. A business declined outcome does not necessarily carry the same error flag as a technical exception.
 
-Lỗi child span có thể được request retry/phục hồi. Query này chưa tự là tập request cuối cùng thất bại.
+Child span errors can be retried/recovered by the request. This query does not automatically yield the set of requests that ultimately failed.
 
-### 6.2. Duration theo field và đơn vị hỗ trợ
+### 6.2. Duration by supported field and unit
 
-Trong trường hợp Trace Explorer hỗ trợ duration query theo cách đó, ví dụ:
+Where Trace Explorer supports duration queries in this form, for example:
 
 ```text
 service:learning-checkout-api env:lab @duration:>1s
 ```
 
-Cần xác nhận field chuẩn, khả năng dùng đơn vị và giá trị được hiển thị trong dữ liệu. Không dùng ngưỡng `1000` rồi đoán đó là milliseconds nếu field/API dùng đơn vị khác.
+Confirm the standard field, supported units, and values shown in the data. Do not use a threshold of `1000` and guess it means milliseconds if the field/API uses another unit.
 
-Một custom attribute `processing_ms` không tự là duration chuẩn. Nếu dùng nó để lọc, kiểm tra kiểu numeric và hợp đồng nguồn riêng.
+A custom attribute `processing_ms` is not automatically the standard duration. If filtering on it, check numeric typing and its own source contract.
 
-### 6.3. Thuộc tính tùy chỉnh
+### 6.3. Custom attributes
 
-Nếu span có attribute `checkout.outcome` được nhận diện đúng:
+If spans carry a properly recognized attribute `checkout.outcome`:
 
 ```text
 service:learning-checkout-api env:lab @checkout.outcome:technical_error
 ```
 
-Đây là cú pháp thuộc tính minh họa, khác với một số trường/tag chuẩn. Kiểm tra key chính xác sau mapping; tên trong code và tên cuối có thể khác theo schema.
+This is illustrative attribute syntax, distinct from certain standard fields/tags. Check the exact key after mapping; code names and final names can differ by schema.
 
-### 6.4. Điều kiện có dấu cách hoặc ký tự đặc biệt
+### 6.4. Conditions with spaces or special characters
 
-Quote giá trị theo cú pháp hỗ trợ, chẳng hạn resource có dấu cách. Khi thêm boolean hoặc wildcard, đọc query được tạo và kiểm tra một ví dụ biết trước.
+Quote values per supported syntax, such as resources containing spaces. When adding booleans or wildcards, read the resulting query and test against a known example.
 
-Không dán regex của pipeline/Agent vào truy vấn tìm span rồi kỳ vọng nó có cùng semantics.
+Do not paste Agent/pipeline regexes into span search queries expecting the same semantics.
 
-## 7. Các điều kiện cùng query thường phải đúng trên cùng span
+## 7. Conditions in one query usually must match on the same span
 
-Xét trace:
+Consider a trace:
 
 ```text
 Checkout inbound span:
@@ -189,217 +189,217 @@ Checkout inbound span:
   outcome = success
 
 Payment child span:
-  service = payment-client hoặc ngữ cảnh theo tracer
+  service = payment-client or tracer-specific context
   error = true
 
-Checkout retry sau đó thành công
+Checkout retried and then succeeded
 ```
 
-Nếu query span yêu cầu:
+If a span query asks:
 
 ```text
 service:checkout-api status:error
 ```
 
-nó không tự có nghĩa “tìm mọi trace có checkout và có một span khác lỗi”. Điều kiện có thể chọn cùng một span theo mô hình query đang dùng.
+it does not automatically mean "find every trace containing checkout and having another span in error." Conditions can select the same single span under the query model in use.
 
-### 7.1. Không coi span query là một join tùy ý
+### 7.1. Do not treat a span query as an arbitrary join
 
-Muốn hỏi quan hệ giữa hai spans khác nhau, cần tính năng truy vấn trace/quan hệ tương ứng nếu được tài khoản và giao diện hỗ trợ. Không tự diễn giải phép AND của hai điều kiện span như một phép nối trên trace ID.
+To ask about relationships between two different spans, you need corresponding trace/relationship query features if supported by your account and UI. Do not interpret an AND of two span conditions as a join on trace ID.
 
-Khi chưa có khả năng đó, có thể bắt đầu từ tập span lỗi rồi mở trace để đọc service liên quan và kết quả cuối.
+When such features are unavailable, start from the error span set and open traces to read related services and final outcomes.
 
-### 7.2. Một trace có nhiều kết quả khớp
+### 7.2. One trace can have multiple matches
 
-Nếu trace có ba span dependency lỗi, query có thể cho nhiều spans liên quan đến cùng trace theo góc nhìn hiển thị. Count span không tự là số traces duy nhất.
+If a trace has three failing dependency spans, a query can return multiple spans belonging to the same trace depending on the display view. Span count does not automatically equal unique trace count.
 
-Nếu cần distinct trace count, dùng phép phân tích hỗ trợ chính đại lượng đó và hiểu giới hạn của nó, không chỉ chia số spans cho một hệ số đoán.
+If you need distinct trace count, use analytics supporting that exact metric and understand its limits rather than dividing span count by a guessed factor.
 
-## 8. Mở một kết quả để xác nhận ngữ cảnh
+## 8. Open a result to confirm context
 
-Đừng dừng ở dòng tóm tắt. Kiểm tra:
+Do not stop at the summary row. Check:
 
-| Nội dung | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Service/env/version | Có đúng workload cần điều tra? |
-| Operation/resource | Có đúng đơn vị request/lời gọi/task? |
-| Timestamp/duration | Có nằm trong triệu chứng và cùng đơn vị? |
-| Parent | Quan hệ thực thi có hợp lý? |
-| Error/outcome | Thao tác này lỗi hay kết quả cuối request lỗi? |
-| Attributes/events | Có thông tin kiểm tra giả thuyết không? |
-| Dữ liệu trace liên quan | Có phần nào thiếu hoặc chưa được instrument? |
+| Service/env/version | Does it match the workload under investigation? |
+| Operation/resource | Is it the right request/call/task unit? |
+| Timestamp/duration | Is it within the symptom window and same unit? |
+| Parent | Does the execution relationship make sense? |
+| Error/outcome | Did this operation fail or did the final request fail? |
+| Attributes/events | Is there information to test the hypothesis? |
+| Related trace data | Are any parts missing or uninstrumented? |
 
-Sau đó xem timeline. Duration của span cha có thể bao gồm con, và các con có thể chạy song song. Không cộng mọi kết quả query để suy latency một request.
+Then inspect the timeline. Parent span duration can include children, and children can run in parallel. Do not sum query results to infer single-request latency.
 
-Một span client dài cần được đọc theo ranh giới instrumentation: có thể gồm chờ kết nối, mạng, phía nhận hoặc retry tùy cách đo.
+A long client span must be read by instrumentation boundaries: it may cover connection wait, network, receiver, or retries depending on how it measures.
 
-## 9. Sắp xếp và phân tích theo nhóm
+## 9. Sorting and grouped analytics
 
-Có thể dùng những khả năng giao diện hỗ trợ để chọn kết quả chậm, lỗi hoặc gần thời điểm quan tâm. Giới hạn hiển thị/số kết quả tải không tự là tổng dữ liệu.
+You can use UI-supported features to select slow, erroneous, or time-relevant results. Display limits or loaded result counts do not equal total data.
 
-### 9.1. Đừng chỉ đọc span chậm nhất
+### 9.1. Do not read only the slowest span
 
-Chọn cả trường hợp chậm và trường hợp bình thường cùng resource để so cấu trúc. Một outlier hiếm chưa mô tả latency điển hình.
+Pick both slow cases and normal cases on the same resource to compare structure. A rare outlier does not describe typical latency.
 
-### 9.2. Nhóm theo các chiều ổn định
+### 9.2. Group by stable dimensions
 
-Version, region, route hoặc outcome có thể giúp kiểm tra phạm vi, nếu những tags/attributes đó có trên nguồn. Thiếu region không tự là một vùng mặc định.
+Version, region, route, or outcome can help verify scope if those tags/attributes exist on sources. A missing region does not automatically default to a specific region.
 
-Nếu phân tích duration bằng thống kê, hiểu tập được giữ và số mẫu. Không gọi percentile của tập ưu tiên giữ spans chậm là percentile toàn traffic ngoài bằng chứng.
+If analyzing duration statistically, understand the retained set and sample size. Do not call percentiles of a set that preferentially retains slow spans the percentile of all traffic without evidence.
 
-### 9.3. Facet và numeric attributes
+### 9.3. Facets and numeric attributes
 
-Một thuộc tính có thể có khả năng tìm mà không cần tạo mọi facet mới. Các panel/phân tích cụ thể có yêu cầu metadata riêng theo sản phẩm.
+An attribute may be searchable without needing to create every new facet. Specific panels/analytics have their own metadata requirements per product.
 
-Chỉ tạo đối tượng phân tích có người dùng và mục đích rõ. Một ID mỗi request không cần thành chiều tổng quan cho mọi query hoặc metric downstream.
+Only create analytical objects with clear users and purposes. A per-request ID does not need to become an overview dimension for every query or downstream metric.
 
-### 9.4. Group khác với đơn vị quan sát
+### 9.4. Grouping differs from the unit of observation
 
-Group by service không biến count spans thành count requests. Group by resource không tự loại mọi child span cùng resource hoặc bản ghi trùng.
+Grouping by service does not turn span counts into request counts. Grouping by resource does not automatically remove child spans sharing the same resource or duplicate records.
 
-Chọn unit trước rồi dùng group để phân loại tập đó.
+Pick the unit first, then use grouping to categorize that set.
 
-## 10. Quy trình tìm spans của một sự cố
+## 10. Process for finding spans of an incident
 
-### Bước 1: lấy phạm vi từ triệu chứng
+### Step 1: get scope from symptoms
 
-Metrics hoặc cảnh báo cho biết service, env và khoảng latency/lỗi tăng. Ghi những điều đó trước khi mở rộng tìm kiếm.
+Metrics or alerts tell you the service, env, and window where latency/errors rose. Record these before broadening the search.
 
-### Bước 2: query cơ bản
+### Step 2: basic query
 
-Tìm service/env cùng thời gian, xác nhận có dữ liệu đúng nguồn.
+Search service/env and time range; verify data exists from the right source.
 
-### Bước 3: chọn thao tác
+### Step 3: select the operation
 
-Thêm operation/resource để chọn request vào hoặc loại lời gọi cần xem. Mở một span để xác nhận hợp đồng.
+Add operation/resource to select incoming requests or the call type to inspect. Open one span to verify the contract.
 
-### Bước 4: thêm triệu chứng
+### Step 4: add symptoms
 
-Lọc duration, status hoặc outcome theo câu hỏi. Thêm từng điều kiện để biết điều kiện nào làm tập kết quả thay đổi.
+Filter duration, status, or outcome per your question. Add conditions one at a time to see which filter changes the result set.
 
-### Bước 5: kiểm tra phạm vi
+### Step 5: check scope
 
-So version/region hoặc nhóm triển khai phù hợp, không chia sâu theo những thuộc tính không cần thiết.
+Compare version/region or appropriate deployment groups without slicing unnecessarily deep on irrelevant attributes.
 
-### Bước 6: mở trace
+### Step 6: open traces
 
-Đọc parent–child, song song, retry và những khoảng chưa giải thích. Dùng logs tương quan khi có ngữ cảnh hợp lệ.
+Read parent–child, parallelism, retries, and unexplained gaps. Use correlated logs when valid context exists.
 
-### Bước 7: đối chiếu quy mô
+### Step 7: cross-check scale
 
-Dùng nguồn metrics/thống kê thích hợp để biết tình huống phổ biến đến đâu. Không lấy số kết quả đang nhìn để làm mẫu số toàn hệ thống.
+Use appropriate metrics/statistics sources to see how widespread the situation is. Do not take visible result counts as the system-wide denominator.
 
-### Bước 8: ghi kết luận và bước tiếp
+### Step 8: record conclusions and next steps
 
-Tách quan sát từ spans, giả thuyết và bằng chứng còn thiếu. Một tập timeout ở dependency chưa tự chứng minh mã server dependency là nguyên nhân duy nhất.
+Separate span observations, hypotheses, and missing evidence. A cluster of dependency timeouts does not prove the dependency server code is the sole cause.
 
-## 11. Ví dụ tìm timeout checkout
+## 11. Example: finding checkout timeouts
 
-Giả sử lab có custom span `checkout.submit` và outcome đã được phát đúng.
+Suppose the lab has a custom span `checkout.submit` and outcomes are emitted properly.
 
-### Query A: xác nhận đơn vị
+### Query A: confirm the unit
 
 ```text
 service:learning-checkout-api env:lab operation_name:"checkout.submit"
 ```
 
-Mở một span, kiểm tra parent là request lab và thời gian đúng.
+Open a span, verify its parent is the lab request and timestamps are right.
 
-### Query B: thu hẹp theo outcome
+### Query B: narrow by outcome
 
 ```text
 service:learning-checkout-api env:lab operation_name:"checkout.submit" @checkout.outcome:technical_error
 ```
 
-Kết quả nói về spans checkout.submit có outcome đó trong tập khả dụng. Nó chưa nói toàn bộ lỗi đều có cùng nguyên nhân.
+Results show `checkout.submit` spans with that outcome in the available set. It does not say all errors share the same cause.
 
-### Query C: xem các thao tác chậm
+### Query C: inspect slow operations
 
-Thêm duration theo khả năng query đã xác nhận. Một thao tác approved cũng có thể chậm do retry, nên có thể cần query riêng về latency mà không chỉ chọn technical_error.
+Add duration per confirmed query capabilities. An approved operation can also be slow due to retries, so you may need a separate latency query rather than selecting only `technical_error`.
 
-### Đọc trace
+### Read the trace
 
-Một child span payment lỗi nhưng parent success có thể cho thấy phục hồi. Một parent technical_error có thể liên quan một nhánh khác. Đọc logs/error details được phép thay vì suy từ một tag duy nhất.
+A failing payment child span with a successful parent can show recovery. A parent `technical_error` may relate to another branch. Read authorized logs/error details instead of inferring from a single tag.
 
-### Xác nhận sau thay đổi
+### Confirm after change
 
-Tạo request mới và tìm trong khoảng sau thay đổi. Nếu query lỗi rỗng, cần biết traffic vẫn có, source còn hoạt động và dữ liệu không bị đổi policy/tag trước khi gọi là phục hồi.
+Generate new requests and search in the post-change window. If the error query is empty, confirm traffic still exists, sources remain active, and data did not shift policies/tags before calling it recovered.
 
-## 12. Khi query không có kết quả
+## 12. When a query returns no results
 
-Kiểm tra theo ranh giới:
+Check along the boundaries:
 
-1. Đúng organization/site không?
-2. Có source spans trong khoảng đó không?
-3. Service/env có đúng giá trị thật không?
-4. Cửa sổ/dataset/chế độ tìm có bao phủ không?
-5. Operation/resource có tên như query không?
-6. Attribute có tồn tại ở cùng span và đúng kiểu không?
-7. Có quote, boolean hoặc unit không phù hợp không?
-8. Sampling/retention hoặc quyền có làm tập không khả dụng không?
-9. Trace/spans có đến muộn hoặc propagation đứt không?
+1. Right organization/site?
+2. Are there source spans in that window?
+3. Do service/env match real values?
+4. Do the window/dataset/search mode cover it?
+5. Do operation/resource match query names?
+6. Does the attribute exist on the same span with the right type?
+7. Any quoting, boolean, or unit mismatches?
+8. Did sampling/retention or permissions make the set unavailable?
+9. Did traces/spans arrive late or did propagation break?
 
-### Thu hẹp lỗi query bằng từng điều kiện
+### Narrow down query bugs one condition at a time
 
-Bỏ lần lượt điều kiện mới thêm để xem bộ lọc nào khác kỳ vọng. Không xóa toàn bộ filter rồi đọc kết quả của mọi môi trường như thể đã sửa được câu hỏi ban đầu.
+Remove newly added conditions one by one to see which filter behaves unexpectedly. Do not wipe out all filters and read results across every environment as if that fixed the original question.
 
-Nếu field nằm ở child span, tìm theo child hoặc dùng khả năng quan hệ hỗ trợ; đừng gắn thêm giá trị giả lên span cha để làm query khớp.
+If a field sits on a child span, search on the child or use supported relationship features; do not attach fake values onto parent spans just to make a query match.
 
-## 13. Lưu và chia sẻ điều tra
+## 13. Saving and sharing investigations
 
-Một ghi chép có thể gồm:
+Notes can include:
 
 ```text
-Câu hỏi và đơn vị span cần tìm
-Organization, service/env và thời gian tuyệt đối
-Phạm vi dữ liệu/chính sách liên quan
-Query cơ bản và điều kiện thêm
-Một số spans/traces đại diện được phép tham chiếu
-Thuộc tính và quan hệ đã kiểm chứng
-Giới hạn sampling, dữ liệu thiếu hoặc quyền
-Nguồn metrics dùng đánh giá quy mô
-Giả thuyết và bước kiểm tra tiếp theo
+Question and span unit to find
+Organization, service/env, and absolute time
+Data scope/relevant policies
+Base query and added conditions
+A few authorized representative spans/traces for reference
+Verified attributes and relationships
+Sampling, missing-data, or permission limits
+Metric source used to assess scale
+Hypotheses and next verification steps
 ```
 
-Nếu lưu view/query bằng khả năng giao diện, kiểm tra nó giữ những điều kiện nào và thời gian có tương đối không. Một link mở cho người khác có thể chịu quyền khác, không bảo đảm mọi người thấy cùng dữ liệu.
+If saving a view/query via UI features, check which conditions it stores and whether time is relative. A link shared with others may be subject to different permissions, with no guarantee everyone sees the same data.
 
-Không xuất nhiều payload hoặc metadata ngoài phạm vi chỉ để đính kèm một ví dụ. Giữ bằng chứng tối thiểu đủ để người đọc hiểu kết luận.
+Do not export excessive payloads or out-of-scope metadata just to attach an example. Keep minimal evidence sufficient for readers to understand the conclusion.
 
-## 14. Chi phí và chất lượng truy vấn
+## 14. Cost and query quality
 
-Filter có mục đích và chiều phân nhóm ổn định giúp giảm lượng dữ liệu người dùng phải đọc. Tuy nhiên, việc bớt group hoặc chỉ hiển thị Top N không tự giảm lượng spans đã thu hoặc sử dụng được ghi nhận.
+Targeted filters and stable grouping dimensions reduce the data users have to read. However, reducing groups or displaying only Top N does not automatically reduce spans ingested or usage recorded.
 
-Không thêm high-cardinality attributes hoặc nội dung nhạy cảm chỉ để có nhiều cách tìm hơn. Thiết kế instrumentation theo câu hỏi vận hành, kiểm tra chính sách tìm/lưu giữ và nguồn số liệu.
+Do not add high-cardinality attributes or sensitive content just to have more ways to search. Design instrumentation around operational questions, and check search/retention policies and metric sources.
 
-Khi đổi service name, resource mapping, outcome hoặc tracer version, chạy lại query quan trọng. Một kết quả rỗng có thể do schema đổi chứ không phải hệ thống hết lỗi.
+When changing service names, resource mappings, outcomes, or tracer versions, re-run key queries. An empty result can stem from a schema change rather than errors disappearing.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Mọi span của service được gọi là request | Count sai đơn vị | Chọn operation/resource và ranh giới đúng |
-| Query AND được hiểu là quan hệ giữa hai spans | Tập kết quả không như ý định | Hiểu phạm vi cùng span và khả năng truy vấn trace riêng |
-| Global root được coi là request vào mọi service | Bỏ sót downstream request | Phân biệt local entry và root toàn trace |
-| Count Explorer được dùng làm throughput | Sai do tập lựa chọn và nhiều spans | Dùng nguồn thống kê có hợp đồng phù hợp |
-| Đơn vị duration bị đoán | Lọc sai ngưỡng | Xem field chuẩn và unit hỗ trợ |
-| Chỉ nhìn dòng đầu | Bỏ ngữ cảnh parent/retry | Mở trace và đối chiếu |
-| Không thấy được coi là chưa xảy ra | Bỏ sampling/quyền/retention | Kiểm tra từng ranh giới |
-| Lưu query nhưng không ghi thời gian/dataset | Không tái hiện kết quả | Hồ sơ điều tra đầy đủ phạm vi |
-| Đổi tag để query đẹp hơn | Làm sai nguồn dữ liệu | Sửa hợp đồng/instrumentation theo ý nghĩa |
+| Calling every service span a request | Wrong unit count | Pick the right operation/resource and boundary |
+| Reading AND query as a relation between two spans | Unintended result set | Understand same-span scope and separate trace query features |
+| Treating global root as incoming request for every service | Missing downstream requests | Distinguish local entry from global root |
+| Using Explorer count as throughput | Wrong due to selection set and multiple spans | Use statistics sources with appropriate contracts |
+| Guessing duration units | Wrong threshold filter | Check standard fields and supported units |
+| Reading only the first row | Missing parent/retry context | Open traces and cross-check |
+| Treating unseen as never happened | Overlooking sampling/permissions/retention | Verify each boundary |
+| Saving queries without noting time/dataset | Unreproducible results | Document full scope in investigation notes |
+| Changing tags to make queries prettier | Corrupting data sources | Fix contracts/instrumentation by meaning |
 
-## 16. Bài thực hành tìm spans có mục đích
+## 16. Lab exercise: purposeful span search
 
-Trong môi trường lab hoặc dữ liệu được phép:
+In a lab environment or with authorized data:
 
-1. Viết một câu hỏi và đơn vị span muốn tìm.
-2. Chọn service/env cùng khoảng thời gian có dữ liệu.
-3. Tìm query cơ bản rồi xác nhận field trên span mẫu.
-4. Thêm operation/resource phù hợp.
-5. Thêm status, duration hoặc thuộc tính numeric/categorical theo khả năng hỗ trợ.
-6. Chỉ ra những điều kiện phải cùng nằm trên một span.
-7. Mở trace để kiểm tra parent, retry, song song và kết quả cuối.
-8. Giải thích count spans khác count traces/requests ở đâu.
-9. Thử một query rỗng có chủ đích và phân loại nguyên nhân bằng cách thêm/bớt từng điều kiện.
-10. Ghi query, thời gian, dữ liệu đại diện và giới hạn của kết luận.
+1. Write a question and the span unit you want to find.
+2. Pick a service/env and time range with data.
+3. Run a basic query and verify fields on a sample span.
+4. Add appropriate operation/resource filters.
+5. Add status, duration, or numeric/categorical attributes as supported.
+6. Point out which conditions must reside on the same single span.
+7. Open a trace to check parent, retries, parallelism, and final outcome.
+8. Explain where span count differs from trace/request count.
+9. Deliberately test an empty query and classify the cause by adding/removing conditions one at a time.
+10. Record query, time, representative data, and conclusion limits.
 
-Bài học hoàn tất khi người học biến một câu hỏi vận hành thành tập spans rõ nghĩa và kiểm tra được kết quả trong trace. Trace Explorer giúp thu hẹp dữ liệu APM hiệu quả khi phạm vi, cú pháp, đơn vị và tập đầu vào được hiểu cùng nhau, thay vì chỉ tìm các dòng có giá trị trông giống triệu chứng.
+This lesson is complete when you can turn an operational question into a well-defined set of spans and verify results in a trace. Trace Explorer narrows APM data effectively when scope, syntax, units, and input sets are understood together, rather than merely looking for rows whose values resemble symptoms.

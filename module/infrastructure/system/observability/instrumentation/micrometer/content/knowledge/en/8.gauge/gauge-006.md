@@ -1,12 +1,12 @@
-# Nguyên nhân Gauge trở thành NaN hoặc biến mất sau thu gom rác
+# Why a Gauge Becomes NaN or Disappears After Garbage Collection
 
-Gauge dùng để quan sát một giá trị tại thời điểm registry đọc meter. Giá trị đó có thể là độ sâu hàng đợi, số kết nối đang mở, số tác vụ đang chờ hoặc dung lượng cache hiện tại. Khác với Counter, Gauge không tích lũy sự kiện; nó lấy mẫu trạng thái của một object hoặc một nguồn dữ liệu.
+A Gauge is used to observe a value at the moment the registry reads the meter. That value might be queue depth, open connection count, pending task count, or current cache size. Unlike a Counter, a Gauge does not accumulate events; it samples the state of an object or data source.
 
-Một lỗi thường gặp là Gauge hoạt động lúc mới khởi động nhưng sau đó trả về NaN, không còn điểm dữ liệu hoặc biến mất khỏi dashboard. Một nguyên nhân đặc trưng của Micrometer là object được Gauge quan sát không còn tham chiếu mạnh và bị garbage collector thu gom. Bài này giải thích vòng đời tham chiếu của Gauge, cách giữ object sống đúng thời hạn và cách phân biệt lỗi garbage collection với các nguyên nhân tạo ra NaN khác.
+A common bug is a Gauge that works on startup but later returns `NaN`, stops producing data points, or disappears from dashboards. A characteristic cause in Micrometer is that the object observed by the Gauge no longer has a strong reference and is reclaimed by the garbage collector. This article explains Gauge reference lifecycles, how to keep objects alive for the proper duration, and how to distinguish garbage collection issues from other causes of `NaN`.
 
-## 1. Gauge quan sát trạng thái tại thời điểm đọc
+## 1. A Gauge Observes State at Read Time
 
-Micrometer Gauge thường được tạo từ một object cùng hàm đọc giá trị:
+A Micrometer Gauge is typically created from an object and a value-reading function:
 
 ~~~java
 Gauge.builder("queue.depth", queue, Queue::size)
@@ -14,25 +14,25 @@ Gauge.builder("queue.depth", queue, Queue::size)
         .register(registry);
 ~~~
 
-Khi registry thu thập metrics, Micrometer gọi hàm Queue::size trên object queue để lấy giá trị hiện tại. Nếu queue có 12 phần tử tại thời điểm scrape, Gauge báo 12. Khi queue giảm còn 4, lần đọc sau báo 4.
+When the registry collects metrics, Micrometer calls `Queue::size` on the `queue` object to retrieve the current value. If the queue has 12 elements at scrape time, the Gauge reports 12. When the queue drops to 4, the next read reports 4.
 
-Gauge phù hợp với giá trị có thể tăng hoặc giảm:
+A Gauge fits values that can rise or fall:
 
-- Số tác vụ đang chờ trong queue.
-- Số kết nối đang được sử dụng.
-- Số request đang chạy.
-- Số phần tử hiện có trong cache hoặc collection.
-- Dung lượng bộ nhớ đang được sử dụng, nếu nguồn đo cung cấp giá trị hiện tại.
+- Number of tasks waiting in a queue.
+- Number of connections currently in use.
+- Number of running requests.
+- Number of elements currently in a cache or collection.
+- Memory currently in use, if the measurement source provides the current value.
 
-Gauge là phép lấy mẫu. Nếu queue tăng từ 0 lên 100 rồi giảm về 0 giữa hai lần scrape, dashboard có thể không nhìn thấy đỉnh 100. Khi cần đếm tổng số sự kiện hoặc đo phân phối của các lần xảy ra, dùng Counter hoặc Timer phù hợp hơn.
+A Gauge is a sampling operation. If the queue spikes from 0 to 100 and drops back to 0 between two scrapes, the dashboard may never see the peak of 100. When you need to count total events or measure the distribution of occurrences, using a Counter or Timer is more appropriate.
 
-## 2. Vì sao object được Gauge quan sát có thể bị garbage collector thu gom?
+## 2. Why Can the Object Observed by a Gauge Be Reclaimed by the Garbage Collector?
 
-Để tránh việc registry giữ vô thời hạn mọi object được đo, Gauge của Micrometer mặc định giữ **tham chiếu yếu (weak reference)** đến object được quan sát. Tham chiếu yếu cho phép garbage collector thu gom object khi không còn nơi nào khác giữ tham chiếu mạnh đến nó.
+To avoid having the registry retain every measured object indefinitely, Micrometer's Gauge holds a **weak reference** to the observed object by default. A weak reference allows the garbage collector to reclaim the object when nothing else holds a strong reference to it.
 
-Đây là hành vi có chủ đích: một registry sống lâu không nên vô tình giữ lại mọi object nghiệp vụ đã từng được đăng ký làm Gauge. Nhưng điều đó cũng có nghĩa là mã ứng dụng phải quản lý vòng đời của object được quan sát.
+This is intentional behavior: a long-lived registry should not accidentally keep alive every business object ever registered as a Gauge. However, it also means application code must manage the lifecycle of the observed object.
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ~~~java
 Gauge.builder(
@@ -42,13 +42,13 @@ Gauge.builder(
 ).register(registry);
 ~~~
 
-AtomicInteger mới chỉ được truyền vào lúc đăng ký. Sau khi biểu thức kết thúc, nếu không có tham chiếu mạnh nào khác giữ object này, nó có thể bị thu gom. Gauge vẫn có thể còn trong registry nhưng không còn object để đọc giá trị. Micrometer trả về NaN cho phép đo đó.
+The new `AtomicInteger` is only passed in at registration time. After the expression completes, if no other strong reference holds this object, it can be collected. The Gauge may still remain in the registry, yet have no object left to read a value from. Micrometer returns `NaN` for that measurement.
 
-Vì garbage collection không diễn ra theo thời điểm cố định, lỗi có thể không xuất hiện ngay. Ứng dụng có thể xuất số liệu bình thường lúc khởi động, rồi sau một khoảng thời gian hoặc dưới áp lực bộ nhớ mới bắt đầu thấy NaN. Việc chỉ chạy thử vài giây không đủ để chứng minh Gauge có vòng đời đúng.
+Because garbage collection does not happen on a fixed schedule, the bug may not appear immediately. The application may export metrics normally at startup, and only after some time or under memory pressure start showing `NaN`. Running a quick test for a few seconds is not enough to prove a Gauge has a proper lifecycle.
 
-## 3. Giữ object được quan sát bằng tham chiếu mạnh
+## 3. Keeping the Observed Object Alive with a Strong Reference
 
-Cách nên dùng là giữ object trạng thái trong một field có vòng đời ít nhất bằng vòng đời Gauge. Với Spring Boot, một component singleton có thể giữ AtomicInteger và đăng ký Gauge một lần trong constructor:
+The recommended approach is to store the state object in a field whose lifecycle is at least as long as the Gauge's lifecycle. In Spring Boot, a singleton component can hold an `AtomicInteger` and register the Gauge once in its constructor:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -78,9 +78,9 @@ public class QueueMetrics {
 }
 ~~~
 
-Ở đây QueueMetrics là Spring singleton và giữ pendingJobs bằng field final. Gauge giữ tham chiếu yếu đến AtomicInteger, nhưng component vẫn giữ tham chiếu mạnh. Vì thế object tiếp tục tồn tại khi component còn sống và Gauge có thể đọc giá trị mới mỗi lần scrape.
+Here `QueueMetrics` is a Spring singleton and holds `pendingJobs` in a `final` field. The Gauge holds a weak reference to the `AtomicInteger`, while the component retains a strong reference. Consequently, the object continues to exist while the component is alive, and the Gauge can read the new value on every scrape.
 
-Nếu trạng thái thực tế nằm trong một collection, giữ chính collection đó trong field:
+If the actual state lives in a collection, store that collection itself in a field:
 
 ~~~java
 private final Queue<Job> pendingJobs = new ConcurrentLinkedQueue<>();
@@ -92,19 +92,19 @@ public QueueMetrics(MeterRegistry registry) {
 }
 ~~~
 
-Khi thêm hoặc lấy job khỏi queue, Gauge đọc trực tiếp kích thước hiện tại. Không cần tạo một object mới cho mỗi lần cập nhật.
+When adding or taking jobs from the queue, the Gauge reads the current size directly. There is no need to create a new object for each update.
 
-Các nguyên tắc cần giữ:
+Principles to follow:
 
-- Object được quan sát phải có một chủ sở hữu rõ ràng trong ứng dụng.
-- Thời gian sống của object phải bao phủ thời gian sống mong muốn của Gauge.
-- Đăng ký Gauge một lần khi khởi tạo component hoặc khi tạo resource có vòng đời xác định.
-- Cập nhật trạng thái bên trong object; không tạo Gauge mới cho từng request.
-- Nếu resource kết thúc vòng đời, gỡ meter tương ứng khi cần và quản lý việc đăng ký lại một cách có chủ đích.
+- The observed object must have a clear owner in the application.
+- The object's lifetime must cover the desired lifetime of the Gauge.
+- Register the Gauge once when initializing the component or creating a resource with a well-defined lifecycle.
+- Update state inside the object; do not create a new Gauge per request.
+- When a resource ends its lifecycle, remove the corresponding meter if needed and manage re-registration deliberately.
 
-## 4. Dùng strongReference(true) khi thật sự cần
+## 4. Using strongReference(true) Only When Truly Needed
 
-Micrometer Gauge.Builder có tùy chọn strongReference(true) để Gauge giữ tham chiếu mạnh đến object được quan sát:
+Micrometer's `Gauge.Builder` has a `strongReference(true)` option so the Gauge holds a strong reference to the observed object:
 
 ~~~java
 Gauge.builder("queue.depth", temporaryState, QueueState::depth)
@@ -112,23 +112,23 @@ Gauge.builder("queue.depth", temporaryState, QueueState::depth)
         .register(registry);
 ~~~
 
-Với tùy chọn này, registry giữ object sống thông qua Gauge. Nó có thể hữu ích khi vòng đời object được quản lý bởi registry hoặc khi không thể giữ tham chiếu ở một thành phần khác.
+With this option, the registry keeps the object alive through the Gauge. It can be useful when the object's lifecycle is managed by the registry or when a reference cannot be kept in another component.
 
-Tuy nhiên, không nên dùng strongReference(true) như cách sửa mặc định cho mọi Gauge. Registry thường sống lâu hơn object nghiệp vụ. Nếu Gauge giữ mạnh object, object và toàn bộ object graph mà nó tham chiếu có thể không được thu gom. Khi đăng ký nhiều Gauge cho các object ngắn hạn, bộ nhớ có thể tăng và tạo rò rỉ bộ nhớ.
+However, do not use `strongReference(true)` as a default fix for every Gauge. The registry usually outlives business objects. If the Gauge holds a strong reference to the object, the object and the entire object graph it references may never be collected. Registering many Gauges for short-lived objects can cause memory growth and create a memory leak.
 
-Ưu tiên giữ object trong field của component hoặc resource owner. Chỉ bật strongReference(true) khi đã xác định rõ registry cần sở hữu vòng đời object và có kế hoạch gỡ meter khi resource kết thúc.
+Prefer storing the object in a field of the component or resource owner. Only enable `strongReference(true)` when you have clearly determined that the registry must own the object's lifecycle and have a plan to remove the meter when the resource ends.
 
-## 5. NaN có thể đến từ nguồn đo, không chỉ từ garbage collection
+## 5. NaN Can Come from the Measurement Source, Not Just Garbage Collection
 
-NaN (Not a Number) là một giá trị số dấu phẩy động đặc biệt. Khi Gauge báo NaN, cần kiểm tra cả object được quan sát và hàm tính giá trị.
+`NaN` (Not a Number) is a special floating-point value. When a Gauge reports `NaN`, check both the observed object and the value-computing function.
 
-### Object đã bị thu gom
+### Object Has Been Collected
 
-Đây là trường hợp phổ biến với weak reference: object không còn tham chiếu mạnh, bị GC thu gom và Gauge không thể lấy mẫu. Kiểm tra xem object có được giữ trong field, bean singleton, cache hoặc một resource owner còn sống hay không.
+This is the common case with weak references: the object has no strong reference remaining, is reclaimed by GC, and the Gauge cannot sample it. Check whether the object is held in a field, singleton bean, cache, or living resource owner.
 
-### Hàm đo chủ động trả về NaN
+### Measurement Function Intentionally Returns NaN
 
-Ví dụ, một Gauge tính tỷ lệ phần trăm:
+For example, a Gauge calculating a percentage ratio:
 
 ~~~java
 Gauge.builder("cache.hit.ratio", cacheStats, stats -> {
@@ -139,43 +139,43 @@ Gauge.builder("cache.hit.ratio", cacheStats, stats -> {
 }).register(registry);
 ~~~
 
-Ở đây NaN là kết quả do hàm đo chủ động trả về khi chưa có lượt truy cập. Đây không phải bằng chứng object đã bị GC. Nếu yêu cầu nghiệp vụ coi trạng thái chưa có dữ liệu là 0%, có thể trả 0.0; nếu muốn thể hiện chưa xác định, cần thống nhất cách backend và dashboard xử lý NaN.
+Here `NaN` is returned intentionally by the measurement function when there have been no accesses yet. This is not evidence that the object was GC'd. If business requirements treat the no-data state as 0%, you can return `0.0`; if you want to represent undefined, standardize how the backend and dashboards handle `NaN`.
 
-Không thay mọi NaN bằng 0 một cách máy móc. Giá trị 0 có nghĩa là đã đo được và trạng thái thực sự bằng 0; NaN có nghĩa là không có một kết quả số hợp lệ. Hai trạng thái này có ý nghĩa khác nhau.
+Do not mechanically replace every `NaN` with `0`. The value `0` means a measurement was taken and the actual state equals `0`; `NaN` means there is no valid numeric result. These two states carry different meanings.
 
-### Phép tính tạo ra giá trị không hợp lệ
+### Calculations Producing Invalid Values
 
-Các phép chia với mẫu số bằng 0, phép tính trên dữ liệu chưa khởi tạo hoặc một sentinel không hợp lệ có thể tạo NaN hoặc vô cực. Hãy kiểm tra logic của hàm ToDoubleFunction và dữ liệu nguồn trước khi trả về giá trị.
+Division by zero, arithmetic on uninitialized data, or an invalid sentinel can produce `NaN` or infinity. Check the logic of the `ToDoubleFunction` and the source data before returning a value.
 
-### Callback không đọc được trạng thái hợp lệ
+### Callback Cannot Read Valid State
 
-Nếu hàm đọc phụ thuộc vào một resource đã đóng, object đã được thay thế hoặc dữ liệu chưa sẵn sàng, kết quả có thể không phản ánh trạng thái thật. Hãy xác định rõ trạng thái hợp lệ, thời điểm khởi tạo và hành vi khi resource ngừng hoạt động.
+If the reader function depends on a closed resource, a replaced object, or unready data, the result may not reflect actual state. Clearly define valid states, initialization timing, and behavior when the resource stops operating.
 
-## 6. Phân biệt NaN, time series biến mất và scrape thất bại
+## 6. Distinguishing NaN, Disappearing Time Series, and Failed Scrapes
 
-Nhìn thấy panel trống không có nghĩa chắc chắn object đã bị GC. Cần phân biệt các trường hợp:
+Seeing a blank panel does not definitively mean the object was GC'd. Distinguish the following cases:
 
-| Dấu hiệu | Khả năng nguyên nhân | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| Metric vẫn tồn tại nhưng giá trị là NaN | Object Gauge đã bị GC hoặc hàm đo trả về NaN | Kiểm tra vòng đời object và logic callback |
-| Metric biến mất khỏi kết quả truy vấn | Meter không được đăng ký, exporter bỏ qua giá trị, series trở thành stale hoặc truy vấn lọc sai | Kiểm tra endpoint export và truy vấn trực tiếp backend |
-| Nhiều metrics cùng biến mất | Scrape/export thất bại, ứng dụng dừng hoặc endpoint không truy cập được | Kiểm tra trạng thái target, log và kết nối |
-| Gauge có giá trị 0 ổn định | Object vẫn tồn tại và hàm đọc trả về 0, hoặc trạng thái thật đang bằng 0 | Đối chiếu với trạng thái ứng dụng |
-| Gauge thay đổi không đúng thực tế | Đang quan sát object cũ, cập nhật sai nguồn hoặc callback tính sai | Kiểm tra object được capture và vị trí cập nhật |
+| Metric still exists but value is `NaN` | Gauge object was GC'd or measurement function returned `NaN` | Check object lifecycle and callback logic |
+| Metric disappears from query results | Meter not registered, exporter drops the value, series became stale, or query filters incorrectly | Check the export endpoint and query the backend directly |
+| Multiple metrics disappear together | Scrape/export failed, application stopped, or endpoint is unreachable | Check target status, logs, and connectivity |
+| Gauge has a steady value of 0 | Object still exists and reader returns 0, or actual state is 0 | Cross-check with application state |
+| Gauge changes inaccurately compared to reality | Observing an old object, updating the wrong source, or callback miscalculates | Check the captured object and update sites |
 
-Trong Micrometer, object bị thu gom có thể làm phép đo Gauge thành NaN. Tùy registry, exporter và backend, giá trị NaN có thể được xuất nguyên dạng, bị xử lý như mẫu không hợp lệ hoặc không xuất hiện thành điểm dữ liệu mà dashboard hiển thị. Vì vậy, hãy kiểm tra endpoint metrics và backend trước khi kết luận.
+In Micrometer, a collected object can turn a Gauge measurement into `NaN`. Depending on the registry, exporter, and backend, `NaN` may be exported as-is, treated as an invalid sample, or omitted from data points displayed by dashboards. Therefore, check the metrics endpoint and backend before drawing conclusions.
 
-Với Prometheus, kiểm tra riêng trạng thái scrape bằng:
+With Prometheus, check scrape status separately using:
 
 ~~~promql
 up{job="checkout-service"}
 ~~~
 
-Nếu up bằng 0 hoặc target DOWN, cần điều tra scrape, mạng hoặc endpoint. Nếu up bằng 1 nhưng Gauge có giá trị NaN, scrape vẫn thành công và vấn đề có thể nằm ở object hoặc hàm đo. Truy vấn trực tiếp series Gauge giúp phân biệt dữ liệu nguồn với cấu hình panel.
+If `up` equals 0 or the target is DOWN, investigate scraping, networking, or the endpoint. If `up` equals 1 yet the Gauge has value `NaN`, scraping succeeded and the issue may lie in the object or measurement function. Querying the Gauge series directly helps separate source data from panel configuration.
 
-## 7. Không thay object được quan sát một cách tùy tiện
+## 7. Do Not Arbitrarily Replace the Observed Object
 
-Một lỗi khác xảy ra khi mã ứng dụng thay object trạng thái sau khi Gauge đã đăng ký:
+Another bug occurs when application code replaces the state object after the Gauge is registered:
 
 ~~~java
 private QueueState state = new QueueState();
@@ -185,19 +185,19 @@ public void resetState() {
 }
 ~~~
 
-Nếu Gauge được tạo với object state ban đầu, nó vẫn quan sát object đó. Việc gán field state sang object mới không tự động chuyển Gauge sang object mới. Object cũ có thể bị GC, khiến Gauge thành NaN; object mới không được Gauge cũ theo dõi.
+If the Gauge was created with the initial `state` object, it continues observing that object. Reassigning the `state` field to a new object does not automatically switch the Gauge to the new object. The old object may be GC'd, turning the Gauge into `NaN`; the new object is not tracked by the old Gauge.
 
-Có hai cách thiết kế tốt hơn:
+There are two better designs:
 
-**Giữ một object ổn định và cập nhật nội dung của nó.** Ví dụ, giữ AtomicInteger hoặc một QueueState có các field mutable và thay đổi giá trị bên trong. Đây thường là lựa chọn đơn giản nhất cho trạng thái của một dịch vụ.
+**Keep a stable object and update its contents.** For example, keep an `AtomicInteger` or a `QueueState` with mutable fields and mutate values inside. This is usually the simplest option for a service's state.
 
-**Quản lý rõ vòng đời của meter khi resource thực sự được thay thế.** Khi resource cũ kết thúc, gỡ meter cũ bằng registry.remove(meter) nếu cần, sau đó đăng ký Gauge mới cho resource mới. Cần đồng bộ thao tác thay thế và tránh tạo hàng loạt series với tag không giới hạn.
+**Explicitly manage meter lifecycle when a resource is genuinely replaced.** When the old resource ends, remove the old meter with `registry.remove(meter)` if needed, then register a new Gauge for the new resource. Synchronize the replacement operation and avoid creating large numbers of series with unbounded tags.
 
-Lưu ý rằng registry thường nhận diện meter bằng tên và tập tag. Đăng ký lại một Gauge cùng tên và tag không nên được xem như thao tác thay object đang được quan sát. Hãy giữ object ổn định hoặc thực hiện quy trình remove/register có chủ đích.
+Note that a registry typically identifies meters by name and tag set. Re-registering a Gauge with the same name and tags should not be treated as replacing the observed object. Keep the object stable or follow an explicit remove/register procedure.
 
-## 8. Kiểm thử Gauge và vòng đời object
+## 8. Testing Gauge and Object Lifecycle
 
-Có thể dùng SimpleMeterRegistry để xác nhận Gauge đọc trạng thái mới từ object được giữ tham chiếu mạnh:
+You can use `SimpleMeterRegistry` to confirm that a Gauge reads new state from a strongly referenced object:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,39 +231,39 @@ class QueueGaugeTest {
 }
 ~~~
 
-Test giữ pendingJobs trong biến cục bộ suốt thời gian kiểm thử, nên object vẫn có tham chiếu mạnh. Test cũng chứng minh Gauge đọc giá trị hiện tại thay vì lưu một bản sao tại lúc đăng ký.
+The test keeps `pendingJobs` in a local variable for the duration of the test, so the object still has a strong reference. The test also proves the Gauge reads the current value rather than storing a copy at registration time.
 
-Không nên viết unit test dựa vào việc gọi System.gc() rồi mong object chắc chắn bị thu gom. GC là hoạt động không xác định thời điểm; System.gc() chỉ là gợi ý cho JVM. Test như vậy dễ chập chờn giữa các môi trường. Thay vào đó:
+Do not write unit tests that rely on calling `System.gc()` and expect the object to definitely be collected. GC timing is non-deterministic; `System.gc()` is only a hint to the JVM. Such tests tend to be flaky across environments. Instead:
 
-- Kiểm thử callback trả về giá trị đúng khi trạng thái thay đổi.
-- Kiểm thử riêng logic trả NaN khi trạng thái chưa xác định, nếu đó là quy ước mong muốn.
-- Giữ object sống trong test để kiểm tra hành vi Gauge bình thường.
-- Dùng quan sát heap hoặc kiểm thử tích hợp có kiểm soát khi cần điều tra vòng đời object thật.
-- Kiểm tra endpoint export sau khi ứng dụng chạy đủ lâu và có hoạt động GC.
+- Test that the callback returns the right value when state changes.
+- Separately test logic returning `NaN` when state is undefined, if that is the intended convention.
+- Keep the object alive in tests to check normal Gauge behavior.
+- Use heap inspection or controlled integration tests when investigating real object lifecycles.
+- Check the export endpoint after the application has run long enough and experienced GC activity.
 
-## 9. Quy trình chẩn đoán khi Gauge thành NaN hoặc biến mất
+## 9. Diagnostic Procedure When a Gauge Becomes NaN or Disappears
 
-Khi gặp lỗi, đi theo thứ tự sau để khoanh vùng:
+When encountering the issue, follow this order to isolate the cause:
 
-1. **Kiểm tra scrape/export.** Với Prometheus, xem target có UP hay không. Với OTLP, xem log exporter và Collector. Nếu cả nhóm metrics cùng biến mất, bắt đầu từ kết nối và tiến trình.
-2. **Kiểm tra endpoint metrics.** Tìm đúng tên Gauge, tag và giá trị được xuất. Xác định meter không tồn tại, có giá trị NaN hay vẫn có số hợp lệ.
-3. **Kiểm tra object được quan sát.** Xác định object nào được truyền vào Gauge.builder; tìm tham chiếu mạnh trong bean, field hoặc resource owner.
-4. **Kiểm tra vòng đời.** Tìm chỗ tạo object tạm, gán lại field, xóa collection, đóng resource hoặc kết thúc scope khiến object cũ không còn được giữ.
-5. **Kiểm tra callback.** Đọc hàm ToDoubleFunction, kiểm tra mẫu số bằng 0, giá trị chưa khởi tạo và các trạng thái đặc biệt.
-6. **Kiểm tra đăng ký trùng.** Xác nhận cùng tên và tag không được đăng ký lại với object khác rồi kỳ vọng registry tự thay tham chiếu.
-7. **Đối chiếu backend và dashboard.** Nếu endpoint có số hợp lệ nhưng panel trống, kiểm tra truy vấn, bộ lọc tag, time range và cách backend xử lý NaN.
+1. **Check scrape/export.** With Prometheus, see if the target is UP. With OTLP, inspect exporter and Collector logs. If an entire group of metrics disappears together, start with connectivity and the process.
+2. **Check the metrics endpoint.** Look for the exact Gauge name, tags, and exported value. Determine whether the meter is missing, has value `NaN`, or still has a valid number.
+3. **Check the observed object.** Identify which object was passed to `Gauge.builder`; locate a strong reference in a bean, field, or resource owner.
+4. **Check lifecycle.** Look for temporary object creation, field reassignment, collection clearing, resource closing, or scope termination that leaves the old object unretained.
+5. **Check the callback.** Read the `ToDoubleFunction`, checking for zero denominators, uninitialized values, and edge states.
+6. **Check duplicate registration.** Confirm the same name and tags are not re-registered with a different object expecting the registry to swap references automatically.
+7. **Cross-check backend and dashboard.** If the endpoint has valid numbers yet the panel is blank, check the query, tag filters, time range, and how the backend handles `NaN`.
 
-## 10. Checklist để Gauge có vòng đời ổn định
+## 10. Checklist for a Stable Gauge Lifecycle
 
-Trước khi đưa Gauge vào production, hãy xác nhận:
+Before putting a Gauge into production, verify:
 
-- Object được quan sát có chủ sở hữu rõ ràng và được giữ sống trong suốt thời gian cần đo.
-- Không truyền object tạm thời mà không giữ tham chiếu mạnh.
-- Gauge được đăng ký một lần và trạng thái được cập nhật trên cùng object.
-- Chỉ dùng strongReference(true) khi chủ động chấp nhận việc registry giữ object sống.
-- Hàm đo không tạo NaN hoặc vô cực ngoài chủ đích.
-- Giá trị 0 và trạng thái chưa xác định được phân biệt rõ.
-- Có kiểm thử xác nhận Gauge đọc được trạng thái mới.
-- Endpoint export, backend và dashboard được kiểm tra độc lập.
+- The observed object has a clear owner and is kept alive for the entire period measurement is needed.
+- No temporary object is passed without holding a strong reference.
+- The Gauge is registered once and state is updated on the same object.
+- `strongReference(true)` is used only when deliberately accepting that the registry keeps the object alive.
+- The measurement function does not unintentionally produce `NaN` or infinity.
+- The value `0` and an undefined state are clearly distinguished.
+- Tests verify the Gauge reads updated state.
+- Export endpoint, backend, and dashboards are verified independently.
 
-Gauge chỉ hữu ích khi object mà nó quan sát còn tồn tại và hàm đo trả về giá trị có ý nghĩa. Giữ vòng đời object ổn định, đăng ký meter đúng một lần và kiểm tra cả callback lẫn đường xuất metrics sẽ giúp tránh lỗi NaN hoặc khoảng trống dữ liệu sau garbage collection.
+A Gauge is only useful when the object it observes still exists and the measurement function returns a meaningful value. Keeping the object lifecycle stable, registering the meter exactly once, and checking both the callback and the metrics export path will prevent `NaN` bugs or data gaps after garbage collection.

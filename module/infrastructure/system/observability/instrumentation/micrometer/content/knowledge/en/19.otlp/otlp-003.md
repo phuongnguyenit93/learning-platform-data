@@ -1,95 +1,95 @@
-# Resource attributes và tag của từng meter
+# Resource Attributes and Individual Meter Tags
 
-Khi Micrometer xuất metrics qua OTLP, mỗi phép đo có thể mang hai nhóm thuộc tính ở hai phạm vi khác nhau: Resource attributes mô tả thực thể đang phát telemetry, còn tag của meter mô tả chiều phân loại của phép đo. Cả hai đều được biểu diễn thành các cặp key-value trong dữ liệu OTLP, nhưng nằm ở các tầng khác nhau và phục vụ mục đích khác nhau.
+When Micrometer exports metrics over OTLP, each measurement can carry two sets of attributes at two different scopes: Resource attributes describe the entity emitting telemetry, while meter tags describe the classification dimensions of the measurement. Both are represented as key-value pairs in OTLP data, but they live at different layers and serve different purposes.
 
-Resource attributes giúp backend nhận biết metrics đến từ service, phiên bản, môi trường hoặc instance nào. Tag của meter giúp phân tích metric theo route, channel, operation hoặc kết quả xử lý. Đặt đúng thuộc tính vào đúng phạm vi giúp truy vấn nhất quán, giảm cardinality và tránh làm mất danh tính của từng instance.
+Resource attributes help the backend identify which service, version, environment, or instance metrics come from. Meter tags help analyze a metric by route, channel, operation, or processing outcome. Placing the right attributes in the right scope keeps queries consistent, reduces cardinality, and avoids losing the identity of individual instances.
 
-Bài học thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER. Module này hướng dẫn sử dụng Micrometer để đo lường ứng dụng Java bằng counter, gauge, timer, distribution summary và nhãn có kiểm soát; tích hợp Spring Boot, xuất metrics đến hệ giám sát, kiểm soát cardinality, kiểm thử instrumentation và diễn giải số đo vận hành.
+This lesson belongs to the module OBSERVABILITY_INSTRUMENTATION_MICROMETER. This module guides using Micrometer to instrument Java applications with counters, gauges, timers, distribution summaries, and controlled labels; integrating with Spring Boot; exporting metrics to monitoring systems; controlling cardinality; testing instrumentation; and interpreting operational measurements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Resource attributes với tag của từng meter.
-- Nhận biết các tầng Resource, instrumentation scope, metric metadata và data point attributes trong OTLP.
-- Chọn các thuộc tính nhận diện service, môi trường và instance.
-- Gắn tag có cardinality thấp vào Counter, Gauge, Timer hoặc DistributionSummary.
-- Cấu hình Resource attributes trong OtlpConfig hoặc Spring Boot.
-- Hiểu common tags được áp dụng như thế nào và vì sao chúng vẫn là tag của meter.
-- Kiểm tra Resource và data point attributes trong payload OTLP.
-- Tránh xung đột danh tính giữa các instance và kiểm soát chi phí cardinality.
+- Distinguish Resource attributes from individual meter tags.
+- Recognize the Resource, instrumentation scope, metric metadata, and data point attributes layers in OTLP.
+- Choose attributes that identify the service, environment, and instance.
+- Attach low-cardinality tags to a Counter, Gauge, Timer, or DistributionSummary.
+- Configure Resource attributes in OtlpConfig or Spring Boot.
+- Understand how common tags are applied and why they remain meter tags.
+- Inspect Resource and data point attributes in OTLP payloads.
+- Avoid identity collisions across instances and control cardinality cost.
 
-## 1. Hai phạm vi thuộc tính trong OTLP
+## 1. Two Attribute Scopes in OTLP
 
-OpenTelemetry định nghĩa Resource là tập thuộc tính mô tả thực thể đang được quan sát. Với ứng dụng Java, Resource thường đại diện cho một service instance đang chạy trong một môi trường cụ thể.
+OpenTelemetry defines a Resource as the set of attributes describing the entity being observed. For a Java application, a Resource typically represents a running service instance in a specific environment.
 
-Tag của meter trong Micrometer được chuyển thành attributes của từng data point trong OTLP. Chúng mô tả chiều phân tích của phép đo, chẳng hạn channel của checkout hoặc route của HTTP request.
+Meter tags in Micrometer are converted into attributes on each individual data point in OTLP. They describe the analytical dimensions of the measurement, such as the checkout channel or HTTP request route.
 
-Ví dụ:
+Example:
 
-- Resource: service là `checkout-api`, namespace là `commerce`, môi trường là `production`, instance là `checkout-api-01`.
+- Resource: service is `checkout-api`, namespace is `commerce`, environment is `production`, instance is `checkout-api-01`.
 - Metric: `checkout.completed`.
 - Data point attributes: `channel=web`, `result=success`.
-- Data point value: số lượt checkout hoàn tất trong khoảng thời gian tương ứng.
+- Data point value: number of completed checkouts in the corresponding time interval.
 
-Có thể hình dung cấu trúc OTLP theo các tầng:
+You can visualize the OTLP structure across layers:
 
 ```mermaid
 flowchart TD
     A["ResourceMetrics"] --> B["Resource attributes<br/>service.name, environment, instance"]
     A --> C["ScopeMetrics"]
-    C --> D["Instrumentation scope<br/>thư viện tạo instrumentation"]
+    C --> D["Instrumentation scope<br/>library creating instrumentation"]
     C --> E["Metric"]
     E --> F["Name, description, unit, type"]
     E --> G["Data points"]
-    G --> H["Data point attributes<br/>tag của meter"]
+    G --> H["Data point attributes<br/>meter tags"]
     G --> I["Value / count / sum / buckets"]
 ```
 
-Các tầng trả lời những câu hỏi khác nhau:
+The layers answer different questions:
 
-| Tầng | Mô tả | Ví dụ |
+| Layer | Description | Example |
 | --- | --- | --- |
-| Resource | Thực thể nào đang được quan sát? | `service.name=checkout-api` |
-| Instrumentation scope | Thư viện nào tạo ra instrumentation? | Tên và phiên bản thư viện |
-| Metric metadata | Đang đo đại lượng nào? | `checkout.completed`, unit `orders` |
-| Data point attributes | Đo theo chiều nào? | `channel=web`, `result=success` |
-| Data point value | Giá trị được ghi nhận là bao nhiêu? | Count, gauge value hoặc histogram |
+| Resource | Which entity is being observed? | `service.name=checkout-api` |
+| Instrumentation scope | Which library created the instrumentation? | Library name and version |
+| Metric metadata | Which quantity is being measured? | `checkout.completed`, unit `orders` |
+| Data point attributes | Along which dimensions is it measured? | `channel=web`, `result=success` |
+| Data point value | What value was recorded? | Count, gauge value, or histogram |
 
-Resource attributes và data point attributes đều là attributes trong mô hình OTLP, nhưng chúng không nằm cùng một vị trí. Không nên chuyển tag của từng request thành Resource attribute hoặc dùng Resource để thay thế các chiều phân tích của metric.
+Resource attributes and data point attributes are both attributes in the OTLP model, but they do not live in the same place. You should not turn per-request tags into Resource attributes or use Resource to replace analytical dimensions of a metric.
 
-## 2. Resource attributes mô tả service và instance
+## 2. Resource Attributes Describing Service and Instance
 
-Resource attributes nên mô tả những đặc điểm ổn định của thực thể phát telemetry trong vòng đời của Resource. Với một ứng dụng Java, các thuộc tính thường dùng gồm:
+Resource attributes should describe stable characteristics of the telemetry-emitting entity over the Resource's lifetime. For a Java application, commonly used attributes include:
 
-| Attribute | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `service.name` | Tên logic của service | `checkout-api` |
-| `service.namespace` | Nhóm hoặc miền chứa service | `commerce` |
-| `service.version` | Phiên bản ứng dụng đang chạy | `1.4.0` |
-| `service.instance.id` | Định danh duy nhất của instance trong service | `checkout-api-01` |
-| `deployment.environment.name` | Môi trường triển khai | `production` |
-| `host.name` | Tên máy chủ hoặc node | `worker-node-3` |
-| `k8s.namespace.name` | Namespace Kubernetes | `commerce-prod` |
-| `k8s.pod.name` | Tên Pod đang chạy ứng dụng | `checkout-api-7f8c9d` |
+| `service.name` | Logical name of the service | `checkout-api` |
+| `service.namespace` | Group or domain containing the service | `commerce` |
+| `service.version` | Running application version | `1.4.0` |
+| `service.instance.id` | Unique identifier of the instance within the service | `checkout-api-01` |
+| `deployment.environment.name` | Deployment environment | `production` |
+| `host.name` | Host or node name | `worker-node-3` |
+| `k8s.namespace.name` | Kubernetes namespace | `commerce-prod` |
+| `k8s.pod.name` | Name of the Pod running the application | `checkout-api-7f8c9d` |
 
-### Chọn giá trị ổn định và có ý nghĩa
+### Choosing Stable and Meaningful Values
 
-**service.name** nên giống nhau giữa các replica của cùng một service. Ví dụ, tất cả instance của dịch vụ checkout đều dùng `checkout-api`. Không gắn số replica vào service.name vì khi đó backend sẽ xem mỗi replica như một service logic khác.
+**service.name** should be identical across replicas of the same service. For example, all instances of the checkout service use `checkout-api`. Do not append replica numbers to service.name because the backend will then treat each replica as a different logical service.
 
-**service.instance.id** phân biệt các instance chạy đồng thời. Mỗi process hoặc instance cần có định danh duy nhất trong phạm vi service. Trong Kubernetes, có thể dùng Pod UID hoặc một giá trị được nền tảng triển khai cấp. Khi instance thay thế, định danh mới giúp backend phân biệt vòng đời của instance mới.
+**service.instance.id** distinguishes concurrently running instances. Each process or instance needs a unique identifier within the scope of the service. In Kubernetes, you can use the Pod UID or a value provided by the deployment platform. When an instance is replaced, a new identifier helps the backend distinguish the lifecycle of the new instance.
 
-**service.version** biểu diễn phiên bản ứng dụng hoặc release đang chạy. Không dùng request version hay version do client gửi làm Resource attribute.
+**service.version** represents the running application version or release. Do not use a request version or client-supplied version as a Resource attribute.
 
-**deployment.environment.name** mô tả môi trường như development, staging hoặc production. Môi trường phải được lấy từ cấu hình triển khai, không lấy từ request.
+**deployment.environment.name** describes the environment such as development, staging, or production. The environment must come from deployment configuration, not from a request.
 
-**host.name** và các thuộc tính Kubernetes cung cấp thêm ngữ cảnh hạ tầng. Chỉ thêm các thuộc tính thực sự hữu ích cho việc tìm kiếm và điều tra sự cố.
+**host.name** and Kubernetes attributes provide additional infrastructure context. Only add attributes that are genuinely useful for searching and incident investigation.
 
-Resource attributes được dùng cho tất cả metrics được xuất từ Resource đó. Vì vậy, chúng phải nhất quán trong suốt vòng đời của instance. Nếu một thuộc tính thay đổi theo từng request, đó không phải thuộc tính Resource phù hợp.
+Resource attributes apply to all metrics exported from that Resource. Therefore, they must remain consistent throughout the instance's lifetime. If an attribute changes per request, it is not a suitable Resource attribute.
 
-### Resource và danh tính của nhiều instance
+### Resource and Multi-Instance Identity
 
-Giả sử có ba replica cùng chạy:
+Suppose three replicas are running together:
 
 | Instance | service.name | service.instance.id | environment |
 | --- | --- | --- | --- |
@@ -97,38 +97,38 @@ Giả sử có ba replica cùng chạy:
 | B | checkout-api | checkout-api-b | production |
 | C | checkout-api | checkout-api-c | production |
 
-Ba instance cùng thuộc một service logic, nhưng mỗi instance có Resource identity riêng. Backend có thể nhóm theo service.name để xem toàn dịch vụ hoặc lọc theo service.instance.id để điều tra một replica cụ thể.
+The three instances belong to the same logical service, yet each instance has its own Resource identity. The backend can group by service.name to view the whole service or filter by service.instance.id to investigate a specific replica.
 
-Nếu nhiều process gửi cùng một metric với cùng Resource attributes và cùng tập data point attributes trong cùng thời điểm, chúng có thể tạo ra các metric stream trùng danh tính. Mô hình OTLP yêu cầu mỗi metric stream có một logical writer. Vì vậy, cần cung cấp Resource attributes đủ để phân biệt các nguồn ghi độc lập, đặc biệt là service instance.
+If multiple processes send the same metric with identical Resource attributes and the same set of data point attributes at the same time, they can create metric streams with colliding identities. The OTLP model requires each metric stream to have a single logical writer. Therefore, provide enough Resource attributes to distinguish independent writers, especially the service instance.
 
-## 3. Tag của từng meter mô tả chiều phân tích
+## 3. Individual Meter Tags Describe Analytical Dimensions
 
-Tag trong Micrometer là cặp key-value được gắn vào Meter.Id. Tag thường mô tả các chiều có thể thay đổi giữa các phép đo trong cùng một service hoặc instance.
+A tag in Micrometer is a key-value pair attached to a Meter.Id. Tags typically describe dimensions that can vary across measurements within the same service or instance.
 
-Ví dụ với checkout:
+Checkout example:
 
 ```java
 Counter completed = Counter.builder("checkout.completed")
-        .description("Số lượt checkout hoàn tất")
+        .description("Number of completed checkouts")
         .baseUnit("orders")
         .tag("channel", "web")
         .tag("result", "success")
         .register(registry);
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Name `checkout.completed` xác định loại phép đo.
-- Tag `channel=web` phân loại theo kênh.
-- Tag `result=success` phân loại theo kết quả.
-- Base unit `orders` mô tả đơn vị.
-- Counter ghi nhận số lượt hoàn tất.
+- Name `checkout.completed` identifies the type of measurement.
+- Tag `channel=web` classifies by channel.
+- Tag `result=success` classifies by outcome.
+- Base unit `orders` describes the unit.
+- The Counter records the number of completions.
 
-Nếu có thêm channel `mobile`, Micrometer đăng ký một meter khác với cùng tên nhưng tag value khác. Trong OTLP, hai meter này tạo các data point attributes khác nhau thuộc cùng Resource và metric stream phù hợp theo mô hình export.
+If there is also a `mobile` channel, Micrometer registers another meter with the same name but a different tag value. In OTLP, these two meters produce different data point attributes belonging to the same Resource and the appropriate metric stream according to the export model.
 
-### Chọn tag theo ý nghĩa của phép đo
+### Choosing Tags Based on Measurement Meaning
 
-| Nhóm metric | Tag có thể dùng | Giá trị minh họa |
+| Metric group | Possible tags | Illustrative values |
 | --- | --- | --- |
 | HTTP server request | `method`, `route`, `status` | GET, `/orders/{id}`, 2xx |
 | Checkout | `channel`, `result` | web, success |
@@ -137,13 +137,13 @@ Nếu có thêm channel `mobile`, Micrometer đăng ký một meter khác với 
 | Queue | `queue`, `result` | invoice, processed |
 | Worker | `worker`, `outcome` | image, success |
 
-Tag cần có tập giá trị hữu hạn hoặc có thể giới hạn rõ ràng. Không gắn user ID, order ID, request ID, trace ID, email, session ID, raw URL hoặc nội dung payload làm tag. Những giá trị này thường thay đổi liên tục và làm số Meter.Id tăng rất nhanh.
+Tags must have a finite or clearly bounded set of values. Do not attach user ID, order ID, request ID, trace ID, email, session ID, raw URL, or payload content as tags. These values change constantly and cause the number of Meter.Ids to grow rapidly.
 
-### Tag là một phần của định danh meter
+### Tags Are Part of the Meter Identity
 
-Một meter được nhận diện bằng tên và tập tag. Nếu mỗi lần gọi builder lại truyền một tag value khác, registry có thể tạo một meter mới cho mỗi tổ hợp.
+A meter is identified by its name and tag set. If every call to the builder passes a different tag value, the registry can create a new meter for every combination.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Counter.builder("checkout.completed")
@@ -152,9 +152,9 @@ Counter.builder("checkout.completed")
         .increment();
 ```
 
-Nếu mỗi đơn hàng có một order ID khác nhau, ứng dụng sẽ tạo nhiều meter riêng. Cách này vừa tăng cardinality vừa khiến metric không còn mang ý nghĩa tổng hợp.
+If every order has a distinct order ID, the application will create many separate meters. This both increases cardinality and strips the metric of its aggregate meaning.
 
-Cách phù hợp là dùng chiều hữu hạn:
+The appropriate approach is to use bounded dimensions:
 
 ```java
 Counter.builder("checkout.completed")
@@ -163,23 +163,23 @@ Counter.builder("checkout.completed")
         .increment();
 ```
 
-Nếu cần truy vết một order cụ thể, hãy dùng trace hoặc log có kiểm soát thay vì metric tag.
+If you need to trace a specific order, use traces or controlled logs instead of metric tags.
 
-## 4. Phân biệt tag riêng với common tags
+## 4. Distinguishing Individual Tags from Common Tags
 
-Micrometer cho phép thêm tag trực tiếp vào từng meter hoặc thêm common tags vào registry.
+Micrometer allows adding tags directly to individual meters or adding common tags to the registry.
 
-Tag riêng mô tả một chiều chỉ có ý nghĩa với một meter:
+An individual tag describes a dimension meaningful only to one meter:
 
 ```java
 Timer paymentDuration = Timer.builder("checkout.payment.duration")
-        .description("Thời gian xử lý thanh toán")
+        .description("Payment processing duration")
         .tag("provider", "card")
         .tag("result", "success")
         .register(registry);
 ```
 
-Common tags được áp dụng cho tất cả meter trong registry:
+Common tags apply to all meters in the registry:
 
 ```java
 registry.config().commonTags(
@@ -188,22 +188,22 @@ registry.config().commonTags(
 );
 ```
 
-Common tags giúp bổ sung chiều môi trường hoặc vùng triển khai một cách nhất quán. Tuy nhiên, chúng vẫn là tag của meter và trở thành data point attributes trong OTLP. Chúng không tự động trở thành Resource attributes.
+Common tags help add environment or deployment region dimensions consistently. However, they are still meter tags and become data point attributes in OTLP. They do not automatically become Resource attributes.
 
-| Cách cấu hình | Phạm vi | Vị trí trong OTLP |
+| Configuration method | Scope | Location in OTLP |
 | --- | --- | --- |
-| `Counter.builder(...).tag(...)` | Một meter | Data point attributes |
-| `Timer.builder(...).tags(...)` | Một meter | Data point attributes |
-| `registry.config().commonTags(...)` | Mọi meter trong registry | Data point attributes của từng metric |
-| `OtlpConfig.resourceAttributes()` | Tất cả metrics của Resource | Resource attributes |
+| `Counter.builder(...).tag(...)` | Single meter | Data point attributes |
+| `Timer.builder(...).tags(...)` | Single meter | Data point attributes |
+| `registry.config().commonTags(...)` | All meters in registry | Data point attributes of each metric |
+| `OtlpConfig.resourceAttributes()` | All metrics of the Resource | Resource attributes |
 
-Nếu muốn thêm `service.name`, `service.instance.id` hoặc `deployment.environment.name` cho toàn bộ metrics, hãy cấu hình Resource attributes. Không nên dùng common tags như một cách thay thế Resource identity.
+If you want to add `service.name`, `service.instance.id`, or `deployment.environment.name` for all metrics, configure Resource attributes. Do not use common tags as a substitute for Resource identity.
 
-## 5. Cấu hình Resource attributes trong Micrometer OTLP độc lập
+## 5. Configuring Resource Attributes in Standalone Micrometer OTLP
 
-Micrometer cung cấp `OtlpConfig` để cấu hình `OtlpMeterRegistry`. Thuộc tính `resourceAttributes` là map key-value được áp dụng cho tất cả metrics xuất từ registry.
+Micrometer provides `OtlpConfig` to configure `OtlpMeterRegistry`. The `resourceAttributes` property is a key-value map applied to all metrics exported from the registry.
 
-Ví dụ tạo cấu hình bằng một Map:
+Example creating configuration using a Map:
 
 ```java
 import java.time.Clock;
@@ -240,7 +240,7 @@ public final class OtlpMetricsConfiguration {
 
     public static void registerCheckoutMetric(MeterRegistry registry) {
         Counter completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .baseUnit("orders")
                 .tag("channel", "web")
                 .tag("result", "success")
@@ -251,34 +251,34 @@ public final class OtlpMetricsConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `url` là endpoint nhận OTLP metrics qua HTTP.
-- `step` là chu kỳ xuất metrics.
-- `resourceAttributes` là danh sách Resource attributes dạng `key=value`, phân tách bằng dấu phẩy.
-- `channel` và `result` vẫn là tag của meter.
-- Registry gửi Resource attributes cùng các metric data point khi xuất dữ liệu.
+- `url` is the endpoint receiving OTLP metrics over HTTP.
+- `step` is the metrics export interval.
+- `resourceAttributes` is a comma-separated list of Resource attributes in `key=value` format.
+- `channel` and `result` remain meter tags.
+- The registry sends Resource attributes along with metric data points when exporting data.
 
-Trong ứng dụng thực tế, không hard-code service version, instance ID hoặc endpoint. Hãy lấy các giá trị này từ cấu hình triển khai hoặc biến môi trường. Với `service.instance.id`, mỗi instance đồng thời cần một giá trị khác nhau.
+In real applications, do not hardcode the service version, instance ID, or endpoint. Source these values from deployment configuration or environment variables. For `service.instance.id`, each concurrent instance needs a distinct value.
 
-### Giá trị mặc định của Micrometer
+### Micrometer Default Values
 
-Theo cấu hình mặc định của Micrometer OTLP, Resource thường có các thuộc tính:
+Under Micrometer OTLP's default configuration, the Resource typically includes these attributes:
 
-| Key | Giá trị mặc định |
+| Key | Default value |
 | --- | --- |
 | `telemetry.sdk.name` | `io.micrometer` |
 | `telemetry.sdk.language` | `java` |
-| `telemetry.sdk.version` | Phiên bản micrometer-core |
+| `telemetry.sdk.version` | micrometer-core version |
 | `service.name` | `unknown_service` |
 
-Hãy khai báo `service.name` rõ ràng để backend phân biệt service. Nếu không cấu hình Resource attributes trong OtlpConfig, implementation mặc định có thể đọc `OTEL_RESOURCE_ATTRIBUTES`. Biến `OTEL_SERVICE_NAME` được hỗ trợ để thiết lập tên service. Kiểm tra quy tắc ưu tiên theo phiên bản Micrometer đang dùng khi đồng thời khai báo cấu hình và biến môi trường.
+Declare `service.name` explicitly so the backend can distinguish services. If Resource attributes are not configured in OtlpConfig, the default implementation can read `OTEL_RESOURCE_ATTRIBUTES`. The `OTEL_SERVICE_NAME` variable is supported for setting the service name. Check precedence rules for the Micrometer version in use when specifying both configuration and environment variables.
 
-## 6. Cấu hình trong Spring Boot
+## 6. Configuration in Spring Boot
 
-Spring Boot có thể auto-configure OtlpMeterRegistry khi dependency `micrometer-registry-otlp` có trên runtime classpath.
+Spring Boot can auto-configure OtlpMeterRegistry when the `micrometer-registry-otlp` dependency is on the runtime classpath.
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 dependencies {
@@ -287,7 +287,7 @@ dependencies {
 }
 ```
 
-Cấu hình endpoint và chu kỳ export trong `application.properties`:
+Configure the endpoint and export interval in `application.properties`:
 
 ```properties
 management.otlp.metrics.export.url=http://otel-collector:4318/v1/metrics
@@ -295,11 +295,11 @@ management.otlp.metrics.export.step=30s
 management.otlp.metrics.export.aggregation-temporality=cumulative
 ```
 
-### Cấu hình Resource attributes theo phiên bản Spring Boot
+### Configuring Resource Attributes by Spring Boot Version
 
-Tên property cho Resource attributes thay đổi giữa các thế hệ Spring Boot. Cần dùng đúng namespace mà phiên bản dự án hỗ trợ.
+Property names for Resource attributes have changed across Spring Boot generations. Use the exact namespace supported by your project's version.
 
-Với Spring Boot 3.0 đến 3.3, property thường dùng là:
+In Spring Boot 3.0 through 3.3, the common property is:
 
 ```properties
 management.otlp.metrics.export.resource-attributes[service.name]=checkout-api
@@ -309,7 +309,7 @@ management.otlp.metrics.export.resource-attributes[deployment.environment.name]=
 management.otlp.metrics.export.resource-attributes[service.instance.id]=checkout-api-01
 ```
 
-Từ Spring Boot 3.4, property cũ được thay bằng cấu hình Resource dùng chung:
+Starting in Spring Boot 3.4, the old property is replaced by shared Resource configuration:
 
 ```properties
 management.opentelemetry.resource-attributes[service.name]=checkout-api
@@ -319,26 +319,26 @@ management.opentelemetry.resource-attributes[deployment.environment.name]=produc
 management.opentelemetry.resource-attributes[service.instance.id]=checkout-api-01
 ```
 
-Trong Spring Boot hiện hành, Micrometer OTLP registry không sử dụng trực tiếp bean `Resource` của OpenTelemetry SDK. Tuy nhiên, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` và `management.opentelemetry.resource-attributes` vẫn được hỗ trợ để cấu hình Resource cho metrics OTLP. Nếu ứng dụng tự khai báo Resource bean, không nên mặc định rằng bean đó sẽ tự động thay đổi Resource của Micrometer OTLP registry.
+In current Spring Boot versions, the Micrometer OTLP registry does not directly consume the OpenTelemetry SDK `Resource` bean. However, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`, and `management.opentelemetry.resource-attributes` are still supported to configure the Resource for OTLP metrics. If an application defines its own Resource bean, do not assume that bean will automatically change the Resource of the Micrometer OTLP registry.
 
-Khi nâng cấp Spring Boot, hãy kiểm tra deprecated application properties và metadata của đúng phiên bản để chuyển namespace cấu hình. Không khai báo cả hai namespace chỉ để thử; cấu hình rõ một nguồn có hiệu lực giúp tránh nhầm lẫn khi xác định giá trị cuối cùng.
+When upgrading Spring Boot, check deprecated application properties and the metadata of the exact version to migrate the configuration namespace. Do not declare both namespaces just to try them out; configuring a single effective source clearly avoids confusion when determining the final value.
 
-### Cấu hình qua biến môi trường
+### Configuration via Environment Variables
 
-Có thể truyền Resource attributes bằng các biến môi trường chuẩn:
+You can pass Resource attributes using standard environment variables:
 
 ```bash
 OTEL_SERVICE_NAME=checkout-api
 OTEL_RESOURCE_ATTRIBUTES=service.namespace=commerce,service.version=1.4.0,deployment.environment.name=production,service.instance.id=checkout-api-01
 ```
 
-`OTEL_RESOURCE_ATTRIBUTES` dùng danh sách key-value phân tách bằng dấu phẩy. Nếu giá trị chứa ký tự đặc biệt ngoài phạm vi được cho phép, cần percent-encode theo quy tắc OpenTelemetry. Tránh để dấu phẩy hoặc dấu bằng trong giá trị chưa được mã hóa vì chúng có thể làm sai cách phân tách.
+`OTEL_RESOURCE_ATTRIBUTES` uses a comma-separated list of key-value pairs. If a value contains special characters outside the allowed range, percent-encode it according to OpenTelemetry rules. Avoid unencoded commas or equals signs in values because they can break parsing.
 
-Biến môi trường hữu ích khi cùng một image được triển khai qua nhiều môi trường. Mỗi môi trường có thể cấp service version, environment và instance ID khác nhau mà không cần sửa mã nguồn.
+Environment variables are useful when the same image is deployed across multiple environments. Each environment can supply a different service version, environment, and instance ID without modifying source code.
 
-## 7. Tag theo từng meter trong Spring Boot
+## 7. Per-Meter Tags in Spring Boot
 
-Các component nghiệp vụ có thể inject MeterRegistry và tạo meter với tag riêng:
+Business components can inject MeterRegistry and create meters with individual tags:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -352,7 +352,7 @@ public class CheckoutMetrics {
 
     public CheckoutMetrics(MeterRegistry registry) {
         this.completed = Counter.builder("checkout.completed")
-                .description("Số lượt checkout hoàn tất")
+                .description("Number of completed checkouts")
                 .baseUnit("orders")
                 .tag("channel", "web")
                 .tag("result", "success")
@@ -365,9 +365,9 @@ public class CheckoutMetrics {
 }
 ```
 
-Các tag `channel` và `result` được xuất cùng data point của metric. Resource attributes của registry vẫn được áp dụng cho metrics này mà không cần thêm lại ở builder.
+The `channel` and `result` tags are exported with the metric's data points. The registry's Resource attributes still apply to this metric without needing to be re-added on the builder.
 
-Nếu muốn thêm common tags cho toàn registry:
+If you want to add common tags for the entire registry:
 
 ```java
 registry.config().commonTags(
@@ -376,16 +376,16 @@ registry.config().commonTags(
 );
 ```
 
-Hãy phân biệt rõ:
+Keep the distinction clear:
 
-- Resource attributes nhận diện service và instance.
-- Common tags bổ sung chiều phân tích chung cho mọi meter.
-- Tag riêng mô tả chiều chỉ áp dụng cho một meter.
-- Name, description và base unit mô tả bản thân metric.
+- Resource attributes identify the service and instance.
+- Common tags add shared analytical dimensions across all meters.
+- Individual tags describe dimensions specific to one meter.
+- Name, description, and base unit describe the metric itself.
 
-### Tag từ Micrometer Observation
+### Tags from Micrometer Observation
 
-Nếu dùng Micrometer Observation, các key-value cũng có phân loại cardinality:
+When using Micrometer Observation, key-values are also classified by cardinality:
 
 ```java
 Observation.createNotStarted("checkout.process", observationRegistry)
@@ -395,73 +395,73 @@ Observation.createNotStarted("checkout.process", observationRegistry)
         .observe(() -> checkoutService.process(orderId));
 ```
 
-Low-cardinality key-value được đưa vào metrics và traces. High-cardinality key-value chỉ được đưa vào traces theo cơ chế mặc định của Observation, không trở thành metric tag. Đây là cách giữ chiều phân tích của metrics có giới hạn trong khi vẫn có thể truy vết request cụ thể qua trace.
+Low-cardinality key-values are included in metrics and traces. High-cardinality key-values are included only in traces under Observation's default behavior and do not become metric tags. This keeps metric dimensions bounded while still allowing specific requests to be traced.
 
-Không đưa `order.id` vào low-cardinality key-value. Nếu dùng API tạo meter trực tiếp, hãy tự bảo đảm chỉ đăng ký các tag có tập giá trị hữu hạn.
+Do not put `order.id` into low-cardinality key-values. When using meter creation APIs directly, ensure you only register tags with finite value sets.
 
-## 8. Chọn đúng phạm vi cho từng thuộc tính
+## 8. Choosing the Right Scope for Each Attribute
 
-Một câu hỏi thực tế khi thiết kế metrics là: thuộc tính này mô tả service, instance hay một phép đo?
+A practical question when designing metrics is: does this attribute describe the service, the instance, or a measurement?
 
-| Thuộc tính | Nên đặt ở đâu? | Lý do |
+| Attribute | Where should it go? | Reason |
 | --- | --- | --- |
-| Tên service | Resource | Ổn định cho toàn bộ metrics của service |
-| Phiên bản ứng dụng | Resource | Mô tả release đang chạy |
-| Môi trường triển khai | Resource | Dùng để phân biệt production, staging, development |
-| Instance ID | Resource | Phân biệt nguồn ghi metrics |
-| Region | Resource hoặc tag chung theo quy ước hệ thống | Resource nếu mô tả vị trí của instance; tag nếu cần chiều metric có chủ đích và backend yêu cầu |
-| HTTP method | Tag của meter | Phân loại request theo thao tác |
-| Route template | Tag của meter | Phân tích latency hoặc request count theo endpoint |
-| Kết quả checkout | Tag của meter | Phân tích thành công, thất bại hoặc bị từ chối |
-| Database operation | Tag của meter | Phân loại SELECT, INSERT, UPDATE |
-| Order ID | Không đưa vào metric | Định danh riêng của một nghiệp vụ |
-| Request ID | Không đưa vào metric | Định danh riêng của một lần gọi |
-| Trace ID | Exemplar hoặc trace context | Dùng liên kết metrics với trace, không dùng làm dimension |
+| Service name | Resource | Stable across all metrics of the service |
+| Application version | Resource | Describes the running release |
+| Deployment environment | Resource | Distinguishes production, staging, development |
+| Instance ID | Resource | Distinguishes metric writers |
+| Region | Resource or common tag per system convention | Resource if describing instance location; tag if needed as an intentional metric dimension required by backend |
+| HTTP method | Meter tag | Classifies requests by operation |
+| Route template | Meter tag | Analyzes latency or request count by endpoint |
+| Checkout result | Meter tag | Analyzes success, failure, or rejection |
+| Database operation | Meter tag | Classifies SELECT, INSERT, UPDATE |
+| Order ID | Do not put in metrics | Identifier specific to a single business transaction |
+| Request ID | Do not put in metrics | Identifier specific to a single call |
+| Trace ID | Exemplar or trace context | Used to link metrics to traces, not as a dimension |
 
-Region có thể xuất hiện như Resource attribute hoặc meter tag tùy mục tiêu và quy ước của hệ thống. Nếu region mô tả vị trí triển khai của instance, Resource là phạm vi tự nhiên. Nếu cần phân tích một metric theo vùng và backend yêu cầu dimension ở data point, có thể dùng tag với tập giá trị vùng hữu hạn. Không thêm cùng một chiều vào nhiều nơi nếu chưa xác định rõ lý do truy vấn.
+Region can appear as a Resource attribute or meter tag depending on goals and system conventions. If region describes the deployment location of the instance, Resource is the natural scope. If you need to analyze a metric by region and the backend requires a dimension on the data point, you can use a tag with a bounded set of region values. Do not add the same dimension in multiple places without a clear query reason.
 
-## 9. Cardinality và chi phí của tag
+## 9. Cardinality and Tag Cost
 
-Cardinality là số tổ hợp giá trị khác nhau của name và tag tạo thành các meter hoặc metric stream. Mỗi tag mới có thể nhân số tổ hợp theo số giá trị của tag đó.
+Cardinality is the number of distinct combinations of name and tags that form meters or metric streams. Each new tag can multiply the number of combinations by the number of values of that tag.
 
-Ví dụ, metric `http.server.requests` có:
+For example, the `http.server.requests` metric has:
 
-- `method`: 5 giá trị.
-- `route`: 30 route template.
-- `status`: 5 nhóm status.
+- `method`: 5 values.
+- `route`: 30 route templates.
+- `status`: 5 status groups.
 
-Số tổ hợp tối đa là:
+Maximum combinations:
 
 `5 × 30 × 5 = 750`
 
-Nếu thêm tag `user.id` với 100.000 giá trị, số tổ hợp lý thuyết có thể tăng đến:
+If you add a `user.id` tag with 100,000 values, the theoretical combinations can grow up to:
 
-`750 × 100.000 = 75.000.000`
+`750 × 100,000 = 75,000,000`
 
-Điều này có thể làm tăng bộ nhớ trong ứng dụng, payload export, lượng dữ liệu ingest và chi phí lưu trữ.
+This can increase application memory, export payloads, ingestion volume, and storage costs.
 
-Resource attributes cũng có vai trò trong danh tính metric stream. Mỗi instance có Resource riêng là điều cần thiết để phân biệt nguồn dữ liệu, nhưng không nên thêm các thuộc tính biến đổi theo request vào Resource. Resource attributes cần ổn định trong vòng đời của instance.
+Resource attributes also play a role in metric stream identity. Having a separate Resource per instance is necessary to distinguish data sources, but you should not add per-request changing attributes to the Resource. Resource attributes must remain stable over the instance's lifetime.
 
-### Quy tắc thiết kế
+### Design Rules
 
-- Dùng enum hoặc allow-list cho tag values.
-- Chuẩn hóa URL thành route template.
-- Dùng nhóm status như 2xx, 4xx, 5xx nếu mã status chi tiết không cần thiết.
-- Không dùng email, user ID, session ID, request ID hoặc order ID.
-- Không đưa token, cookie, API key, nội dung request hoặc exception message vào attributes.
-- Chỉ thêm common tags thật sự cần cho truy vấn.
-- Đặt giới hạn cardinality bằng MeterFilter như lớp bảo vệ bổ sung.
-- Theo dõi số lượng metric streams sau khi export đến collector hoặc backend.
+- Use enums or allow-lists for tag values.
+- Normalize URLs into route templates.
+- Use status groups such as 2xx, 4xx, 5xx when detailed status codes are unnecessary.
+- Do not use email, user ID, session ID, request ID, or order ID.
+- Do not put tokens, cookies, API keys, request bodies, or exception messages into attributes.
+- Only add common tags that are truly needed for queries.
+- Set cardinality limits with MeterFilter as an extra safeguard.
+- Monitor the number of metric streams after exporting to the collector or backend.
 
-Không dùng Resource attributes như cách né giới hạn cardinality. Dù Resource và data point attributes nằm ở phạm vi khác nhau, mỗi Resource identity mới vẫn tạo thêm luồng dữ liệu cần quản lý.
+Do not use Resource attributes as a way to bypass cardinality limits. Even though Resource and data point attributes live at different scopes, each new Resource identity still creates additional data streams to manage.
 
-## 10. Kiểm tra dữ liệu Resource và meter tags trong OTLP
+## 10. Verifying Resource and Meter Tag Data in OTLP
 
-Kiểm tra ở lớp Micrometer và lớp OTLP giúp xác nhận các thuộc tính nằm đúng vị trí.
+Checking at both the Micrometer layer and the OTLP layer confirms that attributes appear in the right places.
 
-### Kiểm tra Meter.Id
+### Inspecting Meter.Id
 
-Với meter tạo trực tiếp, có thể kiểm tra tên và tag thông qua registry:
+For meters created directly, you can inspect the name and tags via the registry:
 
 ```java
 Counter completed = Counter.builder("checkout.completed")
@@ -477,11 +477,11 @@ assertThat(completed.getId().getTag("result"))
         .isEqualTo("success");
 ```
 
-Đoạn kiểm thử này xác nhận tag được gắn vào Meter.Id. Nó chưa chứng minh Resource attributes đã được export.
+This test confirms the tags are attached to Meter.Id. It does not prove that Resource attributes are exported.
 
-### Kiểm tra Resource attributes của OtlpConfig
+### Testing OtlpConfig Resource Attributes
 
-Có thể tạo OtlpConfig dùng Map trong unit test để xác minh việc phân tích cấu hình Resource attributes:
+You can create an OtlpConfig backed by a Map in a unit test to verify Resource attributes configuration parsing:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -518,11 +518,11 @@ class OtlpResourceAttributesTest {
 }
 ```
 
-Test này xác minh map cấu hình được phân tích đúng ở lớp OtlpConfig. Nó không thay thế kiểm thử export thực tế.
+This test verifies that the configuration map is parsed correctly at the OtlpConfig layer. It does not replace real export testing.
 
-### Kiểm tra payload qua OpenTelemetry Collector
+### Inspecting Payloads via OpenTelemetry Collector
 
-Trong môi trường thử nghiệm, có thể cấu hình Collector nhận OTLP HTTP và dùng debug exporter để quan sát cấu trúc telemetry:
+In a test environment, you can configure the Collector to receive OTLP HTTP and use the debug exporter to inspect the telemetry structure:
 
 ```yaml
 receivers:
@@ -542,56 +542,56 @@ service:
       exporters: [debug]
 ```
 
-Khi ứng dụng gửi metrics, output debug giúp xác nhận:
+When the application sends metrics, the debug output helps confirm:
 
-- Resource attributes xuất hiện ở Resource của metrics.
-- Metric name, description và unit đúng như instrumentation.
-- Tag của meter nằm trong attributes của data point.
-- Mỗi instance có Resource identity phù hợp.
-- Không có ID hoặc dữ liệu nhạy cảm xuất hiện trong attributes.
+- Resource attributes appear in the metrics Resource.
+- Metric name, description, and unit match the instrumentation.
+- Meter tags appear in the data point attributes.
+- Each instance has an appropriate Resource identity.
+- No IDs or sensitive data appear in attributes.
 
-Chỉ dùng debug exporter ở môi trường kiểm thử vì output có thể lớn và chứa toàn bộ metadata metrics. Không bật verbosity chi tiết trên production nếu chưa đánh giá lượng log và quyền truy cập.
+Use the debug exporter only in test environments because the output can be large and contains full metrics metadata. Do not enable detailed verbosity in production without evaluating log volume and access controls.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa `service.name` vào tag của mọi meter | Lặp lại thông tin service trong từng data point và làm phức tạp quy ước | Đặt service identity ở Resource |
-| Dùng common tags để cấu hình Resource | Nghĩ rằng common tags trở thành Resource attributes | Dùng OtlpConfig hoặc cấu hình Resource của Spring Boot |
-| Không đặt `service.name` | Backend hiển thị `unknown_service` hoặc khó nhóm metrics | Khai báo tên service ổn định |
-| Dùng cùng `service.instance.id` cho mọi replica | Nhiều writer có thể trùng Resource identity | Cấp ID duy nhất cho từng instance |
-| Đưa user ID vào meter tag | Cardinality tăng mạnh | Dùng trace hoặc log có kiểm soát |
-| Đưa request ID vào Resource | Resource identity thay đổi theo request | Giữ Resource ổn định theo vòng đời process |
-| Thay Resource attributes giữa lúc process chạy | Một process có thể phát dữ liệu với danh tính không nhất quán | Khởi tạo Resource attributes từ cấu hình ổn định |
-| Nhầm metric metadata với attributes | Đặt unit hoặc description thành tag | Dùng name, description, base unit đúng vai trò |
-| Chỉ test Meter.Id | Không phát hiện lỗi cấu hình Resource export | Kiểm thử OtlpConfig và payload Collector |
-| Dùng property namespace cũ sau nâng cấp Spring Boot | Resource attributes không được bind như dự kiến | Kiểm tra deprecated properties và namespace mới |
+| Putting `service.name` as a tag on every meter | Repeats service info on every data point and complicates conventions | Place service identity in Resource |
+| Using common tags to configure Resource | Assuming common tags become Resource attributes | Use OtlpConfig or Spring Boot Resource configuration |
+| Not setting `service.name` | Backend shows `unknown_service` or makes grouping metrics difficult | Declare a stable service name |
+| Using the same `service.instance.id` for all replicas | Multiple writers may share the same Resource identity | Assign a unique ID per instance |
+| Putting user ID in meter tags | Cardinality spikes sharply | Use traces or controlled logs |
+| Putting request ID in Resource | Resource identity changes per request | Keep Resource stable across process lifecycle |
+| Changing Resource attributes mid-process | A single process may emit data with inconsistent identity | Initialize Resource attributes from stable config |
+| Confusing metric metadata with attributes | Turning unit or description into tags | Use name, description, and base unit in their proper roles |
+| Testing only Meter.Id | Fails to catch Resource export configuration errors | Test OtlpConfig and Collector payloads |
+| Using old property namespace after upgrading Spring Boot | Resource attributes do not bind as expected | Check deprecated properties and new namespace |
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-Trước khi phát hành metrics OTLP, hãy xác nhận:
+Before releasing OTLP metrics, verify:
 
-1. Resource có `service.name` rõ ràng và ổn định không?
-2. Mỗi instance có `service.instance.id` riêng không?
-3. Service version và environment có lấy từ cấu hình triển khai không?
-4. Resource attributes có giữ nguyên trong vòng đời instance không?
-5. Tag của từng meter có phản ánh chiều phân tích cần thiết không?
-6. Tag values có cardinality thấp và không chứa dữ liệu nhạy cảm không?
-7. Common tags có được hiểu đúng là meter tags không?
-8. Property namespace có đúng phiên bản Spring Boot không?
-9. Payload OTLP đã được kiểm tra ở Collector hoặc backend chưa?
-10. Backend có thể nhóm theo service, environment và instance đúng như mong muốn không?
+1. Does Resource have a clear and stable `service.name`?
+2. Does each instance have a distinct `service.instance.id`?
+3. Are service version and environment sourced from deployment configuration?
+4. Do Resource attributes stay unchanged over the instance lifecycle?
+5. Do individual meter tags reflect needed analytical dimensions?
+6. Are tag values low-cardinality and free of sensitive data?
+7. Are common tags properly understood as meter tags?
+8. Does the property namespace match the Spring Boot version?
+9. Has the OTLP payload been inspected at the Collector or backend?
+10. Can the backend group by service, environment, and instance as expected?
 
-## Kết luận
+## Conclusion
 
-Resource attributes nhận diện service và instance đang phát telemetry; tag của meter phân loại từng phép đo theo các chiều như route, channel, operation hoặc result. Trong OTLP, Resource attributes nằm ở ResourceMetrics, còn tag của Micrometer trở thành attributes của data point. Common tags được áp dụng cho mọi meter nhưng vẫn thuộc phạm vi data point.
+Resource attributes identify the service and instance emitting telemetry; meter tags classify each measurement along dimensions such as route, channel, operation, or result. In OTLP, Resource attributes live in ResourceMetrics, while Micrometer tags become data point attributes. Common tags apply to all meters but still belong to the data point scope.
 
-Hãy đặt service.name, service.version, environment và service.instance.id ở Resource; đặt các chiều nghiệp vụ có cardinality thấp vào tag của meter. Cấu hình đúng theo phiên bản Micrometer và Spring Boot, rồi kiểm tra payload tại Collector để xác nhận thuộc tính xuất hiện ở đúng tầng. Cách tổ chức này giúp backend phân biệt nguồn dữ liệu, tổng hợp metrics chính xác và giữ cardinality trong giới hạn vận hành.
+Place service.name, service.version, environment, and service.instance.id in Resource; place low-cardinality business dimensions in meter tags. Configure according to the Micrometer and Spring Boot version, then inspect payloads at the Collector to verify attributes appear at the right layer. This organization enables the backend to distinguish data sources, aggregate metrics accurately, and keep cardinality within operational limits.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — cấu hình OtlpConfig, resourceAttributes, các kiểu metric và export.
-- [OpenTelemetry Resource Data Model](https://opentelemetry.io/docs/specs/otel/resource/data-model/) — ý nghĩa và danh tính của Resource.
-- [OpenTelemetry Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) — Resource, instrumentation scope, metric stream và data point attributes.
-- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — registry, common tags và OTLP export.
-- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Resource attributes và khác biệt giữa Micrometer metrics với OpenTelemetry SDK.
+- [Micrometer OTLP Registry](https://docs.micrometer.io/micrometer/reference/implementations/otlp.html) — OtlpConfig configuration, resourceAttributes, metric types, and export.
+- [OpenTelemetry Resource Data Model](https://opentelemetry.io/docs/specs/otel/resource/data-model/) — meaning and identity of Resource.
+- [OpenTelemetry Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) — Resource, instrumentation scope, metric stream, and data point attributes.
+- [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — registry, common tags, and OTLP export.
+- [Spring Boot Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Resource attributes and differences between Micrometer metrics and the OpenTelemetry SDK.

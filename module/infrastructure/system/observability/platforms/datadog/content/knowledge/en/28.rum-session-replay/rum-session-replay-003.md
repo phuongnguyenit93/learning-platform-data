@@ -1,180 +1,180 @@
-# Views, actions, resources, errors và sessions
+# Views, Actions, Resources, Errors, and Sessions
 
-Một người dùng mở trang sản phẩm, bấm mua hàng, chờ API rồi gặp thông báo lỗi. Trong Datadog RUM, hành trình đó được thể hiện bằng nhiều loại dữ liệu có quan hệ với nhau. Nếu chỉ đếm errors hoặc xem một request chậm, bạn có thể bỏ qua trang, thao tác và nhóm người dùng thực sự bị ảnh hưởng.
+A user opens a product page, clicks purchase, waits for an API, and encounters an error message. In Datadog RUM, that journey is represented across multiple interconnected data types. Looking only at error counts or a single slow request risks missing the affected page, interaction, and user cohort.
 
-Bài này tập trung vào Browser RUM của ứng dụng web. Sessions gom hành trình, views xác định ngữ cảnh trang, actions mô tả tương tác, resources mô tả tài nguyên/request và errors mô tả lỗi frontend được thu. SDK mobile có cùng cách nhìn tổng quát nhưng lifecycle và APIs cần đối chiếu theo nền tảng.
+This lesson focuses on Browser RUM for web applications. Sessions group the journey, views establish page context, actions describe interactions, resources describe assets/requests, and errors represent collected frontend failures. Mobile SDKs follow the same general model, though lifecycles and APIs must be checked per platform.
 
-## 1. Năm loại dữ liệu trả lời năm câu hỏi
+## 1. Five Data Types Answer Five Questions
 
-| Loại | Câu hỏi vận hành | Ví dụ |
+| Type | Operational question | Example |
 |---|---|---|
-| Session | Điều gì diễn ra trong một hành trình được SDK theo dõi? | Xem catalog, tới checkout rồi rời ứng dụng |
-| View | Trải nghiệm ở trang hoặc route nào? | View `checkout` tải chậm trên trình duyệt di động |
-| Action | Người dùng vừa làm gì? | Bấm nút xác nhận hoặc custom action cho một bước xử lý |
-| Resource | Tài nguyên/request nào được tải và mất bao lâu? | Fetch tới API, ảnh sản phẩm hoặc JavaScript bundle |
-| Error | Lỗi frontend nào đã được ghi nhận? | Unhandled exception hoặc handled error được báo thủ công |
+| Session | What happened during a tracked journey? | Browsed catalog, moved to checkout, then left the app |
+| View | On which page or route did the experience occur? | `checkout` view loaded slowly on a mobile browser |
+| Action | What did the user just do? | Clicked confirm button or custom action for a processing step |
+| Resource | Which asset/request loaded and how long did it take? | API fetch, product image, or JavaScript bundle |
+| Error | Which frontend failure was recorded? | Unhandled exception or manually reported handled error |
 
-Mô hình phân cấp cơ bản:
+Basic hierarchy model:
 
 ```mermaid
 flowchart TD
     S[Session S1] --> V1[View catalog V1]
     S --> V2[View checkout V2]
-    V1 --> A1[Action mở sản phẩm]
-    V1 --> R1[Resource ảnh sản phẩm]
-    V2 --> A2[Action xác nhận]
-    V2 --> R2[Resource API checkout]
-    V2 --> E1[Error xử lý giao diện]
+    V1 --> A1[Action open product]
+    V1 --> R1[Resource product image]
+    V2 --> A2[Action confirm]
+    V2 --> R2[Resource checkout API]
+    V2 --> E1[Error UI handling]
 ```
 
-Các events thuộc một session có `session.id`; trong ngữ cảnh view, các events liên quan được nối bằng `view.id`. Actions, resources và errors là các loại ở cùng tầng bên trong view, không phải mọi resource/error đều là con bắt buộc của một action. [Understanding the RUM event hierarchy](https://docs.datadoghq.com/real_user_monitoring/guide/understanding-the-rum-event-hierarchy/).
+Events in a session share `session.id`; within a view context, related events link via `view.id`. Actions, resources, and errors sit at the same level inside a view—not every resource or error is necessarily a child of an action. [Understanding the RUM Event Hierarchy](https://docs.datadoghq.com/real_user_monitoring/guide/understanding-the-rum-event-hierarchy/).
 
-Mối liên hệ thời gian/ngữ cảnh giúp khoanh vùng điều tra, nhưng không tự chứng minh quan hệ nhân quả. Một ảnh tải cùng lúc người dùng bấm nút có thể không liên quan tới lỗi của API được nút đó gọi.
+Temporal or contextual association helps narrow an investigation, but does not automatically prove causation. An image loading at the same time a user clicks a button may be unrelated to the failure of the API triggered by that button.
 
-## 2. Session là hành trình kỹ thuật, không phải tài khoản
+## 2. A Session Is a Technical Journey, Not an Account
 
-Session là đơn vị gom hoạt động mà SDK theo dõi trong ứng dụng. Theo định nghĩa RUM, session tối đa bốn giờ và hết hạn sau 15 phút không hoạt động; tương tác tiếp sau giới hạn đó tạo session mới. [RUM session definition](https://docs.datadoghq.com/real_user_monitoring/#session-definition).
+A session is the unit grouping activity tracked by the SDK within an application. Under the RUM definition, a session lasts at most four hours and expires after 15 minutes of inactivity; further interaction past that limit starts a new session. [RUM Session Definition](https://docs.datadoghq.com/real_user_monitoring/#session-definition).
 
-Phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| `session.id` | Định danh một session RUM |
-| User identity do ứng dụng cung cấp | Nối những hoạt động được phép với người dùng logic |
-| Login/authentication session | Trạng thái xác thực của hệ thống ứng dụng |
-| Browser tab/window | Bề mặt người dùng đang tương tác |
-| Session Replay recording | Dữ liệu ghi lại phần trải nghiệm được chọn để replay |
+| `session.id` | Identifies a RUM session |
+| App-supplied user identity | Links permitted activities to a logical user |
+| Login/authentication session | Authentication state of the application system |
+| Browser tab/window | Surface the user interacts with |
+| Session Replay recording | Recorded segment of the experience selected for playback |
 
-Một người có thể có nhiều RUM sessions. Hai sessions không đồng nghĩa hai khách hàng. Đăng nhập hoặc đăng xuất cũng không phải một định nghĩa thay thế cho lifecycle session của SDK.
+One person can have multiple RUM sessions. Two sessions do not automatically mean two customers. Logging in or logging out also does not replace the SDK's session lifecycle definition.
 
-Không suy ra số tabs từ số sessions. Hành vi giữa tabs/domains còn phụ thuộc cách lưu session, cấu hình SDK và browser. Khi cần phân biệt ngữ cảnh, dùng attributes thật đã thu và kiểm chứng thiết lập thay vì coi một session luôn tương đương một tab.
+Do not infer tab counts from session counts. Cross-tab and cross-domain behavior depends on session storage, SDK configuration, and browser rules. When distinguishing contexts, rely on collected attributes and verify settings rather than assuming one session always equals one tab.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-10:00  bắt đầu xem catalog trong session S1
-10:04  tới checkout, vẫn trong hành trình S1
-10:05  dừng tương tác
-10:25  tương tác lại sau thời gian không hoạt động vượt giới hạn
-       -> có thể quan sát session mới theo lifecycle SDK
+10:00  starts browsing catalog in session S1
+10:04  moves to checkout, still within journey S1
+10:05  stops interacting
+10:25  resumes interacting after inactivity exceeds the limit
+       -> a new session may be observed per SDK lifecycle
 ```
 
-Dùng các trường tổng hợp như số views/actions/errors trong session để đánh giá hành trình. Một session dài không tự chứng minh ứng dụng giữ chân người dùng tốt: họ có thể đang chờ, bỏ quên tab hoặc thử lại một thao tác bị lỗi.
+Use aggregate fields such as view, action, and error counts within a session to evaluate the journey. A long session does not automatically prove strong user engagement: the user could be waiting, idle on an open tab, or retrying a failing operation.
 
-### Session và Replay không có quan hệ một-một bắt buộc
+### Sessions and Replay Do Not Have a Mandatory One-to-One Relationship
 
-Có session RUM không đồng nghĩa có recording. Browser Session Replay ghi snapshot DOM/CSS và những thay đổi/tương tác để tái dựng trải nghiệm; nó bổ sung phần nhìn cho telemetry RUM. [How Browser Session Replay works](https://docs.datadoghq.com/session_replay/#how-the-session-replay-recorder-works).
+Having a RUM session does not guarantee a recording exists. Browser Session Replay records DOM/CSS snapshots and mutations/interactions to reconstruct the experience; it adds visual context to RUM telemetry. [How Browser Session Replay Works](https://docs.datadoghq.com/session_replay/#how-the-session-replay-recorder-works).
 
-Vì vậy có thể điều tra session bằng views, resources và errors dù không có replay. Một recording bị mask cũng không có nghĩa các trường RUM như URL, tên action hoặc custom context đã được loại dữ liệu nhạy cảm.
+Consequently, you can investigate a session via views, resources, and errors even without replay. Likewise, a masked recording does not mean RUM fields like URLs, action names, or custom context are scrubbed of sensitive data.
 
-## 3. View xác định bối cảnh trang hoặc route
+## 3. Views Define Page or Route Context
 
-View là đơn vị để hỏi: trang nào, ở lần truy cập nào, có hiệu năng và lỗi ra sao? Hai lần vào cùng trang có thể cùng `view.name` nhưng có `view.id` khác nhau. Giữ cả tên logic để tổng hợp và ID để điều tra một lần cụ thể.
+A view is the unit for asking: which page, on which visit, had what performance and errors? Two visits to the same page share `view.name` but receive distinct `view.id` values. Retain both the logical name for aggregation and the ID for inspecting a single occurrence.
 
-| Thuộc tính | Cách dùng |
+| Attribute | Usage |
 |---|---|
-| `view.id` | Tìm đúng một lần view |
-| `view.name` | Nhóm theo trang/route logic |
-| `view.url` | Xác định vị trí web thực tế đã thu |
-| `view.loading_time` | Một phép đo tải theo định nghĩa SDK |
-| `view.error.count` | Số errors gắn với view được ghi nhận |
+| `view.id` | Locate one specific view occurrence |
+| `view.name` | Group by logical page or route |
+| `view.url` | Identify the actual captured web location |
+| `view.loading_time` | Loading measurement per SDK definition |
+| `view.error.count` | Number of errors attached to the recorded view |
 
-Browser SDK có cơ chế tạo views cho page/route changes; có thể chọn manual tracking khi cần kiểm soát tên và ranh giới view. Khi bật `trackViewsManually`, ứng dụng phải gọi `startView` đúng các lần chuyển trang/route cần theo dõi. [Manual Browser RUM views](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#override-default-rum-view-names).
+The Browser SDK automatically creates views for page and route changes; manual tracking is available when you need explicit control over view names and boundaries. When `trackViewsManually` is enabled, the application must call `startView` for every page or route transition to track. [Manual Browser RUM Views](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#override-default-rum-view-names).
 
-Một modal mở trong cùng trang chưa chắc cần trở thành view mới. Quyết định theo ý nghĩa điều tra và mô hình navigation, rồi áp dụng nhất quán. Nếu mỗi lần re-render đều gọi `startView`, bạn sẽ tạo các view ngắn giả và làm khó so sánh route.
+Opening a modal on the same page does not necessarily warrant a new view. Decide based on investigative meaning and navigation structure, then apply consistently. Calling `startView` on every re-render creates artificial short views and distorts route comparisons.
 
-Không bật manual tracking rồi quên view đầu tiên. Ngược lại, tránh vừa để router tự động được theo dõi vừa tự tạo view trùng cho mỗi route mà không hiểu hành vi integration.
+Do not enable manual tracking and forget the initial view. Conversely, avoid letting automatic router tracking run alongside duplicate manual view creation for the same route without understanding integration behavior.
 
-### URL và tên route cần được kiểm soát
+### URLs and Route Names Must Be Controlled
 
-Nên dùng tên như `catalog`, `checkout`, `order-details`. Không dùng `checkout-for-email-customer@example.invalid` hoặc tên chứa order ID làm danh mục trang.
+Use names such as `catalog`, `checkout`, and `order-details`. Avoid `checkout-for-email-customer@example.invalid` or names containing order IDs as page categories.
 
-Query strings và path có thể mang token, email hoặc định danh nhạy cảm. Việc nhóm đường dẫn để giảm cardinality không tự bảo đảm mọi URL gốc đã được scrub. Thiết kế URL và quy tắc xử lý telemetry trước khi phát dữ liệu thật.
+Query strings and paths can carry tokens, emails, or sensitive identifiers. Grouping paths to cut cardinality does not guarantee raw URLs are scrubbed. Design URLs and telemetry sanitization rules before sending real traffic.
 
-### Không đồng nhất các timing của view
+### Do Not Conflate Different View Timings
 
-Page loading time, thời điểm render nội dung và thời gian người dùng ở trang trả lời các câu hỏi khác nhau. View waterfall giúp xem resources, long tasks và errors trong cùng bối cảnh hiệu năng. [Monitoring page performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_page_performance/).
+Page loading time, content render timing, and time spent on a page answer different questions. View waterfalls show resources, long tasks, and errors within the same performance context. [Monitoring Page Performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_page_performance/).
 
-Một trang ở lại 90 giây không có nghĩa trang mất 90 giây để tải. Cũng không cộng mọi resource durations thành page loading time vì requests có thể chạy song song và có công việc rendering nằm ngoài network.
+Staying on a page for 90 seconds does not mean the page took 90 seconds to load. Nor should all resource durations be summed into page loading time, since requests run concurrently and rendering work happens outside the network.
 
-## 4. Action mô tả tương tác, cần tách ý định với kết quả
+## 4. Actions Describe Interactions; Separate Intent from Outcome
 
-Browser SDK có thể tự thu click actions khi bật `trackUserInteractions`. Có thể đặt tên rõ bằng `data-dd-action-name`; action loading time dựa trên hoạt động trang sau click, không phải đồng hồ nghiệp vụ tùy ý. [Tracking user actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/).
+The Browser SDK can automatically capture click actions when `trackUserInteractions` is enabled. `data-dd-action-name` sets stable labels, while `action.loading_time` reflects page activity following a click rather than an arbitrary business timer. [Tracking User Actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/).
 
-Ví dụ đặt nhãn ổn định:
+Example of a stable label:
 
 ```html
 <button type="button" data-dd-action-name="Confirm checkout">
-  Xác nhận
+  Confirm
 </button>
 ```
 
-Một action “Confirm checkout” chứng minh đã quan sát tương tác hoặc event được instrument theo cách đó. Nó chưa chứng minh đơn hàng đã được tạo thành công.
+A "Confirm checkout" action proves an interaction or instrumented event was observed. It does not prove an order was successfully created.
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
 ```text
-Ý định: người dùng bấm xác nhận
-Phản hồi kỹ thuật: API trả response
-Kết quả nghiệp vụ: đơn hàng được chấp nhận theo contract
+Intent: user clicks confirm
+Technical response: API returns response
+Business outcome: order is accepted according to contract
 ```
 
-Custom actions có thể biểu diễn các kết quả mà click tự động không nói được, ví dụ `checkout_succeeded` hoặc `checkout_rejected`. Đặt tên theo tập hữu hạn, dùng context được chọn lọc để phân biệt kịch bản.
+Custom actions can represent outcomes auto-clicks cannot capture, such as `checkout_succeeded` or `checkout_rejected`. Name them from a bounded vocabulary and attach curated context to differentiate scenarios.
 
-Không đếm tổng auto click actions cộng custom outcome actions rồi gọi là số đơn hàng. Một lần thử có thể sinh cả hai loại; người dùng cũng có thể bấm nhiều lần. Metric nghiệp vụ cần định nghĩa sự kiện thành công và cơ chế đếm phù hợp.
+Do not sum auto-click actions plus custom outcome actions and report that total as order count. One attempt can produce both; users can also click multiple times. Business metrics require explicit success event definitions and counting rules.
 
-## 5. Resource là tài nguyên/request nhìn từ trình duyệt
+## 5. Resources Are Assets and Requests Seen from the Browser
 
-Resources bao gồm Fetch/XHR và các assets như images, CSS, JavaScript, fonts. Chúng mang URL, loại tài nguyên và các timing mà browser/SDK có thể thu; ngữ cảnh view giúp biết resource xuất hiện khi người dùng ở đâu. [Monitoring resource performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_resource_performance/).
+Resources cover Fetch/XHR calls plus assets such as images, CSS, JavaScript, and fonts. They carry URL, resource type, and timings available to the browser/SDK; view context identifies where the user was when the resource occurred. [Monitoring Resource Performance](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/monitoring_resource_performance/).
 
-| Thuộc tính thường xem | Câu hỏi |
+| Common attribute | Question |
 |---|---|
-| `resource.type` | Đây là API request hay asset nào? |
-| `resource.url` | Request tới đâu, có đúng host/path không? |
-| `resource.method` | Thao tác HTTP nào, khi thông tin có sẵn? |
-| `resource.status_code` | Kết quả HTTP được ghi nhận là gì? |
-| `resource.duration` | Tổng thời gian tải được quan sát là bao nhiêu? |
+| `resource.type` | Is this an API request or which asset type? |
+| `resource.url` | Where did the request go; are host and path right? |
+| `resource.method` | Which HTTP method, when available? |
+| `resource.status_code` | What HTTP outcome was recorded? |
+| `resource.duration` | What total load duration was observed? |
 
-Status code trong bộ thuộc tính này có cho Fetch/XHR; không mặc định mọi asset đều có đầy đủ status và timing chi tiết. Kiểm tra field thực tế và đơn vị của measure trước khi query hoặc tính toán. [Browser RUM resource attributes](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/#resource-attributes).
+Status codes in this attribute set apply to Fetch/XHR; do not assume every asset exposes full status and detailed timing breakdowns. Check actual fields and metric units before querying or calculating. [Browser RUM Resource Attributes](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/data_collected/#resource-attributes).
 
-### Resource chậm không chỉ có thời gian server xử lý
+### Slow Resources Are Not Just Server Processing Time
 
-Tùy dữ liệu browser cung cấp, thời gian tải còn liên quan tới kết nối, TLS, chờ byte đầu và download. Caching, connection reuse, cross-origin restrictions hoặc request bị hủy có thể làm các trường khác nhau giữa các mẫu.
+Depending on browser-supplied timing, load duration also involves connection setup, TLS, waiting for the first byte, and download. Caching, connection reuse, cross-origin restrictions, or aborted requests cause fields to vary across samples.
 
-Không xem một timing thiếu là 0. Cũng không gọi toàn bộ resource duration là backend execution time: browser có thể chờ network hoặc tải payload sau khi server đã xử lý xong.
+Do not treat a missing timing field as 0. Neither should entire resource duration be labeled backend execution time: the browser may wait on the network or download payloads after the server finishes.
 
-Khi cần tìm nguyên nhân backend, dùng liên kết tới APM nếu đã cấu hình và có trace tương ứng. Một resource không có trace link vẫn là bằng chứng từ phía browser; không phải mọi request tới third-party đều có thể mở thành trace của hệ thống bạn.
+To locate backend root causes, follow APM links when configured and traces exist. A resource lacking a trace link remains valid browser-side evidence; not every third-party request can open into a trace within your system.
 
-### HTTP lỗi khác với JavaScript error
+### HTTP Errors Differ from JavaScript Errors
 
-Fetch không tự reject Promise chỉ vì response là 404 hoặc 500; code cần kiểm tra `response.ok` hoặc status nếu muốn phân loại đó là lỗi ứng dụng. [Fetch response handling](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
+Fetch does not automatically reject its Promise solely on a 404 or 500 response; application code must check `response.ok` or status to classify it as an app failure. [Fetch Response Handling](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch).
 
-Vì vậy có thể quan sát:
+Thus you may observe:
 
 ```text
 Resource: POST /api/checkout -> HTTP 500
-Ứng dụng: nhận response và hiển thị thông báo có kiểm soát
-Error event: có hay không tùy code và cơ chế thu lỗi
+Application: handles response and displays a controlled message
+Error event: present or absent depending on code and error collection setup
 ```
 
-Một HTTP 500 resource không tự tương đương một uncaught exception. Ngược lại, JavaScript có thể lỗi khi parse/render response HTTP 200. Để đánh giá ảnh hưởng, xem cả resource outcome, error event và kết quả UI/nghiệp vụ.
+An HTTP 500 resource does not automatically equal an uncaught exception. Conversely, JavaScript can fail while parsing or rendering an HTTP 200 response. Assess impact using resource outcomes, error events, and UI/business results together.
 
-## 6. Error là lỗi frontend được thu, không phải mọi thất bại
+## 6. Errors Are Collected Frontend Failures, Not Every Failure Mode
 
-Browser SDK có các nguồn lỗi như unhandled exceptions/rejections, `console.error` và custom errors. Handled errors có thể được gửi bằng `addError` nếu cơ chế tự động không ghi nhận trường hợp đó. [Collecting browser errors](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/collecting_browser_errors/).
+The Browser SDK collects errors from unhandled exceptions/rejections, `console.error`, and custom errors. Handled errors can be reported via `addError` when automatic collection does not capture them. [Collecting Browser Errors](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/collecting_browser_errors/).
 
-Các trường thường có ích:
+Commonly useful fields:
 
-| Thuộc tính | Cách dùng |
+| Attribute | Usage |
 |---|---|
-| `error.source` | Phân biệt nguồn thu |
-| `error.type` | Nhóm theo loại lỗi |
-| `error.message` | Thông điệp lỗi đã được kiểm soát |
-| `error.stack` | Tìm đường code khi stack có sẵn |
-| `view.id`, `session.id` | Quay lại ngữ cảnh trải nghiệm |
-| `service`, `env`, `version` | So sánh release và phạm vi ảnh hưởng |
+| `error.source` | Distinguish collection source |
+| `error.type` | Group by error class |
+| `error.message` | Controlled error message |
+| `error.stack` | Locate code path when stack is available |
+| `view.id`, `session.id` | Return to experience context |
+| `service`, `env`, `version` | Compare releases and impact scope |
 
-Ví dụ gửi một lỗi đã xử lý trong code ứng dụng:
+Example reporting a handled error in app code:
 
 ```javascript
 try {
@@ -188,100 +188,100 @@ try {
 }
 ```
 
-Đây là cách instrument một tình huống có chủ đích. Đảm bảo hai hàm của ứng dụng thực sự tồn tại và chỉ gửi context đã chọn. Không tự thêm response body, auth token hoặc nội dung khách hàng để làm lỗi “đầy đủ hơn”.
+This illustrates instrumenting an intentional case. Ensure both application functions exist and pass only curated context. Do not dump response bodies, auth tokens, or customer content just to make errors look "more complete."
 
-Tránh báo cùng lỗi bằng nhiều đường không kiểm soát: `addError`, `console.error` rồi rethrow thành unhandled exception có thể tạo nhiều bằng chứng cho một lần lỗi. Chọn nơi sở hữu việc báo lỗi và giữ semantics rõ ràng.
+Avoid reporting the same error through multiple uncontrolled paths: calling `addError`, `console.error`, and rethrowing as an unhandled exception can generate multiple records for a single fault. Assign clear ownership for error reporting and keep semantics consistent.
 
-Một error event cũng khác một issue trong Error Tracking. Event là lần quan sát cụ thể, còn issue dùng để nhóm/triage theo cơ chế của sản phẩm. Không lấy số issues thay cho số lần người dùng gặp lỗi.
+An error event also differs from an issue in Error Tracking. An event is an individual observation, whereas an issue groups and triages events per product rules. Do not treat issue counts as user error counts.
 
-Không có error event chưa chứng minh tính năng thành công. Lỗi nghiệp vụ có thể được trả dưới dạng dữ liệu hợp lệ; SDK còn chịu ảnh hưởng bởi thời điểm khởi tạo, sampling và các quy tắc xử lý dữ liệu.
+Absence of error events does not prove a feature succeeded. Business failures can return as valid payloads; SDK visibility is also affected by initialization timing, sampling, and data processing rules.
 
-## 7. Nối timeline bằng IDs, không chỉ bằng URL
+## 7. Stitch Timelines Using IDs, Not Just URLs
 
-Một hành trình minh họa:
+An illustrative journey:
 
-| Thời điểm | Loại | Nội dung | Quan hệ quan trọng |
+| Time | Type | Content | Key relationship |
 |---|---|---|---|
-| 12:00:00 | Session | Bắt đầu S1 | `session.id=S1` |
+| 12:00:00 | Session | Start S1 | `session.id=S1` |
 | 12:00:00 | View | Catalog V1 | S1, `view.id=V1` |
-| 12:00:03 | Action | Bấm tới checkout | Ngữ cảnh nơi tương tác được thu |
+| 12:00:03 | Action | Click to checkout | Context where interaction was captured |
 | 12:00:03 | View | Checkout V2 | S1, `view.id=V2` |
-| 12:00:05 | Action | Xác nhận | S1, V2 |
-| 12:00:05 | Resource | API checkout | S1, V2 theo ngữ cảnh được thu |
-| 12:00:06 | Error | Render kết quả lỗi | S1, view liên quan |
+| 12:00:05 | Action | Confirm | S1, V2 |
+| 12:00:05 | Resource | Checkout API | S1, V2 per captured context |
+| 12:00:06 | Error | Render failure state | S1, associated view |
 
-IDs trong bảng là ký hiệu minh họa. Khi điều tra, xem values thực tế của events; navigation nhanh và request kéo dài qua route change cần được đọc theo thời điểm/association SDK ghi nhận.
+IDs in the table are illustrative symbols. During investigations, check actual event values; fast navigations and requests spanning route changes must be read using the timestamps and associations recorded by the SDK.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Chọn application, environment và cửa sổ sự cố.
-2. Tìm view hoặc error điển hình, giữ `session.id` và `view.id`.
-3. Mở hành trình session để xem người dùng đã đi tới đó thế nào.
-4. Xem actions trước lỗi và resources trong cửa sổ liên quan.
-5. Đọc waterfall/timing, stack và release để hình thành giả thuyết.
-6. Dùng Replay nếu có recording phù hợp, hoặc tái hiện bằng workload lab.
-7. Mở backend trace/logs khi đã có liên kết hoặc định danh đối soát phù hợp.
+1. Select the application, environment, and incident window.
+2. Find a representative view or error and note `session.id` and `view.id`.
+3. Open the session timeline to see how the user arrived there.
+4. Review actions before the error and resources in the surrounding window.
+5. Inspect waterfall/timings, stack trace, and release to form a hypothesis.
+6. Use Replay if a recording is available, or reproduce with a lab workload.
+7. Open backend traces/logs when links or correlation identifiers exist.
 
-Không lấy cùng URL làm khóa duy nhất: hàng nghìn người có thể ở `/checkout` cùng lúc. Cũng không khẳng định click gây request chỉ vì chúng ở gần nhau; kiểm tra association, code flow và dữ liệu backend khi cần.
+Never use the URL alone as a join key: thousands of people may be on `/checkout` simultaneously. Nor should you assert a click triggered a request solely because they occurred close together; verify associations, code flow, and backend telemetry when needed.
 
-### View/session có thể được cập nhật trong vòng đời
+### Views and Sessions Can Be Updated Over Their Lifecycle
 
-View events có thể được SDK gửi nhiều lần để cập nhật trạng thái và counters, kể cả khi một view mới đã hoạt động. Không đếm số payload gửi trên network thành số pageviews duy nhất. [Browser RUM view updates](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#modify-the-content-of-a-rum-event).
+View events can be transmitted multiple times by the SDK to update state and counters, even after a newer view becomes active. Do not count network payloads sent by the SDK as unique pageviews. [Browser RUM View Updates](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#modify-the-content-of-a-rum-event).
 
-Khi dùng `beforeSend`, tránh gán tên view của route hiện tại cho mọi event cập nhật của view cũ. Định danh và URL riêng của event phải là căn cứ để giữ ngữ cảnh đúng.
+When using `beforeSend`, avoid stamping the current route's view name onto updates belonging to an older view. Base context handling on each event's own identifiers and URL.
 
-## 8. Chọn đúng loại sự kiện khi truy vấn
+## 8. Choose the Right Event Type When Querying
 
-Trong RUM Explorer, chọn event type trước rồi áp filter. Những query dưới đây là mẫu; thay IDs/tên bằng dữ liệu thật và xác nhận fields đã có trong application. RUM Explorer hỗ trợ tìm theo cặp `key:value`. [Search RUM events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+In RUM Explorer, pick the event type first and then apply filters. The queries below are patterns; substitute real IDs/names and verify fields exist in your application. RUM Explorer supports `key:value` filtering. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-| Mục tiêu | Loại đang chọn | Filter minh họa |
+| Goal | Selected type | Illustrative filter |
 |---|---|---|
-| Tìm một hành trình | Sessions | `@session.id:"SESSION_ID"` |
-| Xem các lần checkout | Views | `@view.name:checkout` |
-| Xem events của một view cụ thể | Errors hoặc Resources | `@view.id:"VIEW_ID"` |
-| Tìm một thao tác đặt tên ổn định | Actions | `@action.name:"Confirm checkout"` |
-| Tìm HTTP responses lỗi trong requests | Resources | `@resource.status_code:>=400` |
-| Xem errors của phiên bản phát hành | Errors | `version:1.0.0` |
+| Find one journey | Sessions | `@session.id:"SESSION_ID"` |
+| View checkout visits | Views | `@view.name:checkout` |
+| View events in a specific view | Errors or Resources | `@view.id:"VIEW_ID"` |
+| Find a stably named interaction | Actions | `@action.name:"Confirm checkout"` |
+| Find HTTP error responses in requests | Resources | `@resource.status_code:>=400` |
+| View errors for a release version | Errors | `version:1.0.0` |
 
-Nếu đang chọn Errors, một filter theo resource status không biến kết quả thành danh sách Resources. Tương tự, chọn Sessions rồi tìm action name không mặc định là phép join tới mọi action trong session; dùng event type, session counters hoặc tính năng phân tích hành trình phù hợp.
+If Errors is selected, filtering by resource status does not turn the result list into Resources. Similarly, selecting Sessions and filtering by an action name does not automatically join to every action inside sessions; choose the right event type, session counters, or journey analytics feature.
 
-Tách các chiều ổn định như browser/device, view name và version để tìm phân khúc. Đừng bắt đầu bằng tổ hợp filter quá chặt khi chưa biết dữ liệu có thuộc tính đó hay không. Filter không match và dữ liệu không được thu là hai tình huống cần phân biệt.
+Split along stable dimensions such as browser/device, view name, and version to isolate cohorts. Do not start with overly restrictive filter combinations before verifying the dataset contains those attributes. A filter mismatch and uncollected data are distinct conditions.
 
-## 9. Đếm ảnh hưởng với denominator rõ ràng
+## 9. Count Impact with an Explicit Denominator
 
-Giả sử trong một tập được quan sát có 100 sessions. Một session gặp cùng lỗi tám lần, còn 99 sessions không có error được ghi nhận.
+Suppose an observed dataset contains 100 sessions. One session hits the same error eight times, while 99 sessions record zero errors.
 
 ```text
 Error events = 8
-Sessions có ít nhất một error = 1
-Tỷ lệ sessions bị ảnh hưởng = 1 / 100 = 1%
+Sessions with at least one error = 1
+Affected session rate = 1 / 100 = 1%
 ```
 
-`8 / 100 = 8%` không phải tỷ lệ sessions bị ảnh hưởng; nó trộn error events với sessions. Nếu tính user impact, cần định nghĩa user identity và unique users trong cùng population. Nếu tính view impact, dùng views phù hợp thay vì sessions.
+`8 / 100 = 8%` is not the affected session rate; it mixes error events with sessions. If measuring user impact, define user identity and unique users over the same population. If measuring view impact, use matching views instead of sessions.
 
-| Chỉ số tự định nghĩa | Numerator/denominator cần khớp |
+| Custom metric | Numerator/denominator must match |
 |---|---|
-| Tỷ lệ sessions có lỗi | Sessions có lỗi / sessions được xét |
-| Tỷ lệ views có lỗi | Views có lỗi / views cùng phạm vi |
-| Tỷ lệ request HTTP lỗi | Requests lỗi / requests có trạng thái phù hợp |
-| Tỷ lệ hoàn tất checkout | Kết quả thành công theo contract / lần thử được định nghĩa |
+| Session error rate | Sessions with errors / sessions evaluated |
+| View error rate | Views with errors / views in the same scope |
+| HTTP error request rate | Failed requests / requests with applicable status |
+| Checkout completion rate | Successful outcomes per contract / defined attempts |
 
-Giữ cùng application, env, cửa sổ và bộ lọc cho hai vế. Một session đi qua cả catalog và checkout không nên bị tính như hai sessions duy nhất nếu đang đo hành trình.
+Keep application, env, time window, and filters consistent across both sides. A session passing through both catalog and checkout should not count as two unique sessions if measuring journeys.
 
-Retention và sampling còn ảnh hưởng tập được tìm thấy. Khi phân tích chỉ các sessions được giữ vì có lỗi, không dùng tỷ lệ trong tập đó như tỷ lệ lỗi của toàn traffic. Khi cần số tổng hợp, kiểm tra nguồn metric và population mà sản phẩm thực sự cung cấp.
+Retention and sampling also shape the visible dataset. When examining sessions retained specifically because they had errors, never report that subset's error ratio as the overall traffic error rate. For aggregate figures, verify the metric source and population provided by the platform.
 
-## 10. Lab: tạo một hành trình với đủ năm loại dữ liệu
+## 10. Lab: Creating a Journey with All Five Data Types
 
-Dùng một frontend lab có bundler, Browser RUM application riêng và dữ liệu tổng hợp. Pin phiên bản `@datadog/browser-rum` đã chọn trong dự án và ghi phiên bản thực chạy. Đối chiếu migration guide nếu đổi SDK major; defaults về tracking/privacy có thể thay đổi giữa các phiên bản. [Browser SDK upgrade guide](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
+Use a bundled lab frontend, a dedicated Browser RUM application, and synthetic data. Pin a compatible version of `@datadog/browser-rum` in the project and record the exact version running. Consult the migration guide if changing SDK majors; tracking and privacy defaults can shift between releases. [Browser SDK Upgrade Guide](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/).
 
-Ứng dụng cần `applicationId`, `clientToken` và site đúng từ cấu hình RUM. Client token dành cho browser; không đưa Datadog API key hoặc application key vào frontend. Chọn environment `lab` và tên service riêng. [Client-side Browser RUM setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
+The app requires valid `applicationId`, `clientToken`, and `site` from your RUM setup. Client tokens are for browsers; never place a Datadog API key or application key in frontend code. Choose environment `lab` and a dedicated service name. [Client-Side Browser RUM Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
 
-### Chuẩn bị phần giao diện và tài nguyên cùng origin
+### Prepare UI Elements and a Same-Origin Asset
 
-Trang lab có các phần tử sau:
+Lab page elements:
 
 ```html
-<button id="begin-lab" type="button">Cho phép thu dữ liệu lab và bắt đầu</button>
+<button id="begin-lab" type="button">Grant lab tracking and start</button>
 <button id="catalog" type="button" data-dd-action-name="Open catalog" disabled>
   Catalog
 </button>
@@ -289,25 +289,25 @@ Trang lab có các phần tử sau:
   Checkout
 </button>
 <button id="load-data" type="button" data-dd-action-name="Load lab data" disabled>
-  Tải dữ liệu mẫu
+  Load sample data
 </button>
 <button id="report-error" type="button" data-dd-action-name="Report lab error" disabled>
-  Tạo lỗi đã xử lý
+  Trigger handled error
 </button>
 <p id="lab-result"></p>
 ```
 
-Cấu hình dev server để URL cùng origin `/rum-lab/sample.json` trả HTTP 200 và JSON tổng hợp:
+Configure the dev server so the same-origin URL `/rum-lab/sample.json` returns HTTP 200 with synthetic JSON:
 
 ```json
 {"items":[{"category":"demo"},{"category":"demo"}]}
 ```
 
-Đường dẫn không gọi một API nghiệp vụ thật. Nếu dev server không có tài nguyên này, lab sẽ ghi nhận trường hợp fetch/parse thất bại thay cho đường thành công dự kiến; kiểm tra trực tiếp HTTP response trước khi đối soát.
+This path does not call any real business API. If the dev server lacks this asset, the lab will record a fetch/parse failure instead of the expected success path; inspect the HTTP response directly before reconciling results.
 
-### Khởi tạo SDK và gắn các thao tác
+### Initialize the SDK and Wire Interactions
 
-Chạy code trong entry point phía browser, sau khi các phần tử HTML đã tồn tại. Không nạp thêm một bản SDK thứ hai từ script tag. Thay placeholders bằng giá trị của application/site lab trước khi build:
+Run this code in the browser entry point after the HTML elements exist. Do not load a second copy of the SDK via a script tag. Replace placeholders with your lab application and site values before building:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -335,7 +335,7 @@ let active = false;
 
 function showView(name) {
   datadogRum.startView({ name });
-  result.textContent = `View lab: ${name}`;
+  result.textContent = `Lab view: ${name}`;
 }
 
 document.getElementById('begin-lab').addEventListener('click', event => {
@@ -363,14 +363,14 @@ document.getElementById('load-data').addEventListener('click', async event => {
     if (!response.ok) throw new Error(`lab_http_status_${response.status}`);
     const data = await response.json();
     if (!Array.isArray(data.items)) throw new Error('lab_unexpected_schema');
-    result.textContent = `Đã đọc ${data.items.length} mục tổng hợp`;
+    result.textContent = `Read ${data.items.length} synthetic items`;
     datadogRum.addAction('lab_data_loaded', {
       scenario: 'synthetic-success',
       item_count: data.items.length
     });
   } catch (error) {
     datadogRum.addError(error, { component: 'lab-data-loader' });
-    result.textContent = 'Đã ghi nhận lỗi tải dữ liệu lab';
+    result.textContent = 'Recorded lab data load error';
   } finally {
     button.disabled = false;
   }
@@ -382,99 +382,99 @@ document.getElementById('report-error').addEventListener('click', () => {
     component: 'lab-summary',
     scenario: 'synthetic-handled-error'
   });
-  result.textContent = 'Lỗi tổng hợp đã được xử lý và gửi để quan sát';
+  result.textContent = 'Synthetic error was handled and sent for observability';
 });
 ```
 
-Lab dùng consent ban đầu chưa được cấp và chỉ bắt đầu thu khi người thực hành chọn nút. Trong sản phẩm thật, giá trị consent phải lấy từ cơ chế quyết định của ứng dụng; không dùng nút lab thay cho thiết kế đó. SDK hỗ trợ thay consent bằng `setTrackingConsent`. [Browser RUM tracking consent](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#user-tracking-consent).
+The lab starts with consent ungranted and only enables collection when the learner clicks the start button. In real products, consent must originate from the application's decision mechanism; never substitute a lab button for that design. The SDK supports updating consent via `setTrackingConsent`. [Browser RUM Tracking Consent](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#user-tracking-consent).
 
-`sessionSampleRate: 100` giúp thử nghiệm dễ kiểm chứng, còn Replay đặt 0 để tập trung vào mô hình events. Đây là cấu hình lab; retention, privacy và phạm vi thu thực tế vẫn cần được kiểm tra. Không suy ra có recording từ việc thấy session.
+`sessionSampleRate: 100` simplifies test verification, while Replay stays at 0 to focus on the event model. This is a lab setup; retention, privacy, and actual collection scope still require verification. Never infer a recording exists just because a session appears.
 
-### Thao tác và đối soát
+### Execute and Reconcile
 
-Thực hiện bằng clicks thật trong browser:
+Perform these actions with real clicks in the browser:
 
-1. Mở trang lab, chọn bắt đầu để cấp trạng thái thu cho bài thử.
-2. Ở Catalog, bấm tải dữ liệu mẫu và chờ kết quả.
-3. Chuyển sang Checkout.
-4. Bấm tạo lỗi đã xử lý một lần.
-5. Mở RUM Explorer trong application/environment/time window đúng.
-6. Tìm Views `catalog` và `checkout`, rồi ghi session/view IDs thực tế.
-7. Trong cùng hành trình, tìm click/custom actions, resource tới `sample.json` và error `lab_handled_ui_error`.
+1. Open the lab page and click start to grant tracking for the test.
+2. On Catalog, click load sample data and wait for the output.
+3. Switch to Checkout.
+4. Click trigger handled error once.
+5. Open RUM Explorer in the matching application, environment, and time window.
+6. Locate the `catalog` and `checkout` Views and record their actual session and view IDs.
+7. Within the same journey, inspect click and custom actions, the resource request to `sample.json`, and the `lab_handled_ui_error` error.
 
-Kỳ vọng cần kiểm chứng:
+Expected evidence to verify:
 
-| Tín hiệu | Bằng chứng lab |
+| Signal | Lab evidence |
 |---|---|
-| Session | Hành trình gom các events trong phạm vi lifecycle thử |
-| Views | Có các lần view đã gọi bằng manual tracking |
-| Actions | Có click actions được thu và custom `lab_data_loaded` nếu đọc thành công |
-| Resources | Có request tới tài nguyên JSON khi resource tracking hoạt động |
-| Errors | Có lỗi tổng hợp được báo thủ công |
-| Replay | Không kỳ vọng recording với cấu hình lab này |
+| Session | Journey grouping events within the test lifecycle scope |
+| Views | Views triggered via manual tracking calls |
+| Actions | Captured click actions and custom `lab_data_loaded` if read succeeds |
+| Resources | Request to the JSON asset while resource tracking is active |
+| Errors | Manually reported synthetic error |
+| Replay | No recording expected with this lab config |
 
-Không ép mọi event có đúng một action ID. Custom outcome action và auto click action có mục đích khác nhau. Navigation click còn có thể được thu ở bối cảnh trước khi view mới bắt đầu; hãy đọc IDs/timestamps thực tế.
+Do not force every event to share a single action ID. Custom outcome actions and auto-click actions serve different purposes. A navigation click may also be attributed to the context preceding a new view start; inspect actual IDs and timestamps.
 
-Dữ liệu có thể cần thời gian được gửi/tổng hợp. Giữ application, browser và phiên bản SDK của lần thử; tránh làm mới nhiều lần rồi đếm mọi thứ như một lượt thao tác duy nhất.
+Data can take time to transmit and aggregate. Keep the same application, browser, and SDK version for the run; avoid refreshing repeatedly and treating everything as a single interaction.
 
-## 11. Chẩn đoán khi loại dữ liệu bị thiếu hoặc sai ngữ cảnh
+## 11. Diagnosing Missing or Misattributed Event Types
 
-| Hiện tượng | Kiểm tra trước | Điều không nên kết luận ngay |
+| Observation | Check first | Conclusion to avoid jumping to |
 |---|---|---|
-| Không có events | SDK init, site/token/application, consent, intake và browser storage | Không có người dùng |
-| Có views nhưng không có click actions | Tracking config, clicks thật, privacy/action naming | Tính năng không được sử dụng |
-| Có view nhưng thiếu resource mong đợi | Resource tracking, request có xảy ra, SDK/runtime và filters | Backend không được gọi |
-| Có resource 500 nhưng không có JS error | Cách code xử lý HTTP status | Cơ chế thu errors hỏng |
-| Có lỗi trên màn hình nhưng không có error event | Business outcome hay exception, handled reporting | Không có lỗi ảnh hưởng người dùng |
-| View tăng quá nhanh | Manual tracking và router/re-render | Traffic tăng thực |
-| Session có nhưng không replay | Replay config, recording eligibility và đường gửi | RUM data bị mất toàn bộ |
-| Cùng lỗi xuất hiện nhiều lần | Các đường báo lỗi và retry của UI | Có đúng từng ấy người bị ảnh hưởng |
+| No events | SDK init, site/token/application, consent, intake, and browser storage | Zero active users |
+| Views exist but no click actions | Tracking config, actual clicks, privacy/action naming | Feature is unused |
+| View exists but expected resource is missing | Resource tracking, whether request fired, SDK/runtime, and filters | Backend was never called |
+| Resource 500 exists without JS error | How app code handles HTTP statuses | Error collection is broken |
+| On-screen error without error event | Business outcome vs exception, handled reporting | No errors affect users |
+| Views grow too fast | Manual tracking vs router/re-renders | Real traffic spiked |
+| Session exists without replay | Replay config, recording eligibility, and transport | All RUM data was lost |
+| Same error appears multiple times | Multiple reporting paths and UI retries | That exact count of users was affected |
 
-Kiểm tra SDK version và cấu hình hiệu lực trước khi áp một snippet cũ. Một số defaults, cách privacy đặt tên action và khả năng thu sớm thay đổi giữa các major versions. Pin phiên bản và ghi lại thay đổi để việc so sánh release không trộn thay đổi instrumentation với thay đổi sản phẩm.
+Verify the SDK version and effective configuration before reusing older snippets. Defaults, privacy-aware action naming, and early collection capabilities change across major versions. Pin versions and log changes so release comparisons do not confuse instrumentation shifts with product changes.
 
-Khi điều tra thiếu dữ liệu, phân biệt các lớp:
+When investigating missing data, trace through the layers sequentially:
 
 ```text
-Sự kiện thực sự xảy ra trong ứng dụng
-  -> SDK quan sát được
-  -> cấu hình/consent/sampling cho phép thu
-  -> event được xử lý và gửi
-  -> intake nhận
-  -> dữ liệu được lưu/giữ theo khả năng đang dùng
-  -> query đúng application, thời gian và type
+Event actually occurs in the application
+  -> SDK observes it
+  -> config/consent/sampling permits collection
+  -> event is processed and sent
+  -> intake receives it
+  -> data is stored/retained per active tier/filters
+  -> query targets right application, time range, and type
 ```
 
-Một query rỗng chỉ cho biết không tìm thấy theo query đó. Chọn một hành trình lab đã biết làm positive control, rồi kiểm tra lần lượt các lớp thay vì bật thêm mọi chức năng.
+An empty query only indicates nothing matched that query. Use a known positive-control lab journey and check each layer in order instead of blindly toggling on extra features.
 
-## 12. Dùng mô hình events để chọn phép đo và điều tra tiếp
+## 12. Using the Event Model to Choose Metrics and Investigate Further
 
-Đặt tên charts theo đơn vị thật: “sessions có error”, “requests HTTP 5xx” hoặc “p95 loading time của checkout”. Ghi application/env, population, sampling/retention và cửa sổ bên cạnh kết luận.
+Name charts after real units: "sessions with error," "HTTP 5xx requests," or "checkout p95 loading time." Document application/env, population, sampling/retention, and window alongside conclusions.
 
-Một vài tình huống dẫn tới cách đọc khác nhau:
+Observations point to different next steps:
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 |---|---|
-| View loading time tăng, API resources ổn | Rendering, long tasks, assets và browser segments |
-| Một API resource chậm ở nhiều views | Host/path, network và backend trace nếu có |
-| Error tăng sau release trong một view | Stack, version, browser/device và actions trước lỗi |
-| Click nhiều nhưng custom success giảm | Outcome contract, request failures và UI feedback |
-| Replay cho thấy bấm lại liên tục | Xác minh activity, errors và chậm trễ bằng telemetry |
+| View loading time rises, API resources remain stable | Rendering, long tasks, assets, and browser segments |
+| One API resource is slow across multiple views | Host/path, network, and backend traces if available |
+| Errors spike after release in one view | Stack, version, browser/device, and actions preceding error |
+| Clicks are high while custom success drops | Outcome contract, request failures, and UI feedback |
+| Replay shows repeated clicking | Verify activity, errors, and delays via telemetry |
 
-Giữ tên views/actions và custom context ở tập giá trị được quản lý. Không dùng user/order/session ID làm tên route hoặc metric tag để nhóm vô hạn. Replay masking, URL scrubbing và xử lý custom context là những lớp khác nhau; kiểm tra dữ liệu gửi thay vì giả định một lựa chọn privacy che mọi thứ.
+Keep view names, action names, and custom context within managed vocabularies. Never use user, order, or session IDs as route names or unbounded metric tags. Replay masking, URL scrubbing, and custom context filtering are separate layers; inspect actual transmitted data rather than assuming one privacy option hides everything.
 
-Kết thúc bài thực hành bằng một bản ghi:
+Conclude the hands-on exercise with a short record:
 
 ```text
 Application / env / service / version / SDK:
-Cấu hình tracking, consent, sampling và replay:
-Session ID của lượt thử:
-View IDs và tên logic:
-Actions quan sát được:
-Resource URL/status/timing có sẵn:
-Error source/message/stack có sẵn:
-Các liên hệ IDs/timestamps đã xác minh:
-Population và denominator của phép đếm:
-Khoảng trống dữ liệu hoặc giới hạn còn lại:
+Tracking, consent, sampling, and replay config:
+Test run Session ID:
+View IDs and logical names:
+Observed actions:
+Available resource URL/status/timings:
+Available error source/message/stack:
+Verified ID/timestamp relationships:
+Population and counting denominator:
+Remaining data gaps or limitations:
 ```
 
-Bạn hiểu đúng mô hình khi nối được một trải nghiệm từ session tới view, thao tác, request và lỗi, đồng thời giải thích giới hạn của từng bằng chứng. Từ đó, câu hỏi “có bao nhiêu lỗi” trở thành câu hỏi có thể hành động: trải nghiệm nào bị hỏng, ở đâu, với bao nhiêu hành trình bị ảnh hưởng và nên điều tra lớp nào tiếp theo.
+You have mastered the model when you can trace an experience from session to view, interaction, request, and error while explaining the limits of each piece of evidence. At that point, "how many errors occurred" becomes an actionable question: which experience failed, where, across how many affected journeys, and which layer to investigate next.

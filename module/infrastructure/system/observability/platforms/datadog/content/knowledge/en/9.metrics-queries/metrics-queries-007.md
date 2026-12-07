@@ -1,105 +1,105 @@
-# Xử lý interpolation, fill, default_zero và dữ liệu thưa
+# Handling Interpolation, Fill, default_zero, and Sparse Data
 
-Một biểu đồ có đường liền không bảo đảm ứng dụng đã gửi metric đều đặn. Một khoảng trống cũng không tự có nghĩa giá trị bằng 0. Khi truy vấn dữ liệu thưa, cần xác định khoảng trống do thiết kế phát dữ liệu, do dữ liệu đến muộn hay do luồng thu thập bị gián đoạn trước khi chọn cách điền giá trị.
+A graph with a solid line does not guarantee the application emitted metrics steadily. A gap also does not automatically mean the value is 0. When querying sparse data, you must determine whether gaps come from emission design, late-arriving data, or an interrupted collection pipeline before choosing how to fill values.
 
-Bài này giải thích nội suy, các phương thức `fill`, `default_zero` và ảnh hưởng của chúng đến tổng hợp, công thức và monitor. Ví dụ dùng metric lab giả định; hãy đối chiếu với loại metric, tần suất gửi và hợp đồng dữ liệu thực tế của hệ thống.
+This lesson explains interpolation, `fill` methods, `default_zero`, and their impact on aggregations, formulas, and monitors. Examples use hypothetical lab metrics; verify against your system's actual metric types, submission frequencies, and data contracts.
 
-## 1. Phân biệt giá trị 0, dữ liệu thiếu và nguồn không tồn tại
+## 1. Distinguishing Zero Values, Missing Data, and Non-Existent Sources
 
-| Tình huống | Điều có thể kết luận | Điều chưa thể kết luận |
+| Situation | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Nguồn gửi gauge bằng 0 | Tại thời điểm đo, giá trị được báo là 0 | Mọi thời điểm giữa các mẫu cũng bằng 0 |
-| Không có điểm trong một bucket | Truy vấn không có mẫu phù hợp ở bucket đó | Đại lượng chắc chắn bằng 0 |
-| Metric chỉ phát khi có sự kiện | Khoảng im lặng có thể là đặc tính thiết kế | Luồng thu thập vẫn khỏe nếu không có tín hiệu bổ sung |
-| Không có nhóm phù hợp với bộ lọc | Không tìm thấy chuỗi tương ứng trong ngữ cảnh truy vấn | Nhóm đó tồn tại và đang có giá trị 0 |
-| Dữ liệu xuất hiện muộn | Giá trị có thể chưa đến lúc đánh giá | Hệ thống đã không hoạt động trong khoảng đó |
+| Source sends gauge equal to 0 | At measurement time, reported value is 0 | Every moment between samples is also 0 |
+| No point in a bucket | Query has no matching sample in that bucket | The quantity is definitely 0 |
+| Metric emits only on events | Silence may be a design property | Collection pipeline is still healthy without extra signals |
+| No group matches the filter | No matching series found in query context | That group exists and currently has value 0 |
+| Data arrives late | Value may not have arrived at evaluation time | System was inactive during that period |
 
-Ví dụ, không có metric `checkout.errors` có thể vì không phát sinh lỗi. Nhưng không có `queue.depth` cũng có thể do worker đã dừng, Agent không gửi được hoặc tag service đã đổi.
+For example, having no `checkout.errors` metric might be because no errors occurred. Yet having no `queue.depth` could also be because the worker stopped, the Agent failed to send, or the service tag changed.
 
-Việc điền số 0 là một quyết định diễn giải. Nó cần dựa vào hợp đồng của metric: sự im lặng có thật sự đại diện cho không có hoạt động, hay chỉ đại diện cho việc chưa biết?
+Filling zero is an interpretive decision. It must rest on the metric's contract: does silence genuinely represent zero activity, or simply unknown state?
 
-## 2. Dữ liệu thưa xuất hiện như thế nào?
+## 2. How Does Sparse Data Arise?
 
-Một chuỗi thưa có ít điểm hơn số bucket mà truy vấn đang sử dụng. Các nguyên nhân thường gặp gồm:
+A sparse series has fewer points than the number of buckets the query uses. Common causes include:
 
-- Ứng dụng chỉ phát metric khi có sự kiện.
-- Công việc chạy theo lịch, chẳng hạn một lần mỗi giờ.
-- Nguồn gửi có chu kỳ dài hơn bucket hoặc cửa sổ đánh giá.
-- Nguồn dữ liệu đến trễ hoặc được backfill.
-- Collector lỗi, ứng dụng dừng hoặc mạng bị gián đoạn.
-- Tag thay đổi tạo một chuỗi mới trong khi chuỗi cũ dừng gửi.
-- Bộ lọc truy vấn chỉ giữ một số điểm hoặc nguồn trong giai đoạn xem.
+- Application only emits metrics when events occur.
+- Scheduled jobs, such as once per hour.
+- Source emits with a period longer than the bucket or evaluation window.
+- Source data arrives late or is backfilled.
+- Collector failure, application stop, or network interruption.
+- Tag change creating a new series while the old series stops emitting.
+- Query filter retaining only certain points or sources in the viewed period.
 
-Phân biệt dữ liệu **thưa theo thiết kế** với dữ liệu **thiếu bất thường**. Một batch job chạy mỗi đêm không cần phát điểm mỗi giây để chứng minh đã chạy đúng lịch. Một heartbeat được thiết kế phát mỗi phút mà mất liên tục nhiều phút cần được điều tra.
+Distinguish data that is **sparse by design** from data that is **abnormally missing**. A nightly batch job does not need to emit points every second to prove it ran on schedule. A heartbeat designed to emit every minute that drops for several consecutive minutes needs investigation.
 
-Khi điều tra, ghi lại tần suất kỳ vọng, timestamp nguồn, timestamp nhận nếu có và các lần thay đổi cấu hình. Chọn cửa sổ tuyệt đối giúp so sánh cùng một khoảng dữ liệu khi quay lại sau lúc backfill hoàn tất.
+When investigating, record expected frequency, source timestamp, arrival timestamp if available, and configuration changes. Choosing an absolute window lets you compare the exact same data range after backfill completes.
 
-## 3. Interpolation dùng để căn chỉnh các chuỗi
+## 3. Interpolation Is Used to Align Series
 
-Các nguồn thường gửi ở thời điểm khác nhau. Muốn cộng hoặc lấy trung bình nhiều nguồn trên cùng trục thời gian, hệ thống cần xử lý việc một nguồn có giá trị ở thời điểm này còn nguồn khác không có.
+Sources often emit at different timestamps. To sum or average multiple sources on the same timeline, the system must handle one source having a value at a timestamp where another does not.
 
-Nội suy tạo giá trị phục vụ tính toán từ những mẫu đã có theo một quy tắc. Nó không chứng minh ứng dụng đã đo hoặc gửi đúng giá trị được tạo ra. Datadog mô tả interpolation chủ yếu như cơ chế căn chỉnh các nguồn để tổng hợp. [Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
+Interpolation generates values for calculation from existing samples according to a rule. It does not prove the application measured or sent the generated value. Datadog describes interpolation primarily as a mechanism for aligning sources for aggregation. [Interpolation and the Fill Modifier](https://docs.datadoghq.com/metrics/guide/interpolation-the-fill-modifier-explained/).
 
-Ví dụ hai worker cùng đo số phần tử đang chờ, nhưng gửi lệch thời điểm:
+Suppose two workers both measure pending items, but emit at staggered timestamps:
 
 ```text
-Thời điểm       10:00   10:01   10:02
+Timestamp       10:00   10:01   10:02
 worker-a          10      —      30
 worker-b          —      20      —
 ```
 
-Dấu `—` có nghĩa không có mẫu trong bảng, không phải số 0.
+The `—` mark means no sample in the table, not the number 0.
 
-Nếu cần một kết quả tổng ở 10:01, phải quyết định cách xử lý worker-a. Giữ dữ liệu thiếu, lấy mẫu trước, nội suy tuyến tính hay điền 0 sẽ tạo những diễn giải khác nhau.
+If you need a summed result at 10:01, you must decide how to handle worker-a. Keeping data missing, taking the previous sample, linearly interpolating, or filling 0 yields different interpretations.
 
-Không có một phương thức đúng cho mọi đại lượng. Cách phù hợp với mức nhiệt độ biến đổi chậm có thể không phù hợp với một sự kiện lỗi chỉ xảy ra tức thời.
+No single method fits every quantity. What works for slowly changing temperature may not fit an instantaneous error event.
 
-## 4. Đọc cú pháp fill
+## 4. Reading Fill Syntax
 
-Cú pháp thông thường:
+Common syntax:
 
 ```text
 <metric_query>.fill(<method>,<limit_seconds>)
 ```
 
-Ví dụ tắt interpolation khi xem từng worker:
+Example turning off interpolation when viewing per worker:
 
 ```text
 avg:learning.worker.queue.depth{env:lab} by {worker}.fill(null)
 ```
 
-Ví dụ giữ giá trị cuối trong khoảng cho phép:
+Example holding the last value within an allowed interval:
 
 ```text
 avg:learning.worker.queue.depth{env:lab} by {worker}.fill(last,120)
 ```
 
-Các phương thức chính:
+Main methods:
 
-| Phương thức | Quy tắc | Giả định bạn đang áp dụng |
+| Method | Rule | Assumption you are making |
 |---|---|---|
-| `linear` | Nội suy tuyến tính giữa các điểm theo thời gian | Mức trung gian có thể ước lượng bằng đường thẳng |
-| `last` | Sử dụng giá trị gần nhất trước đó trong giới hạn | Trạng thái trước còn có giá trị trong khoảng cho phép |
-| `zero` | Dùng 0 cho khoảng thiếu phù hợp giới hạn | Khoảng thiếu có thể được diễn giải là 0 |
-| `null` | Tắt interpolation | Giữ việc thiếu giá trị để nhận biết khoảng trống |
+| `linear` | Linear interpolation between points over time | Intermediate levels can be approximated by a straight line |
+| `last` | Use the most recent prior value within limit | Prior state remains valid for the allowed interval |
+| `zero` | Use 0 for missing intervals within limit | Missing intervals can be interpreted as 0 |
+| `null` | Disable interpolation | Preserve missingness so gaps remain visible |
 
-Tham số limit dùng đơn vị giây, không phải số điểm. Tài liệu hàm hiện hành nêu giá trị mặc định 300 giây và giới hạn tối đa 600 giây. Các ví dụ trong bài dùng giới hạn nhỏ, tường minh để dễ kiểm chứng. [Interpolation functions](https://docs.datadoghq.com/dashboards/functions/interpolation/).
+The limit parameter is in seconds, not point count. Current function docs state a default of 300 seconds and a maximum limit of 600 seconds. Examples in this lesson use small, explicit limits for easy verification. [Interpolation functions](https://docs.datadoghq.com/dashboards/functions/interpolation/).
 
-Chọn limit từ độ tuổi tối đa mà một mẫu còn đáng tin. Không tăng limit chỉ để mọi đường luôn liền hoặc mọi phép chia luôn có kết quả.
+Choose limit from the maximum age a sample remains trustworthy. Do not increase limit just so every line looks solid or every division produces a result.
 
-## 5. So sánh bốn cách trên cùng dữ liệu
+## 5. Comparing Four Methods on the Same Data
 
-Giả sử một gauge có mẫu 10 ở phút 0 và mẫu 30 ở phút 2. Bucket phút 1 không có mẫu. Các bucket đã được căn chỉnh và khoảng thiếu nằm trong limit.
+Suppose a gauge has sample 10 at minute 0 and sample 30 at minute 2. The minute 1 bucket has no sample. Buckets are aligned and the gap is within limit.
 
-| Thời điểm | Mẫu nguồn | Linear | Last | Zero | Null |
+| Timestamp | Source sample | Linear | Last | Zero | Null |
 |---|---:|---:|---:|---:|---|
-| Phút 0 | 10 | 10 | 10 | 10 | 10 |
-| Phút 1 | — | 20 | 10 | 0 | — |
-| Phút 2 | 30 | 30 | 30 | 30 | 30 |
+| Minute 0 | 10 | 10 | 10 | 10 | 10 |
+| Minute 1 | — | 20 | 10 | 0 | — |
+| Minute 2 | 30 | 30 | 30 | 30 | 30 |
 
-Bảng minh họa phép toán trong điều kiện lý tưởng. Hành vi ở đầu, cuối cửa sổ hoặc một khoảng thiếu dài còn phụ thuộc các điểm lân cận, limit và rollup thực tế.
+The table illustrates operations under ideal conditions. Behavior at window start, window end, or long gaps also depends on neighboring points, limit, and actual rollup.
 
-Các truy vấn để đối chiếu:
+Queries to compare:
 
 ```text
 avg:learning.worker.queue.depth{env:lab,worker:worker-a}.fill(linear,180)
@@ -117,123 +117,123 @@ avg:learning.worker.queue.depth{env:lab,worker:worker-a}.fill(zero,180)
 avg:learning.worker.queue.depth{env:lab,worker:worker-a}.fill(null)
 ```
 
-Với trạng thái hàng đợi, điền last có thể làm người xem tiếp tục thấy backlog dù worker đã chết. Điền zero có thể khiến người xem tưởng hàng đợi đã được xử lý hết. Giữ null làm hiện rõ điều chưa biết. Quyết định cuối cùng phải dựa vào cách hàng đợi và nguồn metric hoạt động.
+For queue state, filling last can make viewers continue seeing backlog even after a worker died. Filling zero can make viewers think the queue drained completely. Keeping null surfaces the unknown. The final choice must rest on how the queue and metric source operate.
 
-## 6. Đường thẳng trên biểu đồ không phải bằng chứng có mẫu
+## 6. A Straight Line on a Graph Is Not Proof of Samples
 
-Một biểu đồ dạng line có thể nối hai điểm xa nhau bằng một đoạn thẳng. Đoạn nối là cách vẽ, không tự xác nhận có điểm thật ở mọi timestamp trên đoạn đó.
+A line graph can connect two distant points with a straight segment. The connecting segment is a drawing choice, not confirmation of real points at every timestamp along it.
 
-Ngay cả khi thêm `fill(null)`, một đường nối nhìn có vẻ liên tục vẫn có thể là kết quả hiển thị. Muốn biết điểm được báo thường xuyên đến đâu, đổi sang Bars hoặc cách hiển thị cho phép kiểm tra timestamp từng bucket, đồng thời xem tooltip và nguồn dữ liệu. Datadog khuyến nghị kiểu Bars để nhận ra dữ liệu thưa rõ hơn. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/).
+Even when adding `fill(null)`, a line that looks continuous can still be a display artifact. To know how often points were actually reported, switch to Bars or a visualization showing per-bucket timestamps, and inspect tooltips and source data. Datadog recommends Bars to make sparse data easier to spot. [Monitoring Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitoring-sparse-metrics/).
 
-Phân biệt ba lớp:
+Distinguish three layers:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Mẫu nguồn | Ứng dụng hoặc collector thật sự phát gì, lúc nào? |
-| Kết quả truy vấn | Rollup, interpolation và công thức tạo những bucket nào? |
-| Hiển thị | Widget nối đường, vẽ cột hoặc giảm kết quả thành một số ra sao? |
+| Source samples | What did the application or collector actually emit, and when? |
+| Query results | Which buckets did rollup, interpolation, and formulas produce? |
+| Visualization | How does the widget connect lines, draw bars, or reduce to a number? |
 
-Việc thay kiểu vẽ không sửa dữ liệu nguồn. Việc thêm hàm truy vấn cũng không làm collector gửi lại các mẫu bị mất.
+Changing plot style does not fix source data. Adding a query function also does not make the collector re-send lost samples.
 
-## 7. default_zero khác fill(zero)
+## 7. default_zero Differs from fill(zero)
 
-Ví dụ:
+Example:
 
 ```text
 default_zero(avg:learning.batch.failure.signal{env:lab})
 ```
 
-`default_zero()` thêm giá trị mặc định cho các khoảng trống của kết quả. Nếu interpolation còn bật, phần nội suy có thể xuất hiện trước phần zero. Hàm được áp dụng sau tổng hợp theo thời gian và theo nguồn, trong khi fill điều chỉnh cách căn chỉnh chuỗi phục vụ truy vấn.
+`default_zero()` adds a default value for gaps in the result. If interpolation is still enabled, interpolated values may appear before zero fills in. The function is applied after time and space aggregation, whereas fill adjusts how series are aligned for querying.
 
-Vì vậy, `default_zero()` không luôn tương đương với `.fill(zero,120)`:
+Thus, `default_zero()` is not always equivalent to `.fill(zero,120)`:
 
-| Điểm so sánh | fill(zero,limit) | default_zero |
+| Comparison point | fill(zero,limit) | default_zero |
 |---|---|---|
-| Mục đích chính | Quy tắc interpolation có giới hạn | Giá trị mặc định cho khoảng trống của kết quả |
-| Quan hệ với các nguồn | Có thể ảnh hưởng việc căn chỉnh trước khi gộp nguồn | Tác động sau time/space aggregation |
-| Tác động của interpolation sẵn có | Đã chọn cách điền zero | Interpolation đang bật có thể vẫn được dùng |
-| Điều cần kiểm tra | Khoảng thiếu có nằm trong limit không | Kết quả có khoảng trống nào và zero có đúng ý nghĩa không |
+| Primary purpose | Bounded interpolation rule | Default value for gaps in the result |
+| Relation to sources | Can affect alignment before merging sources | Acts after time/space aggregation |
+| Effect of existing interpolation | Already chose zero fill | Enabled interpolation may still be used |
+| What to check | Is the gap within limit | Which gaps exist in result and is zero meaningful |
 
-Một thử nghiệm hữu ích khi muốn loại phần nội suy để xem tác động của zero:
+A useful test when you want to remove interpolation to inspect zero's effect:
 
 ```text
 default_zero(avg:learning.batch.failure.signal{env:lab}.fill(null))
 ```
 
-Đây là một truy vấn thử có chủ đích. Không sao chép vào mọi metric vì nó làm biểu đồ trông gọn hơn.
+This is a deliberate test query. Do not copy it onto every metric just because it makes graphs look tidier.
 
-`default_zero()` không phải cơ chế kiểm kê tất cả tài nguyên đáng lẽ phải tồn tại. Nếu cần theo dõi những worker chưa từng báo dữ liệu hoặc các nhóm hoàn toàn không được truy vấn nhận biết, phải có nguồn danh sách kỳ vọng hoặc tín hiệu giám sát phù hợp. Thử riêng scope không có nguồn trước khi hứa rằng mọi nhóm sẽ được tạo với giá trị 0.
+`default_zero()` is not an inventory mechanism for every resource that ought to exist. If you need to track workers that have never reported data or groups completely unknown to the query, you need an expected-list source or suitable monitoring signal. Test a scope with no matching sources before promising that every group will be synthesized with 0.
 
-## 8. Vì sao vị trí xử lý trước hay sau tổng hợp quan trọng?
+## 8. Why Does Position Before or After Aggregation Matter?
 
-Giả sử có hai worker, mỗi worker bình thường đều gửi gauge. Trong một bucket, worker-a báo 100, worker-b không báo. Chuỗi worker-b đã tồn tại trước và sau khoảng thiếu; đây là một gap ngắn có thể nằm trong limit.
+Suppose there are two workers, both normally sending a gauge. In one bucket, worker-a reports 100 and worker-b does not report. The worker-b series existed before and after the gap; this is a short gap potentially within limit.
 
-| Nguồn | Giá trị tại bucket đang xét |
+| Source | Value at current bucket |
 |---|---:|
 | worker-a | 100 |
 | worker-b | — |
 
-Nếu tắt nội suy và lấy trung bình các giá trị có mặt, kết quả ở bucket đó là 100. Thêm zero **sau** khi đã có kết quả trung bình 100 không biến bucket này thành trống:
+If interpolation is turned off and present values are averaged, the result in that bucket is 100. Adding zero **after** already getting an average result of 100 does not make this bucket empty:
 
 ```text
 default_zero(avg:learning.worker.queue.depth{env:lab}.fill(null))
 ```
 
-Nếu zero được dùng để căn chỉnh worker-b trước khi lấy trung bình, phép tính lý tưởng là:
+If zero is used to align worker-b before averaging, the idealized calculation is:
 
 ```text
 (100 + 0) / 2 = 50
 ```
 
-Một truy vấn thử cho cách điền trước khi gộp:
+A test query for filling before merging:
 
 ```text
 avg:learning.worker.queue.depth{env:lab}.fill(zero,120)
 ```
 
-Kết quả phụ thuộc điều kiện nhận biết chuỗi và gap trong limit; bảng nêu ý nghĩa toán học cần kiểm tra. Nó cho thấy “điền zero” chưa đủ để mô tả một truy vấn: cần biết zero được thêm vào những chuỗi nào và ở bước nào.
+The result depends on series recognition conditions and gaps within limit; the table states the mathematical meaning to verify. It shows that "fill zero" is not enough to describe a query: you must know which series receive zero and at which step.
 
-Nếu trung bình worker được dùng làm tín hiệu autoscaling, hai kết quả 100 và 50 có thể dẫn đến quyết định khác nhau. Phải xác định “worker-b không báo” có nên được coi là một worker hoạt động với hàng đợi bằng 0 hay không.
+If worker average is used as an autoscaling signal, 100 versus 50 can lead to different decisions. You must decide whether "worker-b not reporting" should count as an active worker with a queue of 0.
 
-## 9. Thêm zero làm thay đổi các thống kê
+## 9. Adding Zero Changes Statistics
 
-Giả sử một cửa sổ có năm bucket và chỉ có hai giá trị:
+Suppose a window has five buckets and only two values:
 
 ```text
 10, —, —, —, 30
 ```
 
-Nếu chỉ xét hai giá trị có mặt, trung bình là:
+Considering only present values, the average is:
 
 ```text
 (10 + 30) / 2 = 20
 ```
 
-Nếu quyết định ba bucket trống đều bằng 0:
+If you decide the three empty buckets all equal 0:
 
 ```text
 (10 + 0 + 0 + 0 + 30) / 5 = 8
 ```
 
-Min cũng thay đổi từ 10 thành 0. Tổng các giá trị hữu hạn trong ví dụ vẫn là 40, nhưng điều đó không bảo đảm mọi công thức phía sau giữ nguyên ý nghĩa.
+Min also changes from 10 to 0. The sum of finite values in the example remains 40, yet that does not guarantee all downstream formulas retain the same meaning.
 
-Với một tín hiệu “có sự kiện thì phát 1”, việc nội suy giữ 1 thêm nhiều bucket rồi lấy tổng có thể làm số hiển thị giống nhiều sự kiện hơn số thực tế. Một GAUGE dạng xung không tự trở thành counter bằng cách cộng các bucket.
+For an "emit 1 when event occurs" signal, holding 1 via interpolation across extra buckets and then summing can make the displayed number look like more events than actually occurred. A pulse-like GAUGE does not turn into a counter by summing buckets.
 
-Nếu mục tiêu thật sự là đếm sự kiện, chọn kiểu metric và cách gửi phù hợp từ nguồn. Dữ liệu thưa không phải lý do bỏ qua hợp đồng COUNT/RATE/GAUGE.
+If the true goal is counting events, pick the appropriate metric type and submission method at the source. Sparse data is not a reason to bypass the COUNT/RATE/GAUGE contract.
 
-## 10. Loại metric ảnh hưởng đến cách xử lý gap
+## 10. Metric Type Affects Gap Handling
 
-Một gauge thường mô tả trạng thái. COUNT và RATE thường liên quan lượng sự kiện trong khoảng hoặc tốc độ. Cách xử lý gap của chúng không nên được chọn theo cùng thói quen.
+A gauge typically describes state. COUNT and RATE usually relate to event counts in an interval or rates. Their gap handling should not be chosen by the same habit.
 
-Với COUNT/RATE được truy vấn bằng `as_count()` hoặc `as_rate()`, việc căn chỉnh đã theo cách được các modifier quy định; thêm `default_zero()` không thay đổi cách căn chỉnh đó như với gauge. Không thêm hàm này một cách mặc định vào mọi truy vấn sự kiện. Tài liệu cũng khuyến cáo tránh dùng nó cho monitor tỷ lệ lỗi với truy vấn `as_count()`.
+For COUNT/RATE queried with `as_count()` or `as_rate()`, alignment already follows the rules set by those modifiers; adding `default_zero()` does not alter that alignment the way it does for gauges. Do not add this function by default to every event query. Documentation also recommends avoiding it on error-rate monitors using `as_count()` queries.
 
-Một metric gauge có tên chứa `error` không nhất thiết có hợp đồng “không báo nghĩa là không lỗi”. Một gauge trạng thái lỗi có thể mất dữ liệu vì collector không đọc được trạng thái. Muốn chọn zero, cần biết chính xác trường hợp nào nguồn sẽ không phát.
+A gauge metric whose name contains `error` does not necessarily carry the contract "not reporting means no errors". An error-state gauge can lose data because the collector failed to read state. To choose zero, you must know the exact circumstances under which the source will not emit.
 
-Khi dùng COUNT/RATE trong monitor, không bật nội suy chỉ để làm dữ liệu nhìn đều. Hãy xem cả loại metric và các modifier đang có trong biểu thức cuối cùng. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
+When using COUNT/RATE in monitors, do not enable interpolation merely to make data look smooth. Check both the metric type and all modifiers present in the final expression. [Monitor Arithmetic and Sparse Metrics](https://docs.datadoghq.com/monitors/guide/monitor-arithmetic-and-sparse-metrics/).
 
-## 11. Công thức với dữ liệu thưa cần kiểm tra cả hai vế
+## 11. Formulas with Sparse Data Need Both Sides Checked
 
-Giả sử hai chuỗi gauge:
+Suppose two gauge series:
 
 | Bucket | A | B |
 |---|---:|---:|
@@ -241,79 +241,79 @@ Giả sử hai chuỗi gauge:
 | 2 | 8 | — |
 | 3 | 8 | 0 |
 
-Với công thức `A / B`:
+For formula `A / B`:
 
-- Bucket 1 có kết quả 4.
-- Bucket 2 thiếu mẫu số.
-- Bucket 3 có phép chia cho 0.
+- Bucket 1 has result 4.
+- Bucket 2 is missing the denominator.
+- Bucket 3 has division by 0.
 
-Điền mẫu số thiếu bằng 0 không sửa phép chia. Điền một hằng số khác có thể làm công thức ra số nhưng lại đổi ý nghĩa đại lượng. Khoảng trống sau phép chia có thể là hành vi đúng hơn một tỷ số giả.
+Filling a missing denominator with 0 does not fix division. Filling another constant can make the formula output a number yet changes the meaning of the quantity. A gap after division may be more accurate behavior than a fabricated ratio.
 
-Một công thức cộng có ý nghĩa khác. Nếu A và B là hai tín hiệu độc lập mà hợp đồng xác nhận “không phát là 0”, dùng giá trị mặc định cho từng vế có thể giúp phép cộng phản ánh ý định. Tuy nhiên, phải kiểm tra cách khớp nhóm: cùng service, region hoặc các khóa đã thống nhất.
+An addition formula has a different meaning. If A and B are two independent signals whose contracts confirm "no emission means 0", using a default value on each side can help addition reflect intent. However, you must verify how groups match: same service, region, or agreed keys.
 
-Không chỉ bọc zero ở kết quả cuối của một tỷ lệ để biến mọi lỗi tính toán thành 0%. Một kết quả 0% có thể bị hiểu là hoàn toàn khỏe trong khi mẫu số đã ngừng báo.
+Do not simply wrap zero around the final result of a ratio to turn every calculation failure into 0%. A 0% result can be read as completely healthy while the denominator has stopped reporting.
 
-Với tỷ lệ lỗi dựa trên metric sự kiện, kiểm tra tổng lỗi, tổng request, lưu lượng tối thiểu và đường đánh giá monitor riêng. Khi không có request, “không xác định tỷ lệ” và “0% lỗi trên lưu lượng thật” là hai trạng thái khác nhau.
+For error rates based on event metrics, check total errors, total requests, minimum traffic, and monitor evaluation path separately. When there are no requests, "undefined rate" and "0% errors on real traffic" are two different states.
 
-## 12. Dữ liệu đến muộn cần thời gian chờ, không phải số 0
+## 12. Late-Arriving Data Needs Wait Time, Not Zero
 
-Giả sử nguồn cloud gửi một điểm mang timestamp 10:00 nhưng tới Datadog lúc 10:03. Một monitor đánh giá lúc 10:01 có thể chưa thấy dữ liệu mà bạn nhìn lại lúc 10:05 đã thấy.
+Suppose a cloud source emits a point timestamped 10:00 that reaches Datadog at 10:03. A monitor evaluating at 10:01 may not yet see the data you see when looking back at 10:05.
 
-Thêm zero vào lúc đánh giá đầu tiên không làm dữ liệu đến sớm. Nó chỉ thay việc chưa có mẫu bằng một giá trị giả định.
+Adding zero during the first evaluation does not make data arrive earlier. It merely replaces an unarrived sample with an assumed value.
 
-Evaluation delay đẩy cửa sổ đánh giá lùi lại để dữ liệu có thời gian đến. Tùy nguồn, cần chọn độ trễ phù hợp và cân nhắc sự đánh đổi với tốc độ phát hiện sự cố. [Điều chỉnh No Data cho metric monitor](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
+Evaluation delay pushes the evaluation window backward so data has time to arrive. Depending on the source, pick an appropriate delay and weigh the trade-off against detection speed. [Adjusting No Data alerts for metric monitors](https://docs.datadoghq.com/monitors/guide/adjusting-no-data-alerts-for-metric-monitors/).
 
-Ví dụ minh họa về thời gian:
+Illustrative timing example:
 
 ```text
-Lúc đánh giá:                 10:10
-Cửa sổ dài 5 phút, delay 3 phút:
-Khoảng dữ liệu được xét:      10:02 → 10:07
+Evaluation time:                 10:10
+5-minute window, 3-minute delay:
+Evaluated data range:            10:02 → 10:07
 ```
 
-Đây là dịch cửa sổ, không phải phát lại dữ liệu và cũng không phải bảo đảm nguồn sẽ đến trong ba phút. Đo độ trễ thực tế trước khi chọn giá trị.
+This is window shifting, not data replay and not a guarantee that the source will arrive within three minutes. Measure actual ingestion latency before choosing a value.
 
-Với nguồn gửi mỗi 10 phút, một cửa sổ hai phút có thể thường xuyên không chứa điểm dù nguồn hoạt động đúng thiết kế. Chọn cửa sổ, lịch đánh giá và tần suất nguồn cùng nhau.
+For a source emitting every 10 minutes, a two-minute window may frequently contain no points even when the source is operating as designed. Choose window, evaluation schedule, and source cadence together.
 
-## 13. Monitor phải phân biệt sức khỏe ứng dụng và sức khỏe telemetry
+## 13. Monitors Must Distinguish Application Health from Telemetry Health
 
-Một monitor “backlog lớn hơn 100” có thể trở về giá trị thấp khi bạn điền zero sau lúc worker ngừng gửi. Nhưng worker ngừng gửi không đồng nghĩa backlog đã được xử lý hết.
+A "backlog greater than 100" monitor can return to low values if you fill zero after a worker stops emitting. Yet a worker stopping emission does not mean the backlog was drained.
 
-Tách hai câu hỏi vận hành:
+Separate two operational questions:
 
-| Câu hỏi | Tín hiệu phù hợp |
+| Question | Appropriate signal |
 |---|---|
-| Backlog đang quá cao không? | Gauge backlog được đọc thành công |
-| Worker hoặc collector còn hoạt động không? | Heartbeat, trạng thái kiểm tra hoặc tín hiệu telemetry có chu kỳ |
-| Batch có hoàn thành đúng hạn không? | Tín hiệu hoàn thành và lịch kỳ vọng |
-| Không có lỗi vì hệ thống khỏe hay vì không có traffic? | Lỗi đi cùng tổng request và lưu lượng |
+| Is backlog too high? | Successfully read backlog gauge |
+| Is the worker or collector still running? | Heartbeat, check status, or periodic telemetry signal |
+| Did the batch complete on time? | Completion signal and expected schedule |
+| Are errors zero because the system is healthy or because there is no traffic? | Errors alongside total requests and traffic |
 
-`default_zero()` có thể giúp một monitor phục hồi nếu zero là trạng thái bình thường và không chạm điều kiện cảnh báo. Nhưng với điều kiện “CPU idle nhỏ hơn 10”, zero sẽ làm cảnh báo nặng hơn chứ không giúp phục hồi.
+`default_zero()` can help a monitor recover if zero is the normal state and does not trip the alert condition. Yet for a condition like "idle CPU less than 10", zero makes the alert worse instead of helping recovery.
 
-Cấu hình Missing data thuộc monitor cũng cần được đọc cùng truy vấn. Tài liệu hiện hành mô tả việc dùng `default_zero()` có thể ràng buộc lựa chọn xử lý missing data theo query type. Đừng giả định vẫn giữ nguyên mọi lựa chọn sau khi thêm hàm; kiểm tra giao diện và hành vi hiệu lực. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
+Monitor Missing data configuration must also be read alongside the query. Current documentation notes that using `default_zero()` can constrain missing-data handling options depending on query type. Do not assume all options remain unchanged after adding the function; verify in the UI and effective behavior. [Configure Monitors](https://docs.datadoghq.com/monitors/configuration/).
 
-Một số monitor dữ liệu thưa cần đánh giá mà không yêu cầu đủ toàn bộ bucket trong cửa sổ. Việc bỏ yêu cầu full window giúp tránh đánh giá bị bỏ qua, nhưng không tạo thêm dữ liệu và không giải quyết tất cả trường hợp nguồn dừng báo.
+Some sparse-data monitors need to evaluate without requiring every bucket in the window to be present. Disabling the full-window requirement avoids skipping evaluations, yet does not generate extra data and does not solve every case where a source stops reporting.
 
-## 14. Quy trình điều tra trước khi thêm fill
+## 14. Investigation Workflow Before Adding Fill
 
-1. **Chọn scope nhỏ.** Lấy một worker hoặc host, đúng metric và khoảng thời gian tuyệt đối.
-2. **Xác minh nguồn.** Chu kỳ kỳ vọng là bao lâu, có phát 0 tường minh không, có backfill không?
-3. **Xem khoảng trống.** So sánh Bars, tooltip và truy vấn tắt interpolation.
-4. **Giữ các yếu tố khác ổn định.** Cùng time range, rollup và bộ lọc khi đổi phương thức fill.
-5. **Đối chiếu theo nhóm.** Xem riêng từng nguồn trước khi chỉ nhìn tổng hoặc trung bình.
-6. **Thử giới hạn.** Tạo gap ngắn và gap dài hơn limit trong lab.
-7. **Kiểm tra số liệu dẫn xuất.** Xem min, avg, phép chia và các nhóm biến mất.
-8. **Xem monitor preview.** Đối chiếu Source Data với Evaluated Data và trạng thái kỳ vọng.
-9. **Ghi rõ quyết định.** Giải thích vì sao gap được giữ null, giữ last hoặc điền zero.
-10. **Giám sát luồng thu thập.** Có cách nhận ra collector ngừng báo độc lập với giá trị được điền.
+1. **Choose a small scope.** Pick one worker or host, the right metric, and an absolute time range.
+2. **Verify the source.** What is the expected cadence, does it explicitly emit 0, is there backfill?
+3. **Inspect gaps.** Compare Bars, tooltips, and a query with interpolation disabled.
+4. **Keep other factors constant.** Same time range, rollup, and filters when switching fill methods.
+5. **Cross-check by group.** Inspect each source separately before looking only at sums or averages.
+6. **Test limits.** Create a short gap and a gap longer than limit in the lab.
+7. **Check derived numbers.** Inspect min, avg, divisions, and disappearing groups.
+8. **Check monitor preview.** Compare Source Data with Evaluated Data and expected state.
+9. **Document the decision.** Explain why gaps are kept null, held last, or filled zero.
+10. **Monitor the collection pipeline.** Have a way to detect a silent collector independently of filled values.
 
-Điểm dừng của điều tra là hiểu được lý do từng khoảng thiếu được xử lý như vậy, không phải làm mọi widget có màu xanh.
+The stopping point of investigation is understanding why each gap is handled that way, not turning every widget green.
 
-## 15. Bài thực hành so sánh bốn truy vấn
+## 15. Practice Exercise: Comparing Four Queries
 
-Chuẩn bị một gauge lab với tag `env:lab` và hai worker. Phát vài mẫu, tạo một khoảng dừng có chủ đích ở một worker rồi phát lại. Không dừng Agent hoặc workload sản phẩm chỉ để thực hành.
+Prepare a lab gauge with tag `env:lab` and two workers. Emit several samples, create an intentional pause on one worker, then resume emitting. Do not stop production Agents or workloads just to practice.
 
-So sánh các biểu thức trên cùng time range:
+Compare these expressions on the same time range:
 
 ```text
 avg:learning.worker.queue.depth{env:lab} by {worker}.fill(null)
@@ -331,32 +331,32 @@ avg:learning.worker.queue.depth{env:lab} by {worker}.fill(zero,120)
 default_zero(avg:learning.worker.queue.depth{env:lab} by {worker}.fill(null))
 ```
 
-Sau đó bỏ `by {worker}` để xem trung bình tổng hợp. Giải thích vì sao việc điền trước hoặc sau khi gộp có thể tạo khác biệt. Thử thêm một scope không khớp worker nào để phân biệt chuỗi thưa với nhóm không được tìm thấy.
+Then remove `by {worker}` to inspect the aggregated average. Explain why filling before or after merging can create a difference. Try adding a scope matching no worker to distinguish sparse series from unfound groups.
 
-Báo cáo nên ghi:
+The report should record:
 
-| Mục | Nội dung |
+| Item | Content |
 |---|---|
-| Hợp đồng metric | Gauge trạng thái hay tín hiệu sự kiện, giá trị 0 được phát khi nào |
-| Thời gian | Timestamp nguồn, lúc đến nếu biết, chu kỳ kỳ vọng |
-| Gap tạo ra | Độ dài, worker nào ngừng báo, có phát lại không |
-| Truy vấn | Scope, nhóm, rollup, phương thức và limit |
-| Kết quả | Điểm thật, giá trị nội suy, giá trị mặc định |
-| Ý nghĩa vận hành | Có che việc nguồn ngừng báo hay thay đổi ngưỡng đánh giá không |
+| Metric contract | State gauge or event signal, when 0 values are emitted |
+| Timing | Source timestamp, arrival time if known, expected cadence |
+| Created gap | Length, which worker stopped reporting, whether it resumed |
+| Query | Scope, grouping, rollup, method, and limit |
+| Result | Real points, interpolated values, default values |
+| Operational meaning | Does it mask a silent source or alter threshold evaluation |
 
-Nếu thử monitor trong lab, chỉ xem preview hoặc dùng cấu hình thông báo phù hợp môi trường thử. Chọn trường hợp zero làm phục hồi và một trường hợp zero lại kích hoạt điều kiện để hiểu tác động của dấu so sánh.
+If testing a monitor in the lab, use preview only or a notification config suited to a test environment. Pick one case where zero causes recovery and one case where zero triggers the condition to understand the effect of the comparison operator.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-- Vì sao No Data không tự đồng nghĩa với giá trị 0?
-- Mục đích của interpolation khi các nguồn gửi lệch timestamp là gì?
-- `fill(last,120)` đang áp dụng giả định nào về độ tuổi của mẫu?
-- Tại sao `fill(null)` chưa chắc làm mọi đoạn nối biến mất trên biểu đồ line?
-- Vì sao `default_zero(avg:metric)` khác lấy trung bình sau khi điền 0 cho từng nguồn?
-- Một gauge lỗi chỉ phát khi có lỗi cần thêm tín hiệu gì để phân biệt không lỗi với collector chết?
-- Tại sao điền zero cho mẫu số không giải quyết được công thức tỷ lệ?
-- Evaluation delay khác interpolation như thế nào?
-- Vì sao phải kiểm tra full window và Missing data khi chuyển truy vấn thành monitor?
-- Trong trường hợp batch theo lịch, vì sao kéo dài fill có thể che việc không chạy đúng hạn?
+- Why does No Data not automatically mean a value of 0?
+- What is the purpose of interpolation when sources emit at staggered timestamps?
+- What assumption about sample age is `fill(last,120)` applying?
+- Why may `fill(null)` not remove every connecting segment on a line graph?
+- Why does `default_zero(avg:metric)` differ from averaging after filling 0 per source?
+- For an error gauge that only emits on errors, what extra signal is needed to distinguish no errors from a dead collector?
+- Why does filling zero in the denominator not solve a ratio formula?
+- How does evaluation delay differ from interpolation?
+- Why must full window and Missing data be checked when turning a query into a monitor?
+- In a scheduled batch scenario, why can lengthening fill hide a missed schedule?
 
-Một cách xử lý dữ liệu thưa có thể tin cậy phải nêu rõ điều gì đã được đo, điều gì được suy ra và điều gì vẫn chưa biết. Chọn fill hoặc default_zero sau khi đã xác định ý nghĩa của khoảng thiếu và tác động lên quyết định vận hành.
+Reliable sparse-data handling must state clearly what was measured, what was inferred, and what remains unknown. Choose fill or default_zero only after determining what the missing interval means and how it impacts operational decisions.

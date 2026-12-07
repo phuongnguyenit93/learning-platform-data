@@ -1,71 +1,71 @@
-# Max về không hoặc dữ liệu chỉ đổi sau khi chuyển cửa sổ
+# Max resets to zero or data only changes on window rollover
 
-Khi quan sát Timer hoặc DistributionSummary, có thể gặp hai hiện tượng dễ bị xem nhầm là lỗi instrumentation:
+When observing a Timer or DistributionSummary, you may encounter two phenomena easily mistaken for instrumentation bugs:
 
-- Giá trị **max** từng tăng cao rồi giảm về 0 dù ứng dụng vẫn chạy.
-- Count hoặc total time của một registry chỉ thay đổi sau khi kết thúc một chu kỳ publish, còn giữa chu kỳ thì giữ nguyên.
+- The **max** value rises high and then drops to 0 even though the application is still running.
+- Count or total time in a registry changes only after a publish cycle completes, remaining unchanged mid-cycle.
 
-Hai hiện tượng này thường đến từ hai cơ chế khác nhau của Micrometer. **TimeWindowMax** giữ giá trị lớn nhất trong một cửa sổ thời gian có thể hết hạn. **Step-based registry** tích lũy dữ liệu của kỳ hiện tại rồi chuyển sang kỳ trước khi bước thời gian kết thúc. Cần xác định đang nhìn loại meter, loại registry và chu kỳ nào trước khi thay đổi cấu hình.
+These two phenomena usually stem from two distinct Micrometer mechanisms. **TimeWindowMax** retains the maximum value within a time window that can expire. A **step-based registry** accumulates data for the current period and rolls it over to the previous period once the time step completes. Identify which meter type, registry type, and cycle you are looking at before changing configuration.
 
-## 1. Phân biệt ba loại cửa sổ
+## 1. Distinguishing three types of windows
 
-Micrometer có nhiều mốc thời gian cùng tồn tại:
+Micrometer has multiple coexisting time intervals:
 
-| Mốc | Vai trò | Ví dụ |
+| Interval | Role | Example |
 |---|---|---|
-| Distribution statistic expiry | Thời gian một bucket của ring buffer giữ mẫu trước khi xoay | 10 giây |
-| Distribution buffer length | Số bucket được giữ trong ring buffer | 3 bucket |
-| Registry step | Chu kỳ tổng hợp và publish của step-based registry | 60 giây |
-| Backend scrape interval | Tần suất Prometheus đọc endpoint | 15 giây |
-| Dashboard query step/range | Khoảng lấy mẫu hoặc cửa sổ truy vấn khi vẽ biểu đồ | 30 giây / 15 phút |
+| Distribution statistic expiry | How long a ring buffer bucket retains samples before rotating | 10 seconds |
+| Distribution buffer length | Number of buckets kept in the ring buffer | 3 buckets |
+| Registry step | Aggregation and publish cycle of a step-based registry | 60 seconds |
+| Backend scrape interval | How often Prometheus reads the endpoint | 15 seconds |
+| Dashboard query step/range | Sampling interval or query window when plotting charts | 30 seconds / 15 minutes |
 
-Các mốc này không đồng nghĩa. Scrape interval không tự thay đổi expiry của Timer. Dashboard refresh cũng không làm registry hoàn tất một step. Khi các chu kỳ không được căn chỉnh, dữ liệu có thể trông như bị trễ hoặc biến mất.
+These intervals are not synonymous. Scrape interval does not automatically alter a Timer's expiry. Dashboard refreshes also do not make a registry complete a step. When cycles are misaligned, data can look delayed or missing.
 
-## 2. Max của Timer và DistributionSummary là time-window max
+## 2. Timer and DistributionSummary max is a time-window max
 
-Với các implementation Timer cơ bản như CumulativeTimer và StepTimer, giá trị max được tính bằng **TimeWindowMax**. Nó phản ánh mẫu lớn nhất trong một cửa sổ thời gian gần đây, không phải giá trị lớn nhất kể từ lúc ứng dụng khởi động.
+In basic Timer implementations such as CumulativeTimer and StepTimer, the max value is computed using **TimeWindowMax**. It reflects the largest sample within a recent time window, not the largest value since application startup.
 
-Ví dụ:
+Example:
 
-1. Một request mất 2,4 giây và được ghi vào Timer.
-2. Max tăng lên 2,4 giây.
-3. Sau đó không có request nào được ghi vào Timer.
-4. Các bucket trong ring buffer lần lượt hết hạn.
-5. Khi toàn bộ mẫu cũ đã hết hạn, max trở về 0.
+1. A request takes 2.4 seconds and is recorded into the Timer.
+2. Max rises to 2.4 seconds.
+3. Afterward, no requests are recorded into the Timer.
+4. Buckets in the ring buffer expire one by one.
+5. Once all old samples have expired, max returns to 0.
 
-Đây là hành vi được thiết kế để max mô tả áp lực gần đây. Nếu một đợt latency cao xảy ra rồi hệ thống hoạt động bình thường trở lại, max sẽ dần hết hạn thay vì giữ mãi giá trị cũ.
+This behavior is designed so max reflects recent pressure. If a spike of high latency occurs and the system returns to normal, max gradually expires instead of remaining pinned to the old value forever.
 
-DistributionSummary có cùng nguyên tắc cho max. Ví dụ summary đo kích thước payload có thể trả max bằng 0 sau khi không có payload mới trong đủ thời gian hết hạn.
+DistributionSummary follows the same rule for max. For example, a summary measuring payload size can return a max of 0 after there are no new payloads for the full expiry duration.
 
-## 3. Expiry và bufferLength quyết định thời gian giữ max
+## 3. Expiry and bufferLength govern max retention duration
 
-Thời gian hết hạn đầy đủ của ring buffer được tính theo:
+The full expiry duration of the ring buffer is calculated as:
 
 ~~~text
 full expiry window = expiry x bufferLength
 ~~~
 
-Trong cấu hình mặc định:
+In the default configuration:
 
-- Expiry mặc định lấy từ step size của registry nếu không được cấu hình riêng.
-- Buffer length mặc định là 3.
+- Default expiry comes from the registry's step size if not configured separately.
+- Default buffer length is 3.
 
-Ví dụ registry có step 30 giây và Timer không override expiry:
+Example of a registry with a 30-second step and a Timer not overriding expiry:
 
-| Thuộc tính | Giá trị minh họa |
+| Property | Illustrative value |
 |---|---:|
-| Registry step | 30 giây |
-| Expiry mặc định | 30 giây |
-| Buffer length mặc định | 3 |
-| Thời gian hết hạn đầy đủ | Khoảng 90 giây |
+| Registry step | 30 seconds |
+| Default expiry | 30 seconds |
+| Default buffer length | 3 |
+| Full expiry duration | About 90 seconds |
 
-Sau khi mẫu lớn nhất được ghi, max có thể tồn tại trong ring buffer một khoảng thời gian rồi giảm khi các bucket cũ được xoay và xóa. Nếu không có mẫu mới, sau khi toàn bộ ring buffer hết hạn, giá trị max trở về 0.
+After the largest sample is recorded, max can persist in the ring buffer for a period and then drop as older buckets rotate and clear. Without new samples, once the entire ring buffer expires, max returns to 0.
 
-Không nên kết luận rằng max luôn reset đúng tại một mốc step duy nhất. Việc xoay ring buffer được kích hoạt khi registry đọc hoặc ghi statistic và dựa trên clock của registry. Hãy kiểm tra thời điểm thực tế và cấu hình expiry/bufferLength.
+Do not assume max always resets at an exact single step boundary. Ring buffer rotation is triggered when the registry reads or writes statistics and relies on the registry's clock. Inspect actual timestamps and expiry/bufferLength configuration.
 
-## 4. Ví dụ cấu hình expiry riêng cho Timer
+## 4. Example configuring custom expiry on a Timer
 
-Có thể đặt expiry và buffer length trực tiếp trên builder:
+You can set expiry and buffer length directly on the builder:
 
 ~~~java
 Timer requestTimer = Timer.builder("http.server.request.duration")
@@ -75,18 +75,18 @@ Timer requestTimer = Timer.builder("http.server.request.duration")
         .register(registry);
 ~~~
 
-Với cấu hình này, các thống kê phân phối có expiry 20 giây và ring buffer gồm 3 bucket. Thời gian giữ mẫu đầy đủ xấp xỉ 60 giây.
+With this configuration, distribution statistics have a 20-second expiry and a 3-bucket ring buffer. Full sample retention is approximately 60 seconds.
 
-Đặt expiry riêng có các tác động:
+Setting a custom expiry has these effects:
 
-- Max và các percentile time-window có thể giữ dữ liệu gần đây lâu hơn hoặc ngắn hơn.
-- Bộ nhớ dùng cho ring buffer tăng khi buffer length tăng.
-- Cửa sổ này không thay đổi chu kỳ publish của registry.
-- Nó không biến max thành giá trị tích lũy suốt vòng đời ứng dụng.
+- Max and time-window percentiles retain recent data for longer or shorter periods.
+- Memory used by the ring buffer increases as buffer length increases.
+- This window does not alter the registry's publish cycle.
+- It does not turn max into a cumulative lifetime value over the application's lifespan.
 
-Không tăng buffer length chỉ để giữ max vô thời hạn. Nếu mục tiêu là phân tích phân phối latency trong khoảng dài, histogram và truy vấn backend thường phù hợp hơn.
+Do not raise buffer length just to retain max indefinitely. If the goal is analyzing latency distributions over long ranges, histograms and backend queries are usually more suitable.
 
-## 5. Ví dụ cấu hình expiry riêng cho DistributionSummary
+## 5. Example configuring custom expiry on a DistributionSummary
 
 ~~~java
 DistributionSummary payloadSize = DistributionSummary
@@ -97,92 +97,92 @@ DistributionSummary payloadSize = DistributionSummary
         .register(registry);
 ~~~
 
-Với expiry một phút và bốn bucket, dữ liệu max được giữ trong ring buffer khoảng bốn phút trước khi hết hạn hoàn toàn nếu không có mẫu mới. Các giá trị count và total amount vẫn phụ thuộc loại registry: registry cumulative giữ tổng tích lũy, còn step-based registry xuất dữ liệu theo từng kỳ.
+With a one-minute expiry and four buckets, max data stays in the ring buffer for roughly four minutes before expiring completely if no new samples arrive. Count and total amount still depend on registry type: cumulative registries hold cumulative totals, whereas step-based registries export data per period.
 
-## 6. Max bằng 0 không có nghĩa Timer chưa ghi nhận request
+## 6. Max of 0 does not mean the Timer failed to record requests
 
-Khi max đã hết hạn, hãy kiểm tra thêm count và total time:
+When max has expired, also inspect count and total time:
 
-| Max | Count | Total time | Cách diễn giải |
+| Max | Count | Total time | Interpretation |
 |---:|---:|---:|---|
-| 0 | 0 | 0 | Chưa có quan sát trong phạm vi meter hoặc meter chưa được ghi |
-| 0 | Lớn hơn 0 | Lớn hơn 0 | Có dữ liệu count/sum nhưng max window hiện tại đã hết hạn hoặc không còn mẫu trong cửa sổ |
-| Lớn hơn 0 | Lớn hơn 0 | Lớn hơn 0 | Có mẫu trong cửa sổ max hiện tại |
-| Không có series | Không có series | Không có series | Meter chưa được export, bị filter, sai tên/tag hoặc scrape không đọc được |
+| 0 | 0 | 0 | No observations in the meter scope yet, or meter has not been recorded |
+| 0 | Greater than 0 | Greater than 0 | Count/sum data exists, but current max window expired or no samples remain in window |
+| Greater than 0 | Greater than 0 | Greater than 0 | Samples exist within the current max window |
+| Missing series | Missing series | Missing series | Meter not exported, filtered, wrong name/tags, or scrape unable to read |
 
-Với Prometheus Timer, thường có các series:
+With a Prometheus Timer, there are typically series:
 
-- Tên metric kết thúc bằng _seconds_count: tổng số lần ghi.
-- Tên metric kết thúc bằng _seconds_sum: tổng thời gian.
-- Tên metric kết thúc bằng _seconds_max: max trong cửa sổ cấu hình.
+- Metric name ending in `_seconds_count`: total number of recordings.
+- Metric name ending in `_seconds_sum`: total time.
+- Metric name ending in `_seconds_max`: max within the configured window.
 
-Với registry cumulative, count và sum vẫn giữ tổng các lần ghi trước đó nên có thể lớn hơn 0 dù max window đã hết hạn về 0. Nếu có quan sát mới với duration dương, max sẽ được cập nhật lại. Vì vậy không dùng max làm bằng chứng duy nhất để xác định instrumentation có chạy hay không.
+In a cumulative registry, count and sum retain totals from previous recordings, so they can remain greater than 0 even after the max window expires back to 0. If a new observation arrives with a positive duration, max updates again. Therefore, never use max as the sole evidence to decide whether instrumentation ran.
 
-## 7. Step-based registry hoạt động theo kỳ publish
+## 7. Step-based registries operate on publish periods
 
-Một số registry dùng step aggregation để chuẩn bị dữ liệu cho backend. Micrometer tích lũy dữ liệu trong kỳ hiện tại. Khi kỳ kết thúc, dữ liệu hiện tại được chuyển sang trạng thái kỳ trước và trở thành giá trị được báo cáo cho lần publish.
+Some registries use step aggregation to prepare data for the backend. Micrometer accumulates data in the current period. When the period ends, current data shifts to the previous period state and becomes the reported value for publication.
 
-Ví dụ registry có step 60 giây:
+Example of a registry with a 60-second step:
 
 ~~~text
-12:00:00  Bắt đầu step A
-12:00:10  Có 4 request hoàn tất
-12:00:30  Có thêm 6 request hoàn tất
-12:00:45  Có thêm 5 request hoàn tất
-12:01:00  Step A kết thúc, dữ liệu được chuyển sang trạng thái previous
-12:01:00  Step B bắt đầu tích lũy
-12:01:10  Giá trị báo cáo của step A vẫn là 15
-12:02:00  Step B kết thúc và previous được thay bằng dữ liệu của step B
+12:00:00  Step A starts
+12:00:10  4 requests complete
+12:00:30  6 more requests complete
+12:00:45  5 more requests complete
+12:01:00  Step A ends, data moves to previous state
+12:01:00  Step B starts accumulating
+12:01:10  Reported value of step A remains 15
+12:02:00  Step B ends and previous is replaced by step B data
 ~~~
 
-Trong step-based registry, một số phép đo được xuất theo từng khoảng thay vì thay đổi tức thì theo từng lần record. Giá trị có thể giữ nguyên giữa hai lần chuyển step; điều này là bình thường.
+In a step-based registry, certain measurements are exported per interval rather than changing immediately on each recording. Values can remain constant between two step transitions; this is normal.
 
-Step aggregation giúp backend nhận dữ liệu đã được chuẩn hóa theo chu kỳ. Nó đặc biệt hữu ích với hệ thống nhận rate hoặc delta đã tính ở phía client.
+Step aggregation gives backends periodically normalized data. It is especially useful for systems expecting client-side computed rates or deltas.
 
-## 8. Những statistic nào có thể thay đổi theo step?
+## 8. Which statistics can change by step?
 
-Với Timer và DistributionSummary, cần phân biệt các statistic:
+For Timer and DistributionSummary, distinguish these statistics:
 
-| Statistic | Ý nghĩa | Hành vi thường gặp |
+| Statistic | Meaning | Typical behavior |
 |---|---|---|
-| Timer count | Số lần ghi | Cumulative hoặc số lần trong step, tùy registry |
-| Timer totalTime | Tổng thời gian | Cumulative hoặc tổng trong step |
-| Summary count | Số quan sát | Cumulative hoặc số quan sát trong step |
-| Summary totalAmount | Tổng giá trị | Cumulative hoặc tổng trong step |
-| Max | Giá trị lớn nhất | Time-window max, có thể hết hạn |
-| Percentile | Phân vị | Time-window percentile |
-| Histogram buckets | Số mẫu trong bucket | Cumulative ở backend yêu cầu cumulative; có thể là rate/delta ở backend khác |
-| Gauge | Giá trị hiện tại của một đối tượng hoặc hàm đọc | Được lấy mẫu khi publish/scrape; không phải tổng của step |
+| Timer count | Number of recordings | Cumulative or count within step, depending on registry |
+| Timer totalTime | Total duration | Cumulative or sum within step |
+| Summary count | Number of observations | Cumulative or observations within step |
+| Summary totalAmount | Total amount | Cumulative or sum within step |
+| Max | Largest value | Time-window max, can expire |
+| Percentile | Quantile | Time-window percentile |
+| Histogram buckets | Sample count per bucket | Cumulative on backends requiring cumulative; may be rate/delta on others |
+| Gauge | Current value of an object or reader function | Sampled on publish/scrape; not a step sum |
 
-Không áp dụng một quy tắc cho mọi statistic. Với registry cumulative, count/sum vẫn giữ tổng các lần ghi trước đó sau khi max hết hạn. Với step registry, count/sum thường chỉ đổi khi chuyển kỳ.
+Do not apply a single rule to all statistics. In cumulative registries, count/sum retain totals from previous recordings after max expires. In step registries, count/sum typically change only on period rollovers.
 
-## 9. Phân biệt Cumulative registry và Step registry
+## 9. Distinguishing Cumulative registries and Step registries
 
-**Cumulative registry** thường giữ giá trị tích lũy từ khi ứng dụng khởi động. Backend pull như Prometheus có thể lấy các giá trị tuyệt đối định kỳ rồi dùng hàm rate trong truy vấn.
+A **Cumulative registry** generally keeps cumulative values since application startup. Pull backends like Prometheus can fetch absolute values periodically and use rate functions in queries.
 
-**Step-based registry** thường tích lũy dữ liệu trong một khoảng và publish giá trị của khoảng đã hoàn tất. Giá trị trả về có thể giữ nguyên đến khi step kế tiếp được chốt.
+A **Step-based registry** generally accumulates data over an interval and publishes the value of the completed interval. Returned values can stay constant until the next step closes.
 
-| Đặc điểm | Cumulative | Step-based |
+| Characteristic | Cumulative | Step-based |
 |---|---|---|
-| Count | Tăng theo vòng đời process | Thường là count của step vừa hoàn tất |
-| Total time/amount | Tích lũy | Thường là tổng trong step |
+| Count | Grows over process lifespan | Usually the count of the just-completed step |
+| Total time/amount | Cumulative | Usually the sum within the step |
 | Max | Time-window max | Time-window max |
-| Thời điểm giá trị đổi | Sau mỗi lần record hoặc lần đọc tương ứng | Theo chu kỳ step đối với step statistic |
-| Phân tích rate | Thường tính ở backend | Có thể được chuẩn hóa trước khi publish |
+| When values change | After each recording or corresponding read | On the step cycle for step statistics |
+| Rate analysis | Usually computed at backend | May be pre-normalized before publishing |
 
-Không xác định loại registry chỉ dựa vào tên backend hoặc dashboard. Kiểm tra implementation registry đang được ứng dụng tạo và cấu hình thực tế.
+Do not determine registry type solely from a backend or dashboard name. Check the actual registry implementation created by the application and its configuration.
 
-## 10. Prometheus pull không giống push registry theo step
+## 10. Prometheus pull is not the same as a step-based push registry
 
-Prometheus thường scrape endpoint theo chu kỳ. Micrometer Prometheus registry xuất count và sum theo dạng cumulative; Prometheus dùng PromQL để tính rate trên các mẫu scrape.
+Prometheus typically scrapes endpoints periodically. The Micrometer Prometheus registry exports count and sum cumulatively; Prometheus uses PromQL to compute rates across scraped samples.
 
-Throughput (requests mỗi giây) trong cửa sổ năm phút:
+Throughput (requests per second) over a five-minute window:
 
 ~~~promql
 rate(http_server_request_duration_seconds_count[5m])
 ~~~
 
-Average latency trong cửa sổ:
+Average latency over the window:
 
 ~~~promql
 rate(http_server_request_duration_seconds_sum[5m])
@@ -190,27 +190,27 @@ rate(http_server_request_duration_seconds_sum[5m])
 rate(http_server_request_duration_seconds_count[5m])
 ~~~
 
-Series max của Prometheus Timer vẫn là max trong time window của Micrometer. Nó không phải max tích lũy từ lúc process khởi động.
+The Prometheus Timer max series is still Micrometer's time-window max. It is not the cumulative max since process startup.
 
-Nếu scrape mỗi 15 giây nhưng expiry của max là 60 giây, dashboard có thể thấy max giữ nguyên qua một số lần scrape rồi về 0 khi không có mẫu mới đủ lâu. Scrape interval chỉ quyết định tần suất backend quan sát; nó không kéo dài thời gian sống của max.
+If scrapes happen every 15 seconds while max expiry is 60 seconds, a dashboard may see max stay unchanged across several scrapes and then drop to 0 when there are no new samples long enough. Scrape interval only governs how often the backend observes; it does not extend max's lifetime.
 
-## 11. Truy vấn max trong Prometheus
+## 11. Querying max in Prometheus
 
-Series max của Timer thường có hậu tố _seconds_max. Có thể hiển thị trực tiếp:
+A Timer's max series usually has the suffix `_seconds_max`. You can display it directly:
 
 ~~~promql
 http_server_request_duration_seconds_max
 ~~~
 
-Nếu dashboard muốn hiển thị giá trị max lớn nhất từng được scrape trong 15 phút:
+If a dashboard needs to show the largest max value scraped within 15 minutes:
 
 ~~~promql
 max_over_time(http_server_request_duration_seconds_max[15m])
 ~~~
 
-max_over_time giữ lại giá trị lớn nhất trong các mẫu đã scrape ở cửa sổ truy vấn. Nó không khôi phục một spike xảy ra giữa hai lần scrape nếu spike đó không xuất hiện trong bất kỳ mẫu nào.
+`max_over_time` retains the largest value among scraped samples in the query window. It does not recover a spike that occurred between two scrapes if that spike never appeared in any scraped sample.
 
-Nếu cần phân tích phân phối latency có thể tổng hợp giữa nhiều instance, bật histogram và dùng bucket phù hợp. Ví dụ:
+If you need latency distribution analysis that can be aggregated across multiple instances, enable histograms and use appropriate buckets. Example:
 
 ~~~promql
 histogram_quantile(
@@ -221,40 +221,40 @@ histogram_quantile(
 )
 ~~~
 
-Histogram bucket cumulative của Prometheus không hết hạn theo cùng cách max time-window. Chúng phù hợp hơn cho truy vấn percentile có thể tổng hợp giữa instance.
+Prometheus cumulative histogram buckets do not expire the same way time-window max does. They are better suited for percentile queries aggregatable across instances.
 
-## 12. Vì sao dữ liệu có vẻ chỉ đổi khi chuyển cửa sổ?
+## 12. Why does data seem to change only on window rollover?
 
-Có một số nguyên nhân phổ biến:
+There are several common reasons:
 
-1. Registry dùng step aggregation và chỉ công bố dữ liệu của kỳ vừa hoàn tất.
-2. Dashboard dùng query step lớn hơn khoảng cập nhật thực tế.
-3. Exporter publish theo chu kỳ nhưng dashboard refresh nhanh hơn chu kỳ publish.
-4. Max và percentile được tính theo ring buffer, nên thay đổi khi bucket được xoay.
-5. Backend giữ mẫu cũ hoặc nội suy dữ liệu giữa các điểm scrape.
+1. The registry uses step aggregation and only publishes data for the completed period.
+2. The dashboard uses a query step larger than the actual update interval.
+3. The exporter publishes periodically, while the dashboard refreshes faster than the publish cycle.
+4. Max and percentiles are computed via a ring buffer, so they change when buckets rotate.
+5. The backend retains old samples or interpolates data between scrape points.
 
-Để phân biệt, ghi lại thời điểm record, thời điểm registry publish, timestamp scrape và timestamp điểm dữ liệu trong backend. Nếu giá trị thay đổi đúng tại ranh giới step, đó là dấu hiệu step aggregation. Nếu chỉ max hết hạn sau một khoảng không có record, đó là dấu hiệu time-window statistic.
+To tell them apart, record the recording timestamp, registry publish timestamp, scrape timestamp, and data point timestamp in the backend. If values change exactly on step boundaries, that points to step aggregation. If only max expires after a quiet period with no recordings, that points to a time-window statistic.
 
-## 13. Quy trình chẩn đoán nhanh
+## 13. Quick diagnostic workflow
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Xác định meter là Timer hay DistributionSummary.
-2. Xác định statistic đang có vấn đề là max, count, sum, percentile hay bucket.
-3. Xác định loại registry: cumulative hay step-based.
-4. Đọc step size của registry.
-5. Đọc expiry và buffer length của meter.
-6. Kiểm tra scrape interval hoặc push interval.
-7. So sánh dữ liệu thô ở endpoint/exporter với dữ liệu đã được dashboard biến đổi.
-8. Kiểm tra tag và meter name để chắc chắn đang xem đúng chuỗi thời gian.
-9. Ghi một sample có giá trị đã biết và theo dõi qua nhiều lần đọc.
-10. Dùng MockClock để tái hiện hết hạn hoặc ranh giới thời gian trong test.
+1. Determine whether the meter is a Timer or DistributionSummary.
+2. Determine which statistic has the issue: max, count, sum, percentile, or bucket.
+3. Identify the registry type: cumulative or step-based.
+4. Read the registry's step size.
+5. Read the meter's expiry and buffer length.
+6. Check the scrape interval or push interval.
+7. Compare raw data at the endpoint/exporter with dashboard-transformed data.
+8. Check tags and meter name to be sure you are viewing the right time series.
+9. Record a sample with a known value and observe across multiple reads.
+10. Use `MockClock` to reproduce expiration or time boundaries in tests.
 
-Không thay đổi đồng thời step, expiry, scrape interval và dashboard range. Hãy thay từng tham số để biết chính xác cơ chế nào làm dữ liệu đổi.
+Do not change step, expiry, scrape interval, and dashboard range at the same time. Change one parameter at a time to see exactly which mechanism changes the data.
 
-## 14. Kiểm tra raw metric trước khi kiểm tra dashboard
+## 14. Checking raw metrics before checking dashboards
 
-Với Prometheus registry, kiểm tra trực tiếp scrape output:
+With a Prometheus registry, inspect scrape output directly:
 
 ~~~java
 PrometheusMeterRegistry registry =
@@ -269,15 +269,15 @@ String scrape = registry.scrape();
 System.out.println(scrape);
 ~~~
 
-Tìm các series count, sum và max của meter. Tên thực tế phụ thuộc naming convention và exporter version.
+Locate the meter's count, sum, and max series. Exact names depend on naming conventions and exporter version.
 
-Với Spring Boot, có thể kiểm tra endpoint Prometheus Actuator nếu endpoint được expose. Nếu raw scrape đã có giá trị đúng nhưng dashboard sai, tập trung vào PromQL, label matching, recording rule, query step và cách panel hiển thị.
+With Spring Boot, check the Prometheus Actuator endpoint if exposed. If raw scrape already has the right values while the dashboard is wrong, focus on PromQL, label matching, recording rules, query step, and panel rendering.
 
-Nếu raw scrape không có meter, kiểm tra registry có được inject đúng vào instrumentation, meter có được tạo, MeterFilter có chặn hay không và endpoint có scrape đúng registry hay không.
+If raw scrape lacks the meter, check whether the registry is injected properly into instrumentation, whether the meter is created, whether a MeterFilter blocks it, and whether the endpoint scrapes the right registry.
 
-## 15. Kiểm thử TimeWindowMax bằng MockClock
+## 15. Testing TimeWindowMax with MockClock
 
-Không cần chờ thật 60 hoặc 90 giây trong unit test. Dùng MockClock để điều khiển thời gian:
+You do not need to wait a real 60 or 90 seconds in unit tests. Use `MockClock` to control time:
 
 ~~~java
 import io.micrometer.core.instrument.MockClock;
@@ -323,11 +323,11 @@ class TimerMaxWindowTest {
 }
 ~~~
 
-Test chứng minh max có thể hết hạn trong khi count vẫn giữ lại quan sát đã ghi. Thời gian 31 giây được chọn lớn hơn expiry 10 giây nhân buffer length 3. Nếu thay đổi phiên bản hoặc cấu hình, hãy giữ assertion dựa trên hợp đồng hết hạn đầy đủ thay vì giả định một mốc reset chính xác giữa các bucket.
+The test proves max can expire while count retains recorded observations. The 31-second duration is chosen to exceed the 10-second expiry times buffer length of 3. Across version or config changes, base assertions on the full expiration contract rather than assuming an exact reset point between buckets.
 
-## 16. Kiểm thử DistributionSummary max
+## 16. Testing DistributionSummary max
 
-DistributionSummary có cùng time-window max:
+DistributionSummary has the same time-window max:
 
 ~~~java
 MockClock clock = new MockClock();
@@ -353,39 +353,39 @@ try {
 }
 ~~~
 
-Giá trị max phản ánh mẫu trong cửa sổ; count vẫn phản ánh số lần ghi theo implementation cumulative đang dùng trong test.
+The max value reflects samples in the window; count still reflects recording count per the cumulative implementation used in the test.
 
-## 17. Kiểm tra step-based registry
+## 17. Checking step-based registries
 
-Không dùng SimpleMeterRegistry để kết luận về hành vi step của registry push. SimpleMeterRegistry chủ yếu là registry tối giản cho test; nó không mô phỏng chu kỳ publish của mọi backend.
+Do not use `SimpleMeterRegistry` to draw conclusions about the step behavior of a push registry. `SimpleMeterRegistry` is primarily a minimal registry for testing; it does not simulate every backend's publish cycle.
 
-Để kiểm tra step:
+To test step behavior:
 
-- Dùng registry implementation thực tế của backend, ví dụ registry push mà ứng dụng đang cấu hình.
-- Cấp clock có thể điều khiển nếu constructor của registry cho phép.
-- Ghi một số mẫu trong step hiện tại.
-- Poll hoặc publish trước ranh giới step và xác minh dữ liệu của kỳ trước vẫn được báo cáo.
-- Advance clock qua ranh giới step.
-- Xác minh dữ liệu của kỳ vừa hoàn tất xuất hiện và kỳ mới bắt đầu tích lũy.
+- Use the actual backend registry implementation, such as the push registry configured by the application.
+- Supply a controllable clock if the registry constructor accepts one.
+- Record several samples in the current step.
+- Poll or publish before the step boundary and verify previous-period data is still reported.
+- Advance the clock past the step boundary.
+- Verify data for the just-completed period appears and the new period begins accumulating.
 
-Với integration test, có thể dùng mock server hoặc exporter test hook để thu payload. Không dựa vào thời gian ngủ thực nếu registry cho phép dùng clock giả.
+For integration tests, you can use a mock server or exporter test hook to capture payloads. Do not rely on real wall-clock sleep if the registry supports a mock clock.
 
-## 18. Cấu hình step ở đâu?
+## 18. Where is step configured?
 
-Step size thuộc cấu hình của từng registry implementation. Tùy backend, nó có thể được đặt qua constructor/config object của registry hoặc thuộc tính Spring Boot dành riêng cho exporter đó.
+Step size belongs to each registry implementation's configuration. Depending on the backend, it can be set via the registry's constructor/config object or Spring Boot properties specific to that exporter.
 
-Không có một property duy nhất áp dụng cho mọi registry. Hãy kiểm tra:
+There is no single property applying to all registries. Check:
 
-- Registry class đang được tạo.
-- Config object truyền vào constructor.
-- Spring Boot configuration properties của exporter tương ứng.
-- Giá trị step thực tế sau khi cấu hình được bind.
+- The registry class being created.
+- The config object passed to the constructor.
+- Spring Boot configuration properties for that exporter.
+- The effective step value after configuration binding.
 
-Nếu thay step size, hãy đánh giá lại expiry mặc định của Timer/DistributionSummary vì expiry mặc định thường lấy từ step size của registry. Việc thay step có thể đồng thời thay đổi độ dài cửa sổ max nếu meter không override expiry.
+If you change step size, re-evaluate default expiry for Timer/DistributionSummary since default expiry often derives from the registry's step size. Changing step can simultaneously change the max window length if meters do not override expiry.
 
-## 19. Cấu hình expiry không thay đổi step publish
+## 19. Configuring expiry does not change publish step
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer timer = Timer.builder("payment.duration")
@@ -394,124 +394,124 @@ Timer timer = Timer.builder("payment.duration")
         .register(registry);
 ~~~
 
-Với cấu hình trên:
+With the configuration above:
 
-- Ring buffer max có expiry 15 giây.
-- Full expiry window khoảng 60 giây.
-- Registry vẫn publish theo step riêng của nó, ví dụ 30 giây.
+- The max ring buffer has a 15-second expiry.
+- Full expiry window is roughly 60 seconds.
+- The registry still publishes on its own step, such as 30 seconds.
 
-Do đó có thể xảy ra:
+Thus, you may observe:
 
-- Max thay đổi hoặc hết hạn theo cửa sổ 15 giây.
-- Count/total time step chỉ được xuất khi step 30 giây hoàn tất.
+- Max changes or expires on the 15-second window.
+- Step count/total time only outputs when the 30-second step completes.
 
-Đây là hai nhịp cập nhật khác nhau. Không tăng expiry chỉ vì count của step registry chưa đổi; cũng không giảm step chỉ vì max hết hạn nhanh.
+These are two distinct update cadences. Do not increase expiry just because a step registry's count has not changed yet; likewise, do not shrink step just because max expires quickly.
 
-## 20. Nếu muốn max tồn tại lâu hơn
+## 20. If you want max to persist longer
 
-Trước tiên xác định nhu cầu:
+First clarify the requirement:
 
-| Nhu cầu | Cách phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Max gần đây trong một khoảng ngắn | Giữ TimeWindowMax mặc định hoặc chỉnh expiry |
-| Max của một khoảng dashboard dài hơn | Dùng max_over_time trên các mẫu max đã scrape |
-| Percentile có thể tổng hợp giữa instance | Bật histogram và truy vấn bucket |
-| SLO latency | Dùng service-level objective boundaries/histogram |
-| Giá trị lớn nhất từ khi process khởi động | Tự duy trì một Gauge có ngữ nghĩa lifetime max, đồng thời chấp nhận reset khi process restart |
+| Recent max over a short interval | Keep default TimeWindowMax or adjust expiry |
+| Max over a longer dashboard range | Use `max_over_time` over scraped max samples |
+| Percentiles aggregatable across instances | Enable histograms and query buckets |
+| Latency SLO | Use service-level objective boundaries/histograms |
+| Largest value since process startup | Maintain a Gauge with lifetime-max semantics yourself, accepting resets on process restart |
 
-Tăng buffer length chỉ kéo dài thời gian giữ dữ liệu trong ring buffer; nó không biến max thành lifetime maximum. Nếu cần lifetime max, hãy định nghĩa rõ phạm vi vòng đời, xử lý restart và khả năng tổng hợp nhiều instance.
+Increasing buffer length only extends sample retention in the ring buffer; it does not turn max into a lifetime maximum. If a lifetime max is needed, define lifecycle scope clearly, account for restarts, and consider multi-instance aggregation.
 
-## 21. Khi max bằng 0 nhưng histogram vẫn có dữ liệu
+## 21. When max is 0 while histograms still have data
 
-Histogram bucket và max có semantics khác nhau. Với backend như Prometheus, histogram bucket thường là counter cumulative; chúng không bị reset theo time-window max.
+Histogram buckets and max have different semantics. With a backend like Prometheus, histogram buckets are usually cumulative counters; they do not reset alongside time-window max.
 
-Vì vậy có thể thấy:
+Hence you may observe:
 
-- _max bằng 0 sau khi max hết hạn.
-- _count và _sum vẫn tích lũy.
-- _bucket vẫn tăng theo tổng số quan sát trong từng bucket.
+- `_max` equals 0 after max expires.
+- `_count` and `_sum` continue accumulating.
+- `_bucket` continues incrementing according to total observations in each bucket.
 
-Đừng cố suy ra max từ một bucket riêng lẻ. Histogram bucket biểu diễn số quan sát nhỏ hơn hoặc bằng ranh giới; để suy ra percentile cần dùng truy vấn histogram phù hợp.
+Do not try to infer max from an individual bucket. Histogram buckets represent the count of observations less than or equal to a boundary; to derive percentiles, use an appropriate histogram query.
 
-Với backend push khác, histogram count có thể được xuất dưới dạng rate/delta theo step. Hãy kiểm tra semantics của exporter và backend trước khi so sánh số liệu.
+With other push backends, histogram counts may be exported as step rates/deltas. Check exporter and backend semantics before comparing figures.
 
-## 22. Những nguyên nhân khác khiến dữ liệu có vẻ bị trễ
+## 22. Other reasons data may appear delayed
 
-Không phải mọi dữ liệu cập nhật theo cửa sổ đều do StepMeterRegistry:
+Not all window-based updates are caused by `StepMeterRegistry`:
 
-**Scrape interval dài:** Backend chỉ nhìn thấy dữ liệu ở các lần scrape. Spike ngắn giữa hai lần scrape có thể không xuất hiện.
+**Long scrape interval:** The backend only sees data at scrape points. Brief spikes between two scrapes may not appear.
 
-**Push interval dài:** Registry push chỉ gửi dữ liệu theo chu kỳ. Dashboard có thể giữ điểm cũ cho đến lần publish tiếp theo.
+**Long push interval:** Push registries only send data periodically. Dashboards may display stale points until the next publish.
 
-**Dashboard query step lớn:** Panel lấy mẫu thưa hơn, khiến thay đổi nhỏ giữa các điểm không hiển thị.
+**Large dashboard query step:** Panels sample more sparsely, hiding small fluctuations between points.
 
-**Recording rule chạy theo lịch:** Kết quả rule có thể cập nhật chậm hơn raw series.
+**Scheduled recording rules:** Rule outputs may update behind raw series.
 
-**Aggregation theo tag:** Query sum/max theo một tập label có thể làm một series thay đổi khác với series gốc.
+**Tag aggregation:** Summing or taking max across a set of labels can make an aggregated series behave differently from an individual series.
 
-**Sai timezone hoặc clock:** Clock lệch giữa ứng dụng, collector và backend có thể khiến dữ liệu được nhóm vào cửa sổ khác.
+**Timezone or clock skew:** Clock drift between applications, collectors, and backends can place data into different windows.
 
-**Meter không được ghi liên tục:** Nếu không có sample mới, max có thể hết hạn đúng như thiết kế.
+**Meter not continuously recorded:** Without new samples, max naturally expires by design.
 
-## 23. Bảng phân biệt triệu chứng
+## 23. Symptom differentiation table
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách xác minh |
+| Symptom | Likely cause | How to verify |
 |---|---|---|
-| Max từng lớn rồi về 0 | TimeWindowMax hết hạn | Kiểm tra expiry, bufferLength và thời điểm record cuối |
-| Max bằng 0 nhưng count/sum vẫn lớn | Max window hết hạn, count/sum có semantics khác | So sánh raw max, count và sum |
-| Count/sum giữ nguyên rồi nhảy theo step | Step-based aggregation | Đối chiếu registry step và publish timestamp |
-| Gauge đổi ngay khi scrape | Gauge được đọc tại thời điểm scrape | Kiểm tra registry và endpoint |
-| Raw scrape đúng, dashboard chậm | Query step, panel refresh hoặc recording rule | Chạy query trực tiếp trên raw series |
-| Không có series nào | Meter chưa tạo, bị filter hoặc exporter không expose | Kiểm tra registry.getMeters và scrape endpoint |
-| Histogram bucket còn dữ liệu nhưng max bằng 0 | Bucket cumulative, max time-window | So sánh semantics từng statistic |
+| Max rose high then returned to 0 | TimeWindowMax expired | Check expiry, bufferLength, and last recording time |
+| Max is 0 while count/sum remain large | Max window expired, count/sum have different semantics | Compare raw max, count, and sum |
+| Count/sum stay constant then jump per step | Step-based aggregation | Compare registry step and publish timestamps |
+| Gauge updates immediately on scrape | Gauge is read at scrape time | Check registry and endpoint |
+| Raw scrape is right, dashboard lags | Query step, panel refresh, or recording rule | Run queries directly on raw series |
+| No series at all | Meter not created, filtered, or exporter not exposed | Check `registry.getMeters` and scrape endpoint |
+| Histogram buckets have data while max is 0 | Buckets are cumulative, max is time-window | Compare semantics of each statistic |
 
-## 24. Các lỗi thường gặp
+## 24. Common mistakes
 
-**Coi max là lifetime maximum.** Max của Timer/DistributionSummary cơ bản là time-window max và có thể về 0 khi mẫu cũ hết hạn.
+**Treating max as a lifetime maximum.** Max on basic Timer/DistributionSummary is a time-window max and can return to 0 when old samples expire.
 
-**Cho rằng max reset sau đúng một expiry.** Ring buffer có nhiều bucket; full expiry phụ thuộc expiry nhân buffer length.
+**Assuming max resets after exactly one expiry.** The ring buffer holds multiple buckets; full expiry depends on expiry times buffer length.
 
-**Nhầm expiry với registry step.** Expiry điều khiển ring buffer statistic; step điều khiển kỳ publish/aggregation của step registry.
+**Confusing expiry with registry step.** Expiry controls statistic ring buffers; step controls publish/aggregation periods in step registries.
 
-**Nhầm scrape interval với expiry.** Scrape interval là tần suất backend đọc; nó không quyết định vòng đời mẫu max.
+**Confusing scrape interval with expiry.** Scrape interval is how often the backend reads; it does not determine max sample lifetime.
 
-**Cho rằng mọi statistic đều hết hạn giống max.** Count, total time/amount và histogram bucket có semantics khác nhau tùy registry/backend.
+**Assuming every statistic expires like max.** Count, total time/amount, and histogram buckets have different semantics depending on registry/backend.
 
-**Tăng buffer length để giữ lifetime max.** Buffer dài hơn chỉ kéo dài cửa sổ giữ mẫu và tăng bộ nhớ.
+**Increasing buffer length to keep a lifetime max.** Longer buffers only extend the retention window and increase memory usage.
 
-**Dùng SimpleMeterRegistry để kiểm tra step behavior.** Dùng registry step-based thật hoặc test clock/publisher của registry đó.
+**Using SimpleMeterRegistry to verify step behavior.** Use the real step-based registry or test that registry's clock/publisher.
 
-**Chỉ nhìn dashboard.** Panel có thể dùng query range, step hoặc aggregation khiến dữ liệu trông bị trễ. Kiểm tra raw scrape trước.
+**Looking only at dashboards.** Panels may apply query ranges, steps, or aggregations making data look delayed. Check raw scrape first.
 
-**Không phân biệt 0 với series vắng mặt.** Giá trị 0 có thể là max hết hạn; series vắng mặt có thể là meter không được export hoặc query sai.
+**Not distinguishing 0 from an absent series.** A value of 0 can be an expired max; an absent series can mean an unexported meter or bad query.
 
-**Thay nhiều chu kỳ cùng lúc.** Thay step, expiry, scrape interval và dashboard range đồng thời làm mất khả năng tìm nguyên nhân.
+**Changing multiple intervals at once.** Changing step, expiry, scrape interval, and dashboard range simultaneously makes root-cause analysis impossible.
 
-## 25. Checklist điều tra
+## 25. Investigation checklist
 
-Khi max về 0 hoặc dữ liệu chỉ đổi sau khi chuyển cửa sổ, hãy kiểm tra:
+When max returns to 0 or data only changes on window rollover, check:
 
-- [ ] Đang xem Timer hay DistributionSummary.
-- [ ] Statistic gặp vấn đề là max, count, sum, percentile hay histogram bucket.
-- [ ] Registry là cumulative hay step-based.
-- [ ] Registry step size thực tế.
-- [ ] Meter expiry thực tế.
+- [ ] Whether inspecting a Timer or a DistributionSummary.
+- [ ] Whether the affected statistic is max, count, sum, percentile, or histogram bucket.
+- [ ] Whether the registry is cumulative or step-based.
+- [ ] Actual registry step size.
+- [ ] Actual meter expiry.
 - [ ] Distribution statistic buffer length.
-- [ ] Thời điểm ghi sample cuối cùng.
-- [ ] Scrape interval hoặc push interval.
-- [ ] Raw metric ở exporter có đúng không.
-- [ ] Dashboard query có dùng max_over_time, rate, aggregation hoặc recording rule không.
-- [ ] Tag và meter name có khớp giữa instrumentation và query không.
-- [ ] Test MockClock tái hiện được hành vi hết hạn.
-- [ ] Test step dùng đúng registry implementation.
+- [ ] Timestamp of the last recorded sample.
+- [ ] Scrape interval or push interval.
+- [ ] Whether raw metrics at the exporter are accurate.
+- [ ] Whether the dashboard query uses `max_over_time`, `rate`, aggregation, or recording rules.
+- [ ] Whether tags and meter name match between instrumentation and query.
+- [ ] Whether a `MockClock` test reproduces expiration behavior.
+- [ ] Whether step tests use the right registry implementation.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Max về 0 thường là hành vi đúng của TimeWindowMax: Timer và DistributionSummary giữ max trong ring buffer có expiry và buffer length; khi toàn bộ mẫu cũ hết hạn mà không có mẫu mới, max trở về 0. Count, total time/amount và histogram bucket có semantics khác; ở registry cumulative, chúng vẫn giữ tổng các lần ghi trước đó. Khi có quan sát mới với duration dương, max được cập nhật trở lại.
+Max returning to 0 is usually expected `TimeWindowMax` behavior: Timer and DistributionSummary keep max in a ring buffer with an expiry and buffer length; once all old samples expire without new ones, max returns to 0. Count, total time/amount, and histogram buckets have different semantics; in cumulative registries, they retain totals from prior recordings. When a new observation arrives with a positive duration, max updates again.
 
-Dữ liệu chỉ đổi sau khi chuyển cửa sổ thường liên quan step-based registry: registry tích lũy trong kỳ hiện tại rồi báo cáo kỳ đã hoàn tất. Hãy phân biệt expiry, registry step, scrape interval và dashboard query step. Kiểm tra raw metrics, so sánh max với count/sum, và dùng MockClock để tái hiện expiry. Khi hiểu đúng từng cửa sổ, có thể chọn cấu hình phù hợp mà không làm sai semantics của dữ liệu.
+Data changing only on window rollover usually involves a step-based registry: the registry accumulates in the current period and reports the completed period. Distinguish expiry, registry step, scrape interval, and dashboard query step. Inspect raw metrics, compare max with count/sum, and use `MockClock` to reproduce expiration. Understanding each window lets you choose suitable configurations without distorting data semantics.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer – Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html)

@@ -1,14 +1,14 @@
-# Đăng ký và đọc lại một Counter hoặc Timer đầu tiên
+# Registering and Reading Back Your First Counter or Timer
 
-Để bắt đầu đo lường một ứng dụng Java bằng Micrometer, hãy tạo một `MeterRegistry`, đăng ký meter với tên và các tag có ý nghĩa, ghi nhận một vài sự kiện rồi đọc lại số liệu. `Counter` dùng để đếm sự kiện tích lũy; `Timer` dùng để đo thời gian thực hiện thao tác và đồng thời ghi nhận số lần thao tác được đo.
+To start measuring a Java application with Micrometer, create a `MeterRegistry`, register meters with meaningful names and tags, record a few events, and then read back the values. A `Counter` counts cumulative events; a `Timer` measures the duration of an operation while also recording how many times it was measured.
 
-Bài này đi qua hai cách chạy: dùng `SimpleMeterRegistry` để thử Micrometer độc lập, và inject `MeterRegistry` do Spring Boot tự cấu hình trong ứng dụng. Sau khi hoàn thành, bạn có thể xác nhận meter đã được đăng ký, hiểu cách tìm lại meter bằng tên và tag, và biết vì sao số liệu trong registry thử nghiệm chưa tự động xuất hiện trên hệ thống giám sát.
+This lesson walks through two ways to run: using `SimpleMeterRegistry` to try Micrometer standalone, and injecting the `MeterRegistry` auto-configured by Spring Boot inside an application. After completing it, you will be able to verify that a meter has been registered, understand how to look up a meter by name and tags, and know why values in a test registry do not automatically show up in a monitoring system.
 
-## 1. Chọn cách tích hợp và thêm dependency
+## 1. Choosing an Integration Approach and Adding Dependencies
 
-Micrometer Core cung cấp API chung như `MeterRegistry`, `Counter` và `Timer`. Để dùng API đó, dự án cần có dependency `micrometer-core`. Nếu ứng dụng dùng Spring Boot, starter Actuator tích hợp Micrometer và cấu hình registry phù hợp với các dependency exporter có mặt trong ứng dụng.
+Micrometer Core provides common APIs such as `MeterRegistry`, `Counter`, and `Timer`. To use those APIs, the project needs the `micrometer-core` dependency. If the application uses Spring Boot, the Actuator starter integrates Micrometer and configures a registry matching the exporter dependencies present in the application.
 
-Với Spring Boot và Gradle:
+With Spring Boot and Gradle:
 
 ```kotlin
 dependencies {
@@ -16,7 +16,7 @@ dependencies {
 }
 ```
 
-Với Spring Boot và Maven:
+With Spring Boot and Maven:
 
 ```xml
 <dependency>
@@ -25,9 +25,9 @@ Với Spring Boot và Maven:
 </dependency>
 ```
 
-Các ví dụ trên giả định dự án đã dùng Spring Boot parent, plugin hoặc BOM để quản lý phiên bản dependency. Hãy để Spring Boot quản lý phiên bản Micrometer tương thích với phiên bản Boot đang dùng; tránh tự ghép các phiên bản Micrometer khác dòng nếu không có chủ đích.
+These examples assume the project already uses the Spring Boot parent, plugin, or BOM to manage dependency versions. Let Spring Boot manage the Micrometer version compatible with the Boot version in use; avoid manually mixing Micrometer versions from different release lines without intent.
 
-Nếu dự án Java không dùng Spring Boot, chỉ cần Micrometer Core. Ví dụ khai báo Gradle khi dự án quản lý phiên bản bằng version catalog hoặc dependency constraints:
+If a Java project does not use Spring Boot, only Micrometer Core is needed. Gradle declaration example when the project manages versions via a version catalog or dependency constraints:
 
 ```kotlin
 dependencies {
@@ -35,13 +35,13 @@ dependencies {
 }
 ```
 
-Thay `<micrometer-version>` bằng phiên bản đã chọn và quản lý tập trung trong dự án. Với Maven, dependency tương ứng là `io.micrometer:micrometer-core`, cùng phiên bản được khai báo trong thẻ `version` hoặc được quản lý bởi BOM. Sau khi đồng bộ dependency, IDE cần nhận diện được các package `io.micrometer.core.instrument`.
+Replace `<micrometer-version>` with the version chosen and centrally managed in the project. With Maven, the corresponding dependency is `io.micrometer:micrometer-core`, with the version declared in the `version` tag or managed by a BOM. After syncing dependencies, the IDE should recognize the `io.micrometer.core.instrument` packages.
 
-## 2. Tạo registry đơn giản để thử nghiệm
+## 2. Creating a Simple Registry for Experimentation
 
-`MeterRegistry` là điểm đăng ký và truy cập các meter. Với ứng dụng thật, registry thường được Spring Boot tự cấu hình hoặc được kết nối với một backend. Khi muốn thử API trong một chương trình nhỏ hay bài kiểm thử, `SimpleMeterRegistry` là lựa chọn thuận tiện vì lưu số liệu trong bộ nhớ của tiến trình.
+`MeterRegistry` is the entry point for registering and accessing meters. In a real application, the registry is typically auto-configured by Spring Boot or connected to a backend. When trying out the API in a small program or test, `SimpleMeterRegistry` is convenient because it stores metrics in process memory.
 
-Ví dụ dưới đây đăng ký một counter cho đơn hàng được tạo và một timer cho thao tác thanh toán:
+The example below registers a counter for created orders and a timer for checkout operations:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -67,7 +67,7 @@ public class FirstMeterExample {
                 "result", "success");
 
         checkoutDuration.record(() -> {
-            // Thay phần xử lý minh họa bằng thao tác nghiệp vụ cần đo.
+            // Replace this illustrative work with the business operation to measure.
             for (int i = 0; i < 100_000; i++) {
                 Math.sqrt(i);
             }
@@ -82,7 +82,7 @@ public class FirstMeterExample {
                 .timer();
 
         if (counterReadBack == null || timerReadBack == null) {
-            throw new IllegalStateException("Không tìm thấy meter đã đăng ký");
+            throw new IllegalStateException("Registered meter was not found");
         }
 
         System.out.println("Orders created = " + counterReadBack.count());
@@ -95,13 +95,13 @@ public class FirstMeterExample {
 }
 ```
 
-Đây là chương trình minh họa API; vòng lặp chỉ tạo một thao tác có thời lượng để timer ghi nhận. Trong ứng dụng thực tế, hãy truyền vào `record(...)` lời gọi nghiệp vụ cần đo, chẳng hạn xử lý thanh toán hoặc gọi một dịch vụ khác. Không dùng thời lượng của vòng lặp minh họa để đánh giá hiệu năng hệ thống.
+This program illustrates the API; the loop only creates an operation with measurable duration for the timer to record. In a real application, pass the business call you want to measure into `record(...)`, such as payment processing or calling another service. Do not use the duration of the illustrative loop to evaluate system performance.
 
-Kết quả counter trong ví dụ là `3.0`, vì meter được tăng một lần rồi tăng thêm hai. `Checkout count` là `1`, vì timer đã ghi nhận một lần thực hiện. `Checkout total ms` phụ thuộc thời gian chạy trên máy, nên không có một con số cố định cần mong đợi.
+The counter output in this example is `3.0`, because the meter is incremented once and then incremented by two. `Checkout count` is `1`, because the timer recorded one execution. `Checkout total ms` depends on machine runtime, so there is no fixed number to expect.
 
-## 3. Đăng ký và đọc lại Counter
+## 3. Registering and Reading Back a Counter
 
-`Counter` biểu diễn số lần một sự kiện xảy ra. Mỗi lần sự kiện hoàn tất, gọi `increment()`; nếu một thao tác đại diện cho nhiều sự kiện, có thể gọi `increment(amount)` với lượng tăng không âm.
+`Counter` represents how many times an event has occurred. Each time the event completes, call `increment()`; if a single operation represents multiple events, you can call `increment(amount)` with a non-negative increment.
 
 ```java
 Counter completed = registry.counter(
@@ -114,9 +114,9 @@ completed.increment(3.0);
 double total = completed.count();
 ```
 
-`registry.counter(name, tags...)` vừa tìm meter có định danh tương ứng vừa đăng ký meter nếu chưa có. Định danh meter được tạo từ tên và tập tag. Gọi lại với cùng tên và cùng cặp tag sẽ truy cập cùng một meter trong registry; thay giá trị tag sẽ tạo một chuỗi meter khác.
+`registry.counter(name, tags...)` both looks up a meter with that identity and registers it if it does not yet exist. A meter's identity is formed from its name and tag set. Calling it again with the same name and tag pairs accesses the same meter in the registry; changing a tag value creates a distinct meter series.
 
-Có thể đọc lại meter bằng API tìm kiếm của registry:
+You can read the meter back using the registry's search API:
 
 ```java
 Counter readBack = registry.find("orders.completed")
@@ -128,15 +128,15 @@ if (readBack != null) {
 }
 ```
 
-`find(...)` hữu ích khi cần tra cứu meter đã tồn tại. Nếu không có meter phù hợp với tên và tag đã cung cấp, `counter()` trả về `null`; vì vậy cần kiểm tra kết quả trước khi sử dụng. Khi đã có tham chiếu `Counter` lúc đăng ký, đọc trực tiếp qua `count()` thường đơn giản hơn.
+`find(...)` is useful when looking up an existing meter. If no meter matches the supplied name and tags, `counter()` returns `null`; therefore, check the result before using it. When you already hold the `Counter` reference from registration, reading `count()` directly is usually simpler.
 
-Counter là số đo tích lũy, chỉ tăng trong vòng đời của meter. Không dùng counter để biểu diễn số phần tử hiện đang nằm trong hàng đợi hoặc số kết nối đang mở, vì các đại lượng đó có thể tăng và giảm. Hãy dùng `Gauge` cho trạng thái hiện tại. Tốc độ request mỗi giây cũng không phải giá trị mà ứng dụng nên tự ghi vào counter; backend có thể tính tốc độ tăng từ counter theo cửa sổ thời gian.
+A counter is a cumulative measurement that only increases during the meter's lifetime. Do not use a counter to represent the number of items currently in a queue or the number of open connections, as those quantities can rise and fall. Use a `Gauge` for current state. Requests per second is also not a value the application should compute and write into a counter; the backend can derive the rate of increase from a counter over a time window.
 
-## 4. Đăng ký và đọc lại Timer
+## 4. Registering and Reading Back a Timer
 
-`Timer` đo thời gian của một thao tác. Khi ghi nhận một lần thực hiện, timer tích lũy số lần (`count`) và tổng thời gian (`totalTime`). Tùy registry và cấu hình phân phối, timer còn có thể xuất histogram hoặc percentile.
+`Timer` measures the duration of an operation. When recording an execution, a timer accumulates the execution count (`count`) and total elapsed time (`totalTime`). Depending on the registry and distribution configuration, a timer can also export histograms or percentiles.
 
-Đăng ký timer theo tên và tag:
+Register a timer by name and tags:
 
 ```java
 Timer checkoutTimer = registry.timer(
@@ -144,13 +144,13 @@ Timer checkoutTimer = registry.timer(
         "result", "success");
 ```
 
-Gọi `record(Runnable)` để đo thời gian chạy của một đoạn mã:
+Call `record(Runnable)` to measure the execution time of a block of code:
 
 ```java
 checkoutTimer.record(() -> paymentService.charge(order));
 ```
 
-Timer đo toàn bộ thời gian từ lúc bắt đầu đến khi đoạn mã kết thúc. Việc ghi nhận vẫn được thực hiện khi đoạn mã ném exception; nếu cần phân biệt kết quả, hãy dùng tag có tập giá trị hữu hạn và chọn giá trị phù hợp sau khi biết kết quả thao tác. Với logic cần chọn tag sau khi thao tác kết thúc, `Timer.Sample` cho phép bắt đầu đo trước rồi dừng vào timer tương ứng:
+The timer measures the full elapsed time from start until the block finishes. Recording still occurs if the block throws an exception; if you need to distinguish outcomes, use a tag with a finite set of values and pick the right value once the outcome is known. For logic that needs to choose tags after the operation finishes, `Timer.Sample` lets you start measuring first and stop on the corresponding timer later:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -166,7 +166,7 @@ try {
 }
 ```
 
-Đọc lại timer bằng tên và tag giống lúc đăng ký:
+Read back the timer using the same name and tags used during registration:
 
 ```java
 Timer readBack = registry.find("checkout.duration")
@@ -181,13 +181,13 @@ if (readBack != null) {
 }
 ```
 
-`count()` là số lần thao tác đã được ghi nhận; `totalTime(unit)` là tổng thời gian của tất cả lần ghi nhận, được chuyển sang đơn vị yêu cầu. Đây là tổng thời gian tích lũy, không phải thời gian của lần gọi gần nhất. Nếu cần thời gian trung bình trong chính tiến trình, có thể chia tổng thời gian cho số lần khi `count()` lớn hơn không. Khi tổng hợp nhiều instance, hãy để backend cộng tổng thời gian và số lần trước khi chia để có trung bình có trọng số.
+`count()` is the number of recorded executions; `totalTime(unit)` is the total duration across all recordings, converted to the requested unit. This is cumulative total time, not the duration of the most recent call. If you need an in-process average duration, divide total time by count when `count()` is greater than zero. When aggregating across multiple instances, let the backend sum total time and counts before dividing to obtain a weighted average.
 
-Tên `Timer` có từ `duration` hoặc `seconds` không tự quyết định đơn vị lưu trữ. Micrometer xử lý đơn vị thời gian qua API và registry; khi đọc, luôn chỉ định đơn vị rõ ràng như `TimeUnit.MILLISECONDS` hoặc `TimeUnit.SECONDS`.
+Having `duration` or `seconds` in a `Timer` name does not by itself dictate the storage unit. Micrometer handles time units through its API and registries; when reading, always specify the unit explicitly, such as `TimeUnit.MILLISECONDS` or `TimeUnit.SECONDS`.
 
-## 5. Dùng MeterRegistry do Spring Boot cung cấp
+## 5. Using the MeterRegistry Provided by Spring Boot
 
-Khi ứng dụng có `spring-boot-starter-actuator` và một cấu hình registry phù hợp, Spring Boot tự cấu hình `MeterRegistry` để các bean có thể sử dụng. Hãy inject registry qua constructor. Cách này bảo đảm meter được đăng ký vào cùng registry mà Actuator và exporter sử dụng.
+When an application includes `spring-boot-starter-actuator` and an appropriate registry configuration, Spring Boot auto-configures a `MeterRegistry` for beans to use. Inject the registry via constructor. This ensures meters are registered in the same registry used by Actuator and exporters.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -213,19 +213,19 @@ public class CheckoutMetrics {
 }
 ```
 
-Service nghiệp vụ có thể gọi `orderCompleted(...)` sau khi đơn hàng hoàn tất và bọc thao tác cần đo bằng `measureCheckout(...)`. Giá trị `channel` cần thuộc một tập hữu hạn đã được xác định, ví dụ `web`, `mobile` hoặc `partner`. Không đưa `orderId`, email, mã người dùng, token hoặc URL đầy đủ vào tag.
+Business services can call `orderCompleted(...)` after an order finishes and wrap the operation to be measured with `measureCheckout(...)`. Values of `channel` should belong to a finite predefined set, such as `web`, `mobile`, or `partner`. Do not put `orderId`, email, user ID, tokens, or full URLs into tags.
 
-Không tự tạo `new SimpleMeterRegistry()` trong bean của ứng dụng Spring Boot để ghi metric vận hành. Registry đó chỉ giữ số liệu riêng trong bộ nhớ của nó; Actuator và exporter không tự nhìn thấy các meter đã ghi vào một registry độc lập. `SimpleMeterRegistry` phù hợp cho ví dụ nhỏ và kiểm thử cô lập.
+Do not instantiate `new SimpleMeterRegistry()` inside a Spring Boot application bean to record operational metrics. That registry only keeps isolated data in its own memory; Actuator and exporters will not automatically see meters recorded into a standalone registry. `SimpleMeterRegistry` is meant for small examples and isolated tests.
 
-## 6. Đọc meter qua Spring Boot Actuator
+## 6. Reading Meters Through Spring Boot Actuator
 
-Để kiểm tra meter từ HTTP endpoint, hãy bật exposure cho endpoint `metrics`. Trong `application.properties`:
+To inspect meters from an HTTP endpoint, enable exposure for the `metrics` endpoint. In `application.properties`:
 
 ```properties
 management.endpoints.web.exposure.include=health,metrics
 ```
 
-Sau khi ứng dụng khởi động và có ít nhất một lần ghi nhận, có thể gọi:
+After the application starts and at least one measurement has been recorded, you can call:
 
 ```text
 GET /actuator/metrics/orders.completed
@@ -233,15 +233,15 @@ GET /actuator/metrics/orders.completed?tag=channel:web
 GET /actuator/metrics/checkout.duration
 ```
 
-Endpoint metrics trả về các measurement mà registry cung cấp. Với counter, hãy tìm measurement `COUNT`; với timer, thường có `COUNT` và `TOTAL_TIME`, tùy registry. Truy vấn có tham số tag giúp lọc đúng chuỗi meter đã đăng ký. Tên metric trong endpoint là tên meter Micrometer; tên xuất ra backend có thể được chuẩn hóa theo quy tắc đặt tên của registry.
+The metrics endpoint returns the measurements provided by the registry. For a counter, look for the `COUNT` measurement; for a timer, `COUNT` and `TOTAL_TIME` are usually present depending on the registry. Querying with the tag parameter filters to the exact registered meter series. The metric name in this endpoint is the Micrometer meter name; the name exported to a backend may be normalized according to the registry's naming conventions.
 
-Nếu endpoint trả về 404, kiểm tra ứng dụng đã thêm Actuator, endpoint `metrics` đã được expose, ứng dụng có đang dùng management port hoặc base path riêng không, và meter đã được ghi nhận chưa. Nếu ứng dụng có Spring Security, cần bảo đảm quyền truy cập endpoint theo chính sách bảo mật của môi trường. Chỉ expose endpoint giám sát ra mạng có kiểm soát; không mở công khai chỉ để thử nghiệm.
+If the endpoint returns 404, verify that Actuator is added, the `metrics` endpoint is exposed, whether the application uses a separate management port or base path, and whether the meter has been recorded yet. If the application uses Spring Security, ensure endpoint access conforms to the environment's security policy. Expose monitoring endpoints only on controlled networks; do not open them publicly just for testing.
 
-Actuator endpoint hữu ích để xác nhận meter tại ứng dụng. Để gửi dữ liệu đến hệ giám sát, dự án còn cần registry/exporter tương ứng với backend, chẳng hạn registry Prometheus hoặc OTLP. Chỉ thêm `micrometer-core` hay dùng `SimpleMeterRegistry` không tự tạo endpoint scrape hoặc đẩy dữ liệu ra ngoài.
+Actuator endpoints are helpful for verifying meters within the application. To send data to a monitoring system, the project also needs the registry/exporter matching the backend, such as the Prometheus or OTLP registry. Simply adding `micrometer-core` or using `SimpleMeterRegistry` does not create a scrape endpoint or push data externally.
 
-## 7. Kiểm tra nhanh bằng bài thử nhỏ
+## 7. Quick Verification with a Small Test
 
-Với `SimpleMeterRegistry`, có thể xác minh số đo ngay trong unit test mà không cần chạy Spring Boot hay backend bên ngoài:
+With `SimpleMeterRegistry`, you can verify measurements directly in a unit test without running Spring Boot or an external backend:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -265,30 +265,30 @@ assert recordedTimer != null && recordedTimer.count() == 1;
 registry.close();
 ```
 
-Đoạn kiểm tra trên minh họa các điều cần xác nhận: counter tăng đúng lượng, timer ghi nhận đúng số lần, và registry tìm lại được meter bằng đúng tên cùng tag. Trong test thực tế, thay `runJob()` bằng lời gọi có sẵn trong fixture hoặc một thao tác giả lập phù hợp; dùng assertion của framework kiểm thử dự án thay cho Java `assert` nếu cần kết quả luôn được kiểm tra khi chạy test.
+This check illustrates what to verify: the counter increments by the expected amount, the timer records the expected execution count, and the registry retrieves the meters using the exact name and tags. In real tests, replace `runJob()` with a fixture call or suitable simulated operation; use assertions from your project's testing framework instead of Java `assert` if you want checks enforced on every test run.
 
-Khi kiểm tra tích hợp Spring Boot, thực hiện thêm một lần gọi nghiệp vụ rồi đọc `/actuator/metrics/...` hoặc endpoint của exporter. Việc test qua `SimpleMeterRegistry` chỉ xác minh instrumentation trong tiến trình; nó không xác minh cấu hình mạng, scrape, xác thực, chuyển đổi tên metric hay truy vấn ở backend.
+When running Spring Boot integration tests, perform a business invocation and then read `/actuator/metrics/...` or the exporter endpoint. Testing through `SimpleMeterRegistry` only verifies in-process instrumentation; it does not verify networking, scraping, authentication, metric name conversion, or backend queries.
 
-## 8. Lỗi thường gặp khi đăng ký và đọc meter
+## 8. Common Errors When Registering and Reading Meters
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| `registry.find(...).counter()` trả về `null` | Sai tên meter, thiếu tag hoặc giá trị tag khác với lúc đăng ký | Đối chiếu chính xác tên và từng cặp tag; xác nhận đã gọi API đăng ký trước đó |
-| Counter luôn bằng 0 | Luồng nghiệp vụ chưa chạy hoặc nhánh tăng counter chưa được thực thi | Đặt phép tăng tại điểm sự kiện thực sự hoàn tất và kiểm tra nhánh điều kiện |
-| Timer có `count` bằng 0 | Chưa gọi `record(...)` hoặc đoạn mã chưa chạy | Kiểm tra luồng gọi và bảo đảm thao tác được bọc trong timer |
-| Actuator không hiển thị meter | Dùng registry độc lập, thiếu Actuator hoặc endpoint chưa expose | Inject registry do Spring Boot cấu hình và kiểm tra cấu hình endpoint |
-| Có quá nhiều chuỗi thời gian | Tag nhận giá trị gần như không giới hạn | Thay ID hoặc dữ liệu tự do bằng nhóm giá trị hữu hạn |
-| Không thấy dữ liệu ở backend | Chưa có registry/exporter hoặc backend chưa scrape/nhận dữ liệu | Kiểm tra dependency exporter, endpoint scrape, cấu hình đích và log kết nối |
+| `registry.find(...).counter()` returns `null` | Wrong meter name, missing tag, or tag value differs from registration | Match exact name and every tag pair; confirm registration API ran earlier |
+| Counter stays at 0 | Business flow has not executed or increment branch was skipped | Place increment where event truly completes and check conditional branches |
+| Timer `count` is 0 | `record(...)` was not called or code block did not execute | Trace call flow and ensure operation is wrapped by the timer |
+| Actuator does not show the meter | Using a standalone registry, missing Actuator, or endpoint not exposed | Inject the Spring Boot-configured registry and check endpoint configuration |
+| Too many time series | Tag receives nearly unbounded values | Replace IDs or free-form data with finite value groups |
+| No data visible in backend | Missing registry/exporter or backend not scraping/ingesting | Check exporter dependency, scrape endpoint, target config, and connection logs |
 
-Một meter được định danh bởi tên và tag. Nếu cùng một tên nhưng thêm tag `result=success`, đó là một chuỗi riêng so với `result=failure`. Vì vậy, khi đọc lại, phải dùng đúng các tag mà code đã dùng khi đăng ký. Hãy chuẩn hóa tên meter và tag giữa các thành phần để dashboard và truy vấn có thể dự đoán được cấu trúc dữ liệu.
+A meter is identified by its name and tags. Adding `result=success` to the same meter name creates a separate series from `result=failure`. Therefore, when reading back, use the exact tags the code used when registering. Standardize meter names and tags across components so dashboards and queries can rely on a predictable data structure.
 
-## Checklist hoàn thành
+## Completion Checklist
 
-- [ ] Dự án đã khai báo `micrometer-core` hoặc `spring-boot-starter-actuator` phù hợp với cách tích hợp.
-- [ ] Có một `MeterRegistry` được tạo rõ ràng cho ví dụ độc lập hoặc được Spring Boot inject cho ứng dụng.
-- [ ] Counter được tăng tại điểm sự kiện hoàn tất và trả về giá trị mong đợi khi đọc `count()`.
-- [ ] Timer bọc đúng thao tác cần đo và trả về số lần cùng tổng thời gian khi đọc lại.
-- [ ] Tên meter và tag nhất quán; tag chỉ dùng giá trị hữu hạn.
-- [ ] Đã phân biệt registry trong bộ nhớ dùng thử nghiệm với registry/exporter gửi dữ liệu đến backend.
+- [ ] Project declares `micrometer-core` or `spring-boot-starter-actuator` suited to the integration style.
+- [ ] A `MeterRegistry` is explicitly created for standalone examples or injected by Spring Boot for applications.
+- [ ] Counter increments when events complete and returns the expected value via `count()`.
+- [ ] Timer wraps the exact operation to measure and returns count and total time when read back.
+- [ ] Meter names and tags are consistent; tags use only finite values.
+- [ ] Distinguished in-memory test registries from registries/exporters that deliver data to backends.
 
-Khi đã đăng ký và đọc lại thành công một `Counter` hoặc `Timer`, bạn đã hoàn thành vòng đo lường cơ bản: chọn đại lượng, ghi nhận tại điểm thích hợp và xác minh dữ liệu trong registry. Các bước tiếp theo là cấu hình exporter, kiểm tra định dạng metric được xuất và xây dựng truy vấn giám sát từ các số đo đó.
+Once you have successfully registered and read back a `Counter` or `Timer`, you have completed the core measurement loop: choosing a quantity, recording at the right point, and verifying data in the registry. Next steps are configuring an exporter, checking exported metric formats, and building monitoring queries from those measurements.

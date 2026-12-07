@@ -1,59 +1,59 @@
-# Đếm các kết quả thành công, thất bại hoặc bị từ chối
+# Counting Succeeded, Failed, or Rejected Outcomes
 
-Micrometer Counter dùng để đếm số sự kiện đã xảy ra. Trong xử lý nghiệp vụ, một Counter có thể ghi nhận số lần một thao tác hoàn tất thành công, thất bại do lỗi kỹ thuật hoặc bị từ chối theo quy tắc nghiệp vụ. Ba kết quả này cần được phân loại rõ ràng để dashboard phản ánh đúng hành vi của ứng dụng.
+A Micrometer Counter is used to count events that have occurred. In business processing, a Counter can record how many times an operation completes successfully, fails due to a technical error, or is rejected according to business rules. These three outcomes must be categorized clearly so dashboards accurately reflect application behavior.
 
-Một thiết kế thường dùng là một tên meter chung, chẳng hạn **orders.process**, kèm tag **result** có các giá trị **success**, **failure** và **rejected**. Mỗi lần xử lý chỉ ghi nhận một kết quả cuối cùng. Cách tổ chức này giúp so sánh các outcome trong cùng một nhóm số liệu, tính tỷ lệ thành công và phát hiện xu hướng lỗi mà vẫn giữ tập khóa tag ổn định.
+A common design uses a single meter name, such as **orders.process**, together with a **result** tag having the values **success**, **failure**, and **rejected**. Each processing execution records only one final outcome. This organization makes it easy to compare outcomes within the same metric group, calculate success ratios, and detect error trends while keeping the tag key set stable.
 
-## 1. Counter đo sự kiện tích lũy
+## 1. Counters Measure Cumulative Events
 
-Counter là meter có giá trị tăng dần theo các sự kiện được ghi nhận. Mỗi lần gọi **increment()** làm số đếm tăng thêm một. Giá trị Counter không được giảm; Counter phù hợp với số lần một việc đã xảy ra, ví dụ:
+A Counter is a meter whose value increases as events are recorded. Each call to **increment()** increases the count by one. A Counter's value must not decrease; a Counter is suited for how many times something happened, for example:
 
-- Số đơn hàng được tạo thành công.
-- Số lần xử lý đơn hàng gặp lỗi kỹ thuật.
-- Số yêu cầu bị từ chối do dữ liệu không hợp lệ.
-- Số message được tiêu thụ hoặc số lần gọi đến một dependency.
-- Số bản ghi được xử lý nếu mỗi lần cập nhật biểu thị số bản ghi đã hoàn tất.
+- Number of orders successfully created.
+- Number of times order processing encountered a technical error.
+- Number of requests rejected due to invalid data.
+- Number of messages consumed or calls made to a dependency.
+- Number of records processed if each update represents completed records.
 
-Counter thường được lưu như một giá trị tích lũy trong vòng đời tiến trình. Khi ứng dụng khởi động lại, giá trị trong bộ nhớ của tiến trình mới bắt đầu lại theo registry mới. Hệ thống giám sát cần xử lý hiện tượng reset này khi tính tốc độ hoặc mức tăng trong một khoảng thời gian.
+A Counter is typically stored as a cumulative value over the process lifecycle. When the application restarts, the in-memory value in the new process starts over with the new registry. The monitoring system must handle this reset when calculating rates or increases over a time interval.
 
 ~~~java
 Counter completedOrders = Counter.builder("orders.created")
-    .description("Số đơn hàng được tạo thành công")
+    .description("Number of orders successfully created")
     .register(meterRegistry);
 
 completedOrders.increment();
 ~~~
 
-Đoạn mã tăng bộ đếm một lần sau khi một đơn hàng được tạo thành công. Tên meter mô tả sự kiện được đếm; description giúp người vận hành hiểu số liệu khi kiểm tra registry hoặc metadata của backend.
+This snippet increments the counter once after an order is successfully created. The meter name describes the counted event; the description helps operators understand the metric when inspecting the registry or backend metadata.
 
-Counter có thể tăng theo một lượng dương khi một lần cập nhật đại diện cho nhiều sự kiện, ví dụ một batch xử lý thành công 20 bản ghi. Khi đó cần đặt tên và mô tả meter để người đọc hiểu đơn vị đếm là bản ghi, không phải số batch. Không dùng Counter để giảm số lượng đang tồn tại hoặc biểu diễn trạng thái hiện tại.
+A Counter can be incremented by a positive amount when a single update represents multiple events, such as a batch successfully processing 20 records. In that case, name and describe the meter so readers understand the counting unit is records, not batches. Do not use a Counter to subtract existing counts or represent current state.
 
-## 2. Phân loại kết quả nghiệp vụ
+## 2. Categorizing Business Outcomes
 
-Để đếm outcome, trước tiên cần thống nhất ý nghĩa của từng kết quả. Một cách phân loại phổ biến là:
+To count outcomes, first agree on the meaning of each outcome. A common classification is:
 
-| Kết quả | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 |---|---|---|
-| **success** | Thao tác hoàn tất theo yêu cầu | Đơn hàng được tạo và ghi nhận thành công |
-| **failure** | Thao tác không hoàn tất do lỗi kỹ thuật hoặc lỗi thực thi | Timeout khi gọi dịch vụ thanh toán, lỗi cơ sở dữ liệu |
-| **rejected** | Yêu cầu bị từ chối theo quy tắc nghiệp vụ hoặc chính sách | Thiếu thông tin bắt buộc, vượt hạn mức, trạng thái không cho phép |
+| **success** | Operation completed as requested | Order created and persisted successfully |
+| **failure** | Operation did not complete due to a technical or execution error | Timeout calling payment service, database error |
+| **rejected** | Request rejected according to business rules or policies | Missing required information, quota exceeded, disallowed state |
 
-**rejected** cần được phân biệt với **failure**. Một yêu cầu không hợp lệ bị từ chối có thể là kết quả nghiệp vụ dự kiến, không nhất thiết là sự cố của hệ thống. Nếu gộp tất cả trường hợp bị từ chối vào failure, tỷ lệ lỗi kỹ thuật sẽ bị thổi phồng và cảnh báo khó phản ánh đúng tình trạng dịch vụ.
+**rejected** must be distinguished from **failure**. An invalid request being rejected can be an expected business outcome, not necessarily a system incident. Lumping all rejections into failure inflates the technical error rate and makes alerts fail to accurately reflect service health.
 
-Ba outcome phải có định nghĩa rõ ràng và loại trừ nhau tại ranh giới được đo. Với một thao tác xử lý đơn hàng, ứng dụng có thể ghi đúng một trong ba kết quả. Nếu cần thêm trạng thái như **cancelled**, hãy xác định đó là outcome riêng hay thuộc nhóm nghiệp vụ khác trước khi đưa vào schema.
+The three outcomes must have clear definitions and be mutually exclusive at the measured boundary. For an order processing operation, the application should record exactly one of the three outcomes. If an additional status such as **cancelled** is needed, decide whether it is a separate outcome or belongs to a different business group before adding it to the schema.
 
-Cần phân biệt đối tượng được đếm:
+Distinguish the subject being counted:
 
-- **Request**: mỗi HTTP request được ghi nhận một kết quả.
-- **Attempt**: mỗi lần thử thực thi được ghi nhận, bao gồm cả retry.
-- **Operation**: một thao tác nghiệp vụ logic có thể gồm nhiều attempt.
-- **Item**: mỗi bản ghi hoặc đơn vị dữ liệu được xử lý.
+- **Request**: each HTTP request records one outcome.
+- **Attempt**: each execution attempt is recorded, including retries.
+- **Operation**: one logical business operation may consist of multiple attempts.
+- **Item**: each record or data unit processed.
 
-Không dùng một meter với nhiều cách hiểu. Nếu cần đếm cả attempt lẫn operation cuối cùng, nên tạo meter có tên riêng, chẳng hạn **orders.process.attempts** và **orders.process**, để người đọc không nhầm đơn vị.
+Do not use a single meter with multiple interpretations. If you need to count both attempts and the final operation, create meters with distinct names, such as **orders.process.attempts** and **orders.process**, so readers do not confuse the units.
 
-## 3. Dùng một Counter name với tag result
+## 3. Using One Counter Name with a result Tag
 
-Có thể dùng một meter name và tag **result** để phân loại kết quả. Tất cả outcome dùng cùng tập khóa tag; chỉ giá trị của **result** thay đổi.
+You can use a single meter name and a **result** tag to classify outcomes. All outcomes share the same set of tag keys; only the value of **result** changes.
 
 ~~~java
 public enum OrderOutcome {
@@ -73,7 +73,7 @@ public enum OrderOutcome {
 }
 ~~~
 
-Component instrumentation đăng ký trước các Counter cần dùng:
+The instrumentation component pre-registers the required Counters:
 
 ~~~java
 public final class OrderMetrics {
@@ -84,17 +84,17 @@ public final class OrderMetrics {
 
     public OrderMetrics(MeterRegistry registry) {
         this.success = Counter.builder("orders.process")
-            .description("Số kết quả xử lý đơn hàng")
+            .description("Number of order processing outcomes")
             .tag("result", OrderOutcome.SUCCESS.tagValue())
             .register(registry);
 
         this.failure = Counter.builder("orders.process")
-            .description("Số kết quả xử lý đơn hàng")
+            .description("Number of order processing outcomes")
             .tag("result", OrderOutcome.FAILURE.tagValue())
             .register(registry);
 
         this.rejected = Counter.builder("orders.process")
-            .description("Số kết quả xử lý đơn hàng")
+            .description("Number of order processing outcomes")
             .tag("result", OrderOutcome.REJECTED.tagValue())
             .register(registry);
     }
@@ -109,13 +109,13 @@ public final class OrderMetrics {
 }
 ~~~
 
-Các Counter có cùng tên **orders.process** và cùng một khóa **result**. Registry phân biệt từng meter bằng giá trị tag. Việc đăng ký trước giúp schema xuất hiện nhất quán ngay từ lúc khởi động, kể cả khi một outcome chưa xảy ra trong khoảng thời gian quan sát.
+The Counters share the name **orders.process** and the key **result**. The registry distinguishes each meter by its tag value. Pre-registration helps the schema appear consistently right from startup, even when an outcome has not yet occurred within the observation interval.
 
-Trong ứng dụng Spring Boot, **MeterRegistry** thường được cấu hình và quản lý như bean. Hãy inject registry vào component instrumentation qua constructor. Không tạo một registry riêng trong mỗi service hoặc mỗi request, vì dữ liệu có thể bị phân tán vào nhiều registry và không được backend scrape như dự kiến.
+In a Spring Boot application, **MeterRegistry** is typically configured and managed as a bean. Inject the registry into the instrumentation component via constructor injection. Do not create a separate registry in each service or request, because data can become scattered across multiple registries and fail to be scraped by the backend as expected.
 
-## 4. Ghi nhận đúng một kết quả cuối cùng
+## 4. Recording Exactly One Final Outcome
 
-Điểm ghi Counter nên nằm ở ranh giới mà ứng dụng có thể xác định outcome của thao tác. Ví dụ, service xử lý đơn hàng có thể ghi success khi nghiệp vụ hoàn tất, rejected khi quy tắc nghiệp vụ từ chối yêu cầu và failure khi quá trình thực thi gặp lỗi.
+The Counter recording point should sit at the boundary where the application can determine the operation's outcome. For example, an order processing service can record success when the business operation completes, rejected when business rules reject the request, and failure when execution encounters an error.
 
 ~~~java
 public Order create(CreateOrderCommand command) {
@@ -133,43 +133,43 @@ public Order create(CreateOrderCommand command) {
 }
 ~~~
 
-Ví dụ minh họa việc phân loại outcome tại một điểm xử lý. Trong ứng dụng thật, cần điều chỉnh kiểu exception và ranh giới bắt lỗi theo hợp đồng của service. Nếu nghiệp vụ trả về kết quả từ chối bằng một object thay vì ném exception, hãy kiểm tra kết quả đó và ghi **REJECTED** ở nhánh tương ứng.
+This example illustrates outcome classification at a single handling point. In a real application, adapt exception types and catch boundaries to the service contract. If the business layer returns a rejection result as an object instead of throwing an exception, inspect that result and record **REJECTED** in the corresponding branch.
 
-Một số nguyên tắc giúp tránh đếm sai:
+Several rules help prevent miscounting:
 
-- Ghi đúng một outcome cho mỗi đơn vị xử lý đã chọn.
-- Chỉ ghi success sau khi thao tác thực sự hoàn tất theo định nghĩa của nghiệp vụ.
-- Không ghi failure rồi tiếp tục ghi success cho cùng một operation logic nếu failure chỉ là một attempt đã retry thành công.
-- Nếu đo số lần thử, dùng một meter riêng cho attempt và ghi nhận mỗi lần thử theo định nghĩa đó.
-- Không ghi Counter trong cả controller lẫn service nếu cả hai cùng mô tả một sự kiện; việc này sẽ đếm hai lần.
-- Đảm bảo các nhánh từ chối và lỗi đều đi qua điểm ghi nhận chung, kể cả khi exception được chuyển tiếp lên tầng trên.
+- Record exactly one outcome for each chosen processing unit.
+- Record success only after the operation has actually completed according to the business definition.
+- Do not record failure and then also record success for the same logical operation if the failure was just an attempt that succeeded on retry.
+- If measuring attempt counts, use a separate meter for attempts and record each attempt according to that definition.
+- Do not record the Counter in both the controller and the service if both describe the same event; this causes double counting.
+- Ensure rejection and error branches pass through the common recording point, even when exceptions propagate upward.
 
-### Retry và outcome cuối cùng
+### Retries and Final Outcome
 
-Giả sử một đơn hàng được thử ba lần: hai lần timeout, lần thứ ba thành công. Nếu Counter **orders.process** mô tả kết quả cuối cùng của một operation logic, chỉ tăng **success** một lần. Nếu muốn biết dependency đang timeout bao nhiêu lần, hãy ghi riêng Counter cho số attempt hoặc lỗi dependency.
+Suppose an order is attempted three times: two timeouts, and the third succeeds. If the Counter **orders.process** describes the final outcome of a logical operation, increment **success** only once. If you want to know how often a dependency times out, record a separate Counter for attempts or dependency errors.
 
-| Ý nghĩa meter | Sự kiện được đếm trong ví dụ retry |
+| Meter meaning | Events counted in the retry example |
 |---|---:|
-| **orders.process** với **result=success** | 1 operation thành công |
-| **orders.process.attempts** | 3 attempt |
-| **orders.dependency.errors** với **dependency=payment** | 2 timeout nếu cả hai attempt đều timeout |
+| **orders.process** with **result=success** | 1 successful operation |
+| **orders.process.attempts** | 3 attempts |
+| **orders.dependency.errors** with **dependency=payment** | 2 timeouts if both attempts timed out |
 
-Tên meter và description cần nêu rõ đếm operation, attempt hay item. Nếu không, số liệu giữa các dashboard sẽ khó đối chiếu.
+The meter name and description should clearly state whether they count operations, attempts, or items. Otherwise, metrics across dashboards will be difficult to reconcile.
 
-## 5. Thống nhất tập khóa tag và giới hạn giá trị
+## 5. Keeping Tag Keys Uniform and Values Bounded
 
-Với một tên meter, mọi outcome cần dùng cùng tập khóa tag. Ví dụ, nếu **orders.process** dùng **result** và **channel**, cả success, failure và rejected đều phải có cả hai khóa. Không thêm tag **exception** chỉ ở nhánh failure.
+For a single meter name, every outcome must use the same set of tag keys. For example, if **orders.process** uses **result** and **channel**, then success, failure, and rejected must all include both keys. Do not add an **exception** tag only on the failure branch.
 
-Giá trị tag nên được giới hạn trong tập hữu hạn:
+Tag values should be constrained to a finite set:
 
-| Khóa | Giá trị được phép |
+| Key | Allowed values |
 |---|---|
-| **result** | **success**, **failure**, **rejected**, có thể thêm **unknown** nếu cần fallback |
+| **result** | **success**, **failure**, **rejected**, optionally **unknown** if a fallback is needed |
 | **channel** | **web**, **mobile**, **batch**, **unknown** |
 
-Không dùng thông điệp exception, request ID, order ID hoặc URL chứa định danh làm tag. Các giá trị này có thể tạo ra số lượng chuỗi thời gian rất lớn. Nếu cần phân tích nguyên nhân chi tiết của một lần xử lý cụ thể, trace hoặc log có cấu trúc phù hợp hơn.
+Do not use exception messages, request IDs, order IDs, or URLs containing identifiers as tags. These values can generate a very large number of time series. If you need to analyze the detailed root cause of a specific execution, traces or structured logs are more suitable.
 
-Ví dụ ghi Counter với hai tag:
+Example of recording a Counter with two tags:
 
 ~~~java
 registry.counter(
@@ -179,29 +179,29 @@ registry.counter(
 ).increment();
 ~~~
 
-**normalizeChannel** cần chuyển mọi giá trị đầu vào về tập giá trị đã định nghĩa. Kể cả khi **channel** bị thiếu, meter vẫn phải có khóa **channel** với giá trị như **unknown**. Quy tắc này giúp mọi meter cùng tên duy trì schema ổn định.
+**normalizeChannel** must map every input value into the defined value set. Even when **channel** is missing, the meter must still have the **channel** key with a value such as **unknown**. This rule keeps a consistent schema across all meters with the same name.
 
-## 6. Counter, Timer và Gauge có vai trò khác nhau
+## 6. Counter, Timer, and Gauge Have Different Roles
 
-Counter phù hợp để đếm số sự kiện, Timer phù hợp để đo thời gian và số lần một hoạt động diễn ra, còn Gauge phù hợp để đọc giá trị hiện tại.
+A Counter is suited for counting events, a Timer is suited for measuring duration and how many times an activity occurs, and a Gauge is suited for reading a current value.
 
-| Câu hỏi | Meter nên dùng | Ví dụ |
+| Question | Meter to use | Example |
 |---|---|---|
-| Có bao nhiêu lần xử lý thành công? | Counter | **orders.process{result="success"}** |
-| Tỷ lệ xử lý thất bại đang tăng hay giảm? | Counter kết hợp truy vấn rate | Số failure mỗi giây trong 5 phút |
-| Một lần xử lý mất bao lâu? | Timer | **orders.process.duration** |
-| Hiện có bao nhiêu đơn đang chờ? | Gauge | **orders.pending** |
-| Có bao nhiêu lần Timer đã ghi nhận? | **Timer.count()** | Số lần đo thời gian |
+| How many times did processing succeed? | Counter | **orders.process{result="success"}** |
+| Is the failure rate rising or falling? | Counter combined with a rate query | Failures per second over 5 minutes |
+| How long does one processing execution take? | Timer | **orders.process.duration** |
+| How many orders are currently waiting? | Gauge | **orders.pending** |
+| How many times has the Timer recorded? | **Timer.count()** | Number of timed executions |
 
-Timer đã cung cấp số lần ghi nhận thông qua **count()** cùng dữ liệu thời lượng. Nếu mục tiêu chỉ là đếm số lần một hoạt động được đo thời gian, không cần thêm Counter trùng lặp mà không có lý do. Counter riêng vẫn có ích khi đếm một sự kiện có ngữ nghĩa khác với lần gọi Timer, ví dụ kết quả nghiệp vụ cuối cùng.
+A Timer already provides the number of recordings via **count()** alongside duration data. If the goal is solely to count how many times a timed activity ran, there is no need to add a duplicate Counter without a reason. A separate Counter remains useful when counting an event with different semantics from the Timer call, such as the final business outcome.
 
-Không dùng Counter để theo dõi số request đang chạy hoặc số kết nối hiện tại, vì những giá trị này có thể tăng rồi giảm. Hãy dùng Gauge hoặc meter chuyên biệt cho trạng thái hiện thời.
+Do not use a Counter to track in-flight requests or current connections, because those values can rise and fall. Use a Gauge or a specialized meter for current state.
 
-## 7. Đọc count, rate và increase
+## 7. Reading count, rate, and increase
 
-Giá trị **count()** của Counter là tổng số lần tăng kể từ khi meter bắt đầu trong tiến trình hiện tại. Khi vận hành, thường cần biết tốc độ sự kiện thay vì chỉ nhìn tổng tích lũy.
+A Counter's **count()** value is the total number of increments since the meter started in the current process. In operations, you usually need the event rate rather than looking only at the cumulative total.
 
-Với backend Prometheus, một registry có thể chuyển tên **orders.process** thành tên xuất như **orders_process_total**. Tên chính xác phụ thuộc NamingConvention và cấu hình exporter. Ví dụ truy vấn sau giả định tên đã được xuất như vậy:
+With a Prometheus backend, a registry may convert the name **orders.process** into an exported name such as **orders_process_total**. The exact name depends on NamingConvention and exporter configuration. The following query examples assume it is exported that way:
 
 ~~~promql
 sum by (result) (
@@ -209,7 +209,7 @@ sum by (result) (
 )
 ~~~
 
-Biểu thức này tính tốc độ tăng trung bình trong cửa sổ 5 phút và nhóm theo outcome. Có thể dùng **increase** để ước tính tổng số sự kiện trong một khoảng:
+This expression calculates the average rate of increase over a 5-minute window and groups by outcome. You can use **increase** to estimate the total number of events over an interval:
 
 ~~~promql
 sum by (result) (
@@ -217,7 +217,7 @@ sum by (result) (
 )
 ~~~
 
-Để tính tỷ lệ failure trong tổng số kết quả:
+To calculate the failure ratio out of total outcomes:
 
 ~~~promql
 sum(rate(orders_process_total{result="failure"}[5m]))
@@ -225,19 +225,19 @@ sum(rate(orders_process_total{result="failure"}[5m]))
 sum(rate(orders_process_total[5m]))
 ~~~
 
-Nếu tổng lưu lượng bằng 0, biểu thức tỷ lệ có thể không có giá trị hữu ích; dashboard nên xử lý trường hợp không có mẫu hoặc mẫu số bằng 0. Khi có nhiều instance, cần tổng hợp các chuỗi trước khi tính tỷ lệ để phản ánh toàn dịch vụ. Không lấy trung bình các tỷ lệ riêng của từng instance nếu lưu lượng giữa các instance khác nhau đáng kể.
+If total traffic is 0, the ratio expression may not produce a useful value; dashboards should handle the case of missing samples or a zero denominator. With multiple instances, aggregate series before computing the ratio so it reflects the whole service. Do not average per-instance ratios when traffic differs significantly between instances.
 
-**rate** và **increase** xử lý Counter reset do tiến trình khởi động lại trong phạm vi dữ liệu scrape mà Prometheus quan sát được. Chúng giúp phân tích số liệu tích lũy, nhưng không biến Counter trong bộ nhớ thành sổ cái giao dịch bền vững.
+**rate** and **increase** handle Counter resets caused by process restarts within the scrape data Prometheus observes. They help analyze cumulative metrics, but they do not turn an in-memory Counter into a durable transaction ledger.
 
-## 8. Counter không phải sổ ghi nhận giao dịch
+## 8. A Counter Is Not a Transaction Ledger
 
-Counter phục vụ quan sát vận hành. Giá trị có thể mất khi tiến trình dừng, khi registry bị thay thế hoặc khi dữ liệu chưa kịp xuất. Vì vậy, không dùng Counter làm nguồn dữ liệu duy nhất cho kế toán, đối soát thanh toán hoặc báo cáo nghiệp vụ cần độ chính xác lưu trữ lâu dài.
+Counters serve operational observability. Values can be lost when a process stops, when a registry is replaced, or when data has not yet been exported. Therefore, do not use a Counter as the sole data source for accounting, payment reconciliation, or business reports requiring long-term storage accuracy.
 
-Cũng cần xem xét thời điểm tăng Counter trong giao dịch cơ sở dữ liệu. Nếu tăng Counter trước khi transaction commit rồi transaction rollback, metrics có thể ghi nhận một thao tác thành công dù dữ liệu nghiệp vụ chưa được lưu. Nếu số liệu cần mô tả kết quả đã commit, hãy ghi nhận sau commit bằng cơ chế transaction synchronization phù hợp. Dù vậy, metrics vẫn có thể mất cập nhật khi tiến trình gặp sự cố giữa commit và lần ghi Counter; yêu cầu nhất quán tuyệt đối cần được giải quyết bằng dữ liệu nghiệp vụ bền vững hoặc mô hình outbox, không dựa vào Counter.
+Also consider when a Counter increments during a database transaction. If a Counter increments before the transaction commits and the transaction later rolls back, metrics can record a successful operation even though the business data was not persisted. If the metric needs to describe committed results, record it after commit using an appropriate transaction synchronization mechanism. Even so, metrics can still miss updates if the process crashes between commit and the Counter increment; strict consistency requirements must be solved with durable business data or the outbox pattern, not by relying on Counters.
 
-## 9. Kiểm thử Counter theo từng outcome
+## 9. Testing Counters per Outcome
 
-Dùng SimpleMeterRegistry để kiểm tra số đếm và tag của từng outcome mà không cần kết nối backend bên ngoài.
+Use SimpleMeterRegistry to verify counts and tags for each outcome without connecting to an external backend.
 
 ~~~java
 @Test
@@ -277,44 +277,43 @@ void recordsEachOrderOutcomeWithTheExpectedTag() {
 }
 ~~~
 
-Bài kiểm thử xác nhận các nhánh outcome làm tăng đúng Counter. Có thể mở rộng kiểm thử để xác minh:
+This test verifies that each outcome branch increments the right Counter. You can expand tests to verify:
 
-- Mỗi operation chỉ ghi một kết quả cuối cùng.
-- Một lần retry không làm tăng outcome cuối cùng nhiều lần.
-- Giá trị tag luôn thuộc tập đã quy định.
-- Các meter cùng tên có cùng tập khóa tag.
-- Một nhánh rejected không bị tính thành failure kỹ thuật.
-- Component ghi Counter không tạo registry mới hoặc đóng registry được inject.
+- Each operation records only one final outcome.
+- A retry does not increment the final outcome multiple times.
+- Tag values always belong to the specified set.
+- Meters with the same name share the same set of tag keys.
+- A rejected branch is not counted as a technical failure.
+- The Counter-recording component does not create a new registry or close the injected registry.
 
-Khi kiểm thử tích hợp với Prometheus hoặc backend khác, cần xác minh cả tên metric xuất, tag/label và cách backend xử lý reset. Việc test bằng SimpleMeterRegistry chỉ xác nhận logic đăng ký và tăng Counter trong bộ nhớ.
+When running integration tests with Prometheus or another backend, also verify the exported metric names, tags/labels, and how the backend handles resets. Testing with SimpleMeterRegistry only confirms in-memory registration and increment logic.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Tác động | Cách xử lý |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Đếm success trước khi nghiệp vụ hoàn tất | Báo thành công dù thao tác còn lỗi | Ghi sau khi xác định kết quả cuối |
-| Gộp rejected vào failure | Tỷ lệ lỗi kỹ thuật bị sai | Tách outcome theo ý nghĩa nghiệp vụ |
-| Ghi cùng sự kiện ở nhiều tầng | Counter tăng nhiều lần | Chọn một ranh giới instrumentation |
-| Đếm từng retry vào Counter outcome cuối | Tăng số failure dù operation đã thành công | Tách attempt và operation |
-| Dùng Counter cho số lượng hiện tại | Không thể giảm khi trạng thái thay đổi | Dùng Gauge |
-| Đưa exception message vào tag | Cardinality tăng mạnh | Dùng nhóm lỗi hữu hạn |
-| Dùng cùng tên cho event khác ý nghĩa | Dashboard và cảnh báo gây hiểu nhầm | Đặt tên meter riêng theo đơn vị đếm |
-| Dùng Counter như dữ liệu giao dịch bền vững | Mất hoặc lệch dữ liệu khi process dừng | Lưu nghiệp vụ trong kho dữ liệu bền vững |
+| Counting success before business logic finishes | Reports success even though the operation may still fail | Record after the final outcome is determined |
+| Merging rejected into failure | Technical error rate is inaccurate | Separate outcomes by business meaning |
+| Recording the same event across multiple layers | Counter increments multiple times | Choose a single instrumentation boundary |
+| Counting every retry into the final outcome Counter | Inflates failure count even when the operation succeeded | Separate attempts and operations |
+| Using a Counter for current quantities | Cannot decrease when state changes | Use a Gauge |
+| Putting exception messages into tags | Cardinality grows rapidly | Use bounded error categories |
+| Using the same name for events with different meanings | Dashboards and alerts become misleading | Name meters separately by counting unit |
+| Using a Counter as durable transaction data | Data loss or drift when the process stops | Store business state in durable storage |
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-Trước khi đưa Counter outcome vào ứng dụng, hãy xác nhận:
+Before introducing outcome Counters into an application, confirm:
 
-- [ ] Đã xác định rõ đơn vị đếm là request, attempt, operation hay item.
-- [ ] **success**, **failure** và **rejected** có định nghĩa nghiệp vụ rõ ràng.
-- [ ] Các outcome loại trừ nhau tại ranh giới đo và một operation chỉ ghi một kết quả cuối.
-- [ ] Counter chỉ tăng khi sự kiện thực sự xảy ra.
-- [ ] Cùng một tên meter sử dụng cùng tập khóa tag ở mọi nhánh.
-- [ ] Giá trị tag là tập hữu hạn và không chứa định danh riêng hoặc thông điệp tự do.
-- [ ] Retry được đo riêng nếu cần phân tích số lần thử.
-- [ ] Không trùng lặp Counter với Timer hoặc instrumentation ở tầng khác.
-- [ ] Truy vấn dashboard dùng rate/increase phù hợp với mục tiêu.
-- [ ] Metrics không được dùng thay cho dữ liệu giao dịch cần lưu trữ bền vững.
+- [ ] The counting unit is clearly defined as request, attempt, operation, or item.
+- [ ] **success**, **failure**, and **rejected** have clear business definitions.
+- [ ] Outcomes are mutually exclusive at the measurement boundary and one operation records one final outcome.
+- [ ] Counters increment only when the event actually occurs.
+- [ ] The same meter name uses the same set of tag keys across all branches.
+- [ ] Tag values form a finite set and contain no individual identifiers or free-form messages.
+- [ ] Retries are measured separately if attempt counts need analysis.
+- [ ] Counters are not duplicated with Timers or instrumentation at other layers.
+- [ ] Dashboard queries use rate/increase aligned with the goal.
+- [ ] Metrics are not used in place of transaction data requiring durable storage.
 
-Counter giúp ứng dụng trả lời câu hỏi có bao nhiêu sự kiện thành công, thất bại hoặc bị từ chối. Để số liệu đáng tin cậy, hãy định nghĩa outcome và đơn vị đếm trước, ghi nhận đúng một lần tại ranh giới nghiệp vụ, giữ tag ổn định và dùng truy vấn rate để đọc xu hướng. Khi đó, Counter trở thành tín hiệu vận hành hữu ích cho việc theo dõi lưu lượng, chất lượng xử lý và sức khỏe của dịch vụ.
-
+Counters help applications answer how many events succeeded, failed, or were rejected. To keep metrics trustworthy, define outcomes and counting units first, record once at the business boundary, keep tags stable, and use rate queries to read trends. When done this way, Counters become useful operational signals for tracking traffic, processing quality, and service health.

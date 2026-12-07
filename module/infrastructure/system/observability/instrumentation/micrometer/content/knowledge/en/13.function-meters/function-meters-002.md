@@ -1,16 +1,16 @@
-# FunctionCounter và yêu cầu hàm đếm không giảm theo thời gian
+# FunctionCounter and the Requirement for a Non-Decreasing Count Function
 
-`FunctionCounter` của Micrometer dùng để theo dõi một bộ đếm tích lũy đã tồn tại trong ứng dụng hoặc thư viện khác. Thay vì gọi `increment()` trên meter, Micrometer gọi một hàm đọc để lấy giá trị hiện tại của nguồn dữ liệu khi thu thập metrics.
+Micrometer's `FunctionCounter` is used to track a cumulative counter that already exists in an application or another library. Instead of calling `increment()` on the meter, Micrometer invokes a reader function to fetch the data source's current value when collecting metrics.
 
-Giá trị mà hàm đọc trả về phải **không giảm theo thời gian trong vòng đời của nguồn dữ liệu**. Đây là hợp đồng quan trọng nhất của `FunctionCounter`. Nếu giá trị có thể tăng rồi giảm, ví dụ độ dài hàng đợi hoặc số kết nối đang mở, đó là trạng thái hiện tại và nên được biểu diễn bằng `Gauge`.
+The value returned by the reader function must be **non-decreasing over time within the lifecycle of the data source**. This is the most important contract of `FunctionCounter`. If a value can increase and then decrease—such as queue length or the number of open connections—that is current state and should be represented with a `Gauge`.
 
-Trong module OBSERVABILITY_INSTRUMENTATION_MICROMETER, bài này giúp bạn nhận biết khi nào nên dùng `FunctionCounter`, cách kết nối nó với một nguồn đếm có sẵn, cách bảo đảm tính đơn điệu và cách tránh lỗi khi nguồn bị reset hoặc thay đổi vòng đời.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, this lesson helps you recognize when to use `FunctionCounter`, how to connect it to an existing counting source, how to guarantee monotonicity, and how to avoid errors when the source resets or changes its lifecycle.
 
-## 1. FunctionCounter là gì?
+## 1. What is FunctionCounter?
 
-`FunctionCounter` là một loại function-tracking meter. Nó quan sát một đối tượng và gọi một hàm để đọc số đếm tích lũy của đối tượng đó. Micrometer không sở hữu thao tác tăng số đếm; hệ thống nguồn vẫn chịu trách nhiệm cập nhật giá trị.
+`FunctionCounter` is a type of function-tracking meter. It observes an object and calls a function to read that object's cumulative count. Micrometer does not own the increment operation; the source system remains responsible for updating the value.
 
-Ví dụ, một thư viện cache có sẵn số lần cache hit tích lũy. Thay vì sao chép số đếm đó vào một counter khác, bạn có thể đăng ký `FunctionCounter` để Micrometer đọc trực tiếp số liệu của thư viện.
+For example, a cache library already tracks cumulative cache hits. Instead of copying that count into another counter, you can register a `FunctionCounter` so Micrometer reads the library's metric directly.
 
 ```java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -24,24 +24,24 @@ FunctionCounter.builder("app.cache.hits", cacheHits, value -> value.get())
         .register(registry);
 ```
 
-Khi cache ghi nhận một hit, nguồn dữ liệu tăng giá trị:
+When the cache records a hit, the data source increments the value:
 
 ```java
 cacheHits.incrementAndGet();
 ```
 
-Micrometer đọc giá trị hiện tại của `cacheHits` ở lần thu thập tiếp theo. Nếu giá trị nguồn là 125 tại lần scrape này và 140 ở lần scrape sau, FunctionCounter báo các giá trị tích lũy tương ứng; backend có thể tính tốc độ tăng từ chênh lệch theo thời gian.
+Micrometer reads the current value of `cacheHits` on the next collection. If the source value is 125 at this scrape and 140 at the next scrape, FunctionCounter reports the corresponding cumulative values; the backend can calculate the rate of increase from the difference over time.
 
-### 1.1. FunctionCounter không phải một counter có API increment
+### 1.1. FunctionCounter is not a counter with an increment API
 
-`Counter` thông thường do Micrometer quản lý số lần tăng:
+With a standard `Counter`, Micrometer manages the increment count:
 
 ```java
 Counter requests = registry.counter("app.requests.completed");
 requests.increment();
 ```
 
-Với `FunctionCounter`, Micrometer chỉ quan sát giá trị từ một nguồn khác:
+With `FunctionCounter`, Micrometer only observes a value from another source:
 
 ```java
 FunctionCounter completed = FunctionCounter.builder(
@@ -49,53 +49,53 @@ FunctionCounter completed = FunctionCounter.builder(
         .register(registry);
 ```
 
-Không gọi `increment()` trên FunctionCounter. Thao tác làm tăng số đếm phải xảy ra ở nguồn dữ liệu được theo dõi. Nếu ứng dụng không có nguồn tích lũy sẵn và chính ứng dụng kiểm soát điểm phát sinh sự kiện, `Counter` thường đơn giản và phù hợp hơn.
+Do not call `increment()` on FunctionCounter. The operation that increases the count must happen on the monitored data source. If the application does not have an existing cumulative source and the application itself controls where events occur, `Counter` is usually simpler and more appropriate.
 
-## 2. Vì sao hàm đếm phải không giảm?
+## 2. Why must the count function be non-decreasing?
 
-Counter biểu diễn tổng số sự kiện đã xảy ra trong một vòng đời. Vì vậy, giá trị hợp lệ chỉ có thể giữ nguyên hoặc tăng:
+A counter represents the total number of events that have occurred within a lifecycle. Therefore, valid values can only stay the same or increase:
 
 \[
-f(t_2) \geq f(t_1) \quad \text{khi } t_2 > t_1
+f(t_2) \geq f(t_1) \quad \text{when } t_2 > t_1
 \]
 
-Ví dụ về các nguồn có tính đơn điệu:
+Examples of monotonic sources:
 
-- Tổng số cache hit kể từ khi tiến trình khởi động.
-- Tổng số message đã xử lý thành công kể từ khi worker khởi động.
-- Tổng số byte đã đọc từ một nguồn thống kê tích lũy.
-- Tổng số kết nối được tạo kể từ khi client được khởi tạo.
+- Total cache hits since the process started.
+- Total messages successfully processed since the worker started.
+- Total bytes read from a cumulative statistics source.
+- Total connections created since the client was initialized.
 
-Ví dụ về các giá trị không phù hợp:
+Examples of unsuitable values:
 
-- Số request đang xử lý: tăng khi nhận request, giảm khi hoàn tất.
-- Số item hiện có trong queue: tăng khi enqueue, giảm khi dequeue.
-- Số connection đang mở: tăng khi mở, giảm khi đóng.
-- Dung lượng bộ nhớ hiện đang sử dụng: có thể tăng hoặc giảm.
+- In-flight requests: increases when a request arrives, decreases when it completes.
+- Items currently in a queue: increases on enqueue, decreases on dequeue.
+- Currently open connections: increases when opened, decreases when closed.
+- Current memory in use: can increase or decrease.
 
-Những giá trị ở nhóm thứ hai là trạng thái hiện tại, nên dùng `Gauge`. Nếu dùng chúng làm FunctionCounter, khi giá trị giảm, meter không còn tuân thủ hợp đồng counter. Backend có thể diễn giải mức giảm như một lần reset bộ đếm hoặc tạo ra tốc độ âm, tùy hệ thống và cách truy vấn.
+Values in the second group represent current state and should use a `Gauge`. If you use them for a FunctionCounter, when the value decreases, the meter no longer honors the counter contract. The backend may interpret the drop as a counter reset or produce negative rates, depending on the system and query.
 
-## 3. FunctionCounter, Counter và Gauge khác nhau thế nào?
+## 3. How do FunctionCounter, Counter, and Gauge differ?
 
-| Tiêu chí | `Counter` | `FunctionCounter` | `Gauge` |
+| Criterion | `Counter` | `FunctionCounter` | `Gauge` |
 | --- | --- | --- | --- |
-| Ý nghĩa | Tổng sự kiện tích lũy | Tổng tích lũy có sẵn ở nguồn bên ngoài | Giá trị trạng thái hiện tại |
-| Ai cập nhật số liệu? | Mã ứng dụng gọi `increment()` | Đối tượng nguồn được theo dõi | Đối tượng trạng thái được cập nhật |
-| Micrometer làm gì? | Giữ và tăng bộ đếm | Gọi hàm đọc giá trị tích lũy | Gọi hàm đọc giá trị hiện tại |
-| Có được giảm không? | Không | Không | Có thể tăng hoặc giảm |
-| Ví dụ | Số đơn hàng tạo thành công | Tổng cache hit từ thư viện cache | Số request đang xử lý |
+| Meaning | Cumulative event total | Existing cumulative total in an external source | Current state value |
+| Who updates the metric? | Application code calls `increment()` | Observed source object | State object is updated |
+| What does Micrometer do? | Holds and increments the counter | Calls function to read cumulative value | Calls function to read current value |
+| Allowed to decrease? | No | No | Can increase or decrease |
+| Example | Number of orders created successfully | Total cache hits from a cache library | Number of in-flight requests |
 
-Quy tắc chọn nhanh:
+Quick selection rule:
 
-- Ứng dụng cần tự ghi nhận mỗi sự kiện: dùng `Counter`.
-- Một thư viện hoặc đối tượng khác đã giữ tổng tích lũy và cung cấp hàm đọc: cân nhắc `FunctionCounter`.
-- Giá trị biểu diễn trạng thái có thể tăng hoặc giảm: dùng `Gauge`.
+- Application needs to record each event itself: use `Counter`.
+- Another library or object already keeps the cumulative total and provides a reader function: consider `FunctionCounter`.
+- Value represents state that can increase or decrease: use `Gauge`.
 
-Không tạo một FunctionCounter chỉ để bọc một Counter mà bạn đang kiểm soát. Việc thêm một lớp function-tracking không mang lại lợi ích nếu nguồn dữ liệu không phải một bộ đếm tích lũy độc lập.
+Do not create a FunctionCounter just to wrap a Counter you already control. Adding a function-tracking layer brings no benefit if the data source is not an independent cumulative counter.
 
-## 4. Đăng ký FunctionCounter với nguồn thống kê có sẵn
+## 4. Registering FunctionCounter with an existing statistics source
 
-Ví dụ sau mô phỏng một thành phần cache có bộ đếm hit riêng. `CacheStatistics` là nguồn dữ liệu; `CacheMetrics` chỉ kết nối nguồn đó với Micrometer.
+The following example simulates a cache component with its own hit counter. `CacheStatistics` is the data source; `CacheMetrics` only connects that source to Micrometer.
 
 ```java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -131,13 +131,13 @@ public class CacheMetrics {
 }
 ```
 
-Trong ví dụ Spring thực tế, `CacheStatistics` cần được tạo và quản lý như một bean hoặc được cung cấp bởi thư viện cache. `CacheMetrics` giữ tham chiếu đến nguồn dữ liệu để nó tồn tại trong suốt thời gian meter cần theo dõi.
+In a real Spring example, `CacheStatistics` needs to be created and managed as a bean or provided by the cache library. `CacheMetrics` holds a reference to the data source so it remains alive for as long as the meter needs to observe it.
 
-Khi cache hit xảy ra, thành phần cache gọi `recordHit()`. Micrometer không cần biết sự kiện đó xảy ra ở đâu; nó chỉ đọc tổng hiện tại qua `hitCount()` trong lần thu thập metrics.
+When a cache hit occurs, the cache component calls `recordHit()`. Micrometer does not need to know where that event occurred; it simply reads the current total via `hitCount()` during metrics collection.
 
-### 4.1. Dùng FunctionCounter với thư viện bên ngoài
+### 4.1. Using FunctionCounter with external libraries
 
-Nếu thư viện đã cung cấp đối tượng thống kê, hãy ưu tiên đọc API tích lũy chính thức của thư viện. Ví dụ minh họa:
+If a library already provides a statistics object, prefer reading the library's official cumulative API. Illustrative example:
 
 ```java
 FunctionCounter.builder(
@@ -149,65 +149,65 @@ FunctionCounter.builder(
     .register(registry);
 ```
 
-Tên `totalResponses()` ở đây đại diện cho một API của thư viện giả định. Trước khi dùng API thật, hãy xác minh giá trị đó là tổng tích lũy và không bị giảm trong vòng đời đối tượng. Không chọn một getter chỉ vì tên của nó có chữ `count`; nó có thể trả về số lượng hiện tại thay vì tổng số sự kiện.
+Here, `totalResponses()` represents a hypothetical library API. Before using a real API, verify that the value is a cumulative total and is not decremented during the object's lifecycle. Do not pick a getter just because its name contains `count`; it might return a current quantity rather than a total event count.
 
-## 5. Tính đơn điệu và hành vi reset
+## 5. Monotonicity and reset behavior
 
-Điều quan trọng không chỉ là giá trị thường tăng, mà là nó không giảm trong phạm vi vòng đời mà backend xem là cùng một chuỗi counter.
+What matters is not just that the value usually increases, but that it does not decrease within the lifecycle scope that the backend treats as the same counter series.
 
-Giả sử một nguồn trả về:
+Suppose a source returns:
 
-| Thời điểm | Giá trị | Hợp lệ với FunctionCounter? |
+| Time | Value | Valid for FunctionCounter? |
 | --- | ---: | --- |
-| 10:00 | 100 | Có |
-| 10:01 | 125 | Có |
-| 10:02 | 125 | Có, giá trị có thể giữ nguyên |
-| 10:03 | 141 | Có |
-| 10:04 | 0 | Không, nguồn đã giảm/reset |
-| 10:05 | 8 | Sau reset, số mới tăng nhưng chuỗi nguồn đã vi phạm tính đơn điệu trong vòng đời hiện tại |
+| 10:00 | 100 | Yes |
+| 10:01 | 125 | Yes |
+| 10:02 | 125 | Yes, the value may stay the same |
+| 10:03 | 141 | Yes |
+| 10:04 | 0 | No, the source decreased/reset |
+| 10:05 | 8 | After the reset, the new number increases, but the source series violated monotonicity within the current lifecycle |
 
-### 5.1. Reset khi tiến trình khởi động lại
+### 5.1. Resets on process restart
 
-Một bộ đếm tích lũy trong bộ nhớ thường bắt đầu lại từ 0 khi tiến trình khởi động lại. Với hệ thống giám sát như Prometheus, một counter time series có thể giảm khi tiến trình restart; Prometheus có cơ chế nhận diện counter reset khi tính `rate()` hoặc `increase()`.
+An in-memory cumulative counter normally starts over from 0 when the process restarts. With monitoring systems like Prometheus, a counter time series can drop when a process restarts; Prometheus has a mechanism to detect counter resets when computing `rate()` or `increase()`.
 
-Điều này khác với việc chủ động đặt nguồn về 0 trong khi cùng một tiến trình và cùng một nguồn vẫn đang chạy. Không nên reset một FunctionCounter theo chu kỳ, sau mỗi batch hoặc theo ngày nếu backend đang xem nó là cùng một counter liên tục.
+This is different from actively resetting the source to 0 while the same process and the same source are still running. You should not reset a FunctionCounter periodically, after each batch, or daily if the backend treats it as a single continuous counter.
 
-Nếu thư viện nguồn có thể reset số đếm trong cùng vòng đời, hãy tìm một số liệu tích lũy khác không reset, dùng một `Counter` do ứng dụng quản lý để ghi nhận các sự kiện, hoặc chọn một cách biểu diễn phù hợp với semantics thực tế. Không dùng FunctionCounter để theo dõi một giá trị mà hợp đồng không bảo đảm tính đơn điệu.
+If the source library can reset the count within the same lifecycle, look for another cumulative metric that does not reset, use an application-managed `Counter` to record the events, or choose a representation aligned with the actual semantics. Do not use FunctionCounter to track a value whose contract does not guarantee monotonicity.
 
-### 5.2. Không biến bộ đếm thành giá trị theo cửa sổ
+### 5.2. Do not turn a counter into a windowed value
 
-Một API có tên như `hitsLastMinute()` thường trả về số hit trong cửa sổ 1 phút. Giá trị này tăng khi có hit và giảm khi hit cũ ra khỏi cửa sổ. Nó không phải tổng tích lũy và không phù hợp với FunctionCounter.
+An API named something like `hitsLastMinute()` usually returns the hit count within a 1-minute window. This value increases when hits occur and decreases as old hits age out of the window. It is not a cumulative total and is unsuitable for FunctionCounter.
 
-Nếu cần số hit trong một cửa sổ, hãy dùng Counter tích lũy rồi để backend tính `rate()` hoặc `increase()` trên khoảng truy vấn tương ứng. Nếu cần trạng thái số hit trong cửa sổ do ứng dụng tính sẵn, hãy cân nhắc Gauge và mô tả rõ ý nghĩa của nó.
+If you need the number of hits in a window, use a cumulative Counter and let the backend calculate `rate()` or `increase()` over the corresponding query range. If you need a pre-calculated windowed hit state maintained by the application, consider a Gauge and document its meaning clearly.
 
-## 6. Giá trị trả về và chi phí của hàm đọc
+## 6. Return value and cost of the reader function
 
-FunctionCounter được đọc khi registry thu thập metrics. Hàm đọc nên nhanh, an toàn khi nhiều luồng truy cập và không có tác dụng phụ.
+FunctionCounter is read when the registry collects metrics. The reader function should be fast, safe under concurrent access from multiple threads, and free of side effects.
 
-Nên:
+Do:
 
-- Đọc một biến atomic hoặc bộ đếm tích lũy đã được thư viện quản lý an toàn.
-- Dùng getter có chi phí ổn định và không thực hiện I/O.
-- Trả về giá trị số tích lũy theo cùng một đơn vị trong suốt vòng đời meter.
-- Bảo đảm nguồn dữ liệu tồn tại trong thời gian meter được đăng ký.
+- Read an atomic variable or a cumulative counter safely managed by the library.
+- Use a getter with constant cost that performs no I/O.
+- Return a cumulative numeric value in the same unit throughout the meter's lifecycle.
+- Ensure the data source stays alive while the meter is registered.
 
-Tránh:
+Avoid:
 
-- Truy vấn database hoặc gọi HTTP trong hàm đọc.
-- Tính lại tổng bằng cách duyệt collection lớn ở mỗi lần scrape.
-- Trả về số lượng hiện tại có thể giảm.
-- Reset nguồn theo chu kỳ.
-- Dùng tag có ID động để phân biệt từng đối tượng.
+- Querying a database or making HTTP calls inside the reader function.
+- Recomputing totals by iterating over a large collection on every scrape.
+- Returning a current count that can decrease.
+- Resetting the source periodically.
+- Using tags with dynamic IDs to distinguish individual objects.
 
-Nếu getter của thư viện thực hiện đồng bộ hóa hoặc tính toán nặng, hãy xem xét cách thư viện cập nhật thống kê. Có thể cần duy trì snapshot tích lũy nhẹ trong ứng dụng, thay vì gọi getter tốn kém mỗi lần scrape.
+If a library's getter performs synchronization or heavy computation, examine how the library updates statistics. It may be necessary to maintain a lightweight cumulative snapshot in the application instead of calling an expensive getter on every scrape.
 
-### 6.1. Giá trị số và độ chính xác
+### 6.1. Numeric values and precision
 
-FunctionCounter đọc giá trị dưới dạng số thực `double`. Với bộ đếm nguyên lớn hơn giới hạn biểu diễn chính xác của `double` (khoảng `2^53`), các số nguyên liên tiếp không còn được biểu diễn chính xác. Với hầu hết bộ đếm ứng dụng thông thường, giới hạn này không phải vấn đề thực tế; với hệ thống có số đếm cực lớn hoặc thời gian chạy rất dài, cần hiểu giới hạn biểu diễn và khả năng của backend.
+FunctionCounter reads values as floating-point `double`. For integer counters larger than the exact representation limit of `double` (around `2^53`), consecutive integers can no longer be represented exactly. For most typical application counters, this limit is not a practical issue; for systems with extremely large counts or very long runtimes, understand the representation limits and the backend's capabilities.
 
-## 7. Quản lý vòng đời nguồn dữ liệu
+## 7. Managing the data source lifecycle
 
-FunctionCounter theo dõi một đối tượng nguồn. Hãy bảo đảm đối tượng đó được giữ sống trong thời gian cần thu thập metrics. Nếu nguồn là field của một bean singleton do Spring quản lý, vòng đời thường rõ ràng.
+FunctionCounter tracks a source object. Ensure that object is kept alive for as long as metrics need to be collected. If the source is a field on a Spring-managed singleton bean, the lifecycle is usually straightforward.
 
 ```java
 @Component
@@ -226,13 +226,13 @@ public class ClientMetrics {
 }
 ```
 
-`ClientStatistics` là một dependency được inject và được giữ trong field. Tránh tạo nguồn dữ liệu tạm thời trong constructor rồi bỏ tham chiếu sau khi đăng ký meter. Micrometer function-tracking meters có thể giữ tham chiếu yếu đến đối tượng được theo dõi; chủ sở hữu ứng dụng nên giữ tham chiếu mạnh để nguồn không bị garbage collector thu hồi ngoài ý muốn.
+`ClientStatistics` is an injected dependency held in a field. Avoid creating a temporary data source inside a constructor and dropping the reference after registering the meter. Micrometer function-tracking meters may hold a weak reference to the observed object; the application owner should keep a strong reference so the source is not unexpectedly reclaimed by the garbage collector.
 
-Nếu nguồn dữ liệu bị thay thế khi reconnect hoặc refresh client, hãy xác định rõ liệu meter có tiếp tục theo dõi cùng một bộ đếm tích lũy hay không. Nếu nguồn mới bắt đầu từ 0 nhưng cùng tên và tag vẫn được xem là cùng chuỗi, đó là một lần reset. Có thể cần quản lý lifecycle và identity meter phù hợp thay vì âm thầm đổi object bên dưới.
+If the data source is replaced on client reconnect or refresh, determine explicitly whether the meter should continue tracking the same cumulative counter. If the new source starts from 0 while the same name and tags are still treated as the same series, that constitutes a reset. You may need to manage meter lifecycle and identity appropriately rather than silently swapping the underlying object.
 
-## 8. Kiểm thử FunctionCounter với SimpleMeterRegistry
+## 8. Testing FunctionCounter with SimpleMeterRegistry
 
-Unit test có thể tạo một nguồn tích lũy giả, đăng ký FunctionCounter và xác minh giá trị được đọc từ nguồn tại thời điểm kiểm tra:
+A unit test can create a mock cumulative source, register a FunctionCounter, and verify the value read from the source at test time:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -264,59 +264,59 @@ class FunctionCounterTest {
 }
 ```
 
-Test xác minh meter đọc giá trị nguồn mới nhất mà không cần gọi phương thức tăng trên FunctionCounter. Nguồn `AtomicLong` chỉ tăng nên đáp ứng hợp đồng đơn điệu.
+The test verifies that the meter reads the latest source value without needing to call an increment method on FunctionCounter. The `AtomicLong` source only increases, satisfying the monotonicity contract.
 
-Có thể bổ sung kiểm thử ở lớp adapter để xác nhận getter của thư viện trả về tổng tích lũy, không phải số lượng hiện tại hoặc số liệu theo cửa sổ. Với nguồn có nhiều luồng cập nhật, hãy dùng kiểu dữ liệu thread-safe mà thư viện hỗ trợ và kiểm tra rằng giá trị không bị giảm ngoài dự kiến.
+Additional tests can be added at the adapter layer to confirm the library's getter returns a cumulative total rather than a current count or windowed metric. For sources updated by multiple threads, use a thread-safe data type supported by the library and verify that the value does not decrease unexpectedly.
 
-Không cần viết test chủ động reset nguồn rồi mong FunctionCounter hoạt động như một gauge. Thay vào đó, hãy kiểm tra adapter chỉ sử dụng nguồn có semantics tích lũy và ghi nhận các điều kiện reset của thư viện.
+Do not write tests that deliberately reset the source and expect FunctionCounter to behave like a gauge. Instead, test that the adapter only uses a source with cumulative semantics and document the library's reset conditions.
 
-## 9. Đọc FunctionCounter trong Prometheus
+## 9. Reading FunctionCounter in Prometheus
 
-Với Prometheus registry, FunctionCounter được xuất như một counter theo quy ước đặt tên của registry. Ví dụ meter `app.cache.hits` có thể xuất thành:
+With a Prometheus registry, FunctionCounter is exported as a counter following the registry's naming convention. For example, the meter `app.cache.hits` may be exported as:
 
 ```text
 app_cache_hits_total
 ```
 
-Tên thực tế cần được xác nhận ở endpoint `/actuator/prometheus`, vì naming convention và phiên bản registry có thể ảnh hưởng tên cuối cùng.
+The actual name should be confirmed at the `/actuator/prometheus` endpoint, because the naming convention and registry version can affect the final name.
 
-Để xem tốc độ tăng trung bình mỗi giây trong 5 phút:
+To view the average rate of increase per second over 5 minutes:
 
 ```promql
 rate(app_cache_hits_total[5m])
 ```
 
-Để xem tổng số hit tăng thêm trong 15 phút:
+To view the total increase in hits over 15 minutes:
 
 ```promql
 increase(app_cache_hits_total[15m])
 ```
 
-`rate()` và `increase()` được thiết kế cho counter tích lũy và có thể xử lý reset counter do tiến trình khởi động lại theo semantics Prometheus. Nếu nguồn giảm vì ứng dụng tự reset trong cùng vòng đời, kết quả vẫn có thể gây khó hiểu; đừng dựa vào khả năng xử lý reset của backend để thay thế hợp đồng đơn điệu của FunctionCounter.
+`rate()` and `increase()` are designed for cumulative counters and can handle counter resets caused by process restarts under Prometheus semantics. If the source decreases because the application resets it within the same lifecycle, the results can still be confusing; do not rely on the backend's reset handling as a substitute for FunctionCounter's monotonicity contract.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-- **Dùng FunctionCounter cho giá trị có thể giảm:** số request đang xử lý hoặc queue depth phải là Gauge.
-- **Dùng FunctionCounter dù không có nguồn tích lũy sẵn:** nếu ứng dụng tự kiểm soát sự kiện, Counter thường rõ ràng hơn.
-- **Gọi increment trên FunctionCounter:** meter chỉ đọc nguồn; hãy cập nhật đối tượng nguồn.
-- **Dùng getter trả về số liệu trong cửa sổ:** số liệu theo cửa sổ có thể giảm khi mẫu cũ hết hạn.
-- **Reset nguồn trong cùng vòng đời:** phá vỡ tính đơn điệu và làm rate/increase khó diễn giải.
-- **Không giữ nguồn sống:** nguồn bị thu hồi có thể khiến meter không còn đọc được giá trị mong muốn.
-- **Getter thực hiện I/O:** làm chậm scrape và tạo tải phụ lên database hoặc dịch vụ khác.
-- **Gắn tag động:** mỗi ID tạo thêm meter identity và làm cardinality tăng nhanh.
-- **Nhầm giá trị hiện tại với tổng tích lũy:** tên getter có chữ `count` không bảo đảm nó là counter monotonic.
+- **Using FunctionCounter for values that can decrease:** in-flight requests or queue depth must be a Gauge.
+- **Using FunctionCounter when no cumulative source already exists:** if the application controls the events itself, Counter is usually clearer.
+- **Calling increment on FunctionCounter:** the meter only reads the source; update the source object instead.
+- **Using a getter that returns a windowed metric:** windowed metrics can decrease as old samples expire.
+- **Resetting the source within the same lifecycle:** breaks monotonicity and makes rate/increase hard to interpret.
+- **Not keeping the source alive:** a reclaimed source can prevent the meter from reading the expected value.
+- **Getter performing I/O:** slows down scrapes and puts extra load on databases or other services.
+- **Attaching dynamic tags:** each ID creates another meter identity and causes cardinality to grow rapidly.
+- **Confusing current values with cumulative totals:** a getter name containing `count` does not guarantee it is a monotonic counter.
 
-## 11. Checklist chọn và triển khai FunctionCounter
+## 11. Checklist for choosing and implementing FunctionCounter
 
-- [ ] Nguồn dữ liệu đã có một giá trị đếm tích lũy.
-- [ ] Giá trị nguồn không giảm trong vòng đời của meter.
-- [ ] Getter trả về tổng tích lũy, không phải trạng thái hiện tại hoặc số liệu theo cửa sổ.
-- [ ] Nếu ứng dụng tự ghi nhận sự kiện, đã cân nhắc dùng `Counter` trực tiếp.
-- [ ] Nguồn dữ liệu được giữ sống bởi bean hoặc chủ sở hữu có vòng đời rõ ràng.
-- [ ] Getter nhanh, thread-safe và không thực hiện I/O.
-- [ ] Tag có cardinality hữu hạn và ổn định.
-- [ ] Hành vi reset khi tiến trình hoặc nguồn khởi động lại đã được hiểu.
-- [ ] Unit test xác minh FunctionCounter đọc đúng giá trị nguồn bằng `SimpleMeterRegistry`.
-- [ ] Endpoint export và truy vấn backend dùng đúng tên counter thực tế.
+- [ ] The data source already has a cumulative count value.
+- [ ] The source value does not decrease during the meter's lifecycle.
+- [ ] The getter returns a cumulative total, not current state or a windowed metric.
+- [ ] If the application records events itself, using `Counter` directly has been considered.
+- [ ] The data source is kept alive by a bean or an owner with a clear lifecycle.
+- [ ] The getter is fast, thread-safe, and performs no I/O.
+- [ ] Tags have finite and stable cardinality.
+- [ ] Reset behavior when the process or source restarts is understood.
+- [ ] Unit tests verify FunctionCounter reads the source value accurately using `SimpleMeterRegistry`.
+- [ ] Export endpoints and backend queries use the actual exported counter name.
 
-`FunctionCounter` phù hợp khi một thành phần khác đã sở hữu tổng sự kiện tích lũy và Micrometer chỉ cần quan sát giá trị đó. Hợp đồng không giảm giúp backend diễn giải số liệu như counter, tính tốc độ tăng và phát hiện reset đúng cách. Nếu giá trị nguồn có thể giảm, hãy chọn `Gauge`; nếu ứng dụng tự kiểm soát sự kiện, hãy cân nhắc `Counter` thông thường.
+`FunctionCounter` is suitable when another component already owns a cumulative event total and Micrometer only needs to observe that value. The non-decreasing contract allows the backend to interpret the metric as a counter, compute growth rates, and detect resets properly. If the source value can decrease, choose a `Gauge`; if the application controls events directly, consider a standard `Counter`.

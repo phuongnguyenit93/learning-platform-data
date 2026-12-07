@@ -1,31 +1,31 @@
-# Nhiều tác vụ đồng thời dùng chung một LongTaskTimer
+# Multiple Concurrent Tasks Sharing One LongTaskTimer
 
-Micrometer LongTaskTimer được thiết kế để quan sát những thao tác có thể chạy lâu và cần biết chúng vẫn đang hoạt động trong lúc hệ thống giám sát lấy mẫu. Khi nhiều tác vụ cùng loại chạy đồng thời, ứng dụng có thể đăng ký một LongTaskTimer dùng chung và gọi start() riêng cho từng lần thực thi.
+Micrometer LongTaskTimer is designed to observe operations that may run for a long time and need to be known as still active when the monitoring system samples them. When multiple tasks of the same type run concurrently, the application can register a single shared LongTaskTimer and call `start()` separately for each execution.
 
-Mỗi lần start() trả về một Sample độc lập. Sample đó đại diện cho một lần chạy cụ thể và phải được stop() khi chính lần chạy đó kết thúc. Nhờ vậy, một meter có thể theo dõi nhiều tác vụ đồng thời mà không cần tạo meter riêng cho từng task, cũng không cần đưa task ID vào tag.
+Each call to `start()` returns an independent Sample. That Sample represents one specific run and must be `stop()`-ed when that exact run finishes. Thus, one meter can track many concurrent tasks without needing to create a separate meter per task or put task IDs in tags.
 
-## 1. LongTaskTimer đo điều gì?
+## 1. What Does LongTaskTimer Measure?
 
-Timer thông thường ghi nhận thời lượng khi thao tác hoàn tất. Nếu một request chạy trong 30 giây nhưng chưa kết thúc, Timer chưa ghi nhận lần thực thi đó cho đến khi nó hoàn tất.
+A regular Timer records duration when the operation finishes. If a request runs for 30 seconds and has not yet ended, the Timer does not record that execution until it completes.
 
-LongTaskTimer cung cấp góc nhìn khác: nó theo dõi các tác vụ đang hoạt động và thời lượng của chúng ngay trong khi tác vụ chưa kết thúc. Các thông tin thường được quan tâm gồm:
+LongTaskTimer provides a different perspective: it tracks active tasks and their durations while the tasks have not yet finished. Common metrics of interest include:
 
-- Số tác vụ hiện đang hoạt động.
-- Tổng thời gian đã trôi qua của các tác vụ đang hoạt động.
-- Thời gian của tác vụ đang hoạt động lâu nhất.
+- Number of currently active tasks.
+- Total elapsed time of active tasks.
+- Duration of the longest currently active task.
 
-Ví dụ, một service tạo báo cáo có thể chạy nhiều báo cáo cùng lúc. Trong khi chúng đang chạy, dashboard cần biết hiện có bao nhiêu báo cáo hoạt động và báo cáo nào đã chạy quá lâu. LongTaskTimer phù hợp với câu hỏi này.
+For example, a report-generation service may run multiple reports at the same time. While they are running, the dashboard needs to know how many reports are currently active and whether any report has been running too long. LongTaskTimer fits this question.
 
-LongTaskTimer không lưu lịch sử đầy đủ của từng task đã hoàn tất. Khi Sample được stop(), task đó không còn thuộc nhóm active task. Nếu cần thống kê phân phối thời gian của các lần hoàn tất, hãy ghi thêm Timer thông thường.
+LongTaskTimer does not retain a full history of each completed task. Once a Sample is `stop()`-ed, that task no longer belongs to the active task group. If you need duration distribution statistics for completed runs, record a regular Timer as well.
 
-## 2. Một LongTaskTimer có thể theo dõi nhiều tác vụ
+## 2. One LongTaskTimer Can Track Multiple Tasks
 
-LongTaskTimer là meter được đăng ký vào MeterRegistry. Nó có thể nhận nhiều lần start() cùng lúc. Mỗi lần gọi tạo một Sample riêng, cho phép các tác vụ bắt đầu và kết thúc độc lập.
+LongTaskTimer is a meter registered in the MeterRegistry. It can accept multiple concurrent `start()` calls. Each call creates a dedicated Sample, allowing tasks to start and finish independently.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
-                    Một LongTaskTimer đã đăng ký
+                    One Registered LongTaskTimer
                                |
                 +--------------+--------------+
                 |              |              |
@@ -39,44 +39,44 @@ Có thể hình dung:
                 |              |              |
                 +--------------+--------------+
                                |
-                    active task count giảm
+                    active task count decreases
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 LongTaskTimer reportTimer = LongTaskTimer.builder("reports.execution")
-    .description("Các tác vụ tạo báo cáo đang chạy")
+    .description("Currently running report generation tasks")
     .register(registry);
 
 LongTaskTimer.Sample first = reportTimer.start();
 LongTaskTimer.Sample second = reportTimer.start();
 
 try {
-    // Hai tác vụ có thể tiếp tục chạy đồng thời.
+    // Two tasks can continue running concurrently.
 } finally {
     first.stop();
     second.stop();
 }
 ~~~
 
-Hai Sample đại diện cho hai lần thực thi khác nhau. Khi một Sample dừng, Sample còn lại vẫn tiếp tục được theo dõi. Không cần đăng ký meter mới cho mỗi lần chạy.
+The two Samples represent two different executions. When one Sample stops, the other Sample continues to be tracked. There is no need to register a new meter for each run.
 
-### Phân biệt meter dùng chung và Sample riêng
+### Distinguishing the Shared Meter from an Individual Sample
 
-| Đối tượng | Vòng đời | Trách nhiệm |
+| Object | Lifecycle | Responsibility |
 |---|---|---|
-| LongTaskTimer | Thường theo vòng đời ứng dụng hoặc bean | Định nghĩa meter và tập tag ổn định |
-| Sample | Theo một lần thực thi | Bắt đầu và kết thúc phép đo của task đó |
-| MeterRegistry | Theo vòng đời cấu hình metrics | Quản lý meter và xuất số liệu |
+| LongTaskTimer | Usually application or bean lifecycle | Defines the meter and stable tag set |
+| Sample | Scoped to a single execution | Starts and stops the measurement of that task |
+| MeterRegistry | Metrics configuration lifecycle | Manages meters and exports metrics |
 
-Đây là nguyên tắc quan trọng khi thiết kế instrumentation đồng thời: dùng chung meter, giữ Sample riêng cho từng lần thực thi.
+This is a key principle when designing concurrent instrumentation: share the meter, keep the Sample per execution.
 
-Không lưu Sample đang chạy vào một field dùng chung rồi để mọi task cùng stop field đó. Một task có thể dừng Sample của task khác, khiến active count và duration bị sai. Mỗi lần gọi phải giữ Sample cục bộ trong stack hoặc trong context riêng của chính tác vụ.
+Do not store an active Sample in a shared field and let every task stop that field. One task could stop another task's Sample, corrupting active count and duration. Each invocation must hold its Sample locally on the stack or in a dedicated context belonging to that task.
 
-## 3. Đăng ký meter một lần, gọi start() cho từng lần chạy
+## 3. Register the Meter Once, Call start() for Each Run
 
-Một lớp metrics có thể giữ một LongTaskTimer làm field và cung cấp phương thức bao quanh công việc:
+A metrics class can hold a LongTaskTimer as a field and provide wrapper methods around the work:
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -91,7 +91,7 @@ public class ReportMetrics {
 
     public ReportMetrics(MeterRegistry registry) {
         this.reportTimer = LongTaskTimer.builder("reports.execution")
-            .description("Các tác vụ tạo báo cáo đang chạy")
+            .description("Currently running report generation tasks")
             .tag("operation", "generate")
             .register(registry);
     }
@@ -107,16 +107,16 @@ public class ReportMetrics {
 }
 ~~~
 
-Mỗi lần gọi track():
+Each call to `track()`:
 
-1. Lấy một Sample mới từ cùng LongTaskTimer.
-2. Thực thi công việc.
-3. Dừng đúng Sample đó trong finally.
-4. Trả lại kết quả hoặc truyền tiếp exception của công việc.
+1. Obtains a new Sample from the same LongTaskTimer.
+2. Executes the work.
+3. Stops that exact Sample in `finally`.
+4. Returns the result or propagates the work's exception.
 
-Cấu trúc try/finally bảo đảm Sample được dừng dù tác vụ kết thúc bình thường hay ném exception. Nếu không dừng Sample, meter sẽ tiếp tục xem task đó là đang hoạt động và duration vẫn tăng trong những lần scrape tiếp theo.
+The `try/finally` structure guarantees the Sample is stopped whether the task completes normally or throws an exception. If the Sample is not stopped, the meter continues to treat the task as active and its duration keeps increasing in subsequent scrapes.
 
-Với thao tác không trả về kết quả, có thể cung cấp overload nhận Runnable:
+For operations that do not return a value, you can provide an overload accepting `Runnable`:
 
 ~~~java
 public void track(Runnable operation) {
@@ -129,13 +129,13 @@ public void track(Runnable operation) {
 }
 ~~~
 
-Hai overload này là các phương thức tiện ích của lớp ứng dụng. Điều quan trọng là Sample được tạo trong từng lời gọi và chỉ được dừng trong chính lời gọi đó.
+These two overloads are convenience methods of the application class. What matters is that the Sample is created inside each call and stopped only within that same call.
 
-## 4. Nhiều thread cùng gọi một meter
+## 4. Multiple Threads Calling One Meter
 
-LongTaskTimer được thiết kế để ghi nhận nhiều tác vụ đang hoạt động. Nhiều thread có thể cùng gọi start() trên cùng meter và nhận các Sample riêng.
+LongTaskTimer is designed to record multiple active tasks. Multiple threads can call `start()` concurrently on the same meter and receive separate Samples.
 
-Ví dụ có ba worker:
+Example with three workers:
 
 ~~~java
 public void generateReport(ReportRequest request) {
@@ -148,19 +148,19 @@ public void generateReport(ReportRequest request) {
 }
 ~~~
 
-Nếu ba thread cùng thực thi generateReport():
+If three threads execute `generateReport()` concurrently:
 
-- LongTaskTimer chỉ được đăng ký một lần.
-- Mỗi thread có một Sample riêng.
-- activeTasks() phản ánh số Sample đang hoạt động.
-- Khi một thread kết thúc, chỉ Sample của thread đó bị dừng.
-- Các task còn lại vẫn được tính trong active duration.
+- LongTaskTimer is registered only once.
+- Each thread has its own Sample.
+- `activeTasks()` reflects the number of active Samples.
+- When one thread finishes, only that thread's Sample is stopped.
+- The remaining tasks continue to be included in active duration.
 
-Không cần synchronized toàn bộ phần công việc chỉ để cập nhật LongTaskTimer. Registry và implementation của meter quản lý việc ghi nhận đồng thời. Tuy nhiên, trạng thái nghiệp vụ mà task sử dụng vẫn cần cơ chế đồng bộ riêng nếu có chia sẻ dữ liệu mutable.
+There is no need to synchronize the entire piece of work just to update LongTaskTimer. The registry and meter implementation handle concurrent recording. However, any business state used by the tasks still needs its own synchronization mechanism if mutable data is shared.
 
-### Tránh tạo meter theo từng task
+### Avoid Creating a Meter per Task
 
-Không làm như sau:
+Do not do the following:
 
 ~~~java
 public void generateReport(String reportId) {
@@ -177,9 +177,9 @@ public void generateReport(String reportId) {
 }
 ~~~
 
-Cách này đưa report ID vào tag và tạo time series theo từng báo cáo. Khi số báo cáo tăng, cardinality tăng theo. Ngoài ra, meter được đăng ký lặp lại trong đường xử lý nghiệp vụ.
+This approach puts the report ID in a tag and creates a time series per report. As the number of reports grows, cardinality grows with it. In addition, the meter is repeatedly registered on the business execution path.
 
-Hãy đăng ký meter với tag có tập giá trị hữu hạn, chẳng hạn loại công việc hoặc nhóm worker:
+Register the meter with tags that have a bounded set of values, such as work type or worker pool:
 
 ~~~java
 LongTaskTimer.builder("reports.execution")
@@ -187,11 +187,11 @@ LongTaskTimer.builder("reports.execution")
     .register(registry);
 ~~~
 
-Nếu cần phân biệt nhiều nhóm tác vụ, có thể dùng nhiều giá trị tag ổn định như monthly, daily hoặc export. Không dùng ID duy nhất của từng lần chạy làm tag.
+If you need to distinguish multiple task groups, use multiple stable tag values such as `monthly`, `daily`, or `export`. Do not use per-run unique IDs as tags.
 
-## 5. Tích hợp với Executor và tác vụ bất đồng bộ
+## 5. Integrating with Executor and Asynchronous Tasks
 
-Khi dùng ExecutorService, cần xác định chính xác thời điểm bắt đầu đo. Nếu muốn đo thời gian task thực sự được thực thi, hãy gọi start() bên trong Runnable hoặc Callable, sau khi worker bắt đầu chạy.
+When using `ExecutorService`, determine the exact point to start measuring. If you want to measure the time the task is actually executing, call `start()` inside the `Runnable` or `Callable`, after the worker begins running.
 
 ~~~java
 public Future<Report> submitReport(ReportRequest request) {
@@ -206,24 +206,24 @@ public Future<Report> submitReport(ReportRequest request) {
 }
 ~~~
 
-Cách này chỉ tính thời gian thực thi trên worker. Khoảng thời gian task nằm trong queue trước khi worker nhận nó không nằm trong LongTaskTimer.
+This counts only execution time on the worker. The time the task spends sitting in the queue before a worker picks it up is not included in LongTaskTimer.
 
-Nếu muốn quan sát cả thời gian chờ trong queue và thời gian thực thi, hãy đo riêng hai giai đoạn:
+If you want to observe both queue wait time and execution time, measure the two stages separately:
 
-- Thời gian chờ: ghi nhận từ lúc submit đến lúc worker bắt đầu bằng Timer hoặc một metric phù hợp.
-- Thời gian thực thi dài: dùng LongTaskTimer từ lúc worker bắt đầu đến lúc hoàn tất.
+- Wait time: record from submission to when the worker starts using a Timer or an appropriate metric.
+- Long execution time: use LongTaskTimer from when the worker starts until completion.
 
-Không gộp hai đại lượng khác nhau vào một meter nếu dashboard cần phân biệt queue saturation với thời gian xử lý thực tế.
+Do not merge two different quantities into a single meter if the dashboard needs to distinguish queue saturation from actual processing time.
 
-### Task bị từ chối trước khi chạy
+### Tasks Rejected Before Execution
 
-Nếu executor từ chối task trước khi Runnable bắt đầu, Sample chưa được tạo nên không có active task nào cần stop. Nếu ứng dụng tạo Sample ở thời điểm submit, task bị từ chối có thể khiến Sample không bao giờ được dừng.
+If the executor rejects a task before the `Runnable` starts, no Sample has been created, so there is no active task to stop. If the application creates a Sample at submission time, a rejected task can leave a Sample that is never stopped.
 
-Đây là một lý do quan trọng để bắt đầu đo tại điểm task thực sự được thực thi khi mục tiêu là theo dõi active work.
+This is an important reason to start measuring at the point where the task actually executes when the goal is to track active work.
 
-### Task bị hủy khi đang chạy
+### Tasks Cancelled While Running
 
-Nếu task đang chạy bị interrupt hoặc hủy, phần xử lý cần thoát qua finally để Sample được stop. Không dựa vào việc Future.cancel() tự động dừng Sample vì Future không biết Sample nào đang được dùng.
+If a running task is interrupted or cancelled, processing must exit through `finally` so the Sample is stopped. Do not rely on `Future.cancel()` automatically stopping the Sample, because the Future does not know which Sample is in use.
 
 ~~~java
 Future<?> future = executor.submit(() -> {
@@ -235,16 +235,16 @@ Future<?> future = executor.submit(() -> {
     }
 });
 
-// Nếu hủy task đang chạy, code trong task cần phản ứng với interrupt
-// và đi qua finally để đóng Sample.
+// If cancelling a running task, code inside the task must respond to interrupt
+// and go through finally to close the Sample.
 future.cancel(true);
 ~~~
 
-Nếu task bỏ qua interrupt và tiếp tục chạy, Sample vẫn còn active cho đến khi phương thức thực sự kết thúc. Điều này phản ánh đúng thực tế: tác vụ vẫn đang tiêu thụ tài nguyên.
+If the task ignores interrupts and keeps running, the Sample remains active until the method actually finishes. This reflects reality: the task is still consuming resources.
 
-## 6. Theo dõi nhiều loại tác vụ bằng tag có kiểm soát
+## 6. Tracking Multiple Task Types with Controlled Tags
 
-Một LongTaskTimer có thể đo tất cả task cùng loại. Nếu cần phân nhóm theo loại công việc, đăng ký meter riêng theo một tập tag nhỏ:
+A single LongTaskTimer can measure all tasks of the same kind. If you need to group by job type, register separate meters using a small set of tags:
 
 ~~~java
 private final LongTaskTimer monthlyReportTimer;
@@ -261,9 +261,9 @@ public ReportMetrics(MeterRegistry registry) {
 }
 ~~~
 
-Mỗi meter có định danh khác nhau do tag value khác nhau. Các lần chạy cùng loại dùng chung meter tương ứng nhưng vẫn có Sample riêng.
+Each meter has a different identity due to different tag values. Runs of the same type share their corresponding meter while still keeping separate Samples.
 
-Có thể chọn timer theo enum hoặc map có tập key cố định. Tránh tạo meter theo chuỗi đầu vào tùy ý:
+You can select the timer using an enum or a map with a fixed set of keys. Avoid creating meters from arbitrary input strings:
 
 ~~~java
 private LongTaskTimer timerFor(ReportType type) {
@@ -274,11 +274,11 @@ private LongTaskTimer timerFor(ReportType type) {
 }
 ~~~
 
-Tag có thể dùng cho operation, worker pool hoặc loại tác vụ khi tập giá trị nhỏ và ổn định. Không dùng task ID, user ID, file name hoặc nội dung request.
+Tags can be used for operation, worker pool, or task type when the value set is small and stable. Do not use task ID, user ID, filename, or request content.
 
-## 7. Đọc active count và active duration
+## 7. Reading Active Count and Active Duration
 
-LongTaskTimer cung cấp các giá trị để quan sát tác vụ đang chạy:
+LongTaskTimer provides values for observing running tasks:
 
 ~~~java
 long active = reportTimer.activeTasks();
@@ -288,29 +288,29 @@ double longestActiveSeconds =
     reportTimer.max(TimeUnit.SECONDS);
 ~~~
 
-Các giá trị này có ý nghĩa khác nhau:
+These values have distinct meanings:
 
-- activeTasks(): số tác vụ đang hoạt động tại thời điểm đọc.
-- duration(unit): tổng thời lượng đã trôi qua của các tác vụ hiện đang hoạt động.
-- max(unit): thời lượng của tác vụ đang hoạt động lâu nhất.
+- `activeTasks()`: number of active tasks at the time of reading.
+- `duration(unit)`: total elapsed duration of currently active tasks.
+- `max(unit)`: duration of the longest currently active task.
 
-Giả sử có ba tác vụ đang hoạt động lần lượt 10, 20 và 30 giây:
+Suppose three tasks are active for 10, 20, and 30 seconds respectively:
 
-| Số đo | Giá trị |
+| Measurement | Value |
 |---|---:|
 | Active tasks | 3 |
-| Tổng active duration | 60 giây |
-| Longest active duration | 30 giây |
+| Total active duration | 60 seconds |
+| Longest active duration | 30 seconds |
 
-Khi tác vụ 30 giây kết thúc, active count còn 2, tổng active duration chỉ còn tổng thời gian hiện tại của hai task còn lại, và max phản ánh task đang hoạt động lâu nhất trong nhóm còn lại.
+When the 30-second task finishes, the active count becomes 2, total active duration holds only the current sum of the remaining two tasks, and `max` reflects the longest active task among those remaining.
 
-Các giá trị này không phải tổng thời lượng của mọi task kể từ khi ứng dụng khởi động. Sample đã stop không còn nằm trong active duration. Nếu cần thống kê lịch sử thời lượng hoàn tất, hãy kết hợp Timer thông thường.
+These values are not the total duration of every task since application startup. Stopped Samples are no longer part of active duration. If you need historical completion duration statistics, combine it with a regular Timer.
 
-## 8. Kết hợp LongTaskTimer và Timer
+## 8. Combining LongTaskTimer and Timer
 
-LongTaskTimer trả lời câu hỏi “hiện tại có tác vụ nào còn chạy và đã chạy bao lâu?”. Timer trả lời câu hỏi “các lần thực thi đã hoàn tất mất bao lâu?”.
+LongTaskTimer answers the question "which tasks are still running right now and how long have they been running?". Timer answers the question "how long did completed executions take?".
 
-Có thể ghi cả hai trên cùng một thao tác:
+Both can be recorded on the same operation:
 
 ~~~java
 private final MeterRegistry registry;
@@ -320,11 +320,11 @@ private final Timer completedReportTimer;
 public ReportMetrics(MeterRegistry registry) {
     this.registry = registry;
     activeReportTimer = LongTaskTimer.builder("reports.execution.active")
-        .description("Các lần tạo báo cáo đang chạy")
+        .description("Currently running report generation tasks")
         .register(registry);
 
     completedReportTimer = Timer.builder("reports.execution.duration")
-        .description("Thời gian hoàn tất tạo báo cáo")
+        .description("Completion time for report generation")
         .register(registry);
 }
 
@@ -341,19 +341,19 @@ public Report generate(ReportRequest request) {
 }
 ~~~
 
-Trong ví dụ này, registry cần được giữ trong field để tạo Timer.Sample. Có thể thay cách tạo Timer.Sample bằng Timer.record(...) nếu không cần dùng cùng một ranh giới đo cho nhiều nhãn động.
+In this example, `registry` needs to be held in a field to create `Timer.Sample`. You can replace creating `Timer.Sample` with `Timer.record(...)` if you do not need to share the exact same measurement boundary for dynamic labels.
 
-Khi dùng cả hai, hãy xác định rõ:
+When using both, clearly define:
 
-- LongTaskTimer dùng để cảnh báo task đang chạy quá lâu hoặc có quá nhiều task cùng hoạt động.
-- Timer dùng để phân tích thời gian hoàn tất, throughput và histogram/percentile nếu được cấu hình.
-- Hai metric có tên riêng và mô tả riêng để tránh dashboard diễn giải nhầm.
+- LongTaskTimer is used to alert on tasks running too long or too many concurrent active tasks.
+- Timer is used to analyze completion times, throughput, and histograms/percentiles if configured.
+- The two metrics have separate names and descriptions so dashboards do not misinterpret them.
 
-Nếu chỉ quan tâm tác vụ ngắn và phân phối latency sau khi hoàn tất, Timer thường đủ. LongTaskTimer đặc biệt hữu ích cho công việc dài, streaming, batch, migration, export hoặc thao tác có thể kéo dài nhiều phút.
+If you only care about short tasks and post-completion latency distribution, Timer is usually enough. LongTaskTimer is particularly useful for long work, streaming, batch, migration, export, or operations that can take many minutes.
 
-## 9. Kiểm thử nhiều Sample đồng thời
+## 9. Testing Multiple Concurrent Samples
 
-Một kiểm thử quan trọng là chứng minh hai task có thể cùng hoạt động trên một LongTaskTimer và dừng độc lập. Có thể dùng CountDownLatch để điều khiển thứ tự, tránh phụ thuộc vào sleep.
+An important test is proving that two tasks can run concurrently on one LongTaskTimer and stop independently. You can use `CountDownLatch` to control ordering and avoid relying on `sleep`.
 
 ~~~java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -417,41 +417,40 @@ class ConcurrentLongTaskTimerTest {
 }
 ~~~
 
-Kiểm thử này xác minh:
+This test verifies:
 
-1. Hai task gọi start() trên cùng một meter.
-2. Khi cả hai đã bắt đầu, activeTasks() bằng 2.
-3. Khi mở latch, mỗi task stop Sample riêng của nó.
-4. Sau khi cả hai hoàn tất, activeTasks() trở về 0.
+1. Two tasks call `start()` on the same meter.
+2. Once both have started, `activeTasks()` equals 2.
+3. When the latch is released, each task stops its own Sample.
+4. After both complete, `activeTasks()` returns to 0.
 
-Trong test thật, nên kiểm thử thêm nhánh exception, interruption và cancellation. Mỗi đường kết thúc phải đi qua finally để không để lại Sample đang hoạt động.
+In real tests, also test exception, interruption, and cancellation paths. Every termination path must pass through `finally` so no active Sample is left behind.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-- **Tạo LongTaskTimer mới cho từng task:** làm tăng số meter và có thể gây cardinality cao. Đăng ký một meter cho mỗi loại tác vụ có tag ổn định.
-- **Dùng chung một Sample giữa nhiều task:** một task có thể stop nhầm phép đo của task khác. Mỗi lần start() cần giữ Sample riêng.
-- **Không gọi stop():** active task bị treo trong metrics và duration tiếp tục tăng.
-- **Gọi stop() nhiều lần hoặc từ nhiều callback:** làm vòng đời đo khó kiểm soát; chỉ một nơi chịu trách nhiệm kết thúc Sample.
-- **Start khi submit thay vì lúc thực thi:** số liệu bao gồm cả thời gian chờ queue dù mục tiêu chỉ là thời gian thực thi.
-- **Cho rằng cancel() tự stop Sample:** task phải thoát qua finally hoặc callback kết thúc có kiểm soát.
-- **Dùng LongTaskTimer để thay Timer:** LongTaskTimer không cung cấp lịch sử đầy đủ của các task đã hoàn tất.
-- **Gắn task ID vào tag:** tạo time series theo từng task và làm cardinality tăng.
-- **Dùng chung meter cho các loại công việc không cùng ngữ nghĩa:** dashboard khó giải thích; dùng tag có tập giá trị hữu hạn hoặc meter riêng.
-- **Chỉ kiểm thử một task:** bỏ sót lỗi chia sẻ Sample hoặc xử lý concurrency.
+- **Creating a new LongTaskTimer per task:** increases the number of meters and can cause high cardinality. Register one meter per task type with stable tags.
+- **Sharing a single Sample across multiple tasks:** one task may mistakenly stop another task's measurement. Each `start()` call must hold its own Sample.
+- **Not calling `stop()`:** active tasks get stuck in metrics and duration keeps increasing.
+- **Calling `stop()` multiple times or from multiple callbacks:** makes measurement lifecycle hard to control; only one place should be responsible for ending the Sample.
+- **Starting at submission instead of at execution:** metrics include queue wait time even when the goal is only execution time.
+- **Assuming `cancel()` automatically stops the Sample:** the task must exit through `finally` or a controlled completion callback.
+- **Using LongTaskTimer to replace Timer:** LongTaskTimer does not provide a complete history of finished tasks.
+- **Attaching task IDs to tags:** creates a time series per task and increases cardinality.
+- **Sharing one meter across work types without the same semantics:** dashboards become hard to explain; use tags with bounded values or separate meters.
+- **Testing only a single task:** misses Sample-sharing bugs or concurrency handling issues.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] LongTaskTimer được đăng ký một lần trong registry.
-- [ ] Mọi lần thực thi gọi start() để tạo Sample độc lập.
-- [ ] Sample được giữ riêng theo từng task hoặc invocation.
-- [ ] Sample được stop() trong finally trên mọi đường kết thúc.
-- [ ] Tác vụ bất đồng bộ bắt đầu đo tại đúng thời điểm thực thi.
-- [ ] Cancellation và interruption không làm rò rỉ Sample.
-- [ ] Tag chỉ dùng các chiều có cardinality thấp và ổn định.
-- [ ] Không tạo meter theo task ID hoặc dữ liệu request.
-- [ ] Dùng Timer riêng nếu cần lịch sử và phân phối thời gian hoàn tất.
-- [ ] Kiểm thử nhiều task cùng chạy và kết thúc độc lập.
-- [ ] Dashboard phân biệt active count, active duration và completed duration.
+- [ ] LongTaskTimer is registered once in the registry.
+- [ ] Every execution calls `start()` to create an independent Sample.
+- [ ] The Sample is kept per task or invocation.
+- [ ] The Sample is `stop()`-ed in `finally` on all termination paths.
+- [ ] Asynchronous tasks start measuring at the actual execution point.
+- [ ] Cancellation and interruption do not leak Samples.
+- [ ] Tags use only low-cardinality, stable dimensions.
+- [ ] Meters are not created by task ID or request data.
+- [ ] A separate Timer is used if history and completion duration distributions are needed.
+- [ ] Multiple concurrently running and independently finishing tasks are tested.
+- [ ] Dashboards distinguish active count, active duration, and completed duration.
 
-Khi nhiều tác vụ cùng loại chạy đồng thời, hãy dùng một LongTaskTimer đã đăng ký chung và tạo Sample riêng cho từng lần thực thi. Mỗi Sample phải được dừng đúng lúc, kể cả khi task lỗi hoặc bị hủy. Cách tổ chức này giữ số meter ổn định mà vẫn cho phép quan sát số lượng và thời gian của các tác vụ đang hoạt động.
-
+When multiple tasks of the same kind run concurrently, use one shared registered LongTaskTimer and create an independent Sample for each execution. Each Sample must be stopped at the right time, including when the task fails or is cancelled. This organization keeps the number of meters stable while still enabling observation of the count and duration of active tasks.

@@ -1,22 +1,22 @@
-# Giới hạn proxy, lời gọi nội bộ cùng đối tượng và phương thức không được chặn
+# Proxy Limitations, Same-Object Self-Invocation, and Unintercepted Methods
 
-## Annotation không tự động chặn mọi lời gọi method
+## Annotations Do Not Automatically Intercept Every Method Call
 
-Trong Spring Boot, Micrometer có thể ghi metrics bằng API trực tiếp như Counter và Timer, hoặc dùng annotation như **@Timed** và **@Counted** kết hợp AOP. Annotation giúp đặt instrumentation gần method nghiệp vụ, nhưng nó chỉ hoạt động khi lời gọi đi qua cơ chế chặn tương ứng.
+In Spring Boot, Micrometer can record metrics via direct APIs such as `Counter` and `Timer`, or using annotations like **@Timed** and **@Counted** combined with AOP. Annotations place instrumentation close to business methods, but they only work when calls pass through the corresponding interception mechanism.
 
-Spring AOP thường triển khai bằng **proxy** bao quanh Spring bean. Proxy nhận lời gọi từ bên ngoài, áp dụng advice/aspect rồi mới chuyển tiếp đến object đích. Nếu lời gọi không đi qua proxy, aspect không có cơ hội chạy dù method có annotation.
+Spring AOP is typically implemented via a **proxy** wrapping the Spring bean. The proxy receives external calls, applies advice/aspects, and then forwards execution to the target object. If a call does not pass through the proxy, the aspect has no opportunity to run even though the annotation is present on the method.
 
-Vì vậy, khi một method có @Timed nhưng không thấy Timer, hoặc @Counted nhưng count không tăng, cần kiểm tra đường đi của lời gọi và loại proxy trước khi kết luận Micrometer không hoạt động.
+Therefore, when a method has `@Timed` without producing a `Timer`, or `@Counted` without incrementing the count, inspect the call path and proxy type before concluding that Micrometer is broken.
 
-Bài học này thuộc module **OBSERVABILITY_INSTRUMENTATION_MICROMETER**, tập trung vào đo lường ứng dụng Java bằng meter có ngữ nghĩa rõ, tích hợp Spring Boot và kiểm thử instrumentation. Hiểu giới hạn proxy giúp tránh bỏ sót metrics, ghi trùng thời lượng hoặc tạo cảm giác rằng annotation đã bao phủ toàn bộ đường thực thi.
+This lesson belongs to the **OBSERVABILITY_INSTRUMENTATION_MICROMETER** module, focusing on instrumenting Java applications with semantically clear meters, Spring Boot integration, and testing instrumentation. Understanding proxy limitations helps avoid missing metrics, recording duplicate durations, or assuming annotations cover every execution path.
 
-## Spring AOP proxy hoạt động như thế nào?
+## How Do Spring AOP Proxies Work?
 
-### Lời gọi bên ngoài đi qua proxy
+### External Calls Pass Through the Proxy
 
-Giả sử Spring quản lý một bean có method được đánh dấu @Timed. Khi một component khác lấy bean từ ApplicationContext và gọi method, tham chiếu được inject thường là proxy. Proxy tìm các advisor/aspect phù hợp, chạy advice trước hoặc sau lời gọi, rồi chuyển tiếp đến target object.
+Suppose Spring manages a bean with a method annotated with `@Timed`. When another component retrieves that bean from the `ApplicationContext` and invokes the method, the injected reference is typically a proxy. The proxy locates matching advisors/aspects, runs advice before or after the call, and delegates to the target object.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
 Caller
@@ -36,28 +36,28 @@ Return result
 Advice records metric
 ~~~
 
-Với lời gọi đi qua proxy, aspect có thể đo thời gian method, ghi count hoặc áp dụng các hành vi AOP khác. Việc ghi metric phụ thuộc aspect được đăng ký, pointcut khớp method và registry được cung cấp đúng.
+For calls passing through the proxy, the aspect can time the method, record counts, or apply other AOP behavior. Metric recording depends on the aspect being registered, the pointcut matching the method, and the registry being wired properly.
 
-### Spring AOP chỉ chặn những join point mà proxy nhìn thấy
+### Spring AOP Only Intercepts Join Points Visible to the Proxy
 
-Spring AOP dựa trên proxy tập trung vào method execution trên Spring bean. Nó không tự động chặn mọi thao tác trong JVM.
+Proxy-based Spring AOP focuses on method executions on Spring beans. It does not automatically intercept every operation inside the JVM.
 
-Các trường hợp thường không được proxy-based Spring AOP chặn:
+Cases normally not intercepted by proxy-based Spring AOP:
 
-- Lời gọi nội bộ từ method này sang method khác trên cùng target object.
-- Lời gọi đến object được tạo trực tiếp bằng new, nằm ngoài Spring container.
-- Gọi constructor hoặc truy cập field.
-- Gọi static method.
-- Gọi private method qua this.
-- Method hoặc class không thể được proxy theo kiểu proxy đang dùng, ví dụ final class/method với CGLIB.
+- Internal calls from one method to another on the same target object.
+- Calls to objects instantiated directly with `new`, outside the Spring container.
+- Constructor invocations or field accesses.
+- `static` method calls.
+- `private` method calls via `this`.
+- Methods or classes that cannot be proxied under the active proxy type, such as `final` classes/methods with CGLIB.
 
-Điều quan trọng là phân biệt **method có annotation** với **method được gọi qua proxy**. Annotation chỉ cung cấp metadata cho aspect; nó không tự thay đổi cơ chế dispatch của Java.
+It is crucial to distinguish **a method having an annotation** from **a method being invoked through a proxy**. An annotation only supplies metadata to the aspect; it does not change Java's method dispatch mechanism.
 
-## Self-invocation: lời gọi nội bộ bỏ qua proxy
+## Self-Invocation: Internal Calls Bypass the Proxy
 
-### Vì sao this.inner() không chạy aspect?
+### Why Does `this.inner()` Not Trigger the Aspect?
 
-Xem ví dụ:
+Consider this example:
 
 ~~~java
 @Service
@@ -69,20 +69,20 @@ public class InvoiceService {
 
     @Timed("invoice.tax.calculation")
     public void calculateTax() {
-        // Tinh thue.
+        // Calculate tax.
     }
 }
 ~~~
 
-Nếu một bean khác gọi invoiceService.processInvoice() qua proxy, proxy chặn lời gọi processInvoice rồi chuyển đến target object. Bên trong target, lệnh calculateTax() tương đương this.calculateTax(). Lời gọi này diễn ra trực tiếp trên target object, không quay lại proxy.
+If another bean calls `invoiceService.processInvoice()` through the proxy, the proxy intercepts `processInvoice` and forwards to the target object. Inside the target, `calculateTax()` is equivalent to `this.calculateTax()`. That call occurs directly on the target object without routing back through the proxy.
 
-Kết quả là TimedAspect không nhìn thấy lời gọi calculateTax và meter invoice.tax.calculation không được ghi như mong đợi. Việc chuyển calculateTax thành public cũng không sửa được self-invocation; vấn đề nằm ở đường đi của lời gọi, không chỉ visibility.
+As a result, `TimedAspect` never sees the `calculateTax` call and the `invoice.tax.calculation` meter is not recorded as expected. Making `calculateTax` `public` does not fix self-invocation; the issue lies in the call path, not merely visibility.
 
-Nếu processInvoice cũng được đánh dấu @Timed và được gọi qua proxy, aspect của processInvoice vẫn có thể chạy. Chỉ lời gọi nội bộ calculateTax bị bỏ qua.
+If `processInvoice` is also annotated with `@Timed` and invoked through the proxy, the aspect for `processInvoice` can still run. Only the internal call to `calculateTax` is skipped.
 
-### Tách method được đo sang một Spring bean khác
+### Extracting Measured Methods to Another Spring Bean
 
-Cách rõ ràng nhất là đặt ranh giới instrumentation ở một bean riêng:
+The cleanest solution is to place the instrumentation boundary on a separate bean:
 
 ~~~java
 @Service
@@ -104,37 +104,37 @@ public class TaxCalculator {
 
     @Timed("invoice.tax.calculation")
     public void calculateTax() {
-        // Tinh thue.
+        // Calculate tax.
     }
 }
 ~~~
 
-InvoiceService gọi TaxCalculator qua bean được inject. Nếu TaxCalculator được Spring quản lý và đã được proxy, lời gọi calculateTax đi qua proxy nên TimedAspect có thể chặn.
+`InvoiceService` calls `TaxCalculator` through the injected bean. When `TaxCalculator` is Spring-managed and proxied, the `calculateTax` call passes through its proxy so `TimedAspect` can intercept it.
 
-Cách này cũng tạo ranh giới trách nhiệm rõ: InvoiceService điều phối quy trình; TaxCalculator thực hiện phép tính thuế; instrumentation gắn với lời gọi public giữa hai component.
+This also creates clear responsibility boundaries: `InvoiceService` orchestrates the workflow; `TaxCalculator` performs tax calculation; instrumentation sits on the public call between the two components.
 
-Không nên tách bean chỉ để thêm một annotation nếu việc tách làm mô hình nghiệp vụ khó hiểu. Nhưng khi hai thao tác có trách nhiệm độc lập và cần đo riêng, ranh giới bean thường là thiết kế dễ kiểm thử nhất.
+Do not split a bean solely to add an annotation if doing so makes the domain model confusing. However, when two operations have independent responsibilities and need separate measurement, a bean boundary is usually the most testable design.
 
-### Các cách khác và trade-off
+### Other Approaches and Trade-Offs
 
-Có một số cách xử lý self-invocation khác, nhưng cần cân nhắc:
+There are several other ways to handle self-invocation, each requiring careful consideration:
 
-| Cách | Cách hoạt động | Hạn chế |
+| Approach | How It Works | Limitations |
 |---|---|---|
-| Tách sang bean khác | Lời gọi đi qua Spring proxy của bean được inject | Có thể cần điều chỉnh ranh giới trách nhiệm |
-| Self-injection | Inject proxy của chính bean rồi gọi qua tham chiếu đó | Dễ tạo phụ thuộc vòng hoặc làm thiết kế khó hiểu |
-| AopContext.currentProxy() | Lấy proxy hiện tại rồi gọi method qua proxy | Cần expose proxy; phụ thuộc context AOP và làm code gắn chặt Spring |
-| AspectJ weaving | Weave aspect vào bytecode thay vì chỉ dựa vào proxy | Cấu hình, build/runtime và debug phức tạp hơn |
+| Extract to another bean | Calls pass through the injected bean's Spring proxy | May require adjusting responsibility boundaries |
+| Self-injection | Inject the bean's own proxy and call through that reference | Risks circular dependencies or confusing design |
+| `AopContext.currentProxy()` | Fetch the current proxy and invoke the method via the proxy | Requires exposing proxy; couples code tightly to Spring AOP context |
+| AspectJ weaving | Weaves aspects into bytecode instead of relying solely on proxies | More complex build/runtime configuration and debugging |
 
-Ưu tiên tách trách nhiệm thành bean khác khi phù hợp. Self-injection hoặc AopContext chỉ nên dùng khi có lý do thiết kế cụ thể và đã hiểu lifecycle proxy. Nếu cần chặn self-invocation, private method hoặc join point ngoài phạm vi proxy, cân nhắc AspectJ weaving thay vì kỳ vọng Spring proxy làm được.
+Prefer extracting responsibilities into another bean when appropriate. Self-injection or `AopContext` should only be used with a concrete design reason and solid understanding of proxy lifecycles. If you genuinely need to intercept self-invocation, `private` methods, or join points beyond proxy reach, consider AspectJ weaving rather than expecting Spring proxies to do it.
 
-## JDK dynamic proxy và CGLIB proxy
+## JDK Dynamic Proxies and CGLIB Proxies
 
-Spring AOP có thể dùng hai kiểu proxy chính. Kiểu proxy ảnh hưởng method nào có thể được gọi qua proxy.
+Spring AOP can use two primary proxy types. The proxy type determines which methods can be invoked through the proxy.
 
-### JDK dynamic proxy
+### JDK Dynamic Proxies
 
-JDK proxy tạo object proxy triển khai các interface mà target cung cấp. Caller thường tương tác qua interface.
+A JDK proxy creates a proxy object implementing the interfaces provided by the target. Callers typically interact through the interface.
 
 ~~~java
 public interface PaymentService {
@@ -147,30 +147,30 @@ public class DefaultPaymentService implements PaymentService {
     @Timed("payment.execute")
     @Override
     public void pay() {
-        // Xu ly thanh toan.
+        // Process payment.
     }
 }
 ~~~
 
-Với JDK dynamic proxy, lời gọi qua interface có thể đi qua proxy. Method chỉ tồn tại trên concrete class nhưng không có trong interface sẽ không được truy cập qua kiểu proxy interface đó.
+With JDK dynamic proxies, calls through the interface pass through the proxy. Methods that exist only on the concrete class and not on the interface cannot be accessed through that interface proxy type.
 
-Nếu code inject concrete implementation hoặc ép kiểu không phù hợp, có thể gặp lỗi kiểu dữ liệu hoặc vô tình gọi target thay vì proxy. Nên inject interface khi cấu hình dùng JDK proxy và xác minh kiểu bean thực tế.
+If code injects the concrete implementation or casts inappropriately, type errors can occur or calls might accidentally hit the target instead of the proxy. Inject interfaces when configured for JDK proxies and verify the actual bean type.
 
-### CGLIB class-based proxy
+### CGLIB Class-Based Proxies
 
-CGLIB tạo subclass của target class để override method và chèn advice. Cách này cho phép proxy bean không cần interface, nhưng có giới hạn của kế thừa Java:
+CGLIB creates a subclass of the target class to override methods and insert advice. This allows proxying beans without interfaces, but brings Java inheritance limitations:
 
-- Class final không thể được subclass.
-- Method final không thể bị override để chèn advice.
-- Private method không thể được override.
-- Static method không được dispatch đa hình như instance method nên không thể được chặn theo cách này.
-- Các ràng buộc visibility, package và module có thể ảnh hưởng khả năng override.
+- `final` classes cannot be subclassed.
+- `final` methods cannot be overridden to insert advice.
+- `private` methods cannot be overridden.
+- `static` methods are not dispatched polymorphically like instance methods and cannot be intercepted this way.
+- Visibility, package, and module constraints can affect overriding capability.
 
-Vì vậy, nếu dùng CGLIB, hãy ưu tiên class và method không final, với public method làm API chặn rõ ràng. Không dựa vào annotation trên private hoặc final method để tạo metrics.
+Therefore, when using CGLIB, prefer non-`final` classes and methods, with `public` methods acting as clear interception APIs. Do not rely on annotations placed on `private` or `final` methods to produce metrics.
 
-### Chọn proxy type trong Spring Boot
+### Choosing the Proxy Type in Spring Boot
 
-Spring Boot có cấu hình proxy-target-class để điều khiển kiểu proxy cho auto-proxying:
+Spring Boot provides the `proxy-target-class` setting to control the proxy type for auto-proxying:
 
 ~~~yaml
 spring:
@@ -178,23 +178,23 @@ spring:
     proxy-target-class: true
 ~~~
 
-Giá trị true yêu cầu class-based proxy trong các cơ chế auto-proxy tương ứng; false cho phép dùng JDK dynamic proxy khi bean có interface. Giá trị mặc định có thể phụ thuộc phiên bản và cấu hình, vì vậy hãy kiểm tra tài liệu Boot đang dùng và kiểu bean thực tế.
+Setting `true` requests class-based proxies in the corresponding auto-proxy mechanisms; `false` permits JDK dynamic proxies when the bean implements an interface. Defaults may depend on version and configuration, so check the documentation for your Boot version and inspect the actual bean type.
 
-Đổi proxy type không khắc phục self-invocation. Cả JDK proxy và CGLIB đều cần lời gọi đi qua proxy. CGLIB cũng không thể chặn private/final method theo cơ chế override.
+Changing the proxy type does not solve self-invocation. Both JDK proxies and CGLIB require calls to pass through the proxy. CGLIB also cannot intercept `private`/`final` methods via overriding.
 
-## Phương thức nào có thể được chặn?
+## Which Methods Can Be Intercepted?
 
-### Public method là ranh giới an toàn nhất
+### `public` Methods Are the Safest Boundary
 
-Với Spring AOP proxy, hãy đặt annotation trên method public được gọi từ bean khác. Điều này phù hợp với API nghiệp vụ và tránh nhiều khác biệt giữa JDK proxy, CGLIB và phiên bản framework.
+With Spring AOP proxies, place annotations on `public` methods invoked from other beans. This aligns with business APIs and avoids many differences across JDK proxies, CGLIB, and framework versions.
 
-Protected hoặc package-private method có thể được chặn trong một số cấu hình class-based proxy và phiên bản Spring, nhưng không phải lúc nào cũng có thể truy cập qua JDK interface proxy. Private method không thể được proxy theo cơ chế method override. Static method không phải instance method và không được chặn như một lời gọi proxy thông thường.
+`protected` or package-private methods may be intercepted in certain class-based proxy setups and Spring versions, but are not always accessible through JDK interface proxies. `private` methods cannot be proxied via method overriding. `static` methods are not instance methods and are not intercepted as ordinary proxy calls.
 
-Nếu method cần instrumentation là private helper, hãy cân nhắc đo method public bao quanh nó hoặc tách helper thành bean riêng nếu nó thực sự là một đơn vị nghiệp vụ độc lập.
+If a method needing instrumentation is a `private` helper, consider measuring the `public` method wrapping it or extracting the helper into a separate bean if it is truly an independent business unit.
 
-### Class hoặc method final
+### `final` Classes or Methods
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -202,22 +202,22 @@ public final class ReportService {
 
     @Timed("report.generate")
     public void generate() {
-        // Tao bao cao.
+        // Generate report.
     }
 }
 ~~~
 
-Với class-based proxy, class final không thể được subclass. Tương tự, method final không thể bị override. Nếu dự án dùng JDK proxy qua interface, class target có thể final trong một số trường hợp vì proxy không cần subclass target; tuy nhiên lời gọi vẫn phải qua interface proxy và method phải nằm trên interface.
+With class-based proxies, a `final` class cannot be subclassed. Likewise, a `final` method cannot be overridden. If the project uses JDK proxies via interfaces, the target class can be `final` in some cases because the proxy does not need to subclass the target; however, calls must still go through the interface proxy and the method must be declared on the interface.
 
-Không nên giải quyết bằng cách bỏ final một cách máy móc. Hãy chọn proxy model phù hợp với kiến trúc và xác định rõ method nào cần được chặn. Nếu thiết kế class final là yêu cầu quan trọng, có thể dùng interface proxy hoặc instrumentation khác phù hợp.
+Do not blindly remove `final` as a kneejerk fix. Choose a proxy model that fits your architecture and identify clearly which methods need interception. If keeping a class `final` is an important design requirement, use an interface proxy or another suitable form of instrumentation.
 
-## Cấu hình @Timed và TimedAspect
+## Configuring `@Timed` and `TimedAspect`
 
-### Đăng ký aspect
+### Registering the Aspect
 
-Annotation @Timed trong Micrometer cung cấp metadata cho TimedAspect. Trong cấu hình Spring AOP thông thường, cần đăng ký aspect bean và bảo đảm Spring AOP có mặt.
+Micrometer's `@Timed` annotation supplies metadata for `TimedAspect`. In standard Spring AOP configurations, register the aspect bean and ensure Spring AOP is present.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -226,9 +226,9 @@ dependencies {
 }
 ~~~
 
-Dependency management của Spring Boot nên quản lý phiên bản Micrometer tương thích. Nếu không dùng starter AOP, cần bảo đảm Spring AOP và thư viện AspectJ Weaver tương ứng đã có trên classpath.
+Spring Boot dependency management should manage compatible Micrometer versions. If you do not use the AOP starter, ensure Spring AOP and the corresponding AspectJ Weaver library are on the classpath.
 
-Đăng ký TimedAspect:
+Register `TimedAspect`:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -241,9 +241,9 @@ public class MetricsAopConfiguration {
 }
 ~~~
 
-Không giả định chỉ thêm annotation là aspect đã tự xuất hiện. Kiểm tra cấu hình auto-configuration của phiên bản dự án; nếu không có TimedAspect bean, đăng ký rõ ràng như ví dụ.
+Do not assume merely adding the annotation makes the aspect appear automatically. Check your project version's auto-configuration; if no `TimedAspect` bean exists, register it explicitly as shown.
 
-### Đặt annotation trên method public
+### Placing the Annotation on a `public` Method
 
 ~~~java
 @Service
@@ -259,13 +259,13 @@ public class PaymentService {
 }
 ~~~
 
-Khi bean được gọi từ một bean khác qua proxy, TimedAspect có thể ghi Timer cho lời gọi charge. value xác định tên meter; extraTags thêm các tag tĩnh. Chỉ dùng tag có tập giá trị hữu hạn; không đưa command ID, customer ID hoặc exception message vào tag.
+When the bean is called from another bean through its proxy, `TimedAspect` can record a `Timer` for the `charge` invocation. `value` sets the meter name; `extraTags` adds static tags. Use only tags with finite value sets; do not put command IDs, customer IDs, or exception messages into tags.
 
-@Timed không thay thế việc chọn ranh giới đo đúng. Nếu method chỉ submit công việc bất đồng bộ rồi trả về ngay, thời lượng method có thể khác thời gian xử lý hoàn tất. Hãy kiểm tra hỗ trợ asynchronous/reactive của đúng phiên bản Micrometer và cách trả về của method. Nếu cần đo đến lúc công việc thực sự hoàn tất, có thể dùng Timer.Sample trong callback hoặc instrumentation reactive chuyên dụng.
+`@Timed` does not substitute for picking the right measurement boundary. If a method only submits asynchronous work and returns immediately, method duration can differ from completion duration. Check asynchronous/reactive support in your exact Micrometer version and the method's return type. If you need to measure until the work truly finishes, use `Timer.Sample` in callbacks or dedicated reactive instrumentation.
 
-### @Counted và CountedAspect
+### `@Counted` and `CountedAspect`
 
-Tương tự, @Counted cần aspect hỗ trợ:
+Similarly, `@Counted` requires a supporting aspect:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -278,7 +278,7 @@ public class CountMetricsConfiguration {
 }
 ~~~
 
-Ví dụ method:
+Method example:
 
 ~~~java
 @Service
@@ -286,18 +286,18 @@ public class OrderService {
 
     @Counted("orders.submit.invocations")
     public void submit(OrderCommand command) {
-        // Xu ly don hang.
+        // Process order.
     }
 }
 ~~~
 
-CountedAspect đếm số lần method được gọi qua proxy theo cấu hình annotation. Nếu method được gọi nội bộ qua this.submit(...), lời gọi đó không đi qua proxy và có thể không được tính. Cũng cần xác định muốn đếm số lần gọi method hay số nghiệp vụ thành công; nếu chỉ muốn đếm thành công, có thể ghi Counter tại điểm xác nhận thành công thay vì dùng annotation bao quanh toàn method.
+`CountedAspect` counts how many times the method is invoked through the proxy according to annotation settings. If the method is called internally via `this.submit(...)`, that call bypasses the proxy and may not be counted. Also clarify whether you want to count method invocation attempts or successful business outcomes; if you only want successes, record a `Counter` at the point where success is confirmed rather than wrapping the whole method with an annotation.
 
-## Async và reactive: thời gian method không luôn là thời gian công việc
+## Async and Reactive: Method Duration Is Not Always Work Duration
 
-Một method có thể trả về CompletableFuture, Mono hoặc Flux. Khi đó method Java thường kết thúc trước khi công việc bất đồng bộ hoàn tất.
+A method may return `CompletableFuture`, `Mono`, or `Flux`. In those cases, the Java method often finishes before the asynchronous work completes.
 
-Ví dụ:
+Example:
 
 ~~~java
 public CompletableFuture<Result> processAsync() {
@@ -305,9 +305,9 @@ public CompletableFuture<Result> processAsync() {
 }
 ~~~
 
-Nếu aspect chỉ đo thời gian gọi method đến lúc trả về future, Timer sẽ phản ánh thời gian tạo/submit future chứ không phải thời gian doWork hoàn tất. Một số implementation của TimedAspect có hỗ trợ theo dõi completion cho kiểu trả về cụ thể, nhưng khả năng đó phụ thuộc phiên bản và loại asynchronous type.
+If an aspect only measures from method entry until returning the future, the `Timer` reflects future creation/submission time rather than `doWork` completion time. Some `TimedAspect` implementations support completion tracking for specific return types, but that capability depends on the version and asynchronous type.
 
-Với tác vụ cần đo chính xác đến completion, có thể đặt sample tại điểm bắt đầu và stop trong callback:
+For tasks needing measurement accurately until completion, start a sample at entry and stop it in the callback:
 
 ~~~java
 Timer.Sample sample = Timer.start(registry);
@@ -324,28 +324,28 @@ future.whenComplete((result, error) -> {
 });
 ~~~
 
-Ví dụ cần được điều chỉnh để bảo đảm callback chỉ hoàn tất sample một lần, tag outcome thuộc tập hữu hạn và sample gắn với đúng một lần thực thi. Với Reactor, nên ưu tiên Observation/reactive instrumentation có context propagation phù hợp; không giả định proxy đồng bộ có thể tự đo toàn bộ lifecycle của stream.
+Adjust this example to guarantee the callback finishes the sample once, `outcome` tags belong to a bounded set, and each sample maps to a single execution. For Reactor, prefer Observation/reactive instrumentation with proper context propagation; do not assume a synchronous proxy can automatically measure the full lifecycle of a stream.
 
-## Tại sao object tự tạo không được chặn?
+## Why Are Manually Created Objects Not Intercepted?
 
-Spring AOP chỉ tự động proxy các bean được quản lý trong ApplicationContext. Object được tạo trực tiếp:
+Spring AOP only automatically proxies beans managed within the `ApplicationContext`. Objects instantiated directly:
 
 ~~~java
 PaymentService service = new PaymentService();
 service.charge(command);
 ~~~
 
-không đi qua proxy do Spring tạo. Annotation trên method không có tác dụng AOP trong trường hợp này, trừ khi ứng dụng tự tạo và áp dụng proxy bằng cách khác.
+do not pass through a Spring-created proxy. Method annotations have no AOP effect in this case unless the application manually creates and applies a proxy by other means.
 
-Hãy inject bean qua constructor hoặc sử dụng bean do ApplicationContext quản lý. Trong test, gọi bean lấy từ Spring context thay vì tạo target class bằng new nếu mục tiêu là kiểm tra aspect.
+Inject beans via constructor injection or use beans managed by the `ApplicationContext`. In tests, invoke beans retrieved from the Spring context rather than instantiating target classes with `new` when testing aspects.
 
-Cũng cần tránh gọi target object đã được unwrapped từ proxy. Nếu code giữ cả proxy lẫn target rồi gọi target trực tiếp, lời gọi target sẽ bỏ qua advice.
+Also avoid calling target objects unwrapped from a proxy. If code holds references to both the proxy and the underlying target and calls the target directly, target calls bypass advice.
 
-## Cách kiểm tra proxy và xác minh metrics
+## How to Inspect Proxies and Verify Metrics
 
-### Kiểm tra bean có phải proxy không
+### Checking Whether a Bean Is a Proxy
 
-Spring cung cấp tiện ích AopUtils:
+Spring provides the `AopUtils` utility:
 
 ~~~java
 Object bean = applicationContext.getBean(PaymentService.class);
@@ -355,11 +355,11 @@ boolean jdkProxy = AopUtils.isJdkDynamicProxy(bean);
 boolean cglibProxy = AopUtils.isCglibProxy(bean);
 ~~~
 
-Các kết quả giúp xác định Spring có tạo proxy và proxy thuộc loại nào. Tuy nhiên, chỉ có proxy không chứng minh TimedAspect đã khớp method; cần kiểm tra aspect bean, pointcut và meter sau khi gọi.
+These results show whether Spring created a proxy and which proxy type it is. However, having a proxy alone does not prove `TimedAspect` matched the method; verify the aspect bean, pointcut, and meter after invocation.
 
-### Integration test cho @Timed
+### Integration Test for `@Timed`
 
-Ví dụ test:
+Test example:
 
 ~~~java
 @SpringBootTest
@@ -385,82 +385,82 @@ class PaymentServiceMetricsTest {
 }
 ~~~
 
-Test phải dùng bean do Spring inject. Nếu gọi new PaymentService(...), test sẽ không đi qua proxy và không kiểm tra được AOP.
+The test must use a Spring-injected bean. Calling `new PaymentService(...)` bypasses the proxy and does not test AOP.
 
-Trong test thực tế, mock gateway hoặc dùng fixture để không gọi hệ thống thanh toán thật. Nếu method có nhiều nhánh, kiểm tra cả success và exception theo semantics mà aspect ghi nhận.
+In real tests, mock gateways or use fixtures so live payment systems are not called. If a method has multiple branches, test both success and exception paths according to the aspect's recording semantics.
 
-### Test self-invocation
+### Testing Self-Invocation
 
-Có thể tạo một service có method ngoài gọi method được đánh dấu trong cùng class. Gọi method ngoài qua proxy rồi xác minh Timer của method nội bộ không được tạo. Sau đó tách method nội bộ sang bean khác và xác minh Timer xuất hiện khi gọi qua bean proxy.
+You can create a service with an outer method calling an annotated method in the same class. Invoke the outer method through the proxy and verify that the inner method's `Timer` is not created. Then extract the inner method to another bean and verify that the `Timer` appears when called through the bean proxy.
 
-Test này giúp xác định nguyên nhân cụ thể thay vì chỉ nhìn thấy count bằng 0 ở dashboard.
+This test pinpoints the exact root cause instead of merely seeing zero counts on a dashboard.
 
-### Kiểm tra các điều kiện chặn
+### Checking Interception Conditions
 
-Checklist chẩn đoán:
+Diagnostic checklist:
 
-1. Bean có được tạo bởi Spring không?
-2. Caller có lấy bean qua ApplicationContext hoặc dependency injection không?
-3. Bean có thực sự là proxy không?
-4. Dự án đang dùng JDK hay CGLIB proxy?
-5. Method có nằm trên interface nếu dùng JDK proxy không?
-6. Method có public và không final không?
-7. Lời gọi có phải self-invocation qua this không?
-8. TimedAspect hoặc CountedAspect đã được đăng ký chưa?
-9. MeterRegistry được inject có đúng registry đang quan sát không?
-10. MeterFilter hoặc enable property có từ chối meter không?
-11. Test có gọi method qua proxy và xác minh registry không?
-12. Nếu asynchronous, Timer có dừng ở thời điểm hoàn tất thật không?
+1. Is the bean created by Spring?
+2. Does the caller obtain the bean via `ApplicationContext` or dependency injection?
+3. Is the bean actually a proxy?
+4. Is the project using JDK or CGLIB proxies?
+5. Is the method on the interface if using JDK proxies?
+6. Is the method `public` and non-`final`?
+7. Is the call a self-invocation via `this`?
+8. Is `TimedAspect` or `CountedAspect` registered?
+9. Is the injected `MeterRegistry` the same registry being observed?
+10. Is a `MeterFilter` or enablement property rejecting the meter?
+11. Do tests call the method through a proxy and verify the registry?
+12. If asynchronous, does the `Timer` stop at true completion?
 
-## Khi nào nên dùng AspectJ weaving?
+## When Should You Use AspectJ Weaving?
 
-Spring AOP proxy phù hợp với phần lớn instrumentation ở ranh giới public method giữa các Spring bean. Nếu cần chặn self-invocation, private method, constructor hoặc join point mà proxy không nhìn thấy, AspectJ weaving có thể phù hợp hơn.
+Spring AOP proxies work well for most instrumentation at `public` method boundaries between Spring beans. If you need to intercept self-invocation, `private` methods, constructors, or join points invisible to proxies, AspectJ weaving may be a better fit.
 
-AspectJ có thể weave advice vào bytecode lúc compile-time hoặc load-time, thay vì dựa hoàn toàn vào proxy bên ngoài target. Cách này có phạm vi join point rộng hơn nhưng đòi hỏi cấu hình build/runtime, agent hoặc plugin weaving tùy phương thức triển khai.
+AspectJ weaves advice into bytecode at compile time or load time rather than relying purely on an external proxy around the target. It covers a broader range of join points, but requires build/runtime configuration, agents, or weaving plugins depending on the deployment mode.
 
-Không chuyển sang AspectJ chỉ để sửa một self-invocation đơn giản nếu có thể tách trách nhiệm thành bean riêng. Weaving làm tăng độ phức tạp khi build, debug và triển khai; chỉ chọn khi phạm vi interception rộng hơn là yêu cầu thực sự.
+Do not switch to AspectJ just to fix a simple self-invocation if responsibilities can be cleanly separated into another bean. Weaving increases build, debugging, and deployment complexity; choose it only when broader interception scope is a genuine requirement.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Cho rằng annotation tự động chặn mọi method.** Aspect cần được đăng ký và lời gọi phải đi qua proxy.
+**Assuming annotations automatically intercept every method.** The aspect must be registered and calls must pass through the proxy.
 
-**Gọi method nội bộ bằng this.** Self-invocation bypass proxy nên annotation ở method bên trong không được áp dụng.
+**Calling internal methods via `this`.** Self-invocation bypasses the proxy, so annotations on inner methods are not applied.
 
-**Tạo bean bằng new.** Object nằm ngoài Spring container không có proxy do Spring quản lý.
+**Creating beans with `new`.** Objects outside the Spring container do not have Spring-managed proxies.
 
-**Đặt annotation trên private method.** Proxy-based Spring AOP không thể chặn private method theo cơ chế method override.
+**Placing annotations on `private` methods.** Proxy-based Spring AOP cannot intercept `private` methods via method overriding.
 
-**Dùng final class hoặc final method với CGLIB.** CGLIB không thể subclass class final hoặc override method final.
+**Using `final` classes or `final` methods with CGLIB.** CGLIB cannot subclass `final` classes or override `final` methods.
 
-**Giả định JDK proxy chặn mọi method của concrete class.** JDK proxy chỉ expose interface mà proxy triển khai.
+**Assuming JDK proxies intercept every method on the concrete class.** JDK proxies only expose the interfaces implemented by the proxy.
 
-**Đổi proxy-target-class để sửa self-invocation.** JDK và CGLIB đều không biến lời gọi nội bộ trên target thành lời gọi qua proxy.
+**Changing `proxy-target-class` to fix self-invocation.** Neither JDK nor CGLIB proxies turn internal target calls into proxy calls.
 
-**Đo async method đến lúc method trả về nhưng gọi đó là thời gian xử lý.** Cần xác định aspect có theo dõi completion của kiểu trả về không; nếu không, dùng sample hoặc reactive instrumentation.
+**Measuring async methods until method return and calling it processing time.** Verify whether the aspect tracks completion of the return type; otherwise use samples or reactive instrumentation.
 
-**Đăng ký aspect nhiều lần.** Nhiều aspect hoặc instrumentation trùng có thể ghi metric lặp. Kiểm tra bean và cấu hình AOP trước khi thêm cấu hình mới.
+**Registering aspects multiple times.** Multiple aspects or duplicate instrumentation can record metrics repeatedly. Check beans and AOP configuration before adding new configuration.
 
-**Chỉ kiểm tra endpoint metrics.** Metric vắng mặt có thể do proxy không chặn, aspect không có, filter từ chối hoặc exporter không gửi. Kiểm tra từ lời gọi đến registry rồi đến backend.
+**Checking only the metrics endpoint.** Missing metrics can stem from unintercepted proxies, missing aspects, rejecting filters, or failing exporters. Trace from the call site to the registry and then to the backend.
 
-## Checklist thiết kế annotation và AOP
+## Annotation and AOP Design Checklist
 
-Trước khi dùng @Timed hoặc @Counted, hãy xác minh:
+Before using `@Timed` or `@Counted`, verify:
 
-1. Method được gọi qua Spring bean proxy không?
-2. Bean được quản lý bởi ApplicationContext hay được tạo bằng new?
-3. Method có phải self-invocation từ cùng target object không?
-4. Proxy là JDK hay CGLIB?
-5. Method có public, không private và không final không?
-6. Class có final khi dùng CGLIB không?
-7. TimedAspect hoặc CountedAspect đã được đăng ký đúng một lần chưa?
-8. MeterRegistry được aspect sử dụng có đúng registry cần xuất không?
-9. Annotation có tạo tag hữu hạn và tên meter ổn định không?
-10. Async/reactive method có được đo đến completion thật không?
-11. Test có xác minh proxy, lời gọi và meter trong registry không?
-12. Nếu cần interception ngoài giới hạn proxy, AspectJ weaving có thực sự cần thiết không?
+1. Is the method called through a Spring bean proxy?
+2. Is the bean managed by `ApplicationContext` or instantiated with `new`?
+3. Is the method self-invoked from the same target object?
+4. Is the proxy JDK or CGLIB?
+5. Is the method `public`, non-`private`, and non-`final`?
+6. Is the class `final` when using CGLIB?
+7. Is `TimedAspect` or `CountedAspect` registered exactly once?
+8. Is the `MeterRegistry` used by the aspect the expected export registry?
+9. Does the annotation produce bounded tags and stable meter names?
+10. Are async/reactive methods measured until actual completion?
+11. Do tests verify proxying, invocation, and meters in the registry?
+12. If interception beyond proxy limits is needed, is AspectJ weaving truly necessary?
 
-## Kết luận
+## Conclusion
 
-Annotation như @Timed và @Counted chỉ ghi metrics khi aspect tương ứng được đăng ký và lời gọi đi qua cơ chế AOP. Với Spring AOP proxy, lời gọi từ bean khác có thể được chặn; lời gọi nội bộ qua this, object tự tạo, private/static method và một số class/method final có thể bỏ qua proxy hoặc không thể được proxy theo kiểu đang dùng.
+Annotations such as `@Timed` and `@Counted` only record metrics when the corresponding aspect is registered and calls pass through the AOP mechanism. With Spring AOP proxies, calls from other beans can be intercepted; internal calls via `this`, manually instantiated objects, `private`/`static` methods, and some `final` classes/methods can bypass proxies or be unproxiable under the active proxy strategy.
 
-Hãy ưu tiên instrumentation ở public method của Spring bean, tách thao tác cần đo sang bean khác khi self-invocation gây bỏ sót, xác minh JDK/CGLIB proxy và kiểm tra TimedAspect/CountedAspect. Với async hoặc reactive, đo đến thời điểm công việc thực sự hoàn tất; với yêu cầu interception rộng hơn proxy, cân nhắc AspectJ weaving. Integration test cần gọi bean qua Spring context và xác nhận meter trong registry để chứng minh instrumentation hoạt động đúng.
+Prefer instrumenting `public` methods of Spring beans, extract measured operations into separate beans when self-invocation causes omissions, verify JDK/CGLIB proxies, and inspect `TimedAspect`/`CountedAspect`. For async or reactive code, measure until work actually completes; for interception needs beyond proxy limits, consider AspectJ weaving. Integration tests should retrieve beans from the Spring context and assert meters in the registry to prove instrumentation works properly.

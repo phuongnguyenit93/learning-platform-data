@@ -1,371 +1,371 @@
-# Phân tích lưu lượng theo service, pod, host và availability zone
+# Analyzing Traffic by Service, Pod, Host, and Availability Zone
 
-Một biểu đồ tổng lưu lượng có thể cho biết hệ thống đang truyền nhiều dữ liệu hơn, nhưng chưa chỉ ra dịch vụ nào tạo traffic, nhóm pod nào lệch tải hay bao nhiêu dữ liệu đi qua availability zone khác. Phân tích theo các chiều service, pod, host và zone giúp thu hẹp phạm vi từ một triệu chứng chung xuống nhóm giao tiếp có thể kiểm tra.
+An overall traffic chart can indicate that the system is transferring more data, yet fails to pinpoint which service generates the traffic, which pod group is overloaded, or how much data crosses availability zones. Analyzing across the service, pod, host, and zone dimensions narrows the scope from a broad symptom down to a testable communication group.
 
-Bài học thuộc chương **Mạng và phụ thuộc**, sử dụng Datadog Cloud Network Monitoring (CNM) để lọc, nhóm và đối chiếu traffic. Trọng tâm là cách đọc dữ liệu, giữ đúng hướng client/server và nối metadata. Những tên workload, zone, query và số liệu trong bài là ví dụ tự dựng; không phải kết quả đã thu từ hệ thống thật.
+This lesson belongs to the **Network and Dependencies** chapter, using Datadog Cloud Network Monitoring (CNM) to filter, group, and cross-check traffic. The focus is on how to read the data, preserve client/server direction, and link metadata. Workload names, zones, queries, and figures in this lesson are constructed examples, not data collected from a real system.
 
-## 1. Bốn chiều trả lời bốn câu hỏi
+## 1. Four dimensions answering four questions
 
-| Chiều phân tích | Câu hỏi chính | Khi nào dùng |
-| --- | --- | --- |
-| Service | Chức năng nào đang giao tiếp với phụ thuộc nào? | Khoanh quan hệ nghiệp vụ và owner |
-| Pod | Replica cụ thể nào tạo hoặc nhận traffic bất thường? | Điều tra rollout, lệch tải và pod ngắn hạn |
-| Host/node | Bất thường có tập trung trên một máy không? | Kiểm tra nền tảng, tài nguyên và phạm vi node |
-| Availability zone | Giao tiếp ở trong hay giữa các vùng sẵn sàng? | Phân bố, locality, khả năng chịu lỗi và chi phí |
+| Analysis dimension | Primary question | When to use |
+|---|---|---|
+| Service | Which function is communicating with which dependency? | Narrow down business relationships and owners |
+| Pod | Which specific replica is generating or receiving abnormal traffic? | Investigate rollouts, load skew, and ephemeral pods |
+| Host/node | Is the anomaly concentrated on a single machine? | Check platform, resources, and node scope |
+| Availability zone | Is communication intra-zone or cross-AZ? | Distribution, locality, fault tolerance, and cost |
 
-Không cần group cả bốn chiều ngay từ đầu. Một bảng có quá nhiều tổ hợp sẽ khó đọc và tạo nhiều nhóm nhỏ. Chọn chiều trả lời giả thuyết hiện tại, giữ các chiều còn lại làm bộ lọc hoặc bước đi sâu tiếp theo.
+There is no need to group by all four dimensions from the start. A table with too many combinations becomes hard to read and spawns many tiny buckets. Pick the dimension answering the current hypothesis, keeping the remaining dimensions as filters or follow-up drilldowns.
 
-Một quy trình dễ tái hiện là: xác định cặp service, tìm pod lệch, xem các pod đó thuộc host nào rồi kiểm tra phân bố zone. Thứ tự có thể đổi nếu triệu chứng ban đầu đã chỉ rõ một node hoặc một zone.
+A reproducible workflow is: identify the service pair, find skewed pods, check which hosts those pods run on, and then examine zone distribution. The order can change if the initial symptom already points clearly to a node or zone.
 
-## 2. Kiểm tra điều kiện quan sát trước khi đọc số
+## 2. Check observation prerequisites before reading numbers
 
-CNM cần được bật trên các host/nền tảng được hỗ trợ, cùng metadata liên quan. Cài Agent cho metrics hạ tầng chưa chứng minh thành phần thu mạng đã hoạt động. Kernel, Agent, container platform và môi trường được quản lý có yêu cầu khác nhau. [Datadog: CNM Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
+CNM must be enabled on supported hosts/platforms along with relevant metadata. Having the Agent installed for infrastructure metrics does not prove the network collector component is active. Kernel, Agent, container platform, and managed environment requirements vary. [Datadog: CNM Setup](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/setup/).
 
-Lập một danh sách phạm vi ngắn:
+Write a short scope checklist:
 
 ```text
-Workload/host đã bật thu mạng:
-Cluster, account, region và môi trường:
-Traffic quan trọng nào được quan sát từ phía nào:
-Tag service/pod/host/zone nào có dữ liệu thực:
-Khoảng thời gian và khoảng trống đã biết:
+Workloads/hosts with network collection enabled:
+Cluster, account, region, and environment:
+Which critical traffic is observed from which side:
+Which service/pod/host/zone tags have real data:
+Time range and known gaps:
 ```
 
-Một phía không cài Agent vẫn có thể được nhìn từ phía được quan sát, nhưng mức phân giải metadata có thể khác. Không suy một row chỉ có IP nghĩa là traffic ngoài hệ thống hoặc lưu lượng không quan trọng.
+A side without the Agent installed can still be seen from the observed side, though metadata resolution may differ. Do not assume an IP-only row means external traffic or unimportant traffic.
 
-Dùng một giao tiếp bình thường đã biết để kiểm tra pipeline. Nếu không thấy, phân biệt chưa tạo traffic, sai bộ lọc, chưa tới chu kỳ dữ liệu, thiếu quyền thành phần thu hoặc thiếu tag. Đừng bắt đầu bằng kết luận “dịch vụ không gọi nhau”.
+Use a known healthy communication path to test the pipeline. If nothing shows up, distinguish between no traffic generated, wrong filters, data latency, missing collector privileges, or missing tags. Do not start with the conclusion "the services are not calling each other."
 
-## 3. Client/server khác hướng byte truyền
+## 3. Client/server differs from byte transmission direction
 
-Trong CNM, vai trò client/server gắn với bên khởi tạo và bên đáp ứng kết nối. Một kết nối do A mở tới B vẫn có thể truyền phần lớn byte từ B về A. Đảo bộ lọc thành B làm client không tương đương việc xem phản hồi của kết nối A đã mở. [Datadog: Network Analytics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/).
+In CNM, client/server roles bind to the connection initiator and responder. A connection opened by A to B can still transfer the majority of bytes from B back to A. Flipping the filter to make B the client is not equivalent to viewing responses of the connection A opened. [Datadog: Network Analytics](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_analytics/).
 
-Ví dụ API gọi kho dữ liệu: request có 2KB, response có 800KB. Client vẫn là API. Khi đọc Volume Sent/Received hoặc Throughput Sent/Received, xác nhận góc nhìn của nguồn trong giao diện và ghi rõ metric đã chọn.
+For example, an API calls a data store: the request is 2KB, the response is 800KB. The client remains the API. When reading Volume Sent/Received or Throughput Sent/Received, verify the source's perspective in the UI and record the selected metric explicitly.
 
-Mỗi bảng kết quả cần trả lời được ba việc: ai khởi tạo kết nối, nhóm đích là gì và đang đo byte theo chiều nào. Không viết “traffic A→B là 20GB” nếu chưa rõ đó là sent, received hay tổng hai hướng của tập kết nối ấy.
+Every result table should answer three things: who initiated the connection, what the target group is, and in which direction bytes are measured. Do not write "A→B traffic is 20GB" without clarifying whether that is sent, received, or bidirectional total for that connection set.
 
-Đối với proxy, streaming hoặc giao thức không giống một request–response đơn giản, giữ ngữ nghĩa ở tầng kết nối. Vai trò client không tự có nghĩa là người dùng cuối, và số connection không tự bằng số request ứng dụng.
+For proxies, streaming, or protocols unlike a simple request–response, keep semantics at the connection layer. The client role does not automatically mean end user, and connection count does not automatically equal application request count.
 
-## 4. Phân biệt service ứng dụng với Kubernetes Service
+## 4. Distinguish application service from Kubernetes Service
 
-`service` mô tả một định danh dịch vụ trong tagging/observability. Kubernetes Service là tài nguyên cung cấp cách truy cập một nhóm endpoint. Hai tên có thể giống nhau theo quy ước của tổ chức nhưng không mặc nhiên là một đối tượng.
+`service` describes a service identifier in tagging/observability. A Kubernetes Service is a resource providing access to a group of endpoints. Two names may look identical by organizational convention yet are not by default the same object.
 
-Một app có thể dùng nhiều Kubernetes Service; một pod có thể chứa app và sidecar; một workload có thể giao tiếp trực tiếp tới IP hoặc qua proxy. Vì vậy cần xác nhận service tag xuất phát từ đâu và đang đại diện app, container hay nhóm khác.
+An app can use multiple Kubernetes Services; a pod can contain both an app and a sidecar; a workload can communicate directly to an IP or via a proxy. Thus, confirm where the `service` tag originates and whether it represents the app, container, or another group.
 
-CNM có các tag phía client/server cho service, pod, namespace, cluster và những chiều hạ tầng khác. Sử dụng facet thực tế thay vì đoán tên field từ một sản phẩm khác. [Datadog: CNM Tags Reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
+CNM has client/server tags for service, pod, namespace, cluster, and other infrastructure dimensions. Use actual facets instead of guessing field names from another product. [Datadog: CNM Tags Reference](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/).
 
-Không lấy tên pod có suffix rollout làm service ổn định dài hạn. Khi đặt tên nhất quán cho service, có thể theo xu hướng qua nhiều lần tạo lại pod; khi cần điều tra một bản lỗi, đi sâu tới pod và thời gian cụ thể.
+Do not treat a pod name with a rollout suffix as a stable long-term service. Consistent service naming lets you track trends across pod recreations; when investigating a faulty instance, drill down to the specific pod and timestamp.
 
-## 5. Chuẩn bị bảng ánh xạ metadata
+## 5. Prepare a metadata mapping table
 
-Ví dụ giả định dùng trong bài:
+Hypothetical example used in this lesson:
 
 | Service | Pod | Host/node | Zone |
-| --- | --- | --- | --- |
+|---|---|---|---|
 | orders-api | orders-a1 | node-a1 | zone-a |
 | orders-api | orders-b1 | node-b1 | zone-b |
 | orders-api | orders-b2 | node-b2 | zone-b |
 | inventory-api | inventory-a1 | node-a2 | zone-a |
 | inventory-api | inventory-b1 | node-b3 | zone-b |
 
-Bảng chỉ là cách nghĩ về quan hệ tại một thời điểm. Một pod có thể bị tạo lại, đổi node hoặc IP được tái sử dụng. Khi điều tra lịch sử, đối chiếu metadata của giai đoạn ấy, không chỉ trạng thái cluster hiện tại.
+The table is simply a snapshot of relationships at one point in time. A pod may be recreated, rescheduled to another node, or have its IP reused. When investigating history, reconcile metadata from that period, not just current cluster state.
 
-Host trong dữ liệu CNM cần được đối chiếu với node hoặc instance thực. Tên hiển thị không luôn trùng tên node mà người vận hành Kubernetes quen dùng. Ghi identity cần thiết khi bàn giao để người khác tìm đúng tài nguyên.
+Host in CNM data must be matched against the real node or instance. Display names do not always match node names Kubernetes operators are used to. Record needed identities during handoff so others find the right resources.
 
-Nếu service hoặc zone của một endpoint chưa được phân giải, giữ nó thành nhóm chưa xác định riêng. Không gán zone của collector cho mọi endpoint mà collector quan sát, và không gán một IP dùng chung cho một app duy nhất khi chưa có bằng chứng.
+If an endpoint's service or zone is unresolved, keep it in a separate unidentified group. Do not assign the collector's zone to every endpoint it observes, nor assign a shared IP to a single app without evidence.
 
-## 6. Khóa một cửa sổ và bộ lọc nền
+## 6. Lock an absolute window and baseline filters
 
-Chọn khoảng thời gian tuyệt đối khi điều tra một sự cố. Ghi múi giờ, thời điểm deploy/autoscale và phạm vi account/region/cluster. Đừng so bảng service ở 30 phút với bảng pod ở 5 phút rồi suy một phần trăm phân bố.
+Choose an absolute time range when investigating an incident. Record timezone, deploy/autoscale timestamps, and account/region/cluster scope. Do not compare a 30-minute service table against a 5-minute pod table and infer a percentage distribution.
 
-Một bộ lọc nền nên chứa environment và phạm vi cần phân biệt. Nhưng mỗi điều kiện đều có thể loại dữ liệu thiếu tag. Ví dụ yêu cầu cả `client_env:staging` và `server_env:staging` sẽ bỏ endpoint đích không có tag env, dù client staging thực sự gọi nó.
+A baseline filter should include the environment and scope to distinguish. However, every condition can drop untagged data. For instance, requiring both `client_env:staging` and `server_env:staging` drops target endpoints lacking an env tag, even though the staging client truly called them.
 
-Vì vậy làm hai lượt khi cần: một lượt giữ phạm vi client chắc chắn, sau đó xem các nhóm server đã phân giải và chưa phân giải. Chỉ lọc phía server khi đó là chủ ý của câu hỏi.
+Therefore, run two passes when needed: one keeping the certain client scope, then inspect both resolved and unresolved server groups. Only filter the server side when that matches the question's intent.
 
-Lưu query, Group By, metric, hướng byte, thời gian và các tùy chọn ẩn/hiện traffic. Một link dashboard chỉ có ích nếu giữ được đủ ngữ cảnh để người nhận tái hiện cùng tập dữ liệu.
+Save the query, Group By, metric, byte direction, time range, and traffic show/hide options. A dashboard link is only useful if it preserves enough context for the recipient to reproduce the exact dataset.
 
-## 7. Bắt đầu theo service để chọn phụ thuộc
+## 7. Start by service to select dependencies
 
-Trong Network Analytics, chọn cách xem client và server theo service. Lọc một client cụ thể để xem nhóm đích; sau đó khóa một cặp nếu cần phân tích sâu. Ví dụ query CNM minh họa:
+In Network Analytics, choose to view client and server by service. Filter a specific client to inspect target groups; then lock a pair if deep analysis is needed. Illustrative CNM query example:
 
 ```text
 client_service:orders-api server_service:inventory-api
 ```
 
-Đây là cú pháp tìm kiếm trong CNM, không phải metrics query dùng trực tiếp ở mọi widget hoặc monitor. Service phải thực sự tồn tại trong dữ liệu. Chọn các giá trị từ facet để tránh nhầm tên.
+This is CNM search syntax, not a metric query used verbatim across every widget or monitor. Services must actually exist in the data. Select values from facets to avoid typos.
 
-Một bảng giả định trong cùng 15 phút, theo **volume gửi từ client**:
+A hypothetical table over the same 15 minutes, by **volume sent from client**:
 
-| Client | Server | Volume quan sát | Câu hỏi tiếp theo |
-| --- | --- | --- | --- |
-| orders-api | inventory-api | 12GiB | Có tăng số lần gọi, payload hay retry? |
-| orders-api | orders-db | 3GiB | Tải/query mix có đổi không? |
-| orders-api | external endpoint | 1GiB | Metadata đích và owner là gì? |
+| Client | Server | Observed volume | Next question |
+|---|---|---|---|
+| orders-api | inventory-api | 12GiB | Did call count, payload, or retries increase? |
+| orders-api | orders-db | 3GiB | Did load or query mix change? |
+| orders-api | external endpoint | 1GiB | What are target metadata and owner? |
 
-Đọc thêm volume nhận nếu phản hồi có thể chiếm phần lớn. Một phụ thuộc có volume thấp vẫn có thể quan trọng với latency hoặc tính đúng. Ưu tiên điều tra theo tác động, không chỉ xếp hạng byte.
+Also inspect received volume if responses may dominate. A low-volume dependency can still be critical for latency or correctness. Prioritize investigation by impact, not byte ranking alone.
 
-## 8. Tách volume, throughput và mức sử dụng link
+## 8. Separate volume, throughput, and link utilization
 
-Volume là lượng byte trong giai đoạn, throughput là tốc độ theo thời gian. Hai cửa sổ dài khác nhau có thể có volume khác chỉ vì thời gian quan sát, dù tốc độ tương đương.
+Volume is total bytes over a period, throughput is rate over time. Two windows of different lengths can have different volumes simply from observation duration, even at equivalent rates.
 
-Nếu đo 600MB truyền đều trong 60 giây theo hệ thập phân, tốc độ trung bình là 10MB/s, tương đương 80Mb/s. Ví dụ toán học này chưa nói đường link bận bao nhiêu phần trăm: còn cần dung lượng đúng và phạm vi traffic thực sự đi qua link.
+If 600MB transfers evenly over 60 seconds in decimal units, average speed is 10MB/s, equal to 80Mb/s. This math example does not tell how busy a link is percentage-wise: you still need true capacity and the scope of traffic actually traversing the link.
 
-Đừng đồng nhất volume CNM của một service với tổng traffic interface vật lý. Overlay, proxy, vị trí quan sát, protocol và traffic khác có thể làm phạm vi khác nhau. Muốn đánh giá link utilization cần dữ liệu interface/circuit phù hợp.
+Do not equate a service's CNM volume with total physical interface traffic. Overlays, proxies, observation points, protocols, and other traffic can make scopes differ. Assessing link utilization requires appropriate interface/circuit data.
 
-Mức traffic giảm cũng không tự chứng minh đã tối ưu. Có thể request bị từ chối sớm, job ngừng hoặc nguồn thu mất dữ liệu. Đối chiếu request, lỗi, throughput nghiệp vụ và sức khỏe collector để diễn giải.
+Decreased traffic volume also does not prove optimization. Requests could be failing early, jobs stopped, or collectors losing data. Cross-check requests, errors, business throughput, and collector health to interpret.
 
-## 9. Chuẩn hóa theo workload khi so sánh
+## 9. Normalize by workload when comparing
 
-Một service tăng từ 10GiB lên 20GiB trong cửa sổ bằng nhau có thể do nhu cầu tăng gấp đôi. Để đánh giá hiệu quả, cần xem byte trên đơn vị công việc phù hợp và cùng phạm vi.
+A service rising from 10GiB to 20GiB over equal windows may reflect doubled demand. To evaluate efficiency, examine bytes per appropriate unit of work within the same scope.
 
 ```text
-Trước:  10GiB / 100.000 tác vụ = mức byte/tác vụ cơ sở
-Sau:    20GiB / 200.000 tác vụ = mức byte/tác vụ tương đương
+Before: 10GiB / 100,000 operations = baseline bytes/operation
+After:  20GiB / 200,000 operations = equivalent bytes/operation
 ```
 
-Nếu sau vẫn 100.000 tác vụ, mới có cơ sở đặt giả thuyết payload, số lần gọi, retry hoặc đường đi đã thay đổi. Không dùng request từ toàn API làm mẫu số cho traffic chỉ thuộc một endpoint nhỏ mà không ghi rõ.
+If "After" still had 100,000 operations, you have grounds to hypothesize that payload size, call count, retries, or path changed. Do not use requests from the entire API as the denominator for traffic belonging to one small endpoint without noting it.
 
-Với nhiều loại tác vụ, tách nhóm có ý nghĩa như xử lý batch và gọi đồng bộ. Một tỷ lệ trung bình chung có thể đổi vì mix workload. Nếu không có dữ liệu ghép được, báo giới hạn thay vì tự gán tỷ lệ cho từng pod.
+With mixed operation types, separate meaningful groups such as batch processing and synchronous calls. An overall average ratio can shift due to workload mix. If joinable data is unavailable, report the limitation instead of guessing per-pod ratios.
 
-Byte/tác vụ từ dữ liệu đã tổng hợp là chỉ số phân tích, không phải phép nối chính xác từng packet vào mỗi request. Để hiểu một yêu cầu cụ thể, cần trace/log hoặc dữ liệu tương quan được hỗ trợ.
+Bytes/operation from aggregated data is an analytical indicator, not an exact mapping of packets to individual requests. Understanding a specific request requires traces/logs or supported correlated data.
 
-## 10. Đi sâu theo pod để tìm lệch tải
+## 10. Drill down by pod to find load skew
 
-Giữ bộ lọc cặp service và cửa sổ, chuyển chiều client sang pod. Các field như `client_pod_name` hoặc `server_pod_name` cần được chọn từ dữ liệu thực; dùng namespace/cluster để phân biệt tên trùng.
+Keep the service pair filter and time window, and switch the client dimension to pod. Fields like `client_pod_name` or `server_pod_name` must be picked from live data; use namespace/cluster to disambiguate duplicate names.
 
-Ví dụ volume gửi tới inventory của orders:
+Example volume sent by `orders` to `inventory`:
 
-| Pod client | Volume | Số tác vụ giả định cùng phạm vi |
-| --- | --- | --- |
-| orders-a1 | 2GiB | 20.000 |
-| orders-b1 | 2GiB | 20.000 |
-| orders-b2 | 8GiB | 80.000 |
+| Client pod | Volume | Hypothetical operations in same scope |
+|---|---|---|
+| orders-a1 | 2GiB | 20,000 |
+| orders-b1 | 2GiB | 20,000 |
+| orders-b2 | 8GiB | 80,000 |
 
-Pod b2 có nhiều byte nhưng byte/tác vụ chưa chắc cao hơn; nó đang nhận nhiều công việc hơn. Cần kiểm tra phân phối traffic, shard, leader, queue partition hoặc routing trước khi quy lỗi cho ứng dụng.
+Pod `b2` has more bytes yet bytes/operation is not necessarily higher; it is receiving more work. Inspect traffic distribution, sharding, leader election, queue partitions, or routing before blaming the application.
 
-Nếu b2 có 8GiB nhưng chỉ 20.000 tác vụ tương đương, tìm payload lớn, retry, kết nối khác hoặc metadata gán sai. Xem volume nhận và connections để hình thành giả thuyết; không dùng một cột volume để kết luận rò rỉ dữ liệu hay lỗi network.
+If `b2` had 8GiB for only 20,000 equivalent operations, look for large payloads, retries, different connections, or misassigned metadata. Check received volume and connections to form hypotheses; do not conclude a data leak or network bug from a single volume column.
 
-Đừng mở group pod cho toàn hạ tầng và cả tháng ngay từ đầu. Khoanh service, thời gian và cụm trước để kết quả có thể đọc và tái hiện.
+Do not open pod-level grouping across the entire infrastructure and a full month upfront. Scope service, time, and cluster first so results stay readable and reproducible.
 
-## 11. Pod đổi vòng đời cần giữ thời gian và owner
+## 11. Pod lifecycle changes require preserving timestamps and owners
 
-Sau rollout, tên pod mới không chứng minh phụ thuộc mới. Có thể cùng service đang tiếp tục giao tiếp với cùng đích bằng một identity ngắn hạn khác. So service/deployment để đọc xu hướng dài hạn, pod để điều tra trường hợp cụ thể.
+After a rollout, new pod names do not prove new dependencies. The same service may simply continue calling the same targets under new ephemeral identities. Compare service/deployment to read long-term trends, and pods to investigate specific cases.
 
-Ghi thời điểm pod bắt đầu phục vụ, restart, node và version khi nguồn có. Nếu một pod chỉ tồn tại vài phút trong cửa sổ 30 phút, không so trực tiếp tổng byte của nó với pod sống đủ cửa sổ rồi gọi là tải thấp.
+Record when a pod started serving, restarts, node, and version if available. If a pod existed for only a few minutes in a 30-minute window, do not directly compare its total bytes against a pod alive the full window and call it underloaded.
 
-Một pod có sidecar có thể có nhiều đoạn giao tiếp. Cùng request đi qua app→proxy và proxy→server có thể được quan sát thành các đoạn khác nhau. Không cộng tất cả như các giao dịch nghiệp vụ độc lập.
+A pod with a sidecar can exhibit multiple communication segments. The same request crossing `app→proxy` and `proxy→server` can be observed as separate segments. Do not sum them all as independent business transactions.
 
-Nếu traffic bị gán vào container/proxy thay vì app service mong muốn, kiểm tra metadata và topology trước. Tạo custom facet chỉ giúp tìm/nhóm một tag đã có, không tự thu bổ sung metadata còn thiếu hoặc sửa attribution.
+If traffic is attributed to a container/proxy rather than the intended app service, inspect metadata and topology first. Creating a custom facet only helps search/group an existing tag; it does not collect missing metadata or fix attribution.
 
-## 12. Chuyển sang host/node để tìm phạm vi chung
+## 12. Pivot to host/node to find shared scope
 
-Giữ pod hoặc nhóm service đáng chú ý rồi xem host tương ứng. Ví dụ nhiều pod khác nhau cùng trên node-b2 có tăng retransmits, trong khi cùng workload trên node khác bình thường. Đây là đầu mối cho giả thuyết phạm vi host hoặc đường mạng liên quan node.
+Keep the notable pod or service group and inspect its corresponding host. For example, multiple distinct pods on `node-b2` show elevated retransmits, while the same workloads on other nodes look normal. That points toward a host-level or node-linked network path hypothesis.
 
-Cần bổ sung CPU, memory, network interface, DNS, connection tracking hoặc dữ liệu nền tảng phù hợp môi trường. Danh sách ấy là các hướng kiểm tra, không phải kết luận node đã hết tài nguyên. Một thay đổi ở upstream cũng có thể tác động nhóm pod cùng nhận một loại workload.
+Supplement with CPU, memory, network interface, DNS, connection tracking, or environment-appropriate platform data. That list represents inspection paths, not a conclusion that the node exhausted resources. Upstream changes can also affect pods co-receiving a specific workload type.
 
-Phân biệt hai câu: “một host phát nhiều byte” và “một host có chất lượng giao tiếp kém”. Host có nhiều pod hoặc nhận shard lớn có thể hợp lệ tạo nhiều byte. Khi so lỗi/retransmits, cần đọc cùng lượng traffic và ý nghĩa metric, không biến count thành tỷ lệ packet loss bằng một mẫu số không tương thích.
+Distinguish two statements: "a host transmits many bytes" and "a host has poor communication quality." A host running many pods or holding a large shard can legitimately send many bytes. When comparing errors/retransmits, read alongside traffic volume and metric semantics, without turning counts into packet loss % using an incompatible denominator.
 
-Nếu nghi vấn theo server host, đổi đúng phía server để khoanh. Chuyển client host sang server host mà không ghi nhận có thể làm người đọc hiểu sai phía gây triệu chứng.
+If suspecting a server host, switch accurately to the server side to scope. Switching from client host to server host without noting it can mislead readers about which side exhibits the symptom.
 
-## 13. Phân tích theo availability zone bằng ma trận có hướng
+## 13. Analyze by availability zone with a directed matrix
 
-Sau khi khóa phạm vi, nhóm client và server theo zone. Ví dụ ma trận tự dựng, cùng một metric **volume gửi từ client** và cùng cửa sổ:
+After locking scope, group client and server by zone. Constructed matrix example, using the same **volume sent from client** metric and same window:
 
-| Client zone / Server zone | zone-a | zone-b | Chưa rõ |
-| --- | --- | --- | --- |
+| Client zone / Server zone | zone-a | zone-b | Unknown |
+|---|---|---|---|
 | zone-a | 300GiB | 180GiB | 20GiB |
 | zone-b | 320GiB | 300GiB | 30GiB |
 
-Ô a→b và b→a đại diện các tập kết nối theo vai trò đã chọn; không mặc định chúng là request và response đối xứng của nhau. Phần phản hồi có metric nhận tương ứng trong phạm vi kết nối cần đọc riêng.
+Cells `a→b` and `b→a` represent connection sets by the chosen role; do not assume they are symmetric request and response pairs of each other. Responses have corresponding received metrics within the connection scope that must be read separately.
 
-Ma trận giúp nhìn tập trung: client zone-b gửi nhiều sang zone-a, nhưng cần biết dịch vụ nào và vì sao. Đi sâu bằng cách lọc cặp zone rồi group service, hoặc giữ client service và group server zone.
+The matrix highlights concentration: `client zone-b` sends heavily to `zone-a`, yet you need to know which services and why. Drill down by filtering the zone pair and grouping by service, or keeping client service and grouping by server zone.
 
-Một ví dụ query với tên zone thực phải thay theo dữ liệu:
+An example query where real zone names must be substituted from data:
 
 ```text
 client_availability-zone:zone-a server_availability-zone:zone-b
 ```
 
-Không sử dụng tên `zone-a` trong ví dụ như giá trị mặc định của provider. Nó chỉ là nhãn giả để giữ bài học độc lập với một account cụ thể.
+Do not treat `zone-a` in the example as a provider's default value. It is merely a synthetic label keeping the lesson independent of any specific account.
 
-## 14. Tính tỷ trọng cross-AZ cùng phần chưa biết
+## 14. Calculate cross-AZ share alongside unknown traffic
 
-Đừng bỏ các endpoint thiếu zone khỏi mẫu số mà không chú thích. Ví dụ theo cùng hướng byte và phạm vi:
-
-```text
-Trong cùng zone đã xác định: 300GiB
-Giữa hai zone đã xác định:   500GiB
-Chưa xác định zone:          200GiB
-Tổng quan sát:              1000GiB
-```
-
-Tỷ trọng cross-AZ trong phần đã biết là 500/800 = 62,5%. So với toàn bộ volume quan sát, phần cross-AZ đã xác nhận là 50%. Hai con số trả lời hai câu hỏi khác nhau; cần báo thêm 20% chưa phân loại.
-
-Nếu 200GiB chưa biết dần được phân giải sau cải thiện metadata, tỷ trọng hiển thị có thể đổi dù traffic thật không đổi. Theo dõi chất lượng metadata cùng chỉ số locality để tránh kết luận sai một thay đổi vận hành.
-
-Trong phạm vi được hỗ trợ, CNM có neutral tag `intra_availability_zone` với giá trị phân biệt cùng zone, khác zone hoặc chưa biết; khả năng áp dụng có ngoại lệ theo provider. Kiểm tra trước khi dùng làm bộ lọc, nhất là với Azure. [Datadog: neutral tags](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/#neutral-tags).
-
-## 15. Zone phải được đọc cùng provider, account và region
-
-Tên zone không phải định danh toàn cầu. Nếu cùng nhãn ngắn xuất hiện ở hai region/provider, không thể xem chúng là cùng địa điểm. Với nhiều account, cần kiểm tra quy tắc ánh xạ của nhà cung cấp.
-
-Trên AWS, AZ ID là định danh nhất quán để đối chiếu vị trí giữa account. Một số mapping AZ name có thể khác theo account/điều kiện lịch sử; không dựa duy nhất vào hậu tố tên để kết luận locality xuyên account. [AWS: AZ IDs](https://docs.aws.amazon.com/global-infrastructure/latest/regions/az-ids.html).
-
-Ghi account, region và identity zone cần thiết trong hồ sơ. Nếu tag zone của managed endpoint chưa có hoặc chỉ mô tả load balancer/gateway, không tự suy đó là zone backend thực sự xử lý.
-
-Cross-AZ không mặc nhiên là thiết kế sai. Replication, quorum, cân bằng tải và khả năng chịu lỗi có thể yêu cầu giao tiếp giữa zone. Mục tiêu là giải thích và tối ưu phần không cần thiết trong khi giữ yêu cầu độ sẵn sàng và tính đúng.
-
-## 16. Từ cross-AZ volume tới giả thuyết chi phí
-
-CNM giúp tìm service/zone tạo nhiều traffic để ưu tiên điều tra chi phí. Đối chiếu theo region, zone và phụ thuộc có thể tìm ra các đường giao tiếp cần xem lại. [Datadog: Manage Cloud Traffic Costs with CNM](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/manage_traffic_costs_with_cnm/).
-
-Nhưng volume quan sát không tự bằng đơn vị tính phí. Hóa đơn còn tùy dịch vụ, hướng tính phí, loại đường đi, gateway/load balancer, biểu giá, ngoại lệ và cách nguồn đo đếm. Cần billing data và định nghĩa nguồn tương ứng trước khi đưa ra con số tiền.
-
-Một cách ghi đề xuất phù hợp:
+Do not omit endpoints lacking zone tags from the denominator without annotation. Example using the same byte direction and scope:
 
 ```text
-Đã xác nhận traffic orders-api tới dữ liệu ở zone khác tăng
-trong phạm vi quan sát. Cần đối chiếu billing và đường đi
-để định lượng chi phí, rồi thử giảm byte/tác vụ hoặc cải thiện locality.
+Within the same identified zone: 300GiB
+Between two identified zones:    500GiB
+Unidentified zone:               200GiB
+Total observed:                 1000GiB
 ```
 
-Không gom mọi service vào một zone chỉ để giảm traffic. Thay đổi locality cần đánh giá failover, phân phối tải, tính nhất quán và năng lực từng zone. Có thể giảm payload, batch, cache hoặc retry trước khi đổi kiến trúc đặt workload, tùy bằng chứng thực tế.
+The cross-AZ share among known traffic is `500/800 = 62.5%`. Relative to all observed volume, confirmed cross-AZ traffic is `50%`. The two figures answer different questions; also report the `20%` unclassified portion.
 
-## 17. Giữ nguyên ý nghĩa khi dùng Network Map
+If the `200GiB` unknown gradually resolves after metadata improvements, displayed ratios can shift even while actual traffic stays unchanged. Track metadata quality alongside locality metrics to avoid misinterpreting an operational change.
 
-Sau khi đọc bảng, dùng Network Map để xem nhóm quan hệ. Chọn node theo service, pod, host hoặc zone theo giả thuyết; chọn metric cạnh rõ ràng như throughput, rồi giữ cùng bộ lọc và cửa sổ.
+Where supported, CNM provides the neutral tag `intra_availability_zone` distinguishing same-zone, cross-zone, or unknown; applicability has provider-specific exceptions. Verify before filtering on it, especially on Azure. [Datadog: neutral tags](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/tags_reference/#neutral-tags).
 
-Map có thể dùng grouping/clustering và bộ lọc hiển thị để xử lý nhiều node/cạnh. Một cạnh không xuất hiện trên view hiện tại không tự chứng minh không có giao tiếp; nó có thể nằm ngoài thời gian, bị lọc, gom nhóm hoặc chưa được quan sát. [Datadog: Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
+## 15. Zones must be read alongside provider, account, and region
 
-Ví dụ hình khái niệm, không phải hop vật lý:
+Zone names are not global identifiers. If the same short label appears in two regions/providers, they cannot be treated as the same location. Across multiple accounts, check the provider's mapping rules.
+
+On AWS, AZ IDs provide consistent identifiers for matching locations across accounts. Some AZ name mappings can vary by account or historical conditions; do not rely solely on name suffixes to infer cross-account locality. [AWS: AZ IDs](https://docs.aws.amazon.com/global-infrastructure/latest/regions/az-ids.html).
+
+Record account, region, and required zone identity in documentation. If a managed endpoint's zone tag is absent or only describes a load balancer/gateway, do not assume that is the zone where the backend actually processes requests.
+
+Cross-AZ is not inherently a bad design. Replication, quorum, load balancing, and fault tolerance may require inter-zone communication. The goal is explaining and optimizing unnecessary portions while preserving availability and correctness.
+
+## 16. From cross-AZ volume to a cost hypothesis
+
+CNM helps pinpoint services/zones generating high traffic to prioritize cost investigations. Cross-checking by region, zone, and dependencies can surface communication paths worth reviewing. [Datadog: Manage Cloud Traffic Costs with CNM](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/guide/manage_traffic_costs_with_cnm/).
+
+However, observed volume does not automatically equal billable units. Bills also depend on service type, billing direction, path type, gateways/load balancers, pricing tiers, exemptions, and how the metering source counts. Billing data and corresponding source definitions are needed before quoting dollar amounts.
+
+A suitable summary note:
+
+```text
+Confirmed increased traffic from orders-api to data in another zone
+within the observed scope. Need to reconcile billing and path
+to quantify cost, then test reducing bytes/operation or improving locality.
+```
+
+Do not consolidate every service into a single zone just to cut traffic. Locality changes must weigh failover, load distribution, consistency, and per-zone capacity. You can reduce payloads, batch, cache, or tune retries before re-architecting workload placement, depending on real evidence.
+
+## 17. Preserve meaning when using Network Map
+
+After reading tables, use Network Map to view relationship clusters. Pick nodes by service, pod, host, or zone per hypothesis; pick a clear edge metric such as throughput, and keep filters and windows consistent.
+
+Maps can use grouping/clustering and display filters to manage many nodes/edges. A missing edge in the current view does not prove no communication exists; it could lie outside the time range, be filtered, grouped, or unobserved. [Datadog: Network Map](https://docs.datadoghq.com/network_monitoring/cloud_network_monitoring/network_map/).
+
+Conceptual diagram example, not physical hops:
 
 ```mermaid
 flowchart LR
-    A[orders-api tại zone-a] --> C[inventory tại zone-a]
-    B[orders-api tại zone-b] --> C
-    B --> D[inventory tại zone-b]
+    A[orders-api in zone-a] --> C[inventory in zone-a]
+    B[orders-api in zone-b] --> C
+    B --> D[inventory in zone-b]
 ```
 
-Sơ đồ cho thấy những quan hệ muốn kiểm tra. Nó không mô tả switch/router mà packet đi qua. Dùng nguồn topology/Network Path hoặc telemetry thiết bị nếu cần điều tra đường hop hay cổng vật lý.
+The diagram shows relationships to inspect. It does not depict switches/routers packets traverse. Use topology/Network Path sources or device telemetry when investigating physical hops or ports.
 
-Khi đính kèm map, kèm mô tả metric cạnh, node đại diện gì và có ẩn nhóm unresolved không. Ảnh đẹp nhưng thiếu các thông tin ấy khó dùng làm bằng chứng.
+When attaching map screenshots, document the edge metric, what nodes represent, and whether unresolved traffic is hidden. Pretty diagrams lacking that context are hard to use as evidence.
 
-## 18. Xử lý traffic chưa phân giải và địa chỉ dùng chung
+## 18. Handling unresolved traffic and shared addresses
 
-Một row `N/A`, untagged hoặc IP chưa gắn service có thể do endpoint ngoài phạm vi Agent, metadata thiếu, dịch vụ quản lý hoặc cấu trúc proxy/NAT. Không quy mọi nhóm này thành internet egress.
+An `N/A`, untagged, or IP-only row may result from endpoints outside Agent scope, missing metadata, managed services, or proxy/NAT structures. Do not label every such group as Internet egress.
 
-Khoanh bằng IP/port/domain nếu nguồn hỗ trợ, rồi đối chiếu inventory và cấu hình được phép xem. DNS resolution hoặc cloud metadata có thể bổ sung nhận diện, nhưng không phải mọi IP/domain đều ánh xạ duy nhất một service.
+Narrow down by IP/port/domain if supported by the source, then cross-check authorized inventories and configurations. DNS resolution or cloud metadata can help identify targets, though not every IP/domain maps uniquely to one service.
 
-Với private IP trùng giữa các mạng tách biệt, cần đúng network/account/cluster context. Một địa chỉ `10.x.x.x` không đủ làm định danh lâu dài xuyên toàn tổ chức.
+For overlapping private IPs across isolated networks, proper network/account/cluster context is required. A `10.x.x.x` address is insufficient as a durable organization-wide identifier.
 
-Theo dõi tỷ lệ traffic chưa phân giải như một giới hạn chất lượng phân tích. Nếu chỉ group service đã biết, bảng có thể bỏ phần lớn volume khỏi câu chuyện. Giữ một lượt xem phần chưa phân giải trước khi chốt “đây là các phụ thuộc chính”.
+Track the proportion of unresolved traffic as an analysis quality constraint. If grouping only by known services, the table may omit most of the volume from the story. Keep a view of the unresolved share before concluding "these are the top dependencies."
 
-## 19. NAT, proxy và load balancer cần đọc từng đoạn
+## 19. NAT, proxies, and load balancers must be read segment by segment
 
-Một đường request có thể gồm nhiều kết nối:
+A request path can span multiple connections:
 
 ```text
-App pod -> sidecar hoặc proxy -> load balancer -> backend
+App pod -> sidecar or proxy -> load balancer -> backend
 ```
 
-Ở từng đoạn, client/server, địa chỉ và tag có thể khác. Một endpoint load balancer ở một zone chưa chứng minh backend xử lý ở cùng zone. Một NAT IP dùng chung cũng không tự cho biết service nguồn nếu attribution chưa đủ.
+At each segment, client/server, addresses, and tags can differ. A load balancer endpoint in one zone does not prove backends process in the same zone. A shared NAT IP also does not identify the source service without sufficient attribution.
 
-Khi kết quả zone bất ngờ, kiểm tra xem đang nhóm theo zone của app, node, gateway hay endpoint đã phân giải. Ghi tên field thực tế, không rút tất cả thành một chữ “zone”.
+When zone results look surprising, check whether you are grouping by the zone of the app, node, gateway, or resolved endpoint. Write out the exact field name rather than collapsing everything into the word "zone."
 
-Không tự cộng volume của các đoạn thành số byte nghiệp vụ. Cùng nội dung có thể được truyền qua nhiều kết nối, cộng thêm protocol và retry. Muốn định lượng overhead cần thiết kế phép so cùng ranh giới quan sát.
+Do not sum volumes across segments into business byte volume. The same payload may cross multiple connections, plus protocol framing and retries. Quantifying overhead requires comparisons designed along consistent observation boundaries.
 
-Nếu có khả năng xem pre/post-NAT trong nguồn đang dùng, đó là dữ liệu bổ sung để kiểm tra mapping, không phải bằng chứng hệ thống nhìn thấy mọi kiểu NAT ở mọi môi trường. Kiểm chứng một luồng mẫu có kiểm soát trước khi áp kết luận rộng.
+If pre/post-NAT visibility exists in your source, treat it as supplementary data to check mappings, not proof the system sees every NAT type across all environments. Validate a controlled sample flow before generalizing.
 
-## 20. Đọc chất lượng giao tiếp cùng lượng traffic
+## 20. Reading communication quality alongside traffic volume
 
-Tách hai câu hỏi: ai truyền nhiều, và nhóm giao tiếp nào bất thường. Một service ít byte có thể đang thất bại kết nối; một service nhiều byte có thể hoạt động bình thường theo nhu cầu.
+Separate two questions: who transfers the most, and which communication group is abnormal. A low-byte service may be failing connections; a high-byte service may be operating normally under demand.
 
-Sau khi khoanh nhóm, xem các metric TCP và kết nối có thật trong nguồn. RTT là đặc tính round trip TCP theo cách đo, không phải thời gian thực hiện handler. Retransmits không tự là tỷ lệ loss chính xác của một cổng. Trên giao thức không phải TCP, không áp nguyên cách đọc ấy.
+After narrowing a group, inspect actual TCP and connection metrics in the source. RTT reflects TCP round-trip characteristics as measured, not handler execution time. Retransmits do not directly equal an exact port packet loss rate. For non-TCP protocols, do not apply those interpretations verbatim.
 
-Đối chiếu request errors/latency ở APM hoặc tín hiệu ứng dụng để biết tác động nghiệp vụ. Một connection tồn tại lâu có thể mang nhiều request; lượng kết nối mới tăng có thể liên quan pool, keepalive hoặc churn, nhưng cần dữ liệu ứng dụng để xác nhận.
+Cross-check request errors/latency in APM or application signals to establish business impact. A long-lived connection can carry many requests; a spike in new connections may relate to pooling, keepalive, or churn, yet requires application data to confirm.
 
-Không lấy tổng retransmits chia byte để đặt nhãn “packet loss %”. Tử và mẫu phải có đơn vị/ngữ nghĩa tương thích, theo chỉ số được nguồn hỗ trợ. Nếu chỉ có count và volume, báo chúng như hai đại lượng riêng.
+Do not divide total retransmits by bytes to label it "packet loss %." Numerator and denominator must have compatible units/semantics per source-supported metrics. If you only have counts and volume, report them as two separate quantities.
 
-## 21. Tình huống: traffic cross-AZ tăng sau rollout
+## 21. Scenario: cross-AZ traffic jumps after rollout
 
-Giả sử tổng volume từ orders tới inventory tăng sau rollout, đồng thời phần cross-AZ tăng. Một quy trình kiểm tra theo tầng:
+Suppose total volume from `orders` to `inventory` rises after a rollout, alongside a jump in cross-AZ share. A layered investigation workflow:
 
-1. Xác nhận cửa sổ trước/sau bằng nhau, cùng hướng byte và collector vẫn thu đủ.
-2. Theo service, kiểm tra chỉ một phụ thuộc tăng hay mọi đích đều tăng.
-3. Theo workload, so số tác vụ và byte/tác vụ khi có mẫu số phù hợp.
-4. Theo pod, tìm rollout có làm thay đổi phân bố tải hoặc replica không.
-5. Theo host/zone, xác định pod mới được đặt ở đâu và đích phục vụ nằm ở đâu.
-6. Kiểm tra retry, payload, routing và metadata thay đổi cùng thời gian.
+1. Confirm equal before/after windows, same byte direction, and complete collector coverage.
+2. By service, check whether only one dependency grew or all targets grew.
+3. By workload, compare operation counts and bytes/operation if a suitable denominator exists.
+4. By pod, check whether the rollout altered load distribution or replicas.
+5. By host/zone, locate where new pods landed and where serving targets reside.
+6. Inspect retries, payloads, routing, and metadata changes in the same timeframe.
 
-Có thể workload tổng tăng hợp lệ, pod mới tập trung ở zone-b còn inventory chủ yếu ở zone-a. Cũng có thể volume tăng vì retry chứ không chỉ vì placement. Cần tách giả thuyết bằng số lượt, lỗi và cấu hình thực.
+Total workload might legitimately be higher with new pods concentrated in `zone-b` while `inventory` sits mostly in `zone-a`. Volume could also rise due to retries rather than placement alone. Separate hypotheses using attempt counts, errors, and real configs.
 
-Nếu sau đó thử thay routing/locality trong lab hoặc canary được phép, giữ đo latency, lỗi và khả năng failover cùng volume. Traffic cross-AZ giảm nhưng tỷ lệ thành công giảm không phải kết quả có thể chấp nhận chỉ dựa trên chỉ số mạng.
+If subsequently testing routing/locality changes in an authorized lab or canary, measure latency, errors, and failover capability alongside volume. Lower cross-AZ traffic paired with lower success rate is not an acceptable outcome based on network metrics alone.
 
-## 22. Thực hành theo bốn chiều trong lab
+## 22. Practice across all four dimensions in the lab
 
-Chuẩn bị workload A gọi B trên host/nền tảng được hỗ trợ, tags đã xác nhận và một cửa sổ thử có hạn mức. Nếu không có nhiều zone thật, dùng dữ liệu minh họa cho phần ma trận, không tự gán tag zone giả lên production để tạo kết quả mong muốn.
+Prepare workload A calling B on supported hosts/platforms, verified tags, and a bounded test window. If multiple real zones are unavailable, use illustrative data for the matrix portion; never apply fake zone tags in production just to produce desired charts.
 
-### Bước 1: Lập câu hỏi
+### Step 1: Frame the question
 
-Ghi cặp giao tiếp, environment, cluster và metric sent/received muốn đo. Xác định workload nào được quan sát, chỗ nào thiếu. Chọn cửa sổ tuyệt đối và ghi mốc bắt đầu/kết thúc.
+Record the communicating pair, environment, cluster, and sent/received metrics to measure. Identify which workloads are observed and where coverage is missing. Pick an absolute window and record start/end timestamps.
 
-### Bước 2: Tạo hoạt động nhỏ
+### Step 2: Generate small activity
 
-Gửi số request giới hạn với dữ liệu giả. Ghi số công việc và kích thước payload đại diện. Không tạo burst gây nghẽn, packet loss hoặc đổi routing trên mạng dùng chung chỉ để có đồ thị rõ.
+Send a limited number of requests with synthetic data. Record operation counts and representative payload sizes. Do not generate congestion-inducing bursts, packet loss, or routing changes on shared networks just to make graphs stand out.
 
-### Bước 3: Xem service
+### Step 3: Inspect by service
 
-Lọc client service, xem tất cả đích gồm nhóm chưa phân giải. Sau đó khóa cặp service. Ghi volume, throughput và metric chất lượng có được; chụp/lưu query cùng settings nếu cần báo cáo.
+Filter the client service, viewing all targets including unresolved groups. Then lock the service pair. Record volume, throughput, and available quality metrics; capture/save the query and settings for reporting.
 
-### Bước 4: Xem pod và host
+### Step 4: Inspect by pod and host
 
-Giữ nguyên phạm vi, đổi chiều group đang điều tra sang pod rồi host. Xác nhận mapping theo cùng thời gian. Nếu không có pod ở môi trường host thuần, ghi không áp dụng và thực hiện phần host đầy đủ.
+Keep the same scope, switching the investigated grouping dimension to pod and then host. Confirm mappings within the same timeframe. If there are no pods in a pure host environment, mark N/A and complete the host portion thoroughly.
 
-### Bước 5: Xem zone
+### Step 5: Inspect by zone
 
-Nhóm theo cặp zone hoặc chiều service→zone phù hợp. Tách cùng zone, khác zone và chưa rõ. Tính một tỷ trọng có mẫu số được chú thích; không chuyển trực tiếp thành chi phí tiền.
+Group by zone pairs or the appropriate `service→zone` perspective. Separate intra-zone, cross-zone, and unknown. Compute a ratio with an annotated denominator; do not convert directly into currency cost.
 
-### Bước 6: Viết kết luận có giới hạn
+### Step 6: Write a bounded conclusion
 
-Nêu điều đã xác nhận, giả thuyết còn lại và nguồn cần thêm. Dừng nguồn tạo tải, thu hồi debug/cấu hình thử không cần, kiểm tra không mở rộng phạm vi thu ngoài dự kiến. Không có đủ metadata là một kết quả cần xử lý, không phải lý do điền các ô bằng suy đoán.
+State confirmed findings, remaining hypotheses, and additional sources needed. Stop load generation, revert unneeded debug/test configs, and verify collection scope did not expand unexpectedly. Insufficient metadata is a finding to address, not a reason to fill cells with guesses.
 
-## 23. Lưu view và monitor có phạm vi hợp lý
+## 23. Saving views and monitors with sensible scope
 
-Một view vận hành hữu ích có thể gồm service pairs quan trọng, pod/host bất thường trong cửa sổ ngắn và ma trận zone có phần chưa rõ. Tách view khám phá chi tiết khỏi dashboard dài hạn cần identity ổn định.
+A useful operational view can include key service pairs, anomalous pods/hosts over a short window, and a zone matrix showing unknown shares. Separate exploratory drilldown views from long-term dashboards needing stable identities.
 
-Khi tạo monitor, chọn điều kiện gắn với hành động: traffic tăng bất thường so workload, failures ở nhóm giao tiếp trọng yếu hoặc chất lượng thu bị mất. Kiểm tra loại metric, group và cú pháp của monitor; query trên CNM Analytics không nhất thiết dán nguyên vào mọi loại monitor được.
+When creating monitors, pick actionable conditions: abnormal traffic relative to workload, failures on critical communication pairs, or loss of collection quality. Check metric type, grouping, and monitor syntax; queries in CNM Analytics cannot necessarily be pasted verbatim into all monitor types.
 
-Tính đến vòng đời pod và số lượng nhóm. Một monitor group theo pod ngắn hạn có hành vi no data khác view theo service. Đừng để pod cũ biến mất liên tục tạo thông báo không có owner. Chọn chiều cảnh báo ổn định nếu hành động thực tế thuộc cả deployment/service.
+Account for pod lifecycles and group counts. A monitor grouped by ephemeral pods handles `no data` differently than a service-grouped view. Do not let retiring pods continuously trigger alerts lacking an owner. Alert on a stable dimension if the remediation applies to the whole deployment/service.
 
-Với chỉ số locality, theo dõi phần chưa biết và độ đầy đủ trước khi dùng phần trăm làm điều kiện tự động. Thiếu zone của server không được coi là cùng zone, và việc metadata được sửa không nên bị hiểu thành routing vừa đổi.
+For locality metrics, track unknown shares and completeness before automating on percentages. A missing server zone does not count as intra-zone, and fixing metadata should not be mistaken for a routing change.
 
-## 24. Mẫu bàn giao một phân tích traffic
+## 24. Handoff template for a traffic analysis
 
 ```text
-Câu hỏi và thời gian:
-  Tác động, cửa sổ tuyệt đối và múi giờ:
+Question and time range:
+  Impact, absolute window, and timezone:
 
-Phạm vi:
+Scope:
   Provider/account/region/cluster/environment:
-  Host/workload đã phủ và phần chưa quan sát:
+  Covered hosts/workloads and unobserved portions:
 
 Query:
   Client filters / server filters / neutral filters:
-  Client group / server group:
-  Metric sent/received, đơn vị và aggregation:
-  Map filters, unresolved traffic và giới hạn hiển thị:
+  Client grouping / server grouping:
+  Sent/received metric, unit, and aggregation:
+  Map filters, unresolved traffic, and display limits:
 
-Kết quả theo tầng:
-  Service pair chính:
-  Pod hoặc host khác biệt:
-  Zone, tỷ trọng cùng/khác/chưa biết và mẫu số:
-  Workload normalization nếu có:
+Layered findings:
+  Primary service pair:
+  Outlier pods or hosts:
+  Zones, same/cross/unknown ratios, and denominators:
+  Workload normalization if available:
 
-Bằng chứng bổ sung:
-  APM/logs, deployment, topology, device hoặc billing:
+Supplementary evidence:
+  APM/logs, deployments, topology, devices, or billing:
 
-Kết luận:
-  Điều xác nhận, giả thuyết và giới hạn:
-  Bước kiểm chứng tiếp, owner và phạm vi được phép:
+Conclusion:
+  Confirmed findings, hypotheses, and limitations:
+  Next verification steps, owner, and authorized scope:
 ```
 
-Phân tích đạt yêu cầu khi người khác có thể dựng lại cùng tập dữ liệu và hiểu mỗi con số đại diện hướng nào, nhóm nào, thời gian nào. Service giúp khoanh phụ thuộc, pod và host giúp tìm nơi tập trung bất thường, còn zone giúp kiểm tra phân bố và locality. Giữ metadata chưa biết và ranh giới quan sát trong kết luận để các quyết định vận hành dựa trên bằng chứng đủ rõ.
+An analysis meets requirements when someone else can reproduce the exact dataset and understand which direction, group, and timeframe each figure represents. Service narrows dependencies, pod and host locate where anomalies concentrate, and zone checks distribution and locality. Keep unknown metadata and observation boundaries in the conclusion so operational decisions rest on clear evidence.

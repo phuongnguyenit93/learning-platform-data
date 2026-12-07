@@ -1,48 +1,48 @@
-# Giữ tham chiếu cho Gauge được tạo trong binder
+# Retaining References for Gauges Created in a Binder
 
-`MeterBinder` thường đăng ký các meter dùng để quan sát trạng thái của một thành phần trong ứng dụng. Với `Gauge`, chỉ đăng ký meter là chưa đủ: đối tượng mà gauge đọc giá trị phải còn sống trong bộ nhớ khi registry lấy số đo. Micrometer giữ tham chiếu yếu đến đối tượng nguồn của gauge để tránh việc registry vô tình kéo dài vòng đời của mọi đối tượng được đo.
+`MeterBinder` often registers meters used to observe the state of a component in an application. With `Gauge`, merely registering the meter is not enough: the object from which the gauge reads its value must remain alive in memory when the registry collects measurements. Micrometer holds a weak reference to the gauge's source object to prevent the registry from inadvertently extending the lifetime of every measured object.
 
-Vì vậy, nếu tạo một đối tượng tạm ngay bên trong `bindTo(...)` rồi chỉ truyền đối tượng đó vào `Gauge.builder(...)`, đối tượng có thể bị garbage collector thu hồi sau khi phương thức kết thúc. Khi đó gauge thường trả về `NaN` vì không còn đối tượng để đọc. Cách đúng là giữ tham chiếu mạnh đến đối tượng nguồn trong một bean hoặc một thành phần có vòng đời dài, chẳng hạn field `final` của chính binder.
+Therefore, if you create a temporary object directly inside `bindTo(...)` and pass only that object to `Gauge.builder(...)`, the object may be reclaimed by the garbage collector after the method finishes. When that happens, the gauge typically returns `NaN` because there is no longer an object to read. The right approach is to retain a strong reference to the source object in a long-lived bean or component, such as a `final` field on the binder itself.
 
-## Vì sao Gauge cần giữ đối tượng nguồn?
+## Why Does a Gauge Need to Keep Its Source Object?
 
-Gauge đọc một giá trị tại thời điểm được quan sát. Ví dụ, gauge có thể đọc độ dài hàng đợi, số kết nối đang mở hoặc số tác vụ đang chờ. Nó không tích lũy các lần cập nhật như `Counter` và không ghi nhận thời lượng của từng lần như `Timer`.
+A Gauge reads a value at the time it is observed. For example, a gauge can read queue length, open connections, or pending tasks. It does not accumulate updates like `Counter` and does not record individual operation durations like `Timer`.
 
-Khi đăng ký gauge, ứng dụng cung cấp:
+When registering a gauge, the application provides:
 
-- Tên meter và các tag.
-- Đối tượng chứa trạng thái cần quan sát.
-- Hàm đọc giá trị từ đối tượng đó.
+- The meter name and tags.
+- The object holding the state to observe.
+- The function that reads the value from that object.
 
-Micrometer giữ hàm đọc và định danh meter, nhưng tham chiếu đến đối tượng nguồn thường là tham chiếu yếu. Thiết kế này có chủ đích: registry không nên giữ sống một cache, queue hoặc component chỉ vì một gauge đang quan sát nó.
+Micrometer retains the reader function and meter identity, while the reference to the source object is normally a weak reference. This design is intentional: the registry should not keep a cache, queue, or component alive solely because a gauge is observing it.
 
 ```mermaid
 flowchart TD
     A[MeterRegistry] --> B[Gauge]
-    B --> C[Tham chiếu yếu]
-    C -.-> D[Đối tượng trạng thái]
-    E[Bean hoặc MeterBinder sống lâu] -->|tham chiếu mạnh| D
-    D --> F[Giá trị hiện tại]
-    B -->|đọc khi scrape/observe| F
+    B --> C[Weak reference]
+    C -.-> D[State object]
+    E[Long-lived Bean or MeterBinder] -->|strong reference| D
+    D --> F[Current value]
+    B -->|reads on scrape/observe| F
 ```
 
-Đối tượng nguồn phải được một chủ sở hữu khác giữ bằng tham chiếu mạnh. Chủ sở hữu đó có thể là service, component quản lý queue hoặc binder singleton do Spring quản lý. Nếu không còn bất kỳ tham chiếu mạnh nào đến đối tượng, garbage collector có thể thu hồi nó dù gauge vẫn còn trong registry.
+The source object must be held by another owner via a strong reference. That owner can be a service, a component managing a queue, or a singleton binder managed by Spring. If no strong reference to the object remains anywhere, the garbage collector can reclaim it even though the gauge is still in the registry.
 
-## Điều gì xảy ra khi đối tượng nguồn bị thu hồi?
+## What Happens When the Source Object Is Reclaimed?
 
-Khi đối tượng nguồn không còn tồn tại, gauge không thể gọi hàm đọc trên nó. Micrometer biểu diễn tình huống này bằng `NaN` thay vì coi giá trị là 0.
+When the source object no longer exists, the gauge cannot invoke the reader function on it. Micrometer represents this situation with `NaN` rather than treating the value as 0.
 
-Điều này quan trọng khi đọc dashboard:
+This matters when reading dashboards:
 
-- `0` có nghĩa đối tượng vẫn tồn tại và hàm đọc trả về giá trị bằng không.
-- `NaN` có thể cho biết đối tượng nguồn đã bị garbage collector thu hồi hoặc giá trị đo không hợp lệ.
-- Không có chuỗi metric có thể do meter chưa được đăng ký, bị filter từ chối hoặc exporter/backend chưa thu thập.
+- `0` means the object still exists and the reader function returned zero.
+- `NaN` may indicate that the source object was reclaimed by the garbage collector or that the measured value is invalid.
+- A missing metric series may mean the meter was never registered, was denied by a filter, or has not yet been collected by the exporter/backend.
 
-Không diễn giải `NaN` thành một hàng đợi rỗng. Hãy kiểm tra vòng đời đối tượng nguồn và cách binder giữ tham chiếu.
+Never interpret `NaN` as an empty queue. Inspect the source object's lifecycle and how the binder retains its reference.
 
-## Ví dụ sai: chỉ tạo đối tượng cục bộ trong bindTo
+## Incorrect Example: Creating Only a Local Object Inside bindTo
 
-Đoạn binder sau tạo `AtomicInteger` cục bộ rồi đăng ký gauge:
+The following binder creates a local `AtomicInteger` and registers a gauge:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,19 +57,19 @@ public class QueueMetrics implements MeterBinder {
         AtomicInteger queueDepth = new AtomicInteger();
 
         Gauge.builder("worker.queue.depth", queueDepth, AtomicInteger::get)
-                .description("Số tác vụ đang chờ xử lý")
+                .description("Number of tasks waiting to be processed")
                 .register(registry);
     }
 }
 ```
 
-Sau khi `bindTo(...)` kết thúc, biến cục bộ `queueDepth` không còn là tham chiếu mạnh có thể truy cập từ binder. Gauge chỉ giữ tham chiếu yếu đến đối tượng nguồn, vì vậy đối tượng có thể bị thu hồi ở một lần GC sau đó. Lỗi có thể không xuất hiện ngay khi khởi động; dashboard có thể hiển thị giá trị bình thường trong một khoảng thời gian rồi chuyển thành `NaN`.
+After `bindTo(...)` returns, the local variable `queueDepth` is no longer a reachable strong reference from the binder. The gauge only holds a weak reference to the source object, so the object can be collected during a subsequent GC cycle. The bug may not show up immediately at startup; dashboards might display normal values for a while and then turn into `NaN`.
 
-Giữ một field `Gauge` cũng không giải quyết vấn đề này. Tham chiếu đến meter không đồng nghĩa với tham chiếu mạnh đến đối tượng nguồn mà meter quan sát.
+Storing a `Gauge` field does not solve this problem either. Holding a reference to the meter is not the same as holding a strong reference to the source object that the meter observes.
 
-## Cách đúng: giữ nguồn trạng thái trong field của binder
+## Correct Approach: Keeping the State Source in a Binder Field
 
-Đưa đối tượng trạng thái thành field của binder. Binder giữ tham chiếu mạnh đến field đó trong suốt vòng đời của nó:
+Make the state object a field of the binder. The binder retains a strong reference to that field throughout its lifetime:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -88,15 +88,15 @@ public class QueueMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("worker.queue.depth", queueDepth, AtomicInteger::get)
-                .description("Số tác vụ đang chờ xử lý")
+                .description("Number of tasks waiting to be processed")
                 .register(registry);
     }
 }
 ```
 
-Trong ví dụ, binder không tự tạo trạng thái mới trong `bindTo(...)`; nó nhận đối tượng từ chủ sở hữu bên ngoài và giữ trong field `final`. Khi registry đọc gauge, hàm `AtomicInteger::get` lấy giá trị hiện tại của đúng đối tượng đó.
+In this example, the binder does not create new state inside `bindTo(...)`; it receives the object from an external owner and holds it in a `final` field. When the registry reads the gauge, `AtomicInteger::get` reads the current value of that exact object.
 
-Có thể để binder tự tạo và sở hữu trạng thái nếu trạng thái đó thực sự thuộc vòng đời binder:
+You can let the binder create and own the state if that state truly belongs to the binder's lifecycle:
 
 ```java
 public class QueueMetrics implements MeterBinder {
@@ -113,19 +113,19 @@ public class QueueMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("worker.queue.depth", queueDepth, AtomicInteger::get)
-                .description("Số tác vụ đang chờ xử lý")
+                .description("Number of tasks waiting to be processed")
                 .register(registry);
     }
 }
 ```
 
-Trong trường hợp này, `queueDepth` được tạo một lần khi binder được khởi tạo và được giữ sống bằng field. Các phương thức cập nhật trạng thái và gauge cùng tham chiếu đến một bộ đếm. Ứng dụng phải gọi `taskQueued()` và `taskStarted()` tại đúng điểm thay đổi hàng đợi; gauge chỉ đọc giá trị, nó không tự tăng hoặc giảm.
+In this case, `queueDepth` is created once when the binder is instantiated and kept alive by the field. The state-updating methods and the gauge reference the same counter. The application must invoke `taskQueued()` and `taskStarted()` at the exact points where the queue changes; the gauge only reads the value and never increments or decrements it automatically.
 
-Với queue thực tế, nên để thành phần sở hữu queue cập nhật trạng thái và binder đọc cùng trạng thái đó. Không duy trì hai biến độ dài queue độc lập nếu chúng có thể lệch nhau khi có nhiều luồng thêm hoặc lấy tác vụ.
+With a real queue, let the component owning the queue update the state and have the binder read that same state. Do not maintain two independent queue-length variables if they can drift out of sync when multiple threads add or take tasks.
 
-## Quản lý binder bằng Spring Boot
+## Managing Binders with Spring Boot
 
-Spring Boot Actuator tự cấu hình registry và phát hiện các bean triển khai `MeterBinder` để bind meter. Có thể khai báo binder như một bean Spring:
+Spring Boot Actuator auto-configures the registry and discovers beans implementing `MeterBinder` to bind meters. You can declare the binder as a Spring bean:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -147,11 +147,11 @@ public class QueueMetricsConfiguration {
 }
 ```
 
-Spring quản lý vòng đời singleton của bean `QueueMetrics` và bean trạng thái. Binder giữ tham chiếu đến `queueDepthState`, nên đối tượng nguồn còn sống trong khi binder còn được container quản lý. Trong ứng dụng lớn, nên dùng một lớp trạng thái có tên theo nghiệp vụ thay vì dùng một `AtomicInteger` chung cho nhiều loại metric.
+Spring manages the singleton lifecycle of both the `QueueMetrics` bean and the state bean. The binder holds a reference to `queueDepthState`, so the source object stays alive as long as the binder is managed by the container. In larger applications, prefer a domain-named state class rather than using a generic `AtomicInteger` bean for many different metrics.
 
-Nếu trạng thái đã thuộc một service hoặc component khác, binder có thể inject chính component đó:
+If the state already belongs to another service or component, the binder can inject that component directly:
 
-Hai lớp dưới đây là hai class riêng trong cùng package; Spring quản lý chúng như hai bean singleton.
+The two classes below are two separate classes in the same package; Spring manages them as two singleton beans.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -194,11 +194,11 @@ public class QueueMetrics implements MeterBinder {
 }
 ```
 
-Trong ví dụ, `QueueMetrics` giữ tham chiếu mạnh đến `QueueState`; bản thân Spring cũng quản lý cả hai bean. `QueueState` là nguồn trạng thái duy nhất, còn binder chỉ đăng ký cách đọc. Cần bảo đảm logic cập nhật `queued()` và `started()` phản ánh đúng vòng đời queue, bao gồm cả trường hợp tác vụ bị hủy hoặc bị từ chối.
+In this example, `QueueMetrics` retains a strong reference to `QueueState`; Spring itself also manages both beans. `QueueState` is the single source of truth for state, while the binder only registers how to read it. Make sure the `queued()` and `started()` update logic accurately reflects the queue lifecycle, including when tasks are canceled or rejected.
 
-## Khi dùng registry độc lập
+## When Using a Standalone Registry
 
-Nếu không dùng Spring Boot, ứng dụng tự tạo registry và gọi `bindTo(...)`. Hãy giữ binder hoặc đối tượng trạng thái trong một thành phần có vòng đời dài:
+If not using Spring Boot, the application creates the registry itself and calls `bindTo(...)`. Keep the binder or state object in a long-lived component:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -213,24 +213,24 @@ double currentDepth = registry.get("worker.queue.depth")
         .value();
 ```
 
-Trong ví dụ, biến `queueMetrics` và `queueDepth` vẫn nằm trong phạm vi sống của ứng dụng. Nếu binder sở hữu field trạng thái, cần giữ chính binder sống. Nếu binder chỉ giữ tham chiếu đến đối tượng do service khác sở hữu, service đó phải giữ đối tượng nguồn sống trong suốt thời gian gauge cần đọc.
+In this example, `queueMetrics` and `queueDepth` remain within the application's active scope. If the binder owns the state field, you must keep the binder itself alive. If the binder only holds a reference to an object owned by another service, that service must keep the source object alive for the entire time the gauge needs to be read.
 
-Khi ứng dụng đóng registry hoặc dừng component, cần quản lý vòng đời theo đúng thứ tự. Không xóa hoặc thay thế nguồn trạng thái trong khi registry vẫn tiếp tục scrape gauge đó.
+When the application closes the registry or stops a component, manage lifecycles in the proper order. Do not discard or replace the state source while the registry is still scraping that gauge.
 
-## Giữ nguồn trạng thái an toàn khi nhiều luồng cập nhật
+## Keeping the State Source Safe Under Concurrent Updates
 
-Giữ tham chiếu mạnh giải quyết vòng đời đối tượng, nhưng không tự bảo đảm giá trị được đọc an toàn khi có nhiều luồng. Nguồn trạng thái phải có cơ chế đồng bộ phù hợp:
+Keeping a strong reference solves object lifetime, but does not by itself guarantee thread-safe value reads when multiple threads update it. The state source must have appropriate synchronization:
 
-- Dùng `AtomicInteger` hoặc `AtomicLong` cho các số đếm đơn giản cần đọc/cập nhật đồng thời.
-- Dùng cấu trúc dữ liệu concurrent khi gauge cần đọc trạng thái của collection được cập nhật từ nhiều luồng.
-- Tránh getter thực hiện phép tính nặng, khóa lâu hoặc I/O mỗi lần scrape.
-- Đảm bảo phép cập nhật phản ánh đúng nghiệp vụ; ví dụ độ sâu queue không được giảm âm khi một tác vụ bị hủy hoặc không được đưa vào queue.
+- Use `AtomicInteger` or `AtomicLong` for simple counts that require concurrent reads/updates.
+- Use concurrent data structures when a gauge reads the state of a collection updated by multiple threads.
+- Avoid getters that perform heavy computations, hold locks for long durations, or perform I/O on every scrape.
+- Ensure updates accurately reflect business semantics; for instance, queue depth must not become negative when a task is canceled or never enqueued.
 
-Gauge đọc một giá trị tại thời điểm lấy mẫu. Nó không bảo đảm snapshot nhất quán của nhiều field. Nếu cần quan sát một nhóm giá trị phải thay đổi nguyên tử cùng nhau, hãy cung cấp một snapshot bất biến hoặc một đối tượng trạng thái có cơ chế đồng bộ rõ ràng.
+A Gauge reads a single value at sampling time. It does not guarantee a consistent snapshot across multiple fields. If you need to observe a group of values that must change atomically together, provide an immutable snapshot or a state object with explicit synchronization.
 
-## Kiểm thử binder và vòng đời tham chiếu
+## Testing the Binder and Reference Lifetime
 
-Unit test nên xác nhận binder đăng ký gauge trỏ đến đúng đối tượng trạng thái, và giá trị thay đổi ở nguồn được phản ánh khi đọc gauge:
+Unit tests should verify that the binder registers a gauge pointing to the right state object and that changes at the source are reflected when reading the gauge:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -262,31 +262,31 @@ class QueueMetricsTest {
 }
 ```
 
-Test giữ cả binder và nguồn trạng thái trong phạm vi phương thức. Nó xác nhận gauge đọc giá trị hiện tại từ đúng nguồn, thay vì chụp một giá trị cố định tại thời điểm bind. Có thể bổ sung test cho nhiều luồng cập nhật nếu trạng thái được dùng đồng thời.
+The test keeps both the binder and the state source within the method scope. It verifies that the gauge reads the current value from the actual source rather than capturing a fixed value at bind time. You can add multi-threaded update tests if the state is accessed concurrently.
 
-Không nên viết test dựa vào việc gọi `System.gc()` rồi khẳng định đối tượng chắc chắn bị thu hồi. Garbage collector không bảo đảm chạy ngay hoặc thu hồi một đối tượng cụ thể theo yêu cầu. Thay vào đó, kiểm tra cấu trúc sở hữu: binder hoặc component sống lâu phải có field giữ nguồn; không có biến cục bộ duy nhất trong `bindTo(...)` làm chủ sở hữu.
+Do not write tests that rely on calling `System.gc()` and asserting that an object is definitely collected. The garbage collector does not guarantee immediate execution or collection of a specific object on demand. Instead, verify the ownership structure: a long-lived binder or component must hold a field referencing the source, with no single local variable inside `bindTo(...)` acting as the sole owner.
 
-## Các lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Gauge chuyển thành `NaN` sau một thời gian | Đối tượng nguồn chỉ được tạo trong `bindTo(...)` và bị GC thu hồi | Giữ nguồn trong field của binder hoặc bean sở hữu |
-| Đã giữ field `Gauge` nhưng vẫn thấy `NaN` | Giữ meter không đồng nghĩa giữ đối tượng nguồn | Giữ chính đối tượng được truyền vào `Gauge.builder(...)` |
-| Gauge luôn bằng 0 | Nguồn còn sống nhưng code chưa cập nhật trạng thái | Kiểm tra các điểm thêm/lấy tác vụ hoặc thay đổi trạng thái |
-| Giá trị gauge không đổi | Đọc nhầm đối tượng, dùng snapshot cố định hoặc cập nhật một instance khác | Xác nhận binder và nghiệp vụ dùng cùng đối tượng nguồn |
-| Giá trị âm hoặc không hợp lý | Logic cập nhật trạng thái không cân bằng hoặc thiếu xử lý hủy/thất bại | Rà soát toàn bộ vòng đời thay đổi trạng thái |
-| Giá trị đọc không ổn định khi có nhiều luồng | Nguồn không có cơ chế truy cập đồng thời phù hợp | Dùng atomic/concurrent state hoặc snapshot có đồng bộ |
+| Gauge turns into `NaN` after some time | Source object was only created inside `bindTo(...)` and reclaimed by GC | Hold the source in a field on the binder or owning bean |
+| Kept a `Gauge` field but still seeing `NaN` | Retaining the meter does not mean retaining the source object | Retain the exact object passed to `Gauge.builder(...)` |
+| Gauge is always 0 | Source is alive but code never updates the state | Check enqueue/dequeue or state-change call sites |
+| Gauge value never changes | Reading the wrong object, using a fixed snapshot, or updating a different instance | Verify the binder and business code share the same source object |
+| Negative or nonsensical values | Unbalanced state-update logic or missing cancel/failure handling | Audit the entire state-transition lifecycle |
+| Unstable reads under concurrency | Source lacks proper concurrent access mechanisms | Use atomic/concurrent state or a synchronized snapshot |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Xác định rõ đối tượng nguồn mà `Gauge.builder(...)` sẽ đọc.
-- [ ] Đối tượng nguồn được giữ bằng tham chiếu mạnh trong bean hoặc component sống lâu.
-- [ ] Binder không chỉ tạo đối tượng cục bộ rồi trả về sau `bindTo(...)`.
-- [ ] Không nhầm việc giữ tham chiếu đến `Gauge` với việc giữ tham chiếu đến nguồn trạng thái.
-- [ ] Binder và logic nghiệp vụ cùng dùng một đối tượng nguồn.
-- [ ] Getter của gauge nhanh, không có side effect và an toàn khi được gọi đồng thời.
-- [ ] Đã xử lý đầy đủ các nhánh cập nhật, hủy và thất bại của trạng thái.
-- [ ] Unit test xác nhận gauge phản ánh thay đổi ở nguồn sau khi bind.
-- [ ] Đã phân biệt giá trị `0`, `NaN` và metric không xuất hiện khi chẩn đoán.
+- [ ] Clearly identify the source object that `Gauge.builder(...)` will read.
+- [ ] Keep a strong reference to the source object in a long-lived bean or component.
+- [ ] Ensure the binder does not merely create a local object and discard it after `bindTo(...)`.
+- [ ] Do not confuse retaining a reference to `Gauge` with retaining a reference to the state source.
+- [ ] Ensure the binder and business logic use the exact same source object.
+- [ ] Keep the gauge getter fast, side-effect-free, and safe under concurrent calls.
+- [ ] Handle all state update, cancellation, and failure branches completely.
+- [ ] Unit tests confirm the gauge reflects changes in the source after binding.
+- [ ] Distinguish between `0`, `NaN`, and missing metrics during diagnostics.
 
-Gauge chỉ có thể phản ánh trạng thái nếu đối tượng nguồn còn tồn tại khi registry đọc nó. Hãy để một bean hoặc binder có vòng đời dài sở hữu tham chiếu mạnh đến nguồn, còn gauge giữ vai trò đọc giá trị hiện tại. Thiết kế này giúp tránh `NaN` do garbage collection và giữ instrumentation gắn với đúng trạng thái mà ứng dụng đang quản lý.
+A Gauge can only reflect state if its source object still exists when the registry reads it. Have a long-lived bean or binder own a strong reference to the source, while the gauge serves strictly to read the current value. This design prevents `NaN` caused by garbage collection and keeps instrumentation tied to the exact state managed by the application.

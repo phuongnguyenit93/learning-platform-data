@@ -1,417 +1,417 @@
-# Timeshift, smoothing, anomaly và forecast trong phân tích
+# Timeshift, Smoothing, Anomaly, and Forecast in Analysis
 
-Một đường metric dao động mạnh khiến bạn khó nhìn xu hướng. Một dịch vụ có giờ cao điểm đều đặn nên ngưỡng cố định báo quá nhiều. Một ổ đĩa tăng dung lượng sử dụng mỗi ngày khiến đội vận hành muốn biết còn bao lâu trước khi chạm mức cần xử lý. Những câu hỏi này cần các cách phân tích khác nhau.
+A noisy metric line makes it hard to spot trends. A service with regular peak hours causes fixed thresholds to alert too often. A disk whose used capacity grows daily prompts the operations team to ask how long until it hits an actionable level. These questions require different analytical tools.
 
-Trong Datadog, **timeshift** giúp đối chiếu với một khoảng quá khứ, **smoothing** giúp nhìn xu hướng bằng cách làm mượt, **anomaly** tìm hành vi khác với mức kỳ vọng của mô hình, còn **forecast** ước lượng diễn biến tương lai theo giả định từ dữ liệu đã có.
+In Datadog, **timeshift** compares against a past interval, **smoothing** reveals trends by dampening fluctuations, **anomaly** detects behavior differing from a model's expectation, and **forecast** estimates future progression under assumptions from existing data.
 
-Bài học giải thích khi nào dùng từng công cụ, cách đọc truy vấn minh họa và những điều kiện cần kiểm tra. Các hàm cùng tham số phải phù hợp với kiểu metric, phiên bản và nơi truy vấn đang sử dụng. Không xem một đường mô hình là bằng chứng nguyên nhân hoặc lời đảm bảo về tương lai.
+This lesson explains when to use each tool, how to read illustrative queries, and which conditions to verify. Functions and parameters must match the metric type, version, and query context in use. Do not treat a model line as proof of root cause or a guarantee about the future.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn timeshift, smoothing, anomaly hoặc forecast theo câu hỏi phân tích.
-- Phân biệt so sánh quá khứ với dự báo tương lai.
-- Giải thích tác động của làm mượt tới đỉnh, độ trễ và cảnh báo.
-- Đọc dải anomaly hoặc forecast mà không gán mức chắc chắn tùy ý.
-- Nhận diện ảnh hưởng của mùa vụ, thay đổi baseline, missing và tag.
-- Kiểm chứng mô hình bằng khoảng lịch sử chưa dùng để lựa chọn hoặc huấn luyện.
-- Kết hợp kết quả phân tích với dữ liệu vận hành và mục tiêu dịch vụ.
+- Choose timeshift, smoothing, anomaly, or forecast based on the analytical question.
+- Distinguish historical comparison from future forecasting.
+- Explain the impact of smoothing on peaks, latency, and alerting.
+- Read anomaly or forecast bands without assigning arbitrary certainty levels.
+- Identify the effects of seasonality, baseline shifts, missing data, and tags.
+- Validate a model using a historical interval not used for selection or training.
+- Combine analytical outputs with operational data and service objectives.
 
-Bạn nên hiểu metric type, rollup, tập nguồn và đơn vị. Các metric trong ví dụ là tên lab, không yêu cầu bật monitor hoặc thay hệ thống production.
+You should understand metric types, rollups, source sets, and units. Metrics in examples use lab names and do not require enabling monitors or altering production systems.
 
-## 2. Bốn công cụ trả lời bốn câu hỏi
+## 2. Four Tools Answering Four Questions
 
-| Công cụ | Câu hỏi chính | Kết quả giúp làm gì? | Điều không tự chứng minh |
+| Tool | Primary question | What the output helps do | What it does not prove on its own |
 | --- | --- | --- | --- |
-| Timeshift | Cùng thời điểm tương đối ở quá khứ trông thế nào? | So sánh hình dạng và mức hoạt động | Hai khoảng có cùng điều kiện hoặc nguyên nhân |
-| Smoothing | Xu hướng bớt nhiễu của chuỗi là gì? | Nhìn mức nền và biến động dài hơn | Đỉnh ngắn không còn quan trọng |
-| Anomaly | Hành vi hiện tại có khác mức kỳ vọng của mô hình không? | Thu hẹp thời điểm và nhóm cần kiểm tra | Hệ thống đang lỗi hoặc đã tìm được nguyên nhân |
-| Forecast | Nếu giả định của mô hình còn phù hợp, giá trị tương lai có thể ra sao? | Lập kế hoạch và đánh giá nguy cơ | Tương lai sẽ xảy ra đúng như đường dự báo |
+| Timeshift | What did the same relative time in the past look like? | Compare shape and activity level | That the two periods share the same conditions or causes |
+| Smoothing | What is the denoised trend of the series? | See baseline and longer-term variation | That short spikes no longer matter |
+| Anomaly | Does current behavior differ from model expectations? | Narrow down timestamps and groups to inspect | That the system is failing or root cause is found |
+| Forecast | If model assumptions still hold, what might future values look like? | Plan capacity and assess risk | That the future will unfold exactly along the forecast line |
 
-Có thể dùng kết hợp, nhưng mỗi lớp biến đổi phải có mục đích. Một query quá nhiều hàm sẽ khó giải thích khi kết quả khác kỳ vọng.
+They can be combined, yet each transformation layer must have a purpose. A query with too many functions becomes hard to explain when results diverge from expectations.
 
-## 3. Chuẩn bị hợp đồng dữ liệu trước khi thêm hàm
+## 3. Prepare the Data Contract Before Adding Functions
 
-Kiểm tra những thông tin sau:
+Check the following information:
 
 ```text
-Metric đo đại lượng nào và đơn vị gì?
-Một điểm hoặc quan sát đại diện cho gì?
-Tập nguồn, môi trường và dịch vụ là gì?
-Nhịp dữ liệu và rollup hiện tại ra sao?
-Có missing, dữ liệu muộn hoặc đổi tag không?
-Có thay đổi định nghĩa hoặc cách thu thập trong lịch sử không?
+What quantity does the metric measure and in what unit?
+What does one point or observation represent?
+What are the source set, environment, and service?
+What are the data cadence and current rollup?
+Are there missing points, late data, or tag changes?
+Were there historical changes in definition or collection?
 ```
 
-Nếu một nửa nguồn gửi ms còn nửa còn lại gửi giây, không hàm anomaly nào sửa được ngữ nghĩa. Nếu mất một nhóm instance tải cao, đường metric có thể giảm dù hệ thống không thực sự cải thiện.
+If half the sources send ms and the other half send seconds, no anomaly function can fix the semantics. If a high-load instance group drops out, the metric line may drop even though the system did not genuinely improve.
 
-Mô hình học từ dữ liệu được cung cấp. Chất lượng dữ liệu và độ ổn định của phạm vi là điều kiện đầu vào, không phải việc được mô hình tự bảo đảm.
+Models learn from the provided data. Data quality and scope stability are input prerequisites, not properties guaranteed by the model itself.
 
-## 4. Timeshift: đưa quá khứ lên cùng trục so sánh
+## 4. Timeshift: Bringing the Past onto the Same Comparison Axis
 
-Ví dụ xem gauge hiện tại:
+Example viewing current gauge:
 
 ```text
 avg:lab.queue_depth{env:lab,service:checkout-worker}
 ```
 
-Một ví dụ dịch dữ liệu tuần trước để đối chiếu:
+Example shifting last week's data for comparison:
 
 ```text
 timeshift(avg:lab.queue_depth{env:lab,service:checkout-worker}, -604800)
 ```
 
-604.800 giây là bảy ngày theo độ dài giây cố định. Hàm minh họa lấy dữ liệu ở khoảng quá khứ và dịch để so trên trục đang xem; nó không biến dữ liệu tuần trước thành một dự báo được xác nhận.
+604,800 seconds is seven days by fixed second length. The illustrative function fetches data from a past interval and shifts it to compare on the current axis; it does not turn last week's data into a validated forecast.
 
-### Khi timeshift hữu ích
+### When Timeshift Is Useful
 
-- So lưu lượng với cùng khoảng tuần trước.
-- Đối chiếu xu hướng sử dụng trước và sau một thay đổi.
-- Kiểm tra một biến động có lặp theo lịch không.
-- Tìm khác biệt giữa một khoảng bất thường và một khoảng nền.
+- Compare traffic with the same interval last week.
+- Contrast usage trends before and after a change.
+- Check whether a fluctuation repeats on a schedule.
+- Spot differences between an anomalous period and a baseline period.
 
-### So sánh cần điều kiện tương đương
+### Comparison Requires Equivalent Conditions
 
-Tuần trước có thể khác về số instance, chiến dịch bán hàng, ngày nghỉ, loại request hoặc phiên bản. Một đường cao hơn chưa đủ để kết luận hiệu năng xấu hơn.
+Last week may have differed in instance count, sales campaigns, holidays, request types, or version. A higher line alone is not enough to conclude performance worsened.
 
-Với độ trễ, kiểm tra tập route và lưu lượng. Với dung lượng, kiểm tra tài nguyên có được mở rộng hoặc dọn dữ liệu trong khoảng giữa không.
+For latency, check route mix and traffic. For capacity, check whether resources were scaled or data was purged in between.
 
-## 5. Căn chỉnh thời gian và dữ liệu thiếu trong timeshift
+## 5. Time Alignment and Missing Data in Timeshift
 
-Dịch đúng số giây không luôn đồng nghĩa cùng giờ nghiệp vụ địa phương. Múi giờ và thay đổi giờ theo mùa ở những nơi có áp dụng có thể làm so sánh lệch lịch.
+Shifting an exact number of seconds does not always align with the same local business hour. Timezones and seasonal clock changes where applicable can offset calendar comparisons.
 
-Nếu công cụ có khả năng căn chỉnh theo lịch hoặc múi giờ, kiểm tra lựa chọn phù hợp với câu hỏi. Ghi rõ bạn đang so theo số giây cố định hay theo một mốc lịch.
+If the tool supports calendar or timezone alignment, check the option matching your question. Document whether you are comparing by a fixed second offset or by a calendar milestone.
 
-### Bộ lọc tag cũng áp dụng lên dữ liệu quá khứ
+### Tag Filters Also Apply to Historical Data
 
-Nếu lọc một version mới vừa triển khai, tuần trước có thể không có cùng version. Timeshift trống có thể là không có chuỗi phù hợp, không phải giá trị quá khứ bằng 0.
+If filtering to a newly deployed version, last week may not have that same version. An empty timeshift may mean no matching series existed, not a historical value of 0.
 
-Tên service, route hoặc tag đổi trong lịch sử cũng có thể làm hai đường đại diện hai tập nguồn khác nhau.
+Service, route, or tag renames in history can also make the two lines represent two different source sets.
 
-### Tính chênh lệch cần xử lý mẫu số
+### Computing Differences Needs Denominator Handling
 
-Một phép so phần trăm khái niệm:
+A conceptual percentage comparison:
 
 ```text
-100 × (hiện tại - quá khứ) / quá khứ
+100 × (current - past) / past
 ```
 
-Khi giá trị quá khứ bằng 0 hoặc missing, kết quả không thể được diễn giải như một tỷ lệ thay đổi thông thường. Với giá trị nền rất nhỏ, phần trăm có thể lớn dù chênh lệch tuyệt đối nhỏ.
+When the past value is 0 or missing, the result cannot be interpreted as a normal rate of change. With a very small baseline, percentages can look huge even for tiny absolute differences.
 
-Xem cả chênh lệch tuyệt đối, đơn vị và bối cảnh. Không điền zero vào dữ liệu quá khứ thiếu chỉ để công thức trả một con số.
+Inspect absolute difference, unit, and context together. Do not fill missing historical data with zero just to make the formula return a number.
 
-## 6. Smoothing: làm rõ xu hướng bằng cách giảm dao động
+## 6. Smoothing: Clarifying Trends by Reducing Fluctuation
 
-Một phép trung bình trượt là ví dụ dễ hiểu. Mỗi điểm tổng hợp dữ liệu của một khoảng gần nhất.
+A moving average is an intuitive example. Each point aggregates data from a recent interval.
 
-Ví dụ hàm trên gauge:
+Example function on a gauge:
 
 ```text
 moving_rollup(avg:lab.queue_depth{env:lab,service:checkout-worker}, 300, 'avg')
 ```
 
-Ý định là nhìn trung bình trượt theo khoảng 300 giây với ngữ nghĩa được hàm hỗ trợ. Cần kiểm tra rollup đầu vào và độ phân giải khả dụng để biết phép tính thực sự đang dùng những điểm nào.
+The intent is viewing a rolling average over a 300-second interval with semantics supported by the function. Check input rollup and available resolution to know which points the calculation actually uses.
 
-### Lợi ích
+### Benefits
 
-- Giúp thấy xu hướng khi chuỗi có dao động ngắn.
-- Hỗ trợ so sánh mức nền qua thời gian.
-- Giảm ảnh hưởng thị giác của một số điểm nhiễu trong mục tiêu phân tích.
+- Helps reveal trends when the series has short fluctuations.
+- Supports comparing baseline levels over time.
+- Reduces visual noise from certain erratic points for analytical goals.
 
-### Đánh đổi
+### Trade-offs
 
-- Đỉnh ngắn có thể thấp đi hoặc khó thấy.
-- Thay đổi đột ngột có thể hiện ra từ từ.
-- Một điểm bất thường có thể ảnh hưởng nhiều điểm của cửa sổ trượt.
-- Kết quả phụ thuộc chiều dài và phương pháp làm mượt.
+- Short spikes can become lower or harder to see.
+- Sudden changes can appear gradual.
+- One anomalous point can affect many points in the sliding window.
+- Results depend on smoothing length and method.
 
-Giữ một góc nhìn nguồn hoặc độ phân giải phù hợp cạnh đường làm mượt khi điều tra sự cố. Không chỉ xem đường đã lọc rồi kết luận chưa từng có đỉnh.
+Keep an unsmoothed source or appropriately detailed resolution view beside the smoothed line during incident investigation. Do not look only at the filtered line and conclude no spike occurred.
 
-## 7. Smoothing khác rollup và khác thay nhịp thu thập
+## 7. Smoothing Differs from Rollup and Changing Collection Cadence
 
-Rollup theo bucket cố định, cửa sổ trượt và nhịp nguồn là những lớp khác nhau.
+Fixed-bucket rollup, sliding windows, and source cadence are separate layers.
 
 ```text
-Nhịp nguồn:
-Khi nào dữ liệu được đo hoặc phát.
+Source cadence:
+When data is measured or emitted.
 
 Rollup:
-Cách các điểm được gom theo khoảng trong truy vấn.
+How points are grouped by interval in the query.
 
 Smoothing:
-Một biến đổi để nhìn xu hướng từ dữ liệu đã có.
+A transformation to view trends from existing data.
 ```
 
-Tăng cửa sổ làm mượt không tạo thêm dữ liệu. Nó cũng không sửa missing hoặc nguồn đến muộn.
+Increasing the smoothing window does not generate more data. It also does not fix missing or late-arriving sources.
 
-### Giữ đúng metric type
+### Preserve the Right Metric Type
 
-Avg trượt của gauge có thể có ý nghĩa về mức nền. Sum trên những cửa sổ count chồng nhau cần được đọc cẩn thận; cộng tiếp mọi kết quả có thể đếm cùng sự kiện nhiều lần.
+A rolling avg of a gauge can be meaningful for baseline levels. Sums over overlapping count windows must be read carefully; summing those results further can count the same event multiple times.
 
-Một gauge chứa P95 cục bộ sau làm mượt vẫn là biến đổi của các P95 đó. Nó không tự thành P95 của toàn bộ request trong cửa sổ dài hơn.
+A gauge holding local P95s after smoothing remains a transformation of those P95s. It does not automatically become the P95 of all requests in the longer window.
 
-### Dùng để phân tích và dùng để cảnh báo cần đánh giá riêng
+### Analytical Use and Alerting Use Need Separate Evaluation
 
-Một đường mượt dễ đọc không chứng minh nó thích hợp làm tín hiệu duy nhất cho cảnh báo. Độ trễ hoặc việc che đỉnh có thể không đáp ứng mục tiêu phản ứng.
+A smooth, readable line does not prove it is suitable as the sole signal for alerting. Lag or masked peaks may fail response objectives.
 
-Chọn theo tác động cần phát hiện và kiểm tra bằng tình huống có dữ liệu đại diện.
+Choose based on the impact to detect and test with representative data scenarios.
 
-## 8. Anomaly: khác kỳ vọng của mô hình
+## 8. Anomaly: Differing from Model Expectations
 
-Anomaly detection xây dựng một mức kỳ vọng hoặc dải hành vi từ dữ liệu theo thuật toán và cấu hình. Điểm ngoài dải là dấu hiệu cần xem xét, không tự là sự cố.
+Anomaly detection builds an expected level or behavior band from data according to an algorithm and configuration. Points outside the band are signals to inspect, not automatically incidents.
 
-Ví dụ hình dạng truy vấn:
+Example query shape:
 
 ```text
 anomalies(avg:lab.queue_depth{env:lab,service:checkout-worker}, 'basic', 2)
 ```
 
-Đây là ví dụ để hiểu cấu trúc hàm. Thuật toán, độ rộng dải và các lựa chọn bổ sung phải được chọn từ hành vi dữ liệu thật.
+This is an example to understand function structure. Algorithm, band width, and additional options must be chosen from real data behavior.
 
-Datadog có những thuật toán như `basic`, `agile` và `robust` trong các ngữ cảnh được hỗ trợ. Chúng khác về cách xác định baseline, mùa vụ hoặc mức thích nghi; không phải ba mức chính xác có thể xếp hạng cho mọi metric.
+Datadog provides algorithms such as `basic`, `agile`, and `robust` in supported contexts. They differ in how they determine baseline, seasonality, or adaptation speed; they are not three rankable accuracy tiers for every metric.
 
-### Chọn theo đặc tính chuỗi
+### Choosing by Series Characteristics
 
-| Đặc tính cần xem xét | Câu hỏi lựa chọn |
+| Characteristic to consider | Selection question |
 | --- | --- |
-| Không có mùa vụ rõ | Một baseline không mùa vụ có phù hợp không? |
-| Có nhịp ngày hoặc tuần | Thuật toán và cấu hình có mô tả chu kỳ cần dùng không? |
-| Baseline thay đổi nhanh | Cần thích nghi nhanh đến đâu, có nguy cơ coi sự cố kéo dài là bình thường không? |
-| Nhiều điểm nhiễu hoặc thay đổi ngắn | Cần ổn định tới đâu, có nguy cơ phản ứng quá chậm không? |
+| No clear seasonality | Is a non-seasonal baseline appropriate? |
+| Daily or weekly rhythm | Do the algorithm and config describe the needed period? |
+| Rapidly shifting baseline | How fast should it adapt, and is there a risk of treating a prolonged incident as normal? |
+| Many noisy points or brief changes | How stable must it be, and is there a risk of reacting too slowly? |
 
-Trong các mô hình hỗ trợ mùa vụ, cần đủ lịch sử và đủ chu kỳ lặp theo yêu cầu cụ thể. Không áp một số ngày tối thiểu chung cho mọi thuật toán hoặc mọi lựa chọn seasonality.
+In models supporting seasonality, sufficient history and repeated cycles are needed per specific requirements. Do not apply a single minimum number of days across all algorithms or seasonality options.
 
-## 9. Anomaly không đồng nghĩa xấu, normal không đồng nghĩa an toàn
+## 9. Anomalous Does Not Mean Bad; Normal Does Not Mean Safe
 
-Lưu lượng tăng ngoài baseline có thể do một chiến dịch thành công. Queue giảm mạnh có thể do worker xử lý tốt hơn hoặc đầu vào ngừng tới. Một tỷ lệ lỗi cao đều đặn có thể trở thành hành vi thường thấy nhưng vẫn không đáp ứng mục tiêu dịch vụ.
+Traffic surging outside the baseline might come from a successful campaign. A sharp queue drop might come from better worker throughput or stopped input. A steady high error rate can become typical behavior yet still fail service objectives.
 
-Tách ba câu hỏi:
+Separate three questions:
 
 ```text
-Có khác hành vi kỳ vọng không?
+Does it differ from expected behavior?
 
-Có gây tác động không chấp nhận được không?
+Does it cause unacceptable impact?
 
-Nguyên nhân là gì?
+What is the cause?
 ```
 
-Anomaly chủ yếu hỗ trợ câu đầu. Cần tín hiệu trải nghiệm, ngưỡng vận hành và điều tra để trả lời hai câu còn lại.
+Anomaly mainly supports the first question. Experience signals, operational thresholds, and investigation are needed to answer the other two.
 
-### Độ rộng dải không phải lời đảm bảo xác suất đơn giản
+### Band Width Is Not a Simple Probability Guarantee
 
-Tham số điều khiển dải có thể ảnh hưởng độ nhạy. Không tự diễn giải một giá trị như “chắc chắn bao phủ 95% tình huống tương lai” nếu chưa có cơ sở về mô hình và giả định.
+Parameters controlling the band affect sensitivity. Do not interpret a value as "guaranteed to cover 95% of future scenarios" without grounding in the model and assumptions.
 
-Dải rộng có thể ít báo hơn nhưng bỏ sót thay đổi. Dải hẹp có thể nhạy nhưng nhiều thông báo. Đánh giá theo dữ liệu cùng hành động cần thực hiện.
+Wide bands alert less often yet can miss changes. Narrow bands are sensitive yet noisier. Evaluate against data and required actions.
 
-### Chia nhóm có thể thay đổi bài toán
+### Grouping Can Change the Problem
 
-Chuỗi tổng toàn dịch vụ có thể mượt hơn từng nhóm ít request. Group theo một chiều có nhiều giá trị tạo nhiều chuỗi với lịch sử ngắn hoặc dữ liệu thưa.
+A service-wide total series can be smoother than low-request individual groups. Grouping by a high-cardinality dimension creates many series with short histories or sparse data.
 
-Không mặc định cùng cấu hình anomaly phù hợp cho mọi nhóm. Kiểm tra số mẫu, độ mới và độ ổn định của từng phạm vi.
+Do not assume the same anomaly configuration suits every group. Check sample count, freshness, and stability of each scope.
 
-## 10. Forecast: dự báo có điều kiện từ lịch sử
+## 10. Forecast: Conditional Projection from History
 
-Forecast ước lượng giá trị tương lai theo mô hình và dữ liệu đã quan sát.
+Forecast estimates future values according to a model and observed data.
 
-Ví dụ hình dạng truy vấn:
+Example query shape:
 
 ```text
 forecast(avg:lab.disk_used_percent{env:lab}, 'linear', 2)
 ```
 
-Đây là minh họa cấu trúc hàm cho một gauge xu hướng. Các tùy chọn lịch sử, mô hình, chu kỳ hoặc dải dự báo cần theo khả năng được hỗ trợ và được kiểm chứng cho nhu cầu.
+This illustrates function structure for a trending gauge. History, model, period, or forecast band options should follow supported capabilities and be validated for the need.
 
-### Khi forecast hữu ích
+### When Forecast Is Useful
 
-- Ước lượng thời gian còn lại tới ngưỡng dung lượng.
-- Lập kế hoạch mở rộng hoặc xử lý trước một xu hướng tăng.
-- So sánh những kịch bản dưới giả định rõ ràng.
-- Xác định khi nào cần kiểm tra lại capacity plan.
+- Estimate remaining time to a capacity threshold.
+- Plan scaling or remediation ahead of a rising trend.
+- Compare scenarios under explicit assumptions.
+- Determine when a capacity plan needs re-evaluation.
 
-### Forecast khác timeshift
+### Forecast Differs from Timeshift
 
-Timeshift đưa một khoảng đã xảy ra lên để so sánh. Forecast tạo một ước lượng cho khoảng chưa xảy ra dựa trên mô hình. Hai đường có thể cùng xuất hiện nhưng có mức bằng chứng khác nhau.
+Timeshift overlays an interval that already happened for comparison. Forecast creates an estimate for an interval that has not happened based on a model. Both lines can appear together, yet they carry different levels of evidence.
 
-Không gọi sự giống nhau giữa hôm nay và tuần trước là một dự báo đã được kiểm chứng cho tuần tới.
+Do not call similarity between today and last week a verified forecast for next week.
 
-## 11. Dự báo ngưỡng cần giữ đơn vị và giả định
+## 11. Threshold Forecasting Requires Preserving Units and Assumptions
 
-Ví dụ một phép tính tay đơn giản:
+Example of a simple hand calculation:
 
 ```text
-Dung lượng dùng hiện tại: 40%.
-Mức cần xử lý theo giả định: 80%.
-Xu hướng: tăng 1,5 điểm phần trăm mỗi ngày.
+Current capacity used: 40%.
+Assumed actionable level: 80%.
+Trend: increasing by 1.5 percentage points per day.
 
-Thời gian tới ngưỡng ≈ (80 - 40) / 1,5 ≈ 26,7 ngày.
+Time to threshold ≈ (80 - 40) / 1.5 ≈ 26.7 days.
 ```
 
-Đây là kịch bản tuyến tính, không phải kết luận chắc chắn. “1,5 điểm phần trăm” khác tăng 1,5% tương đối theo kiểu lũy tiến.
+This is a linear scenario, not a certain conclusion. "1.5 percentage points" differs from a 1.5% relative compounding increase.
 
-Những điều có thể làm giả định không còn phù hợp:
+Factors that can invalidate assumptions:
 
-- Dọn dữ liệu hoặc thay chính sách lưu giữ.
-- Thêm dung lượng hoặc chuyển workload.
-- Lưu lượng và kích thước dữ liệu đổi.
-- Cơ chế giới hạn làm hệ thống không còn tuyến tính khi gần đầy.
-- Định nghĩa metric hoặc tập nguồn thay đổi.
+- Data cleanup or retention policy changes.
+- Capacity additions or workload migrations.
+- Changes in traffic and payload sizes.
+- Throttling mechanisms making behavior non-linear near saturation.
+- Changes in metric definition or source set.
 
-Một mô hình không bị ràng buộc vật lý có thể cho giá trị ngoài phạm vi có ý nghĩa, như phần trăm lớn hơn 100. Điều đó cần được diễn giải theo giới hạn mô hình và hành vi hệ thống, không chỉ che bằng cách cắt trục biểu đồ.
+A model without physical constraints can output values outside meaningful bounds, such as percentages over 100. That must be interpreted through model limits and system behavior, not hidden by clipping the graph axis.
 
-### Dải dự báo phản ánh bất định theo mô hình
+### Forecast Bands Reflect Model Uncertainty
 
-Một đường giữa không nên được đọc riêng khỏi dải và giả định. Chân trời xa thường có nhiều bất định hơn, đồng thời thay đổi chưa có trong lịch sử có thể không được mô hình dự đoán.
+A center line should not be read in isolation from its band and assumptions. Distant horizons usually carry greater uncertainty, and changes absent from history cannot be anticipated by the model.
 
-Khi lập kế hoạch, ghi những kịch bản vận hành ảnh hưởng kết quả và thời điểm cần cập nhật dự báo. Không tự động thay cấu hình production chỉ vì một đường forecast cắt ngưỡng.
+When planning, document operational scenarios affecting outcomes and when to refresh the forecast. Do not automatically change production configs merely because a forecast line crosses a threshold.
 
-## 12. Missing, late data và thay baseline ảnh hưởng cả bốn công cụ
+## 12. Missing Data, Late Data, and Baseline Shifts Affect All Four Tools
 
-| Vấn đề đầu vào | Hệ quả có thể gặp |
+| Input issue | Possible consequence |
 | --- | --- |
-| Điền zero vào gauge bị mất mẫu | Tạo một mức giảm giả cho smoothing, anomaly hoặc forecast |
-| Dữ liệu tới muộn | Kết quả lịch sử có thể thay đổi khi truy vấn lại |
-| Snapshot nguồn cũ được đọc lại | Chuỗi trông mới nhưng không phản ánh cập nhật thật |
-| Đổi service hoặc tag | Cắt lịch sử hoặc thay tập nguồn |
-| Thêm nhiều instance | Tổng tăng dù tải mỗi instance không đổi |
-| Đổi loại metric hoặc đơn vị | Lịch sử trước và sau không cùng hợp đồng |
-| Thay loại request | Độ trễ thay đổi vì thành phần công việc |
+| Filling zero into a gauge that lost samples | Creates a false drop for smoothing, anomaly, or forecast |
+| Late-arriving data | Historical results can change upon re-querying |
+| Stale source snapshot re-read | Series looks fresh yet does not reflect real updates |
+| Service or tag rename | Cuts history or swaps source set |
+| Adding more instances | Total rises even while per-instance load stays constant |
+| Metric type or unit change | Before and after history no longer share a contract |
+| Request mix shift | Latency changes because of work composition |
 
-Trước khi điều chỉnh mô hình để “hợp đường”, kiểm tra nguồn và query. Một baseline sai vì thiếu dữ liệu không nên được sửa bằng làm mượt mạnh hơn.
+Before tuning a model to "fit the curve", check the source and query. A baseline skewed by missing data should not be fixed by heavier smoothing.
 
-### Ngưỡng vận hành vẫn có vai trò
+### Operational Thresholds Still Play a Role
 
-Với giới hạn rõ như gần hết dung lượng hoặc lỗi vượt mức chấp nhận, một ngưỡng có cơ sở giúp bảo vệ dịch vụ ngay cả khi mô hình xem đó là hành vi quen thuộc.
+For clear limits like near-full disk or unacceptable errors, a well-founded threshold protects the service even when a model considers the behavior familiar.
 
-Anomaly và forecast bổ sung bối cảnh, không tự thay thế mọi điều kiện đã biết.
+Anomaly and forecast add context; they do not automatically replace every known condition.
 
-## 13. Kiểm chứng bằng lịch sử chưa dùng để lựa chọn
+## 13. Validating with History Unused for Selection
 
-Một phép kiểm tra dự báo có thể mô phỏng thời điểm quá khứ:
-
-```text
-Chọn mốc T.
-Chỉ dùng dữ liệu trước T theo cách mô hình cho phép.
-Dự báo một khoảng sau T.
-So với dữ liệu thực sự xảy ra trong khoảng đó.
-```
-
-Không để dữ liệu tương lai lọt vào bước huấn luyện, chọn tham số hoặc đánh giá mà vẫn gọi đó là kết quả dự báo thực tế.
-
-### Đánh giá forecast
-
-Xem sai số theo đơn vị gốc, sai lệch có hệ thống, thời điểm cắt ngưỡng và mức hữu ích cho quyết định. Một sai số trung bình nhỏ có thể vẫn bỏ lỡ một giai đoạn quan trọng.
-
-Các thước đo phần trăm cần xử lý giá trị bằng hoặc gần zero. Không dùng một chỉ số chỉ vì nó trả con số đẹp.
-
-### Đánh giá anomaly
-
-Dùng những sự kiện đã biết và khoảng bình thường đại diện:
-
-- Có phát hiện các sự cố quan trọng không?
-- Có nhiều thông báo không cần hành động không?
-- Phát hiện sớm hay muộn so với tác động?
-- Có đang phát hiện đổi tag hoặc mất nguồn thay vì vấn đề ứng dụng không?
-
-Đếm số episode hoặc hành động vận hành phù hợp, không chỉ đếm mọi điểm ngoài dải như những sự cố độc lập.
-
-### Kiểm tra nhiều bối cảnh
-
-Gồm ngày thường, ngày cao điểm, giai đoạn đổi phiên bản và thời gian ít tải nếu chúng liên quan. Đừng chọn duy nhất một đoạn lịch sử thuận lợi rồi coi cấu hình phù hợp lâu dài.
-
-## 14. Tình huống tổng hợp: queue tăng trong giờ cao điểm
-
-Một queue có đỉnh mỗi chiều. Hôm nay queue tăng cao hơn mọi ngày và có backlog kéo dài.
-
-Có thể dùng các góc nhìn:
-
-1. **Timeshift:** so với cùng khoảng tuần trước, kiểm tra lịch và lưu lượng có tương đương không.
-2. **Smoothing:** xem mức nền tăng kéo dài, đồng thời giữ đường chưa làm mượt để thấy đỉnh.
-3. **Anomaly:** xem hành vi có khác dải kỳ vọng của một mô hình phù hợp mùa vụ không.
-4. **Forecast:** chỉ khi xu hướng đủ phù hợp, ước lượng nguy cơ chạm ngưỡng trong kịch bản đã nêu.
-5. **Dữ liệu vận hành:** xem tốc độ nhận, tốc độ xử lý, tuổi công việc, lỗi worker, tài nguyên và thay đổi triển khai.
-
-Nếu cả bốn đường phân tích đều “đáng chú ý”, vẫn chưa biết vì sao queue tăng. Có thể đầu vào tăng, worker giảm năng lực hoặc dịch vụ phụ thuộc chậm. Cần điều tra bằng metrics, logs và traces phù hợp.
-
-Sau hành động, xác nhận theo tác động: backlog có giảm, công việc có hoàn tất và thời gian chờ có trở về mức phù hợp không. Việc đường anomaly trở vào dải chưa tự chứng minh mọi hệ quả đã được xử lý.
-
-## 15. Đưa kết quả vào cảnh báo có thể hành động
-
-Một hàm phân tích trên dashboard khác một monitor đang gửi thông báo. Khi chuyển sang cảnh báo, cần kiểm tra thêm điều kiện, cửa sổ, hướng bất thường, dữ liệu thiếu và trách nhiệm phản ứng theo loại monitor được hỗ trợ.
-
-Thông báo nên giải thích:
-
-- Metric cùng phạm vi dịch vụ.
-- Điều gì khác kỳ vọng hoặc nguy cơ nào được dự báo.
-- Tác động cần kiểm tra.
-- Đường dẫn tới dữ liệu và bước điều tra đầu tiên.
-- Những giả định quan trọng của mô hình nếu liên quan.
-
-Không viết thông báo như thể mô hình đã tìm được nguyên nhân. “Queue vượt dải kỳ vọng” cụ thể hơn một kết luận chưa được chứng minh rằng “cơ sở dữ liệu hỏng”.
-
-Tần suất và độ nhạy cần được đánh giá qua giá trị hành động, không chỉ khả năng phát hiện nhiều điểm khác thường.
-
-## 16. Cardinality, chi phí và độ phức tạp truy vấn
-
-Mỗi group có thể tạo một chuỗi phân tích riêng. Group theo quá nhiều chiều làm dữ liệu thưa, lịch sử mỗi nhóm ngắn và kết quả khó đánh giá.
-
-Chọn các chiều phục vụ hành động như service, vùng hoặc nhóm workload đã được chuẩn hóa. Tránh request ID hoặc user ID trong custom metrics.
-
-Thêm smoothing, timeshift hoặc giảm số điểm hiển thị không tự giảm những tổ hợp đã được thu thập. Mức sử dụng metrics cần được đánh giá ở nguồn và theo mô hình sản phẩm, tách khỏi độ phức tạp biểu đồ.
-
-Giữ query có thể giải thích. Nếu nhiều lớp biến đổi làm người trực không biết con số đang đại diện cho gì, chia thành các góc nhìn có tên rõ và kiểm chứng từng phần.
-
-## 17. Mẫu ghi nhận một phân tích
+A forecast check can simulate a past point in time:
 
 ```text
-Câu hỏi vận hành:
-Metric / kiểu / đơn vị:
-Organization / site / môi trường:
-Tập nguồn và tag:
-Khoảng thời gian, múi giờ và rollup:
-
-Công cụ: timeshift / smoothing / anomaly / forecast
-Tham số và lý do chọn:
-Mùa vụ hoặc lịch nghiệp vụ:
-Phạm vi lịch sử:
-Chất lượng dữ liệu và missing:
-Thay đổi baseline đã biết:
-
-Bằng chứng kiểm chứng:
-Điều kết quả hỗ trợ:
-Điều kết quả chưa chứng minh:
-Quyết định hoặc bước kiểm tra tiếp theo:
-Thời điểm cần đánh giá lại:
+Pick timestamp T.
+Use only data prior to T as permitted by the model.
+Forecast an interval after T.
+Compare against data that actually occurred in that interval.
 ```
 
-Không đưa secret hoặc dữ liệu người dùng không cần thiết vào ghi chú. Mục tiêu là để người khác tái hiện và đánh giá điều kiện áp dụng của kết luận.
+Do not let future data leak into training, parameter tuning, or evaluation while still calling it realistic forecast performance.
 
-## 18. Bài tập thực hành tư duy
+### Evaluating Forecast
 
-Một dashboard dung lượng dùng tăng đều trong vài tuần. Tuần trước có một lần dọn dữ liệu lớn. Hôm nay một nhóm nguồn không còn gửi mẫu, nhưng query điền zero. Người vận hành làm mượt mạnh rồi dự báo và kết luận chưa cần mở rộng.
+Inspect errors in original units, systematic bias, threshold-crossing timing, and decision usefulness. A small average error can still miss a critical period.
 
-Hãy trả lời:
+Percentage metrics must handle zero or near-zero values. Do not pick an error metric just because it outputs a flattering number.
 
-1. Những thay đổi nào làm lịch sử không còn đơn giản là một xu hướng ổn định?
-2. Fill zero có thể tạo sai lệch gì?
-3. Smoothing che hoặc làm trễ thông tin nào?
-4. Timeshift tuần trước cần bối cảnh gì về lần dọn dữ liệu?
-5. Forecast cần nêu những giả định nào trước khi dùng lập kế hoạch?
-6. Cần kiểm tra dữ liệu và capacity thực tế nào độc lập với đường mô hình?
-7. Bạn sẽ kiểm chứng forecast bằng một mốc lịch sử như thế nào để tránh dùng dữ liệu tương lai?
+### Evaluating Anomaly
 
-Bài làm đạt yêu cầu khi xử lý chất lượng đầu vào trước khi tinh chỉnh mô hình, giữ đơn vị và không dùng forecast như đảm bảo chắc chắn.
+Use known events and representative normal periods:
 
-## 19. Tự kiểm tra
+- Did it detect important incidents?
+- Were there many unactionable notifications?
+- Was detection early or late relative to impact?
+- Is it detecting tag changes or lost sources instead of application issues?
 
-1. Timeshift khác forecast về loại bằng chứng như thế nào?
-2. Vì sao bảy ngày theo giây chưa luôn là cùng giờ nghiệp vụ địa phương?
-3. Smoothing giúp nhìn gì và có thể che gì?
-4. Anomaly trả lời câu hỏi nào trước khi biết tác động hoặc nguyên nhân?
-5. Normal theo baseline có thể vẫn không an toàn trong trường hợp nào?
-6. Dải mô hình cần được diễn giải với những giả định gì?
-7. Thay số instance, tag hoặc đơn vị ảnh hưởng lịch sử ra sao?
-8. Kiểm chứng dự báo bằng quá khứ cần tránh loại rò rỉ dữ liệu nào?
-9. Khi dùng cho cảnh báo, cần thêm những điều kiện nào ngoài query biểu đồ?
+Count episodes or appropriate operational actions, rather than counting every out-of-band point as an independent incident.
 
-Hãy trả lời bằng mục tiêu phân tích, phạm vi dữ liệu và quyết định tiếp theo. Bốn công cụ hữu ích khi chúng giúp đặt câu hỏi rõ hơn và được đọc cùng bằng chứng vận hành của hệ thống.
+### Testing Multiple Contexts
+
+Include weekdays, peak days, release periods, and low-load hours if relevant. Do not cherry-pick a single favorable historical segment and assume the config fits long term.
+
+## 14. Synthesis Scenario: Queue Rising During Peak Hours
+
+A queue has a peak every afternoon. Today the queue rises higher than usual with a sustained backlog.
+
+Views you can use:
+
+1. **Timeshift:** compare with the same period last week; check if schedule and traffic are equivalent.
+2. **Smoothing:** view sustained baseline rise while keeping the unsmoothed line to see peaks.
+3. **Anomaly:** check whether behavior diverges from the expected band of a seasonality-aware model.
+4. **Forecast:** only if the trend is sufficiently consistent, estimate risk of hitting threshold under stated scenarios.
+5. **Operational data:** inspect enqueue rate, processing rate, job age, worker errors, resources, and deployment changes.
+
+Even if all four analytical lines look "notable", you still do not know why the queue grew. Incoming load may have risen, workers may have lost capacity, or a dependency may be slow. Investigate using appropriate metrics, logs, and traces.
+
+After taking action, confirm by impact: did backlog drop, did jobs complete, and did wait times return to suitable levels? An anomaly line returning inside the band does not automatically prove every consequence is resolved.
+
+## 15. Turning Findings into Actionable Alerts
+
+An analytical function on a dashboard differs from an alerting monitor. When moving to alerts, also verify conditions, window, anomaly direction, missing data, and response ownership according to the supported monitor type.
+
+Notifications should explain:
+
+- The metric and service scope.
+- What differs from expectation or what risk is forecasted.
+- What impact to check.
+- Link to data and first investigation step.
+- Key model assumptions if relevant.
+
+Do not write alerts as if the model already found the root cause. "Queue exceeded expected band" is more concrete than an unproven claim that "database is broken".
+
+Frequency and sensitivity should be evaluated by actionable value, not merely the ability to flag many unusual points.
+
+## 16. Cardinality, Cost, and Query Complexity
+
+Each group can generate a separate analytical series. Grouping by too many dimensions makes data sparse, shortens per-group history, and makes outputs hard to evaluate.
+
+Pick actionable dimensions like service, region, or normalized workload group. Avoid request IDs or user IDs in custom metrics.
+
+Adding smoothing, timeshift, or reducing displayed points does not automatically reduce collected combinations. Metric usage must be evaluated at the source and per product model, separate from graph complexity.
+
+Keep queries explainable. If stacked transformations make on-call engineers unsure what a number represents, split into clearly named views and verify each piece.
+
+## 17. Analysis Documentation Template
+
+```text
+Operational question:
+Metric / type / unit:
+Organization / site / environment:
+Source set and tags:
+Time range, timezone, and rollup:
+
+Tool: timeshift / smoothing / anomaly / forecast
+Parameters and rationale:
+Seasonality or business schedule:
+Historical range:
+Data quality and missingness:
+Known baseline changes:
+
+Verification evidence:
+What the result supports:
+What the result does not prove:
+Decision or next verification step:
+When to re-evaluate:
+```
+
+Do not include secrets or unnecessary user data in notes. The goal is enabling others to reproduce and assess the applicability conditions of the conclusion.
+
+## 18. Thought Practice Exercises
+
+A capacity-used dashboard rose steadily for weeks. Last week there was a major data cleanup. Today one source group stopped sending samples, yet the query fills zero. An operator applies heavy smoothing, forecasts, and concludes no scaling is needed yet.
+
+Answer:
+
+1. Which changes stop history from being a simple steady trend?
+2. What distortion can filling zero create?
+3. What information does smoothing hide or delay?
+4. What context about the cleanup does last week's timeshift require?
+5. What assumptions must the forecast state before being used for planning?
+6. What actual data and capacity must be checked independently of the model curve?
+7. How would you validate the forecast using a historical timestamp to avoid using future data?
+
+Your work is complete when you address input quality before tuning models, preserve units, and do not treat forecasts as hard guarantees.
+
+## 19. Self-Check
+
+1. How does timeshift differ from forecast in type of evidence?
+2. Why is seven days in seconds not always the same local business hour?
+3. What does smoothing help reveal and what can it mask?
+4. Which question does anomaly answer before knowing impact or cause?
+5. Under what circumstances can "normal" according to a baseline still be unsafe?
+6. With what assumptions must model bands be interpreted?
+7. How do changes in instance count, tags, or units affect history?
+8. What data leakage must historical forecast validation avoid?
+9. When used for alerting, what additional conditions are needed beyond a graph query?
+
+Answer using analytical goal, data scope, and next decision. The four tools are useful when they sharpen questions and are read alongside operational evidence from the system.

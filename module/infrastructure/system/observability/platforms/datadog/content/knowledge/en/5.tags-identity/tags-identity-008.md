@@ -1,83 +1,83 @@
-# Tránh xung đột tag, thiếu tag và giá trị không nhất quán
+# Avoiding Tag Conflicts, Missing Tags, and Inconsistent Values
 
-Tag giúp chọn đúng dữ liệu để điều tra và cảnh báo. Khi tag sai, biểu đồ vẫn có thể trông hợp lý nhưng đang mô tả một phạm vi khác với điều bạn nghĩ. Một monitor production có thể bỏ sót một phần workload, hoặc cùng dữ liệu có thể bị tìm thấy dưới hai môi trường mâu thuẫn.
+Tags help select the right data for investigation and alerting. When tags are wrong, charts can still look plausible while describing a different scope than you think. A production monitor may miss part of a workload, or the same data may show up under two conflicting environments.
 
-Bài học này phân biệt ba nhóm lỗi: thiếu tag, giá trị không nhất quán và xung đột tag. Từ đó, bạn xây dựng cách xác định nguồn gán tag, sửa đúng phạm vi và kiểm chứng trên dữ liệu mới của metrics, logs và traces.
+This lesson separates three error categories: missing tags, inconsistent values, and tag conflicts. From there, you build an approach to identify tag sources, fix the right scope, and verify on fresh data across metrics, logs, and traces.
 
-## 1. Ba nhóm lỗi cần tách biệt
+## 1. Three error categories to separate
 
-| Nhóm lỗi | Ví dụ | Tác động |
+| Error category | Example | Impact |
 |---|---|---|
-| Thiếu tag | Log ứng dụng không có env | Không xuất hiện trong truy vấn có lọc môi trường |
-| Không nhất quán | Cùng môi trường được gọi là prod và production | Dữ liệu bị chia thành nhiều nhóm ngoài dự định |
-| Xung đột | Một nguồn có cả env:production và env:staging | Phạm vi dữ liệu trở nên mơ hồ |
+| Missing tag | Application log lacks env | Excluded from queries filtering by environment |
+| Inconsistent values | Same environment called both prod and production | Data splits into unintended multiple groups |
+| Conflict | One source has both env:production and env:staging | Data scope becomes ambiguous |
 
-Một trường hợp có thể chứa nhiều lỗi. Ví dụ, phiên bản mới có service khác tên cũ và còn thiếu version.
+One incident can involve multiple errors. For example, a new release might have a different service name from the old one and also miss version.
 
-Không nên gọi mọi lỗi là “chưa có tag” rồi thêm lại cùng một tag ở tất cả các lớp. Cách đó có thể biến thiếu dữ liệu thành xung đột.
+Do not label every failure as "missing tag" and blindly add the same tag back at every layer. Doing so can turn missing data into a conflict.
 
-## 2. Xác định tag nào bắt buộc cho loại dữ liệu nào
+## 2. Defining which tags are required for which data types
 
-Một hợp đồng tag cần mô tả phạm vi áp dụng.
+A tag contract must describe its scope of applicability.
 
-| Loại dữ liệu | Ngữ cảnh cần xem xét |
+| Data type | Context to consider |
 |---|---|
-| Traces của ứng dụng | env, service, version theo cấu hình instrumentation |
-| Logs ứng dụng | Danh tính dịch vụ và môi trường; version khi phục vụ đối chiếu triển khai |
-| Metrics workload | Những tag mà tuyến thu được thiết kế để cung cấp |
-| Metrics host | Host, môi trường hoặc sở hữu theo kiến trúc host |
-| Metrics integration | Danh tính tài nguyên hoặc instance phù hợp |
-| Sự kiện triển khai | Dịch vụ, môi trường và phiên bản được triển khai |
+| Application traces | env, service, version per instrumentation configuration |
+| Application logs | Service and environment identity; version when used for deployment comparison |
+| Workload metrics | Tags the collection path is designed to supply |
+| Host metrics | Host, environment, or ownership per host architecture |
+| Integration metrics | Appropriate resource or instance identity |
+| Deployment events | Deployed service, environment, and version |
 
-Không mặc định mọi system metric phải có version của ứng dụng. Một host có thể chạy nhiều dịch vụ và tồn tại qua nhiều bản phát hành.
+Do not assume every system metric must carry an application version. A host can run multiple services and persist across many releases.
 
-Unified Service Tagging dùng env, service và version để liên kết dữ liệu ứng dụng, nhưng cấu hình phải phù hợp nền tảng và loại nguồn. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Unified Service Tagging uses env, service, and version to correlate application data, yet configuration must fit the platform and source type. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-### 2.1. Thiếu dữ liệu và thiếu tag là hai việc khác nhau
+### 2.1. Missing data and missing tags are two different things
 
-Nếu không có log nào đến, bạn chưa có tập log để kết luận chúng thiếu env.
+If no logs arrive at all, you do not have a log set to conclude they are missing env.
 
-Cần tách:
+Separate:
 
-- Nguồn không phát hoặc dữ liệu không đến.
-- Dữ liệu đến nhưng không có tag.
-- Dữ liệu có tag nhưng giá trị sai.
-- Dữ liệu đúng nhưng truy vấn hoặc quyền xem không phù hợp.
+- Source not emitting or data not arriving.
+- Data arriving without tags.
+- Data carrying tags with wrong values.
+- Data correct, yet query or viewing permissions are unsuitable.
 
-Trước khi đo chất lượng tag, cần xác định tập dữ liệu thực sự được quan sát.
+Before measuring tag quality, establish the dataset actually observed.
 
-## 3. Tạo quy ước rõ về key và value
+## 3. Establishing clear conventions for keys and values
 
-Một bảng quy ước đề xuất:
+A recommended convention table:
 
-| Key | Ý nghĩa | Quy tắc ví dụ | Nguồn sự thật |
+| Key | Meaning | Example rule | Source of truth |
 |---|---|---|---|
-| env | Môi trường ứng dụng | production, staging, development | Đích triển khai |
-| service | Dịch vụ vận hành | Tên ổn định theo ranh giới dịch vụ | Cấu hình dịch vụ |
-| version | Bản ứng dụng | Liên hệ được với artifact | Pipeline phát hành |
-| team | Chủ sở hữu | Mã nhóm đã thống nhất | Danh mục sở hữu |
-| region | Vùng triển khai | Giá trị theo nguồn được chọn | Metadata nền tảng |
+| env | Application environment | production, staging, development | Deployment target |
+| service | Operational service | Stable name along service boundaries | Service configuration |
+| version | Application release | Traceable to artifact | Release pipeline |
+| team | Owner | Agreed team identifier | Ownership catalog |
+| region | Deployment region | Value from chosen source | Platform metadata |
 
-Đây là mẫu thiết kế, không phải danh sách đầy đủ bắt buộc của Datadog.
+This is a design template, not a mandatory exhaustive Datadog list.
 
-Với mỗi key, xác định:
+For each key, determine:
 
-1. Áp dụng cho đối tượng nào?
-2. Có bắt buộc không?
-3. Một hay nhiều giá trị là hợp lệ?
-4. Giá trị đến từ đâu?
-5. Ai được thay quy ước?
-6. Kiểm chứng bằng dữ liệu nào?
+1. Which objects does it apply to?
+2. Is it required?
+3. Are one or multiple values valid?
+4. Where do values come from?
+5. Who can change the convention?
+6. Which data verifies it?
 
-### 3.1. Key chỉ nên mang một ý nghĩa
+### 3.1. A key should carry only one meaning
 
-Không dùng team ở một nơi để chỉ nhóm sở hữu, còn nơi khác để chỉ nhóm khách hàng. Hai thông tin cần hai key phù hợp về ngữ nghĩa.
+Do not use team in one place for the owning team and in another place for the customer group. Two pieces of information need two semantically appropriate keys.
 
-Tương tự, không dùng env để chứa một chuỗi tự do pha trộn môi trường, vùng và phiên bản mà không có quy tắc.
+Similarly, do not use env to hold a free-form string mixing environment, region, and version without rules.
 
-### 3.2. Một quy ước tên đơn giản
+### 3.2. A simple naming convention
 
-Có thể chọn chữ thường, tên rõ nghĩa và dấu phân cách nhất quán. Ví dụ:
+You can choose lowercase, clear names, and consistent separators. For example:
 
 ```text
 env:production
@@ -85,50 +85,50 @@ service:learning-api
 team:learning-platform
 ```
 
-Tránh tạo nhiều biến thể như learning_api, learning-api và learningapi cho cùng một dịch vụ nếu không có lý do phân biệt.
+Avoid creating variants like learning_api, learning-api, and learningapi for the same service unless there is a reason to distinguish them.
 
-Datadog có quy tắc chuẩn hóa tag, trong khi log attributes và span attributes không được chuẩn hóa giống metric tags. Đừng dựa vào một phép đổi chữ hoa hay ký tự để giả định mọi loại dữ liệu sẽ tự khớp. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
+Datadog has tag normalization rules, whereas log attributes and span attributes are not normalized identically to metric tags. Do not rely on case folding or character conversion to assume all data types will automatically match. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
 
-## 4. Lỗi thiếu tag
+## 4. Missing tag errors
 
-### 4.1. Biểu hiện
+### 4.1. Symptoms
 
-Ví dụ:
+Examples:
 
-- Bỏ điều kiện env thì có dữ liệu, thêm env:production thì hết.
-- Một phần logs có service, phần khác chỉ có message.
-- Traces mới có version nhưng metrics workload chưa có.
-- Host có tag team nhưng log gửi qua một tuyến khác không mang cùng ngữ cảnh.
+- Removing the env filter shows data, adding env:production returns nothing.
+- Some logs have service, others have only message.
+- New traces have version, yet workload metrics do not.
+- Host has a team tag, yet logs sent via another path lack that context.
 
-### 4.2. Những nguyên nhân cần xem xét
+### 4.2. Causes to inspect
 
-| Lớp | Khả năng |
+| Layer | Possibility |
 |---|---|
-| Ứng dụng | Biến hoặc cấu hình không đến đúng tiến trình |
-| SDK | Chưa đọc cấu hình, sai thời điểm khởi tạo hoặc không hỗ trợ cơ chế đang dùng |
-| Workload | Label hoặc metadata chưa được đặt đúng đối tượng |
-| Agent | Không đọc đúng cấu hình hoặc không nhận diện nguồn |
-| Integration | Tag không được gắn ở instance cần thiết |
-| Tuyến log | Ngữ cảnh không được đưa vào hoặc bị thay đổi trong xử lý |
-| Triển khai | Chỉ một phần replica nhận cấu hình mới |
+| Application | Variable or configuration does not reach the right process |
+| SDK | Configuration not read, initialized at wrong time, or unsupported mechanism |
+| Workload | Label or metadata not placed on the right object |
+| Agent | Not reading the right config or failing to identify source |
+| Integration | Tag not attached on the needed instance |
+| Log pipeline | Context not injected or altered during processing |
+| Deployment | Only part of the replicas received the new config |
 
-Các nguồn tag có thể gồm cấu hình Agent, từng integration, giao diện, API hoặc thư viện gửi dữ liệu. Cần xác định nguồn thực sự được dùng thay vì suy ra từ một tệp mẫu. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
+Tag sources can include Agent configuration, individual integrations, the UI, APIs, or data-sending libraries. Identify the source actually in use rather than inferring from a sample file. [Assigning Tags](https://docs.datadoghq.com/getting_started/tagging/assigning_tags/)
 
-### 4.3. Cách điều tra
+### 4.3. How to investigate
 
-1. Tìm một mẫu dữ liệu chắc chắn thuộc nguồn bị ảnh hưởng.
-2. Mở chi tiết mẫu, xem tag hoặc thuộc tính thực tế.
-3. Xác nhận hợp đồng có yêu cầu tag đó cho mẫu này không.
-4. Đối chiếu cấu hình nguồn và tiến trình đang chạy.
-5. Theo dõi ngữ cảnh qua từng chặng.
-6. Sửa tại nơi chịu trách nhiệm gán.
-7. Phát dữ liệu mới và kiểm chứng.
+1. Find a data sample definitely belonging to the affected source.
+2. Open the sample details and inspect actual tags or attributes.
+3. Confirm whether the contract requires that tag for this sample.
+4. Cross-check source configuration and the running process.
+5. Follow context across each stage.
+6. Fix at the layer responsible for assigning it.
+7. Emit fresh data and verify.
 
-Không thêm version của ứng dụng vào cấu hình host chỉ vì một metric host không có version. Trước hết phải kiểm tra phạm vi áp dụng.
+Do not add application version to host configuration just because a host metric lacks version. First check applicability scope.
 
-## 5. Giá trị không nhất quán
+## 5. Inconsistent values
 
-Giả sử staging dùng các giá trị:
+Suppose staging uses the values:
 
 ```text
 env:staging
@@ -136,87 +136,87 @@ env:stage
 env:preprod
 ```
 
-Có thể đó là ba môi trường khác nhau, hoặc cùng một môi trường bị đặt tên ba cách. Cần xác minh ý nghĩa, không tự gộp chỉ vì nghe tương tự.
+These might be three different environments, or the same environment named three ways. Verify the meaning rather than merging them merely because they sound similar.
 
-### 5.1. Thống kê giá trị trước khi đổi
+### 5.1. Inventory values before changing
 
-Ghi:
+Record:
 
-| Giá trị quan sát | Nguồn | Ý nghĩa thực | Giá trị chuẩn dự kiến |
+| Observed value | Source | Actual meaning | Expected canonical value |
 |---|---|---|---|
-| prod | SDK của API | Production | production |
-| production | Logs của API | Production | production |
-| preprod | Workload kiểm thử trước phát hành | Cần xác minh | Chưa kết luận |
+| prod | API SDK | Production | production |
+| production | API logs | Production | production |
+| preprod | Pre-release test workload | Needs verification | Undetermined |
 
-Một quy tắc chuẩn hóa tốt phải giữ được những khác biệt có ý nghĩa.
+A good normalization rule must preserve meaningful differences.
 
-### 5.2. Phân biệt lỗi chính tả và đổi tên có chủ đích
+### 5.2. Distinguish typos from intentional renames
 
-Đổi tên service là thay đổi danh tính vận hành. Nó có thể ảnh hưởng dashboard, monitor, tài liệu và công cụ tự động.
+Renaming a service is an operational identity change. It can affect dashboards, monitors, documentation, and automation tools.
 
-Đừng sửa một giá trị trong pipeline mà không xem các nguồn khác còn dùng tên cũ. Cần xác định thời điểm chuyển tiếp và các truy vấn liên quan.
+Do not rewrite one value in a pipeline without checking other sources still using the old name. Establish the cutover time and affected queries.
 
-### 5.3. Không coi chuẩn hóa là sửa mọi nguồn
+### 5.3. Do not treat pipeline normalization as fixing every source
 
-Ví dụ, pipeline đổi một giá trị log có thể giúp logs nhất quán, nhưng SDK vẫn phát traces với tên cũ. Khi đó chỉ một tuyến được sửa.
+For example, a pipeline rewriting a log value may make logs consistent, yet the SDK still emits traces under the old name. Only one path was fixed.
 
-Cần duy trì quy ước tại nguồn sự thật rồi áp dụng vào từng tuyến, thay vì liên tục thêm những phép sửa độc lập ở hạ nguồn.
+Maintain the convention at the source of truth and propagate it to each path, instead of continually adding independent downstream patches.
 
-## 6. Xung đột tag
+## 6. Tag conflicts
 
-### 6.1. Không phải key nhiều giá trị nào cũng sai
+### 6.1. Not every multi-valued key is wrong
 
-Một tài nguyên có thể có nhiều thuộc tính hợp lệ cùng một key theo thiết kế. Điều cần xác định là ý nghĩa có cho phép nhiều giá trị hay không.
+A resource can legitimately carry multiple attributes under the same key by design. What matters is whether the semantics allow multiple values.
 
-Ví dụ, một key mô tả những khả năng của một thành phần có thể có nhiều giá trị. Nhưng nếu hợp đồng xác định env là một môi trường duy nhất cho một workload, hai giá trị production và staging là xung đột.
+For example, a key describing a component's capabilities can hold multiple values. However, if the contract defines env as a single environment per workload, having both production and staging is a conflict.
 
-Không dùng một bộ kiểm tra “mọi key chỉ được một value” cho toàn bộ dữ liệu nếu chưa xem ngữ nghĩa.
+Do not apply a "every key may have only one value" check across all data without considering semantics.
 
-### 6.2. Xung đột thường đến từ gắn tag nhiều lớp
+### 6.2. Conflicts often come from multi-layer tagging
 
 ```mermaid
 flowchart TB
-    A[Tag toàn cục ở host] --> D[Dữ liệu cuối cùng]
-    B[Metadata workload] --> D
-    C[SDK hoặc tuyến log] --> D
-    D --> Q[Truy vấn và cảnh báo]
+    A[Global tag on host] --> D[Final data]
+    B[Workload metadata] --> D
+    C[SDK or log pipeline] --> D
+    D --> Q[Queries and alerts]
 ```
 
-Giả sử host gắn env:production nhưng một workload trên host thực sự là staging. Thêm env:staging tại workload chưa chắc tự xóa giá trị toàn cục.
+Suppose a host is tagged env:production while a workload on that host is actually staging. Adding env:staging on the workload does not necessarily remove the global value.
 
-Tài liệu Unified Service Tagging nêu tình huống tag env toàn cục và tag khác ở pod có thể cùng xuất hiện; với custom StatsD metrics, tags cũng có hành vi bổ sung thay vì một quy tắc ghi đè chung. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
+Unified Service Tagging documentation notes cases where a global env tag and a different pod tag can appear together; with custom StatsD metrics, tags also behave additively rather than following a universal override rule. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/)
 
-Vì vậy, không áp dụng giả định “giá trị cuối cùng luôn thắng” cho mọi loại telemetry.
+Therefore, do not assume "last value wins" across every telemetry type.
 
-### 6.3. Cách sửa xung đột
+### 6.3. How to resolve conflicts
 
-1. Xác định đối tượng mà tag đang mô tả.
-2. Xác định giá trị đúng từ nguồn sự thật.
-3. Liệt kê tất cả nơi có thể gán cùng key.
-4. Loại bỏ nguồn gán không đúng phạm vi hoặc sửa cách ánh xạ.
-5. Kiểm chứng từng tuyến bằng dữ liệu mới.
-6. Kiểm tra những bộ lọc trước đây có thể đã nhận dữ liệu sai.
+1. Identify the object the tag describes.
+2. Determine the right value from the source of truth.
+3. List every place where the same key can be assigned.
+4. Remove out-of-scope assignment sources or fix mappings.
+5. Verify each pipeline using fresh data.
+6. Inspect filters that may previously have matched wrong data.
 
-Không chỉ thêm một giá trị thứ ba để mô tả “đúng nhất”.
+Do not merely add a third value to describe the "most accurate" one.
 
-## 7. Lập bản đồ nguồn gán tag
+## 7. Mapping tag assignment sources
 
-Một bảng như sau giúp tìm chỗ xung đột:
+A table like the following helps locate conflicts:
 
-| Key | Ứng dụng hoặc SDK | Workload | Agent hoặc integration | Tuyến xử lý | Nguồn chủ trì |
+| Key | Application or SDK | Workload | Agent or integration | Processing pipeline | Authoritative owner |
 |---|---|---|---|---|---|
-| env | Có thể nhận biến triển khai | Label theo môi trường | Chỉ gắn toàn cục khi đúng phạm vi | Ánh xạ nếu cần | Cấu hình triển khai |
-| service | Cấu hình dịch vụ | Metadata tương ứng | Theo nguồn hoặc instance | Có thể remap | Danh tính dịch vụ |
-| version | Từ artifact | Label phát hành | Không tự ép ở host dùng chung | Giữ hoặc ánh xạ | Pipeline phát hành |
-| team | Có thể nhận từ cấu hình | Metadata sở hữu | Theo phạm vi tài nguyên | Ánh xạ theo chính sách | Danh mục sở hữu |
+| env | Can receive deployment variable | Environment label | Attach globally only when scope fits | Map if needed | Deployment configuration |
+| service | Service configuration | Corresponding metadata | Per source or instance | Can remap | Service identity |
+| version | From artifact | Release label | Do not force on shared host | Preserve or map | Release pipeline |
+| team | Can receive from config | Ownership metadata | Per resource scope | Map per policy | Ownership catalog |
 
-Bảng mô tả trách nhiệm mong muốn, không phải thứ tự ưu tiên kỹ thuật của Datadog.
+The table describes intended responsibility, not Datadog's technical precedence order.
 
-Một nơi có thể cấp cùng giá trị cho nhiều cơ chế. Điều đó khác với việc mỗi cơ chế tự quyết định một giá trị riêng.
+One place can supply the same value to multiple mechanisms. That differs from each mechanism independently deciding its own value.
 
-### Ví dụ tốt
+### Good example
 
-Pipeline xác định:
+The pipeline sets:
 
 ```text
 env = staging
@@ -224,219 +224,219 @@ service = learning-api
 version = 2026.11.29.1
 ```
 
-Từ ba giá trị đó, cấu hình SDK, labels và tuyến log được sinh theo nền tảng.
+From those three values, SDK configuration, labels, and log pipeline settings are generated per platform.
 
-### Ví dụ dễ lỗi
+### Error-prone example
 
-- Người phát triển đặt env trong mã.
-- Nhóm nền tảng đặt env khác trên host.
-- Một pipeline log đổi tên theo quy tắc cũ.
-- Một dashboard thêm điều kiện OR để bù.
+- Developer hardcodes env in code.
+- Platform team sets another env on the host.
+- A log pipeline renames it using an old rule.
+- A dashboard adds an OR condition to compensate.
 
-Dữ liệu có thể nhìn đầy đủ trong một dashboard nhưng hợp đồng danh tính vẫn không rõ ràng.
+Data may look complete in one dashboard, yet the identity contract remains unclear.
 
-## 8. Tìm dữ liệu thiếu hoặc dùng biến thể trong logs
+## 8. Finding missing data or variants in logs
 
-Các truy vấn sau dành cho Logs Explorer, trong phạm vi bạn được phép xem.
+The following queries are for Logs Explorer, within the scope you are permitted to view.
 
-Tìm logs của dịch vụ không có tag env:
+Find service logs missing the env tag:
 
 ```text
 service:learning-api -env:*
 ```
 
-Tìm hai giá trị đang dùng cho cùng môi trường để phục vụ đối chiếu:
+Find two values currently used for the same environment to support comparison:
 
 ```text
 service:learning-api (env:prod OR env:production)
 ```
 
-Tìm một đợt thử cụ thể:
+Find a specific test run:
 
 ```text
 service:learning-api @lab_run:tag-validation-001
 ```
 
-Logs có cú pháp riêng cho tag, reserved attributes và thuộc tính tùy chỉnh; không bắt buộc tạo facet trước khi tìm theo thuộc tính. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
+Logs have distinct syntax for tags, reserved attributes, and custom attributes; creating a facet beforehand is not required to search by attribute. [Log Search Syntax](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
-### 8.1. Dùng truy vấn rộng như một công cụ chẩn đoán
+### 8.1. Use broad queries as a diagnostic tool
 
-Nếu truy vấn production không có kết quả nhưng truy vấn theo service có, hãy mở mẫu dữ liệu và xem ngữ cảnh. Đó có thể là thiếu env hoặc giá trị khác, cũng có thể là dữ liệu từ môi trường khác thực sự.
+If a production query returns no results while a service-only query does, open sample records and inspect their context. It may be missing env or a different value, or it may genuinely be data from another environment.
 
-Không suy ra “mọi log tìm được đều là production” chỉ vì bạn đang điều tra production.
+Do not conclude "every log found is production" simply because you are investigating production.
 
-### 8.2. Không sao chép cú pháp giữa mọi explorer
+### 8.2. Do not copy syntax across all explorers
 
-Metrics, traces, logs và các trang tài nguyên có cơ chế truy vấn khác nhau. Cùng ý nghĩa kiểm chứng cần được thể hiện bằng công cụ của đúng loại dữ liệu.
+Metrics, traces, logs, and resource pages have different query mechanisms. The same verification intent must be expressed using the tool for the right data type.
 
-Một truy vấn tìm logs thiếu env không chứng minh metrics hay traces không thiếu tag.
+A query finding logs without env does not prove metrics or traces are not missing tags.
 
-## 9. Kiểm chứng trên nhiều loại tín hiệu
+## 9. Verifying across multiple signal types
 
-Chọn một workload và một đợt phát dữ liệu mới.
+Choose one workload and one batch of fresh data emission.
 
-| Mẫu kiểm chứng | Điều cần đối chiếu |
+| Verification sample | What to cross-check |
 |---|---|
-| Một trace của ứng dụng | env, service, version của phạm vi ứng dụng |
-| Một log liên quan | Giá trị cuối sau xử lý và thông tin tương quan nếu có |
-| Một chuỗi metric workload phù hợp | Những tag được thiết kế cho metric |
-| Một host | Tag cấp host và ranh giới với workload |
-| Cấu hình đang chạy | Giá trị thực tế, không chỉ template nguồn |
+| An application trace | env, service, version in application scope |
+| A related log | Final values after processing and correlation info if present |
+| An applicable workload metric series | Tags designed for the metric |
+| A host | Host-level tags and boundary with workloads |
+| Running configuration | Actual live values, not just source templates |
 
-### 9.1. Dùng dữ liệu mới sau khi sửa
+### 9.1. Use fresh data after fixing
 
-Dữ liệu lịch sử có thể vẫn chứa giá trị cũ. Đổi cấu hình nguồn không mặc định viết lại mọi dữ liệu trước đó.
+Historical data may still contain old values. Changing source configuration does not automatically rewrite all earlier data.
 
-Ghi mốc triển khai và chỉ ra tập dữ liệu nào được dùng để xác nhận bản sửa.
+Record the deployment timestamp and specify which dataset confirms the fix.
 
-### 9.2. Kiểm tra nhiều replica
+### 9.2. Check multiple replicas
 
-Một pod đúng không chứng minh cả deployment đúng. Có thể vẫn còn replica cũ, một nhánh triển khai khác hoặc worker khởi tạo theo cách khác.
+One correct pod does not prove the entire deployment is right. Old replicas, another deployment branch, or workers initialized differently may still exist.
 
-Chọn mẫu theo những nhóm cấu hình có khả năng khác nhau: phiên bản, môi trường, kiểu workload hoặc tuyến phát dữ liệu.
+Sample across groups likely to differ in configuration: version, environment, workload type, or emission path.
 
-### 9.3. Kiểm tra trường hợp tiêu cực
+### 9.3. Check negative cases
 
-Ngoài việc tìm được dữ liệu dưới giá trị đúng, hãy kiểm tra dữ liệu mới có còn xuất hiện dưới giá trị sai không.
+Beyond confirming data appears under the right value, check whether fresh data still appears under the wrong value.
 
-Ví dụ, sau sửa env của workload staging, cần xác nhận dữ liệu mới của chính workload đó không còn được phân loại là production ngoài dự định.
+For example, after fixing env on a staging workload, confirm new data from that same workload is no longer unintentionally classified as production.
 
-Không xóa dữ liệu lịch sử chỉ để phép kiểm tra không còn thấy tên cũ; cần giới hạn thời gian đúng.
+Do not delete historical data just so checks stop seeing the old name; bound the time window properly.
 
-## 10. Đo chất lượng tag với mẫu số rõ ràng
+## 10. Measuring tag quality with a clear denominator
 
-Một chỉ số có thể dùng cho tập log quan sát:
+A metric usable for an observed log set:
 
 ```text
-Độ đầy đủ của env =
-số sự kiện thuộc phạm vi áp dụng có env hợp lệ
+env completeness =
+in-scope events with a valid env
 /
-tổng số sự kiện quan sát thuộc phạm vi áp dụng
+total observed events in scope
 ```
 
-Nếu 95 trong 100 sự kiện quan sát có env hợp lệ, tỷ lệ của tập mẫu là 95%.
+If 95 out of 100 observed events have a valid env, the sample's rate is 95%.
 
-Điều đó không có nghĩa:
+That does not mean:
 
-- 95% host đã có tag.
-- 95% dịch vụ đã được bao phủ.
-- 95% dữ liệu đáng lẽ phát đã đến.
-- Toàn bộ logs đều đúng về service và version.
+- 95% of hosts are tagged.
+- 95% of services are covered.
+- 95% of expected data has arrived.
+- All logs are accurate for service and version.
 
-Mẫu số quyết định ý nghĩa.
+The denominator determines the meaning.
 
-Có thể theo dõi riêng:
+You can track separately:
 
-| Chỉ số | Đơn vị đánh giá |
+| Metric | Evaluation unit |
 |---|---|
-| Đầy đủ | Sự kiện, chuỗi dữ liệu hoặc tài nguyên theo phạm vi |
-| Hợp lệ | Giá trị nằm trong quy ước |
-| Nhất quán | Cùng đối tượng có cùng ngữ nghĩa qua các tuyến |
-| Xung đột | Đối tượng mang những giá trị loại trừ nhau |
-| Độ bao phủ nguồn | Nguồn được quan sát so với danh sách mong đợi |
+| Completeness | In-scope events, data series, or resources |
+| Validity | Values conform to convention |
+| Consistency | Same object carries same semantics across paths |
+| Conflicts | Objects carrying mutually exclusive values |
+| Source coverage | Observed sources compared to expected list |
 
-Một dịch vụ phát lượng log lớn có thể chi phối tỷ lệ tính theo số sự kiện. Nếu mục tiêu là quản trị fleet, cần thêm cách đánh giá theo workload hoặc tài nguyên.
+A service emitting large log volumes can dominate event-count rates. If the goal is fleet governance, add workload- or resource-level evaluations.
 
-## 11. Phòng ngừa bằng quy trình triển khai
+## 11. Preventing issues through the deployment process
 
-### 11.1. Kiểm tra cấu hình trước khi triển khai
+### 11.1. Pre-deployment configuration checks
 
-Có thể đặt các kiểm tra tại nguồn quản lý:
+Checks can be placed at the authoritative management source:
 
-- Key bắt buộc có trong cấu hình phù hợp.
-- env nằm trong tập cho phép.
-- service có tên đúng quy ước.
-- version được lấy từ artifact.
-- Các biểu diễn SDK và metadata dùng cùng giá trị.
-- Không có bí mật hoặc định danh từng request trong tag metrics.
-- Không có env toàn cục sai với phạm vi host hoặc cluster.
+- Required keys exist in the appropriate configuration.
+- env is within the allowed set.
+- service follows the naming convention.
+- version comes from the artifact.
+- SDK and metadata representations use the same values.
+- No secrets or per-request IDs appear in metric tags.
+- No global env mismatches the host or cluster scope.
 
-Kiểm tra tĩnh phát hiện được một số lỗi nhập liệu, nhưng chưa chứng minh tiến trình nhận cấu hình và dữ liệu cuối đúng.
+Static checks catch some input mistakes, yet they do not prove the running process received the configuration or that final data is right.
 
-### 11.2. Kiểm tra sau triển khai
+### 11.2. Post-deployment checks
 
-Phát một hoạt động tổng hợp được phép, tìm dữ liệu mới và điền ma trận kiểm chứng. Nếu chưa đạt, ghi rõ loại tín hiệu hoặc replica nào khác dự kiến.
+Emit permitted synthetic activity, locate the fresh data, and fill out the verification matrix. If criteria are not met, specify which signal type or replica differs from expectation.
 
-Đây là bước nối cấu hình với hành vi thực tế.
+This step connects configuration to actual behavior.
 
-### 11.3. Duy trì một người chịu trách nhiệm cho quy ước
+### 11.3. Maintain an owner for conventions
 
-Quy ước cần nơi quản lý và người cập nhật khi có dịch vụ hoặc môi trường mới. Nếu nhiều nhóm tự thêm các tên “tương đương”, sai lệch sẽ quay lại.
+Conventions need a place to be managed and someone to update them when new services or environments arrive. If multiple teams invent "equivalent" names on their own, drift returns.
 
-Việc kiểm tra chất lượng có thể là một phần bàn giao dịch vụ và đánh giá thay đổi, thay vì chỉ thực hiện khi có sự cố.
+Quality checks can be part of service handoff and change reviews, rather than occurring only during incidents.
 
-## 12. Sửa dữ liệu cũ và chuyển tiếp truy vấn
+## 12. Fixing old data and transitioning queries
 
-Một bản sửa tại nguồn thường cần giai đoạn chuyển tiếp:
+A fix at the source usually requires a transition period:
 
-1. Ghi giá trị cũ và giá trị chuẩn.
-2. Xác định thời điểm dữ liệu mới bắt đầu dùng chuẩn.
-3. Cập nhật dashboard và monitor liên quan.
-4. Nếu cần truy vấn cả lịch sử, dùng phạm vi hỗ trợ có chủ đích.
-5. Ghi thời điểm kết thúc cấu hình chuyển tiếp.
-6. Kiểm tra không còn nguồn mới phát sai.
+1. Record old values and canonical values.
+2. Identify when new data starts using the standard.
+3. Update related dashboards and monitors.
+4. If querying history is needed, use supported scopes intentionally.
+5. Record when transition configurations end.
+6. Verify no sources are still emitting bad values.
 
-Ví dụ, một truy vấn OR cho prod và production có thể phục vụ điều tra lịch sử. Nhưng nếu giữ mãi mà không đo nguồn mới, nó có thể che việc chuẩn hóa chưa hoàn tất.
+For example, an OR query for prod and production can serve historical investigation. Yet keeping it forever without checking new sources can mask incomplete standardization.
 
-Cơ chế alias hoặc remap của một loại dữ liệu không tự là thao tác sửa mọi tag trong mọi sản phẩm. Cần xem đúng chức năng và giới hạn khi quyết định.
+An alias or remap mechanism on one data type is not automatically an edit across all tags in all products. Review exact capabilities and limits when deciding.
 
-## 13. Hệ quả đối với cảnh báo và chi phí dữ liệu
+## 13. Consequences for alerting and data cost
 
-### 13.1. Cảnh báo có thể bỏ sót hoặc gộp sai
+### 13.1. Alerts can miss or misgroup data
 
-Một monitor lọc env:production không nhìn thấy những sự kiện production bị thiếu tag. Một monitor không lọc môi trường có thể gộp lỗi thử nghiệm vào lỗi thật.
+A monitor filtering env:production misses production events lacking the tag. A monitor without an environment filter can merge test errors into real errors.
 
-Với tỷ lệ lỗi, cả tử số và mẫu số phải cùng phạm vi phù hợp. Nếu một phần dữ liệu có tag khác, tỷ lệ có thể sai ngay cả khi từng truy vấn vẫn trả số.
+For error rates, both numerator and denominator must share the matching scope. If part of the data has a different tag, the ratio can be wrong even when each query returns numbers.
 
-### 13.2. Tag dư không phải cách bù cho thiếu thiết kế
+### 13.2. Extra tags do not compensate for missing design
 
-Đưa mọi thuộc tính vào tag làm việc quản trị khó hơn, đặc biệt khi giá trị thay đổi không giới hạn.
+Putting every attribute into tags makes governance harder, especially when values change without bound.
 
-Tag không nên lấy từ những nguồn như timestamp từng sự kiện, user ID hoặc request ID cho mục tiêu metrics tổng hợp. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
+Tags should not be drawn from sources like per-event timestamps, user IDs, or request IDs for aggregated metrics. [Getting Started with Tags](https://docs.datadoghq.com/getting_started/tagging/)
 
-Thông tin chi tiết có thể phù hợp hơn với thuộc tính log hoặc trace theo chính sách dữ liệu. Điều này vẫn cần kiểm soát quyền và khối lượng; không có loại telemetry nào được bỏ qua thiết kế chỉ vì không gọi là tag metrics.
+Detailed information may fit log or trace attributes better under data policies. This still requires access control and volume governance; no telemetry type is exempt from design simply because it is not called metric tags.
 
-### 13.3. Sửa bộ lọc không thay đổi lượng dữ liệu đã thu
+### 13.3. Changing filters does not change collected data volume
 
-Loại một môi trường khỏi dashboard không tự ngăn nguồn phát hoặc giảm lượng dữ liệu đã gửi. Nếu cần điều chỉnh thu thập, phải thay đúng lớp nguồn hoặc tuyến xử lý được giao.
+Excluding an environment from a dashboard does not stop the source from emitting or reduce sent volume. To adjust collection, modify the right source layer or assigned processing pipeline.
 
-## 14. Bài tập phân loại và khắc phục
+## 14. Classification and remediation exercise
 
-### Bối cảnh
+### Context
 
-Một learning-api có ba replica. Traces dùng env:prod, logs dùng env:production, một replica thiếu version, còn host mang env:staging.
+A learning-api has three replicas. Traces use env:prod, logs use env:production, one replica lacks version, and the host carries env:staging.
 
-### Yêu cầu 1: Phân loại
+### Requirement 1: Classify
 
-Chỉ ra lỗi nào là không nhất quán, thiếu tag và xung đột tiềm tàng. Giải thích những điều chưa thể kết luận nếu chưa xem dữ liệu thực.
+Identify which errors are inconsistencies, missing tags, and potential conflicts. Explain what cannot yet be concluded without inspecting live data.
 
-### Yêu cầu 2: Lập bản đồ nguồn
+### Requirement 2: Map sources
 
-Ghi nơi env, service và version được gán tại SDK, metadata, Agent và tuyến log. Chọn nguồn sự thật cho từng giá trị.
+Document where env, service, and version are assigned in the SDK, metadata, Agent, and log pipeline. Choose the source of truth for each value.
 
-### Yêu cầu 3: Thiết kế bản sửa
+### Requirement 3: Design the fix
 
-Mô tả thay đổi theo đúng phạm vi. Không thêm env chuẩn ở mọi nơi mà chưa gỡ nguyên nhân mâu thuẫn.
+Describe changes in the right scope. Do not add canonical env everywhere without removing the conflicting cause.
 
-### Yêu cầu 4: Kiểm chứng
+### Requirement 4: Verify
 
-Phát dữ liệu thử mới, kiểm tra từng replica và từng loại tín hiệu phù hợp. Ghi cả việc giá trị đúng xuất hiện và giá trị sai còn tồn tại hay không.
+Emit fresh test data and inspect each replica and applicable signal type. Record both whether the right value appears and whether wrong values still exist.
 
-### Yêu cầu 5: Kiểm tra tài nguyên vận hành
+### Requirement 5: Review operational resources
 
-Xem dashboard và monitor dùng giá trị cũ. Ghi kế hoạch chuyển tiếp cho lịch sử và tiêu chí kết thúc.
+Check dashboards and monitors using old values. Document a transition plan for history and completion criteria.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Thiếu tag, không nhất quán và xung đột khác nhau như thế nào?
-2. Vì sao phải xác định phạm vi áp dụng trước khi yêu cầu một tag?
-3. Tại sao một metric host không có version chưa chắc là lỗi?
-4. Có thể mặc định giá trị được gán sau luôn ghi đè giá trị trước không?
-5. Khi nào một key nhiều giá trị là hợp lệ?
-6. Cần kiểm tra những nguồn nào nếu env trong logs khác traces?
-7. Vì sao thêm điều kiện OR có thể che việc sửa chưa hoàn tất?
-8. Tỷ lệ đầy đủ tính theo số log khác tỷ lệ tính theo số workload ra sao?
-9. Kiểm tra cấu hình tĩnh còn thiếu bằng chứng gì?
-10. Sau khi sửa, vì sao phải xem cả dữ liệu đúng và dữ liệu còn sai?
+1. How do missing tags, inconsistent values, and conflicts differ?
+2. Why must applicability scope be defined before requiring a tag?
+3. Why is a host metric without version not necessarily an error?
+4. Can you assume a later-assigned value always overrides an earlier value?
+5. When is a multi-valued key valid?
+6. Which sources should be checked if env in logs differs from traces?
+7. Why can adding an OR condition hide an incomplete fix?
+8. How does completeness calculated by log count differ from completeness by workload count?
+9. What evidence is still missing from static configuration checks?
+10. After fixing, why must you inspect both correct data and still-wrong data?
 
-Tag đáng tin cậy là kết quả của một hợp đồng rõ, nguồn gán có trách nhiệm và kiểm chứng trên dữ liệu mới. Khi ba yếu tố đó được duy trì, truy vấn và cảnh báo có thể phản ánh đúng phạm vi hệ thống mà bạn muốn vận hành.
+Trustworthy tags are the result of a clear contract, accountable assignment sources, and verification on fresh data. When those three elements are maintained, queries and alerts accurately reflect the system scope you intend to operate.

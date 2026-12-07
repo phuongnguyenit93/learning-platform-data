@@ -1,70 +1,70 @@
-# Catalog trong Internal Developer Portal và mô hình entity
+# Catalog in the Internal Developer Portal and the entity model
 
-Khi Checkout bắt đầu chậm, nhóm trực cần nhiều hơn một biểu đồ latency. Họ cần biết dịch vụ do ai sở hữu, mã nguồn nằm ở đâu, runbook nào nên dùng, nó phụ thuộc database hay queue nào và thay đổi gần đây có liên quan đến phần nào của hệ thống.
+When Checkout starts slowing down, the on-call team needs more than a latency chart. They need to know who owns the service, where the source code lives, which runbook to use, which database or queue it depends on, and which part of the system recent changes relate to.
 
-Catalog trong Datadog tập hợp những ngữ cảnh đó quanh các **entity**. Entity đại diện cho đối tượng kỹ thuật có danh tính, metadata và quan hệ với các đối tượng khác. Kết hợp định nghĩa do nhóm quản lý với telemetry giúp người vận hành đi từ tên thành phần đến bằng chứng và người có trách nhiệm.
+Datadog Catalog brings that context together around **entities**. An entity represents a technical object with an identity, metadata, and relationships to other objects. Combining team-managed definitions with telemetry helps operators go from a component name to evidence and the responsible owner.
 
-Bài học thuộc nội dung Catalog và thay đổi, tập trung vào nền tảng của Internal Developer Portal, mô hình entity và cách tổ chức một tập thành phần có ích cho quan sát hệ thống.
+This lesson belongs to the Catalog and changes topic, focusing on the foundations of the Internal Developer Portal, the entity model, and how to organize a set of components useful for system observability.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Catalog trong Internal Developer Portal.
-- Phân biệt entity, metadata, telemetry và relationship.
-- Chọn loại entity phù hợp cho service, system, API, datastore, queue và frontend.
-- Đọc cấu trúc định nghĩa v3 ở mức nền tảng.
-- Liên kết danh tính entity với nguồn dữ liệu quan sát.
-- Chuẩn bị một mô hình nhỏ có owner, tài liệu và quan hệ đủ để điều tra.
+- Explain the role of Catalog in the Internal Developer Portal.
+- Distinguish between entity, metadata, telemetry, and relationship.
+- Choose the appropriate entity kind for a service, system, API, datastore, queue, and frontend.
+- Read the v3 definition structure at a foundational level.
+- Link an entity's identity with observability data sources.
+- Prepare a small model with sufficient owners, documentation, and relationships for investigation.
 
-Tên hệ thống, team, đường dẫn và các giá trị YAML trong bài là ví dụ tự xây dựng. Ví dụ dùng schema v3; khi thực hành, cần xác nhận phiên bản và tính năng mà Datadog site của tổ chức hỗ trợ.
+System names, teams, paths, and YAML values in this lesson are self-constructed examples. The examples use schema v3; when practicing, confirm the version and features supported by your organization's Datadog site.
 
-## 1. Catalog nằm ở đâu trong Internal Developer Portal?
+## 1. Where does Catalog fit in the Internal Developer Portal?
 
-### 1.1. Internal Developer Portal tập hợp ngữ cảnh và công việc kỹ thuật
+### 1.1. The Internal Developer Portal brings together technical context and workflows
 
-Datadog Internal Developer Portal, viết tắt IDP, kết hợp metadata phần mềm, telemetry và quy trình làm việc. Các thành phần gồm Catalog, Scorecards, Self-Service Actions, Engineering Reports và Overview Pages. [Getting Started with Internal Developer Portal](https://docs.datadoghq.com/getting_started/internal_developer_portal/).
+Datadog Internal Developer Portal, abbreviated as IDP, combines software metadata, telemetry, and workflows. Its components include Catalog, Scorecards, Self-Service Actions, Engineering Reports, and Overview Pages. [Getting Started with Internal Developer Portal](https://docs.datadoghq.com/getting_started/internal_developer_portal/).
 
-Có thể hiểu vai trò qua những câu hỏi:
+You can understand each role through these questions:
 
-| Thành phần | Câu hỏi điển hình |
+| Component | Typical question |
 | --- | --- |
-| Catalog | Chúng ta có những thành phần nào, ai sở hữu và chúng liên quan ra sao? |
-| Scorecards | Những thành phần đó đáp ứng tiêu chuẩn vận hành nào? |
-| Self-Service Actions | Có tác vụ chuẩn hóa nào người phát triển có thể thực hiện? |
-| Engineering Reports | Chất lượng hoặc thực hành kỹ thuật đang thay đổi thế nào? |
-| Overview Pages | Đội của tôi nên chú ý những thành phần và công việc nào? |
+| Catalog | What components do we have, who owns them, and how are they related? |
+| Scorecards | Which operational standards do those components meet? |
+| Self-Service Actions | What standardized tasks can developers execute? |
+| Engineering Reports | How are engineering quality or practices changing? |
+| Overview Pages | Which components and tasks should my team pay attention to? |
 
-Bài học này tập trung vào Catalog. Một inventory có danh tính và ownership rõ là nền tảng để những hoạt động còn lại có đúng đối tượng.
+This lesson focuses on Catalog. An inventory with clear identity and ownership is the foundation so that the remaining activities target the right objects.
 
-### 1.2. Catalog là điểm vào để hiểu đối tượng đang vận hành
+### 1.2. Catalog is the entry point for understanding what is running
 
-Catalog có các góc nhìn về ownership, reliability, performance, security, costs, software delivery, relationships và infrastructure. [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/).
+Catalog provides views covering ownership, reliability, performance, security, costs, software delivery, relationships, and infrastructure. [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/).
 
-Không phải entity nào cũng tự có đủ dữ liệu ở mọi góc nhìn. Chất lượng ngữ cảnh phụ thuộc nguồn đã kết nối, định nghĩa đã bổ sung và telemetry đang có.
+Not every entity automatically has complete data across every view. Context quality depends on connected sources, added definitions, and available telemetry.
 
-Ví dụ, một service được khai báo trước khi instrument có thể đã có owner và runbook nhưng chưa có traces để phân tích latency.
+For example, a service declared before instrumentation may already have an owner and runbook, yet lack traces for analyzing latency.
 
-### 1.3. Một kết quả sử dụng cụ thể
+### 1.3. A concrete usage outcome
 
-Trong tình huống Checkout chậm, người trực muốn đi được theo chuỗi:
+In a slow Checkout scenario, the on-call engineer wants to follow this chain:
 
 ```text
 Entity Checkout
-  → owner và kênh liên hệ
-  → dashboard hoặc monitor phù hợp
-  → dependency liên quan
-  → logs/traces trong đúng môi trường
-  → runbook hoặc mã nguồn cần xem
+  → owner and contact channels
+  → appropriate dashboard or monitor
+  → related dependencies
+  → logs/traces in the right environment
+  → runbook or source code to inspect
 ```
 
-Nếu phải hỏi nhiều người chỉ để tìm owner hoặc runbook, metadata của Catalog chưa phục vụ tốt tình huống vận hành đó.
+If someone has to ask multiple people just to find an owner or runbook, Catalog metadata is not yet serving that operational scenario well.
 
-Mục tiêu không phải làm đầy mọi ô bằng mọi giá. Cần ưu tiên dữ liệu giúp kỹ sư trả lời câu hỏi và thực hiện bước tiếp theo.
+The goal is not to fill every field at all costs. Prioritize data that helps engineers answer questions and take the next step.
 
-## 2. Entity, metadata, telemetry và relationship
+## 2. Entity, metadata, telemetry, and relationship
 
-### 2.1. Entity là đối tượng được định danh
+### 2.1. An entity is an identified object
 
-Ví dụ:
+Examples:
 
 ```text
 service:checkout-api
@@ -73,112 +73,112 @@ datastore:orders-postgres
 system:checkout
 ```
 
-Cách ghi `kind:name` trong bài dùng để nhận diện loại và tên khi tham chiếu. Khi dùng công cụ hoặc API, cần tuân theo dạng tham chiếu mà schema và đối tượng thực tế yêu cầu.
+The `kind:name` notation in this lesson is used to identify the kind and name when referencing. When using tools or APIs, follow the reference format required by the schema and actual objects.
 
-Entity không nhất thiết bằng một tiến trình hoặc một container. Nó biểu diễn một thành phần có ý nghĩa trong mô hình mà tổ chức quản lý.
+An entity does not necessarily equal one process or one container. It represents a meaningful component in the model managed by the organization.
 
-### 2.2. Metadata giải thích đối tượng
+### 2.2. Metadata explains the object
 
-Metadata có thể trả lời:
+Metadata can answer:
 
-- Tên dễ đọc là gì?
-- Thành phần này làm việc gì?
-- Team nào chịu trách nhiệm?
-- Runbook và repository nằm ở đâu?
-- Nó đang ở giai đoạn vòng đời nào?
-- Thành phần quan trọng đến mức nào theo quy ước nội bộ?
+- What is the human-readable name?
+- What does this component do?
+- Which team is responsible?
+- Where are the runbook and repository located?
+- Which lifecycle stage is it in?
+- How critical is the component according to internal conventions?
 
-Một tài liệu tốt nên mô tả chức năng, không chỉ lặp lại tên:
+Good documentation should describe functionality, not merely repeat the name:
 
 ```text
-Tên:
+Name:
   checkout-api.
 
-Mô tả ít hữu ích:
-  service Checkout.
+Less useful description:
+  Checkout service.
 
-Mô tả cụ thể hơn:
-  tiếp nhận yêu cầu đặt hàng, kiểm tra dữ liệu
-  và điều phối việc xác nhận thanh toán.
+More specific description:
+  receives order requests, validates data,
+  and coordinates payment confirmation.
 ```
 
-### 2.3. Telemetry phản ánh hoạt động quan sát được
+### 2.3. Telemetry reflects observed activity
 
-Telemetry gồm những dữ liệu như request, error, duration, log, trace hoặc trải nghiệm frontend.
+Telemetry includes data such as requests, errors, duration, logs, traces, or frontend experience.
 
-Ví dụ:
+Example:
 
 ```text
 Metadata:
-  Checkout do team checkout-platform sở hữu.
+  Checkout is owned by team checkout-platform.
 
 Telemetry:
-  error rate của Checkout tăng từ 14:05 tại prod.
+  Checkout error rate increased starting at 14:05 in prod.
 
-Hai dữ liệu kết hợp:
-  biết phần đang bị ảnh hưởng và nhóm cần điều tra.
+Combined data:
+  identifies the affected part and the team needed for investigation.
 ```
 
-Một owner đúng không chứng minh service khỏe. Một service có traces không tự bảo đảm owner, tài liệu và runbook đã được điền đúng.
+A valid owner does not prove a service is healthy. A service having traces does not automatically guarantee its owner, documentation, and runbook are filled in correctly.
 
-### 2.4. Relationship mô tả liên hệ giữa các đối tượng
+### 2.4. Relationships describe connections between objects
 
-Có ít nhất hai ý nghĩa nên tách:
+There are at least two meanings that should be separated:
 
 ```text
-Thành phần của:
-  checkout-api thuộc system checkout.
+Component of:
+  checkout-api belongs to system checkout.
 
-Phụ thuộc:
-  checkout-api cần orders-postgres để xử lý công việc.
+Dependency:
+  checkout-api needs orders-postgres to process work.
 ```
 
-Thuộc cùng system không có nghĩa hai thành phần gọi trực tiếp nhau. Ngược lại, một dịch vụ có thể phụ thuộc thành phần dùng chung nằm trong system khác.
+Belonging to the same system does not mean two components call each other directly. Conversely, a service can depend on a shared component located in another system.
 
-Khi đọc đồ thị, hãy xác định cạnh đang mô tả loại quan hệ nào.
+When reading a graph, identify which relationship type each edge describes.
 
-## 3. Chọn loại entity theo đối tượng cần mô hình hóa
+## 3. Choosing the entity kind based on the object being modeled
 
-### 3.1. Các loại native
+### 3.1. Native kinds
 
-Catalog có các loại native như service, system, API, datastore, queue và frontend. [Datadog Native Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/native_entities/).
+Catalog includes native kinds such as service, system, API, datastore, queue, and frontend. [Datadog Native Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/native_entities/).
 
-| Loại | Ý nghĩa trong mô hình ví dụ | Đối tượng minh họa |
+| Kind | Meaning in the example model | Illustrative object |
 | --- | --- | --- |
-| Service | Thành phần thực hiện một phần công việc | checkout-api |
-| System | Tập thành phần phối hợp cho chức năng rộng hơn | checkout |
-| API | Nhóm endpoint có ý nghĩa logic hoặc giao diện được cung cấp | checkout-public-api |
-| Datastore | Thành phần lưu trữ dữ liệu | orders-postgres |
-| Queue | Thành phần truyền hoặc lưu chuyển thông điệp | order-events |
-| Frontend | Ứng dụng phía người dùng | checkout-web |
+| Service | Component performing a unit of work | checkout-api |
+| System | Group of components coordinating for a broader function | checkout |
+| API | Logical group of endpoints or exposed interface | checkout-public-api |
+| Datastore | Data storage component | orders-postgres |
+| Queue | Component transmitting or buffering messages | order-events |
+| Frontend | User-facing application | checkout-web |
 
-Bảng mô tả lựa chọn mô hình, không yêu cầu mỗi ứng dụng phải có đủ tất cả các loại.
+The table describes modeling options; it does not require every application to have all kinds.
 
-### 3.2. Service không đồng nhất với API
+### 3.2. A service is not identical to an API
 
-Một service có thể thực hiện nhiều endpoint và các công việc nền. API lại biểu diễn một giao diện logic mà người dùng hoặc thành phần khác sử dụng.
+A service may implement multiple endpoints and background tasks. An API represents a logical interface used by users or other components.
 
-Ví dụ:
+Example:
 
 ```text
 Service checkout-api:
-  triển khai xử lý yêu cầu.
+  implements request processing.
 
 API checkout-public-api:
-  giao diện gồm các endpoint phục vụ đặt hàng.
+  interface consisting of endpoints serving ordering.
 
-Một thay đổi triển khai:
-  có thể đổi code của service.
+An implementation change:
+  may change the service's code.
 
-Một thay đổi giao diện:
-  có thể đổi cách client dùng API.
+An interface change:
+  may change how clients use the API.
 ```
 
-Hai đối tượng liên quan nhưng phục vụ hai câu hỏi khác nhau. Nếu tổ chức chưa cần quản lý API như một đối tượng riêng, có thể bắt đầu bằng service và tài liệu giao diện.
+The two objects are related but serve different questions. If an organization does not yet need to manage APIs as separate objects, it can start with services and interface documentation.
 
-### 3.3. System không đồng nhất với một host
+### 3.3. A system is not identical to a host
 
-Trong ví dụ, system `checkout` là nhóm thành phần phục vụ chức năng Checkout:
+In the example, system `checkout` is a group of components serving the Checkout capability:
 
 ```text
 checkout-web
@@ -188,55 +188,55 @@ order-events
 orders-postgres
 ```
 
-Các thành phần có thể chạy trên nhiều host hoặc cluster. Tên system không mô tả một máy cụ thể và không tự quyết định vị trí triển khai.
+These components may run across multiple hosts or clusters. The system name does not describe a specific machine and does not dictate deployment placement.
 
-### 3.4. Datastore và queue có vòng đời riêng
+### 3.4. Datastores and queues have their own lifecycles
 
-Một database dùng chung có thể phục vụ nhiều dịch vụ. Một queue có thể nối producer và consumer thuộc các team khác nhau.
+A shared database may serve multiple services. A queue may connect producers and consumers belonging to different teams.
 
-Nếu coi tất cả là “service” chỉ để có một danh sách thống nhất, người đọc dễ mất thông tin về vai trò và trách nhiệm.
+Treating everything as a “service” just to have one uniform list makes readers lose information about roles and responsibilities.
 
-Trong mô hình ví dụ:
+In the example model:
 
 ```text
 checkout-api:
-  nhận yêu cầu và gửi sự kiện.
+  receives requests and emits events.
 
 order-events:
-  chuyển sự kiện cho bên xử lý.
+  delivers events to the processing side.
 
 checkout-worker:
-  nhận sự kiện và thực hiện công việc nền.
+  receives events and performs background work.
 
 orders-postgres:
-  lưu trạng thái đơn hàng.
+  stores order state.
 ```
 
-Mô tả vai trò này giúp xác định hướng điều tra khi có chậm trễ hoặc thất lạc công việc.
+Describing these roles helps determine the investigation direction when delays or lost work occur.
 
-### 3.5. Custom entity cần có lý do sử dụng rõ
+### 3.5. Custom entities need a clear reason for use
 
-Từ mô hình v3, Catalog cho tạo custom entity types để biểu diễn đối tượng không phù hợp loại native, như library, pipeline hoặc ML model. Cần tạo loại trước khi thêm entity thuộc loại đó. [Datadog Custom Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/custom_entities/).
+Starting from the v3 model, Catalog allows creating custom entity types to represent objects that do not fit native kinds, such as a library, pipeline, or ML model. The type must be created before adding entities of that type. [Datadog Custom Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/custom_entities/).
 
-Ví dụ, nhóm có thể muốn quản lý một thư viện dùng chung với owner và chính sách nâng cấp. Nhưng một tag phân loại thông thường chưa chắc cần biến thành một loại entity mới.
+For example, a team may want to manage a shared library with an owner and upgrade policy. However, an ordinary classification tag does not necessarily need to become a new entity kind.
 
-Trước khi tạo loại tùy chỉnh, hỏi:
+Before creating a custom type, ask:
 
 ```text
-Có cần danh tính riêng không?
-Có owner và vòng đời riêng không?
-Có quan hệ cần tra cứu không?
-Ai sẽ duy trì định nghĩa?
-Câu hỏi vận hành nào không giải được bằng loại hiện có?
+Does it need its own identity?
+Does it have its own owner and lifecycle?
+Are there relationships that need to be queried?
+Who will maintain the definition?
+Which operational question cannot be solved with existing kinds?
 ```
 
-## 4. Danh tính là điểm nối giữa định nghĩa và telemetry
+## 4. Identity is the bridge between definitions and telemetry
 
-### 4.1. Tên kỹ thuật và tên hiển thị đảm nhiệm hai vai trò
+### 4.1. Technical name and display name serve two roles
 
-Schema v3 có `metadata.name` cho tên entity, `displayName` cho tên dễ đọc và `metadata.id` do Datadog sinh. [Datadog Metadata Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
+Schema v3 has `metadata.name` for the entity name, `displayName` for the human-readable name, and `metadata.id` generated by Datadog. [Datadog Metadata Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json).
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -244,30 +244,30 @@ metadata:
   displayName: Checkout API
 ```
 
-`displayName` có thể giúp người đọc nhận ra thành phần. Nó không phải cách thay cho việc khớp định danh telemetry.
+`displayName` helps readers recognize the component. It is not a substitute for matching telemetry identifiers.
 
-Đừng tự đặt một ID nội bộ vào trường chỉ đọc do Datadog quản lý. Nếu cần lưu mã tham chiếu riêng, chọn cách mở rộng phù hợp schema và quy ước đã thống nhất.
+Do not place an internal ID into a read-only field managed by Datadog. If you need to store a custom reference code, choose an extension approach that fits the schema and agreed conventions.
 
-### 4.2. Khớp tên với nguồn dữ liệu
+### 4.2. Matching names with data sources
 
-Để tự liên kết entity với telemetry, tên định nghĩa phải khớp định danh chính của nguồn. Với phần lớn service, đó là giá trị tag `service`. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/).
+To automatically link an entity to telemetry, the definition name must match the primary identifier of the data source. For most services, that is the `service` tag value. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/).
 
-Ví dụ:
+Example:
 
 ```text
 APM:
   service:checkout-api
 
-Định nghĩa:
+Definition:
   kind: service
   metadata.name: checkout-api
 ```
 
-Nếu định nghĩa tên `checkout-backend` còn APM dùng `checkout-api`, thêm mô tả tốt chưa giải quyết được điểm nối danh tính.
+If the definition is named `checkout-backend` while APM uses `checkout-api`, adding a good description does not fix the identity link.
 
-### 4.3. Môi trường và phiên bản không tự biến thành entity mới
+### 4.3. Environments and versions do not automatically become new entities
 
-Giả sử telemetry có:
+Suppose telemetry contains:
 
 ```text
 service:checkout-api
@@ -275,98 +275,98 @@ env:prod
 version:2027.01.17
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- Service là đối tượng bạn đang đặt danh tính.
-- Environment là ngữ cảnh triển khai cần lọc khi xem dữ liệu.
-- Version là ngữ cảnh thay đổi theo các lần phát hành.
+- Service is the object whose identity you are defining.
+- Environment is the deployment context to filter by when viewing data.
+- Version is the change context across releases.
 
-Không tự tạo một entity mới cho mọi version chỉ để ghi nhận mỗi lần triển khai. Trước hết xác định tổ chức xem “service” là gì và áp dụng quy ước nhất quán.
+Do not create a new entity for every version just to record each deployment. First define what the organization considers a “service” and apply a consistent convention.
 
-Nếu kiến trúc thật sự có các dịch vụ độc lập theo môi trường hoặc khu vực, cần có quyết định đặt tên và mô hình rõ ràng thay vì suy từ một bộ tag.
+If the architecture truly has independent services per environment or region, make an explicit naming and modeling decision rather than inferring from a set of tags.
 
-### 4.4. Inferred entity cần theo định danh thật đang được suy ra
+### 4.4. Inferred entities must follow the actual inferred identifier
 
-Với datastore hoặc queue được suy ra từ telemetry, không mặc định tên mong muốn của nhóm là định danh mà Datadog đang dùng.
+For datastores or queues inferred from telemetry, do not assume the team's preferred name is the identifier Datadog is using.
 
-Quy trình đối chiếu:
-
-```text
-1. Mở entity đang được phát hiện.
-2. Ghi loại và định danh thực tế.
-3. Xem nguồn hoặc peer tags liên quan.
-4. Bổ sung metadata hoặc dùng quy tắc tên được hỗ trợ.
-5. Xác nhận telemetry đã nối với đúng đối tượng.
-```
-
-Không tạo thêm một datastore tên đẹp rồi mặc định nó đã hợp nhất với datastore suy ra. Đối tượng khai báo và đối tượng quan sát có thể vẫn tách nhau.
-
-## 5. Catalog được điền từ nhiều nguồn
-
-### 5.1. Tự phát hiện từ telemetry
-
-Catalog có thể phát hiện entity từ APM, USM và RUM; APM/USM còn suy ra các dependency như datastore, queue hoặc bên cung cấp ngoài dù chúng chưa được instrument trực tiếp. RUM cung cấp frontend apps. [Discover Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/discover_entities/).
-
-Điều được phát hiện phụ thuộc chất lượng và phạm vi telemetry. Không thấy một cạnh trên map chưa đủ để kết luận không có phụ thuộc.
-
-Một tác vụ chỉ chạy cuối tháng có thể không xuất hiện trong khoảng dữ liệu đang xem. Một đường gọi chưa được instrument có thể chưa cung cấp bằng chứng đầy đủ.
-
-### 5.2. Khai báo entity và bổ sung metadata
-
-Bạn có thể khai báo qua UI hoặc quản lý định nghĩa bằng code, rồi import qua GitHub, GitLab, Terraform hoặc API phù hợp. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
-
-Cách khai báo hữu ích khi:
-
-- Thành phần chưa có telemetry.
-- Cần bổ sung ownership và tài liệu.
-- Muốn mô hình hóa system hoặc quan hệ đã biết.
-- Muốn giữ định nghĩa cùng quy trình review trong repository.
-
-Khai báo một service không cài Agent, không instrument ứng dụng và không tự sinh traces. Nó chỉ tạo hoặc bổ sung đối tượng cùng metadata theo cơ chế nhập đã cấu hình.
-
-### 5.3. Nhập từ inventory khác
-
-Catalog hỗ trợ nhập từ các nguồn như Backstage hoặc ServiceNow. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/).
-
-Khi đã có inventory khác, quyết định trước:
+Reconciliation workflow:
 
 ```text
-Nguồn nào quản lý danh tính?
-Nguồn nào quản lý ownership?
-Nguồn nào quản lý links và mô tả?
-Những trường nào được làm giàu trong Datadog?
-Ai giải quyết khi hai nguồn khác nhau?
+1. Open the discovered entity.
+2. Note its actual kind and identifier.
+3. Inspect the source or related peer tags.
+4. Add metadata or use supported naming rules.
+5. Confirm telemetry is linked to the right object.
 ```
 
-Một đường đồng bộ thành công về kỹ thuật chưa chứng minh ý nghĩa dữ liệu đã nhất quán.
+Do not create an extra nicely named datastore and assume it has merged with the inferred datastore. The declared object and the observed object may remain separate.
 
-### 5.4. Chọn nguồn quản lý để tránh ghi đè
+## 5. Catalog is populated from multiple sources
 
-Datadog lưu ý cập nhật cùng định nghĩa bằng source code integration và API có thể gây ghi đè không mong muốn. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
+### 5.1. Auto-discovery from telemetry
 
-Ví dụ quyết định quản lý:
+Catalog can discover entities from APM, USM, and RUM; APM/USM also infer dependencies such as datastores, queues, or external providers even when they are not directly instrumented. RUM provides frontend apps. [Discover Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/discover_entities/).
+
+What gets discovered depends on telemetry quality and coverage. Not seeing an edge on the map is not enough to conclude there is no dependency.
+
+A job that runs only at month-end might not appear in the currently viewed time range. An uninstrumented call path might not provide sufficient evidence.
+
+### 5.2. Declaring entities and adding metadata
+
+You can declare entities via the UI or manage definitions as code, then import via GitHub, GitLab, Terraform, or the appropriate API. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
+
+Declarative definitions are useful when:
+
+- The component does not yet have telemetry.
+- Ownership and documentation need to be added.
+- You want to model a known system or relationship.
+- You want to keep definitions alongside the review workflow in a repository.
+
+Declaring a service does not install the Agent, instrument the application, or generate traces on its own. It only creates or enriches the object with metadata according to the configured import mechanism.
+
+### 5.3. Importing from other inventories
+
+Catalog supports importing from sources such as Backstage or ServiceNow. [Set Up Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/).
+
+When another inventory already exists, decide upfront:
 
 ```text
-Định nghĩa Checkout:
-  quản lý qua repository.
-
-Thay ownership:
-  sửa ở định nghĩa được review.
-
-Kiểm tra:
-  xem Catalog sau khi nguồn đó đồng bộ.
-
-Không có thỏa thuận:
-  tránh để một job API khác ghi lại owner cũ định kỳ.
+Which source manages identity?
+Which source manages ownership?
+Which source manages links and descriptions?
+Which fields are enriched in Datadog?
+Who resolves conflicts when two sources differ?
 ```
 
-Nguyên tắc này làm dữ liệu có thể giải thích và có nơi sửa rõ ràng.
+A technically successful sync pipeline does not prove the data semantics are consistent.
 
-## 6. Đọc cấu trúc định nghĩa v3
+### 5.4. Choosing an authoritative source to avoid overwrites
 
-### 6.1. Các phần chính
+Datadog notes that updating the same definition via source code integration and the API can cause unintended overwrites. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
 
-Schema nền v3 yêu cầu `apiVersion`, `kind` và `metadata`; những phần như `spec`, `integrations`, `datadog` hoặc `extensions` phục vụ các ngữ cảnh riêng. [Datadog Entity Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json).
+Example management decision:
+
+```text
+Checkout definition:
+  managed via repository.
+
+Changing ownership:
+  edit in the reviewed definition.
+
+Verification:
+  inspect Catalog after that source syncs.
+
+Without agreement:
+  avoid having another API job periodically write back the old owner.
+```
+
+This principle makes data explainable and provides a clear place to make edits.
+
+## 6. Reading the v3 definition structure
+
+### 6.1. Main sections
+
+The base v3 schema requires `apiVersion`, `kind`, and `metadata`; sections such as `spec`, `integrations`, `datadog`, or `extensions` serve specific contexts. [Datadog Entity Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/entity.schema.json).
 
 ```yaml
 apiVersion: v3
@@ -377,41 +377,41 @@ spec:
   lifecycle: production
 ```
 
-YAML có cấu trúc gần cách khai báo tài nguyên quen thuộc, nhưng đây là định nghĩa Catalog. Nó không phải Kubernetes Deployment và không triển khai workload.
+The YAML has a structure similar to familiar resource declarations, but this is a Catalog definition. It is not a Kubernetes Deployment and does not deploy workloads.
 
-### 6.2. Metadata và spec
+### 6.2. Metadata and spec
 
-| Phần | Trả lời | Ví dụ |
+| Section | Answers | Example |
 | --- | --- | --- |
-| apiVersion | Định nghĩa dùng phiên bản schema nào? | v3 |
-| kind | Đây là loại entity nào? | service |
-| metadata.name | Danh tính kỹ thuật là gì? | checkout-api |
-| metadata.displayName | Tên dễ đọc là gì? | Checkout API |
-| metadata.owner | Team chịu trách nhiệm là ai? | checkout-platform |
-| metadata.links | Tài liệu và mã nguồn ở đâu? | runbook, repo |
-| spec.lifecycle | Đang ở giai đoạn vòng đời nào? | production |
-| spec.tier | Quan trọng theo quy ước nào? | "1" |
-| spec.dependsOn | Phụ thuộc các entity nào? | datastore:orders-postgres |
-| spec.componentOf | Là thành phần của đối tượng nào? | system:checkout |
+| apiVersion | Which schema version does the definition use? | v3 |
+| kind | What kind of entity is this? | service |
+| metadata.name | What is the technical identity? | checkout-api |
+| metadata.displayName | What is the human-readable name? | Checkout API |
+| metadata.owner | Which team is responsible? | checkout-platform |
+| metadata.links | Where are docs and source code? | runbook, repo |
+| spec.lifecycle | Which lifecycle stage is it in? | production |
+| spec.tier | How critical is it per conventions? | "1" |
+| spec.dependsOn | Which entities does it depend on? | datastore:orders-postgres |
+| spec.componentOf | What object is it a component of? | system:checkout |
 
-Những trường quan hệ được hỗ trợ trong service schema v3. [Datadog Service Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json).
+These relationship fields are supported in the v3 service schema. [Datadog Service Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/service.schema.json).
 
-`tier` và `lifecycle` cần có quy ước chung. Nếu mỗi team hiểu tier “1” khác nhau, giá trị có thể hợp schema nhưng khó sử dụng để ưu tiên.
+`tier` and `lifecycle` need shared conventions. If each team interprets tier “1” differently, the value may pass schema validation yet be hard to use for prioritization.
 
-### 6.3. kind và type không cùng ý nghĩa
+### 6.3. kind and type do not have the same meaning
 
-Ví dụ:
+Example:
 
 ```text
 kind: service
 spec.type: web
 ```
 
-`kind` chọn loại entity. `spec.type` mô tả dạng service trong định nghĩa.
+`kind` selects the entity kind. `spec.type` describes the service type in the definition.
 
-Không đổi `kind` thành `web` chỉ vì đây là web service. Cũng không mặc định mọi trường có tên “type” ở các sản phẩm Datadog đều cùng mang một nghĩa.
+Do not change `kind` to `web` just because it is a web service. Also do not assume every field named “type” across Datadog products carries the same meaning.
 
-### 6.4. Một định nghĩa service có đủ ngữ cảnh
+### 6.4. A service definition with sufficient context
 
 ```yaml
 apiVersion: v3
@@ -451,41 +451,41 @@ spec:
     - system:checkout
 ```
 
-Các trường metadata như owner, additionalOwners, contacts và links được mô tả trong [Metadata Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json). Những URL và email ở ví dụ là placeholder để thay bằng nguồn nội bộ thật.
+Metadata fields such as owner, additionalOwners, contacts, and links are described in [Metadata Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/metadata.schema.json). The URLs and email in the example are placeholders to be replaced with real internal sources.
 
-Đây là một bản định nghĩa minh họa. Nó chưa xác nhận tên datastore và queue đã khớp các entity suy ra từ telemetry của tổ chức.
+This is an illustrative definition. It has not verified that the datastore and queue names match entities inferred from the organization's telemetry.
 
-### 6.5. Đọc YAML theo câu hỏi vận hành
+### 6.5. Reading YAML through operational questions
 
-Từ ví dụ, người đọc cần trả lời được:
+From the example, readers should be able to answer:
 
 ```text
-Thành phần làm gì?
-  tiếp nhận và điều phối yêu cầu đặt hàng.
+What does the component do?
+  receives and coordinates order requests.
 
-Ai chịu trách nhiệm chính?
+Who is primarily responsible?
   checkout-platform.
 
-Ai hỗ trợ vận hành?
+Who supports operations?
   platform-operations.
 
-Tài liệu cần xem?
-  runbook và source links.
+Which docs should be viewed?
+  runbook and source links.
 
-Nó thuộc hệ thống nào?
+Which system does it belong to?
   checkout.
 
-Nó phụ thuộc gì?
-  orders-postgres và order-events theo khai báo.
+What does it depend on?
+  orders-postgres and order-events as declared.
 ```
 
-Nếu các câu trả lời trong thực tế khác YAML, cần sửa dữ liệu tại nguồn quản lý đã chọn. Schema hợp lệ chưa chứng minh nội dung còn đúng.
+If reality differs from the YAML answers, update the data at the chosen authoritative source. A valid schema does not prove the content is still accurate.
 
-## 7. Mô hình một system Checkout
+## 7. Modeling a Checkout system
 
-### 7.1. Khai báo tập thành phần
+### 7.1. Declaring the set of components
 
-System schema v3 dùng `spec.components` để liệt kê thành phần. [Datadog System Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/system.schema.json).
+The v3 system schema uses `spec.components` to list components. [Datadog System Schema](https://raw.githubusercontent.com/DataDog/schema/main/service-catalog/v3/system.schema.json).
 
 ```yaml
 apiVersion: v3
@@ -505,11 +505,11 @@ spec:
     - datastore:orders-postgres
 ```
 
-Danh sách này nói rằng các đối tượng cùng tham gia system. Nó không nói mọi thành phần đều gọi trực tiếp mọi thành phần khác.
+This list states that these objects participate in the system. It does not state that every component calls every other component directly.
 
-### 7.2. Bổ sung các entity được tham chiếu
+### 7.2. Adding the referenced entities
 
-Ví dụ tối giản cho phần còn lại:
+Minimal example for the remaining entities:
 
 ```yaml
 apiVersion: v3
@@ -538,13 +538,13 @@ metadata:
   owner: database-platform
 ```
 
-Các định nghĩa dùng tên và owner giả định. Trước khi import, đối chiếu với entity hiện có để tránh tạo một đối tượng song song cho thành phần đã được phát hiện.
+The definitions use hypothetical names and owners. Before importing, reconcile against existing entities to avoid creating a parallel object for an already-discovered component.
 
-Trong thực tế, metadata của queue và datastore cũng nên có mô tả, tài liệu và cách liên hệ phù hợp.
+In practice, queue and datastore metadata should also include appropriate descriptions, documentation, and contact channels.
 
-### 7.3. Hai sơ đồ cho hai loại quan hệ
+### 7.3. Two diagrams for two relationship types
 
-**Tổ chức thành phần**:
+**Component organization**:
 
 ```mermaid
 flowchart TB
@@ -555,9 +555,9 @@ flowchart TB
     S --> D[datastore:orders-postgres]
 ```
 
-Mũi tên ở sơ đồ trên nghĩa là system bao gồm thành phần.
+Arrows in the diagram above mean the system includes the component.
 
-**Luồng xử lý minh họa**:
+**Illustrative processing flow**:
 
 ```mermaid
 flowchart LR
@@ -568,52 +568,52 @@ flowchart LR
     W --> D
 ```
 
-Mũi tên ở sơ đồ thứ hai minh họa hướng xử lý hoặc truyền dữ liệu. Nó không tự là ảnh chụp một dependency map đã quan sát được.
+Arrows in the second diagram illustrate processing or data transfer direction. It is not by itself a snapshot of an observed dependency map.
 
-Việc ghi nhãn sơ đồ giúp người xem không suy ra hướng gọi runtime từ danh sách thành phần của system.
+Labeling diagrams helps prevent readers from inferring runtime call direction from a system's component list.
 
-### 7.4. Quan hệ quan sát và quan hệ khai báo
+### 7.4. Observed relationships and declared relationships
 
-Entity model v3 hỗ trợ quan hệ khai báo để bổ sung topology suy ra từ APM và USM. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
+The v3 entity model supports declared relationships to supplement the topology inferred from APM and USM. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
 
-Ví dụ:
+Example:
 
 ```text
-Quan sát:
-  trace gần đây cho thấy checkout-api gọi orders-postgres.
+Observed:
+  recent traces show checkout-api calling orders-postgres.
 
-Khai báo:
-  checkout-worker phụ thuộc order-events theo kiến trúc.
+Declared:
+  checkout-worker depends on order-events per architecture.
 
-Cần kiểm tra:
-  worker có hoạt động trong khoảng đang xem không?
-  instrumentation có ghi đường xử lý đó không?
+Things to check:
+  was the worker active during the viewed window?
+  does instrumentation capture that processing path?
 ```
 
-Một quan hệ khai báo cần được duy trì khi kiến trúc đổi. Một quan hệ quan sát cần được hiểu theo nguồn và khoảng dữ liệu.
+A declared relationship must be maintained when architecture changes. An observed relationship must be understood by its source and time range.
 
-### 7.5. Thành phần dùng chung cần ownership riêng
+### 7.5. Shared components need their own ownership
 
-Database có thể được vận hành bởi team database-platform nhưng thuộc luồng chức năng Checkout. Điều này không mâu thuẫn.
+A database may be operated by team database-platform while belonging to the Checkout functional flow. There is no contradiction here.
 
-Có thể tách trách nhiệm:
+Responsibilities can be separated:
 
-| Đối tượng | Team chịu trách nhiệm trong ví dụ |
+| Object | Responsible team in the example |
 | --- | --- |
-| Checkout system | Điều phối chức năng và mục tiêu chất lượng của Checkout |
-| checkout-api | Code và vận hành service |
-| order-events | Nền tảng messaging hoặc owner đã thống nhất |
-| orders-postgres | Vận hành datastore theo phạm vi trách nhiệm |
+| Checkout system | Coordinates Checkout functionality and quality goals |
+| checkout-api | Service code and operations |
+| order-events | Messaging platform or agreed owner |
+| orders-postgres | Datastore operations within scope of responsibility |
 
-Tư cách thành phần của system không tự chuyển toàn bộ trách nhiệm về cùng một team.
+System membership does not automatically transfer all responsibility to the same team.
 
-## 8. Ownership phải dẫn được đến người có thể hành động
+## 8. Ownership must lead to people who can take action
 
-### 8.1. Owner là một liên kết trách nhiệm
+### 8.1. An owner is a responsibility link
 
-Datadog khuyến nghị dùng Teams và giữ handle khớp chính xác khi khai báo ownership. Có thể đặt owner chính và thêm owners khác khi cần. [Define ownership for Catalog entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/).
+Datadog recommends using Teams and keeping handles exact when declaring ownership. You can set a primary owner and add other owners when needed. [Define ownership for Catalog entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/ownership/).
 
-Ví dụ:
+Example:
 
 ```text
 Team name:
@@ -623,427 +623,427 @@ Team handle:
   checkout-platform.
 
 Entity owner:
-  checkout-platform theo quy ước tham chiếu được hỗ trợ.
+  checkout-platform per supported reference conventions.
 ```
 
-Nếu YAML dùng một tên khác với Team thực tế, người đọc có thể thấy một chuỗi owner nhưng mối liên kết cần thiết chưa hoạt động như mong muốn.
+If YAML uses a name different from the actual Team, readers may see an owner string while the required link does not work as expected.
 
-### 8.2. Owner, contact và lịch trực cần được phân biệt
+### 8.2. Owner, contact, and on-call schedule must be distinguished
 
 ```text
 Owner:
-  team chịu trách nhiệm về entity.
+  the team responsible for the entity.
 
 Contact:
-  cách liên hệ hoặc nơi tìm hỗ trợ.
+  how to reach out or where to find support.
 
-Lịch trực:
-  ai đang nhận trách nhiệm phản ứng ở thời điểm hiện tại.
+On-call schedule:
+  who is currently responsible for responding right now.
 
-Đích thông báo:
-  cấu hình thực tế đưa alert đến đâu.
+Notification target:
+  where alerts are actually routed in configuration.
 ```
 
-Bổ sung owner không có nghĩa mọi monitor đã được cấu hình gửi đúng người. Cần đối chiếu luồng thông báo và tổ chức trực nếu muốn dùng ownership trong phản ứng sự cố.
+Adding an owner does not mean every monitor has been configured to route to the right people. Check notification flows and on-call setup if you want to use ownership during incident response.
 
-### 8.3. Tránh sở hữu quá mơ hồ
+### 8.3. Avoid overly vague ownership
 
-Một service có nhiều bên liên quan vẫn cần biết ai chịu trách nhiệm chính cho những quyết định thường gặp.
+A service with multiple stakeholders still needs clarity on who is primarily responsible for common decisions.
 
-Ví dụ:
+Example:
 
 ```text
-Lỗi code Checkout:
-  team checkout-platform chủ trì.
+Checkout code error:
+  team checkout-platform leads.
 
-Lỗi vận hành PostgreSQL:
-  team database-platform phối hợp.
+PostgreSQL operational error:
+  team database-platform collaborates.
 
-Lỗi liên kết chưa rõ:
-  owner Checkout điều phối điều tra theo runbook.
+Unclear integration error:
+  Checkout owner coordinates investigation per the runbook.
 ```
 
-Có nhiều owner không thay thế việc phân công trách nhiệm. Người mới cần biết bước đầu tiên mà không phải suy luận từ danh sách dài.
+Having multiple owners does not replace assigning responsibility. Newcomers need to know the first step without guessing from a long list.
 
-### 8.4. Inheritance cần được kiểm tra bằng giá trị thực tế
+### 8.4. Inheritance must be verified with actual values
 
-V3 có cơ chế kế thừa metadata từ hệ thống hoặc entity được tham chiếu. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
+V3 includes metadata inheritance from referenced systems or entities. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
 
-Nếu sử dụng, hãy kiểm tra owner, links và các giá trị thực nhận trên từng thành phần. Đặc biệt lưu ý đối tượng dùng chung thuộc nhiều hệ thống hoặc có metadata riêng.
+If used, check the effective owner, links, and values actually resolved on each component. Pay special attention to shared objects belonging to multiple systems or having their own metadata.
 
-Trong bài học, các owner quan trọng được ghi trực tiếp để người đọc dễ nhìn. Không coi owner của system là bằng chứng mọi datastore đã có đúng owner vận hành.
+In this lesson, key owners are written explicitly for readability. Do not treat a system's owner as proof that every datastore already has the right operational owner.
 
-## 9. Hiểu phiên bản schema trước khi sao chép ví dụ
+## 9. Understand schema versions before copying examples
 
-### 9.1. V3 và các phiên bản trước có cấu trúc khác nhau
+### 9.1. V3 and earlier versions have different structures
 
-Một số ánh xạ chính từ v2.x sang v3:
+Some key mappings from v2.x to v3:
 
-| Cấu trúc cũ | V3 |
+| Legacy structure | V3 |
 | --- | --- |
 | schema-version | apiVersion |
 | dd-service | metadata.name |
 | team | metadata.owner |
-| links, contacts, description, tags ở cấp cũ | Trong metadata |
-| lifecycle, tier, languages, type | Trong spec |
-| application dùng nhóm service | Mô hình system riêng |
+| links, contacts, description, tags at old level | Inside metadata |
+| lifecycle, tier, languages, type | Inside spec |
+| application used to group services | Separate system model |
 
-Các thay đổi này nằm trong tài liệu [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
+These changes are documented in [Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
 
-Đừng ghép hai schema thành một tài liệu:
-
-```text
-Có apiVersion: v3
-nhưng vẫn đặt dd-service ở gốc,
-hoặc đặt team theo cấu trúc v2.
-```
-
-Khi đọc tài liệu cũ mang tên Service Catalog, trước hết xác định phiên bản và kiểu entity của ví dụ.
-
-### 9.2. Khả năng hỗ trợ phụ thuộc site và tính năng
-
-Tài liệu hiện có ghi chú Preview cho phiên bản Catalog mới và giới hạn schema v3 trên một số Datadog sites. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
-
-Khi thực hành:
-
-1. Xác nhận site và giao diện của tổ chức.
-2. Xem phiên bản definition đang được chấp nhận.
-3. Dùng schema tương ứng.
-4. Nếu đã có v2.x, lập kế hoạch chuyển đổi riêng.
-5. Không thay toàn bộ inventory chỉ vì bài học dùng v3.
-
-Mô hình danh tính, ownership và quan hệ vẫn có giá trị khi tổ chức chưa sử dụng mọi khả năng của v3.
-
-### 9.3. Schema validation và kiểm tra ý nghĩa là hai việc khác nhau
-
-Schema validation có thể phát hiện thiếu trường, trường đặt sai hoặc kiểu giá trị không phù hợp.
-
-Nó chưa khẳng định:
-
-- Team handle tồn tại và còn đúng.
-- Runbook còn truy cập được.
-- Service name khớp telemetry.
-- Dependency khai báo đúng kiến trúc.
-- Mức tier phản ánh độ quan trọng.
-- Dữ liệu đang đủ mới để điều tra.
-
-Một definition hợp schema là điều kiện kỹ thuật cần thiết. Để Catalog có ích, cần thêm bằng chứng về nội dung và khả năng sử dụng.
-
-## 10. Dùng Catalog để bắt đầu điều tra và xem thay đổi
-
-### 10.1. Từ entity đến tín hiệu
-
-Giả sử người trực nhận cảnh báo Checkout chậm:
+Do not mix two schemas into one document:
 
 ```text
-1. Mở entity đúng service.
-2. Chọn đúng môi trường hoặc phạm vi dữ liệu.
-3. Xem owner và runbook.
-4. Xem latency, traffic, error và monitor liên quan.
-5. Xem dependency đang có biểu hiện tương ứng.
-6. Mở logs/traces cùng khoảng thời gian.
+Having apiVersion: v3
+yet still placing dd-service at the root,
+or placing team in the v2 structure.
 ```
 
-Catalog cung cấp ngữ cảnh để bắt đầu. Logs, metrics và traces vẫn là nơi kiểm tra diễn biến và bằng chứng cụ thể.
+When reading older documentation labeled Service Catalog, first determine the version and entity kind of the example.
 
-### 10.2. Entity sai danh tính làm điều tra lệch
+### 9.2. Support depends on site and features
 
-Ví dụ:
+Current documentation notes Preview status for the new Catalog experience and schema v3 limitations on certain Datadog sites. [Datadog Entity Model](https://docs.datadoghq.com/internal_developer_portal/catalog/entity_model/).
+
+When practicing:
+
+1. Confirm your organization's site and UI.
+2. Check which definition version is accepted.
+3. Use the corresponding schema.
+4. If v2.x already exists, plan migration separately.
+5. Do not replace the entire inventory just because this lesson uses v3.
+
+The model of identity, ownership, and relationships remains valuable even when an organization does not yet use all v3 capabilities.
+
+### 9.3. Schema validation and semantic checks are two different tasks
+
+Schema validation can catch missing fields, misplaced fields, or mismatched value types.
+
+It does not guarantee:
+
+- The team handle exists and is still accurate.
+- The runbook is accessible.
+- The service name matches telemetry.
+- Declared dependencies match architecture.
+- The tier reflects actual criticality.
+- Data is fresh enough for investigation.
+
+A schema-valid definition is a necessary technical condition. For Catalog to be useful, add verification of content and usability.
+
+## 10. Using Catalog to start investigations and view changes
+
+### 10.1. From entity to signals
+
+Suppose an on-call engineer receives a slow Checkout alert:
+
+```text
+1. Open the right service entity.
+2. Select the right environment or data scope.
+3. Check the owner and runbook.
+4. View latency, traffic, errors, and related monitors.
+5. Check dependencies showing corresponding behavior.
+6. Open logs/traces for the same time window.
+```
+
+Catalog provides the context to start. Logs, metrics, and traces remain the place to inspect behavior and concrete evidence.
+
+### 10.2. Wrong entity identity misleads investigation
+
+Example:
 
 ```text
 Alert:
   service:checkout-api, env:prod.
 
-Entity mở nhầm:
-  một đối tượng checkout-backend chưa liên kết telemetry.
+Wrong entity opened:
+  a checkout-backend object not linked to telemetry.
 
-Kết quả:
-  có owner nhưng không thấy dữ liệu cần điều tra.
+Result:
+  has an owner but shows no data needed for investigation.
 ```
 
-Đừng kết luận dịch vụ không có lỗi chỉ vì entity mở nhầm thiếu biểu đồ. Đối chiếu tên, loại và nguồn trước.
+Do not conclude a service has no errors just because the wrong entity opened lacks charts. Reconcile name, kind, and source first.
 
-### 10.3. Thay đổi gần sự cố là đầu mối, chưa phải kết luận nguyên nhân
+### 10.3. Recent changes near an incident are a lead, not a root-cause conclusion
 
-Một góc nhìn reliability có thể giúp thấy thành phần có deploy gần đây hoặc monitor đang lỗi. [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/).
+A reliability view can help surface whether a component had a recent deploy or failing monitors. [Datadog Catalog](https://docs.datadoghq.com/internal_developer_portal/catalog/).
 
-Nếu deploy xảy ra trước khi latency tăng, đó là một giả thuyết cần kiểm tra:
+If a deploy occurred before latency increased, that is a hypothesis to test:
 
 ```text
 Deployment:
-  version mới tại 14:00.
+  new version at 14:00.
 
-Tín hiệu:
-  latency tăng tại 14:05.
+Signal:
+  latency increased at 14:05.
 
-Cần đối chiếu:
-  phiên bản nào nhận traffic?
-  dependency nào chậm?
-  region nào bị ảnh hưởng?
-  rollback hoặc thay cấu hình có làm thay đổi diễn biến không?
+Things to compare:
+  which version is receiving traffic?
+  which dependency is slow?
+  which region is affected?
+  does rollback or a config change alter the trend?
 ```
 
-Catalog giúp nối ngữ cảnh phần mềm với quan sát. Nó không tự chứng minh deploy là nguyên nhân của mọi biến động gần đó.
+Catalog helps connect software context with observability. It does not by itself prove a deploy caused every nearby fluctuation.
 
-### 10.4. Quan hệ dependency giúp chọn phạm vi điều tra
+### 10.4. Dependency relationships help scope investigations
 
-Nếu checkout-api phụ thuộc orders-postgres và cả hai cùng có biểu hiện bất thường, người trực có thêm hướng kiểm tra.
+If checkout-api depends on orders-postgres and both show abnormal behavior, the on-call engineer has an additional direction to inspect.
 
-Nhưng đồ thị phụ thuộc không cho biết mọi lỗi đều lan qua mọi cạnh. Cần xem request, truy vấn, queue lag hoặc trace tương ứng với tình huống đang xảy ra.
+However, a dependency graph does not mean every error propagates across every edge. Inspect requests, queries, queue lag, or traces matching the current situation.
 
-Giữ sự khác biệt giữa “có quan hệ” và “đã có bằng chứng tác động qua quan hệ đó”.
+Maintain the distinction between “has a relationship” and “has evidence of impact along that relationship”.
 
-## 11. Thực hành tạo một inventory nhỏ
+## 11. Practicing creating a small inventory
 
-### 11.1. Bắt đầu từ câu hỏi, không bắt đầu từ hàng trăm entity
+### 11.1. Start from questions, not from hundreds of entities
 
-Chọn một chức năng:
+Choose one capability:
 
 ```text
 Checkout:
-  một system;
-  hai service;
-  một queue;
-  một datastore.
+  one system;
+  two services;
+  one queue;
+  one datastore.
 ```
 
-Câu hỏi cần giải được:
+Questions to answer:
 
-- Người mới tìm owner ở đâu?
-- Runbook đầu tiên là gì?
-- Service nào gửi và nhận sự kiện?
-- Datastore nào cần phối hợp khi có lỗi?
-- Tên nào dùng để lọc telemetry?
+- Where does a newcomer find the owner?
+- What is the first runbook?
+- Which services send and receive events?
+- Which datastore needs coordination when errors occur?
+- Which name is used to filter telemetry?
 
-Nếu mô hình nhỏ chưa trả lời được, mở rộng toàn tổ chức sẽ làm vấn đề lớn hơn.
+If a small model cannot answer these, scaling across the whole organization will magnify the problem.
 
-### 11.2. Chuẩn bị bảng danh tính
+### 11.2. Prepare an identity table
 
-| Kind | Tên dự kiến | Nguồn xác minh danh tính | Owner dự kiến |
+| Kind | Planned name | Identity verification source | Planned owner |
 | --- | --- | --- | --- |
-| system | checkout | Quyết định nhóm chức năng | checkout-platform |
-| service | checkout-api | service tag của telemetry | checkout-platform |
-| service | checkout-worker | service tag của telemetry | checkout-platform |
-| queue | order-events | Entity hoặc định danh queue thực tế | messaging-platform |
-| datastore | orders-postgres | Entity hoặc định danh datastore thực tế | database-platform |
+| system | checkout | Functional grouping decision | checkout-platform |
+| service | checkout-api | telemetry service tag | checkout-platform |
+| service | checkout-worker | telemetry service tag | checkout-platform |
+| queue | order-events | Actual queue entity or identifier | messaging-platform |
+| datastore | orders-postgres | Actual datastore entity or identifier | database-platform |
 
-Cột “nguồn xác minh” giúp tránh tạo một inventory chỉ có tên do nhóm tưởng tượng.
+The “verification source” column helps avoid building an inventory of names the team merely imagined.
 
-### 11.3. Tạo qua UI hoặc chuẩn bị definition
+### 11.3. Create via UI or prepare a definition
 
-UI có luồng **Catalog Setup & Config → Create a New Entry → Kind**, cho nhập metadata và xem YAML/JSON được tạo. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
+The UI provides **Catalog Setup & Config → Create a New Entry → Kind**, letting you enter metadata and inspect the generated YAML/JSON. [Create Entities](https://docs.datadoghq.com/internal_developer_portal/catalog/set_up/create_entities/).
 
-Trong môi trường được phép:
+In a permitted environment:
 
-1. Tìm entity hiện có trước.
-2. Chọn loại phù hợp.
-3. Nhập tên đúng định danh.
-4. Bổ sung owner và links quan trọng.
-5. Xem definition và các lỗi schema.
-6. Lưu nếu thuộc phạm vi thực hành được phép.
-7. Mở lại entity để đối chiếu.
+1. Search for an existing entity first.
+2. Select the appropriate kind.
+3. Enter the exact identifier name.
+4. Add the owner and key links.
+5. Inspect the definition and schema errors.
+6. Save if within the permitted practice scope.
+7. Reopen the entity to verify.
 
-Nếu chỉ có nhiệm vụ thiết kế, hoàn thành bảng và YAML minh họa là đủ; không cần tạo tài nguyên thật.
+If the task is design-only, completing the table and illustrative YAML is sufficient; there is no need to create real resources.
 
-### 11.4. Kiểm tra cả nguồn metadata và nguồn telemetry
+### 11.4. Check both metadata sources and telemetry sources
 
-Sau khi entity đã được nhập trong bài thực hành, xác minh:
+After the entity is imported in the exercise, verify:
 
 ```text
-Danh tính:
-  đúng kind và name.
+Identity:
+  right kind and name.
 
 Metadata:
-  owner và links đúng.
+  right owner and links.
 
-Nguồn quản lý:
-  biết nơi cần sửa definition.
+Authoritative source:
+  know where to edit the definition.
 
 Telemetry:
-  đúng service và phạm vi đang xem.
+  right service and viewed scope.
 
-Quan hệ:
-  phân biệt thành phần của system và phụ thuộc.
+Relationships:
+  distinguish system membership and dependencies.
 
-Giới hạn:
-  phần nào chưa được instrument hoặc chưa có dữ liệu.
+Limitations:
+  what is not yet instrumented or lacks data.
 ```
 
-Một entity không có telemetry vẫn có thể hữu ích cho inventory. Cần ghi rõ tình trạng đó để người đọc không kỳ vọng có dữ liệu mà chưa được thu.
+An entity without telemetry can still be useful for an inventory. Explicitly record that status so readers do not expect data that has not been collected.
 
-## 12. Giữ Catalog có ích trong vòng đời phần mềm
+## 12. Keeping Catalog useful across the software lifecycle
 
-### 12.1. Thay đổi phần mềm cần đi cùng thay đổi metadata liên quan
+### 12.1. Software changes should accompany related metadata updates
 
-Những sự kiện nên kích hoạt xem lại definition:
+Events that should trigger a definition review:
 
-- Chuyển ownership sang team khác.
-- Đổi tên service hoặc instrumentation.
-- Chia hoặc gộp service.
-- Thay database, queue hoặc giao diện.
-- Chuyển repository hoặc runbook.
-- Đưa thành phần vào trạng thái deprecated.
-- Ngừng vận hành một thành phần.
+- Transferring ownership to another team.
+- Renaming a service or instrumentation.
+- Splitting or merging services.
+- Changing databases, queues, or interfaces.
+- Moving repositories or runbooks.
+- Moving a component to deprecated status.
+- Decommissioning a component.
 
-Không phải mọi deploy đều cần sửa Catalog. Cần sửa khi danh tính, trách nhiệm, tài liệu hoặc mô hình kiến trúc thay đổi.
+Not every deploy requires editing Catalog. Update it when identity, responsibility, documentation, or architectural model changes.
 
-### 12.2. Một nguồn định nghĩa cần có owner
+### 12.2. A definition source needs an owner
 
-Mẫu ghi nhận:
+Record template:
 
 ```text
 Entity:
   service:checkout-api.
 
 Definition source:
-  repository và đường dẫn được quản lý.
+  repository and managed path.
 
 Responsible team:
   checkout-platform.
 
 Review triggers:
-  ownership, naming, dependencies hoặc lifecycle thay đổi.
+  changes in ownership, naming, dependencies, or lifecycle.
 
 Verification:
-  entity thực tế khớp definition và telemetry.
+  actual entity matches definition and telemetry.
 ```
 
-Điều này giúp sửa sai ở đúng nơi, tránh chỉnh UI rồi bị nguồn tự động ghi đè về giá trị cũ.
+This helps fix errors at the right source, avoiding UI edits that get overwritten back to old values by an automated source.
 
-### 12.3. Metadata hỗ trợ thảo luận chi phí nhưng không tự là phân bổ đầy đủ
+### 12.3. Metadata supports cost discussions but is not full allocation by itself
 
-Biết owner và system giúp xác định bên cần trao đổi khi telemetry hoặc chi phí hạ tầng tăng.
+Knowing the owner and system helps identify whom to talk to when telemetry or infrastructure costs rise.
 
-Tuy nhiên, một tag Catalog không tự chứng minh mọi log, trace hoặc resource đã được phân bổ chi phí chính xác. Muốn đưa ra kết luận, cần dữ liệu và cơ chế liên kết tương ứng.
+However, a Catalog tag does not by itself prove every log, trace, or resource has been accurately cost-allocated. Drawing conclusions requires corresponding data and attribution mechanisms.
 
-Trong vận hành:
+In operations:
 
 ```text
 Catalog:
-  xác định thành phần và trách nhiệm.
+  identifies components and responsibilities.
 
-Dữ liệu chi phí/thu thập:
-  xác định nguồn tăng và khối lượng.
+Cost/ingestion data:
+  identifies growth sources and volume.
 
-Quyết định:
-  chọn điều chỉnh có giữ được khả năng quan sát cần thiết.
+Decision:
+  chooses adjustments that preserve needed observability.
 ```
 
-### 12.4. Chọn tiêu chí hoàn thiện gắn với công việc
+### 12.4. Choose completion criteria tied to actual work
 
-Một bộ tiêu chí nội bộ cho inventory nhỏ có thể là:
+A set of internal criteria for a small inventory might be:
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Có danh tính nhất quán | Khớp entity và telemetry |
-| Có owner hành động được | Team tồn tại và nhận trách nhiệm |
-| Có đường điều tra | Runbook hoặc dashboard đúng phạm vi |
-| Có nguồn definition | Biết nơi sửa và lịch sử thay đổi |
-| Có quan hệ hữu ích | Giải thích được luồng chức năng |
-| Có giới hạn rõ | Biết phần chưa được quan sát |
+| Consistent identity | Entity matches telemetry |
+| Actionable owner | Team exists and accepts responsibility |
+| Investigation path | Appropriately scoped runbook or dashboard |
+| Definition source | Clear place to edit and change history |
+| Useful relationships | Explains functional flow |
+| Clear limitations | Known un-observed gaps |
 
-Đây là tiêu chí thực hành do bài đề xuất, không phải tuyên bố mọi rule Scorecard mặc định đều kiểm tra các điều này.
+These are practical criteria proposed by this lesson, not a claim that all default Scorecard rules check these items.
 
-## 13. Bài tập mô hình hóa và bàn giao
+## 13. Modeling and handoff exercise
 
-### 13.1. Phần A: phân loại đối tượng
+### 13.1. Part A: classifying objects
 
-Với các mục sau, chọn cách biểu diễn và giải thích:
-
-```text
-Một API xử lý đặt hàng.
-Một giao diện public gồm nhiều endpoint.
-Một database dùng chung.
-Một queue truyền sự kiện.
-Một ứng dụng web dùng RUM.
-Toàn bộ chức năng Checkout.
-Một version vừa được deploy.
-Một tài liệu runbook.
-```
-
-Lưu ý rằng version và runbook không bắt buộc phải là entity. Chúng có thể là ngữ cảnh thay đổi hoặc metadata của đối tượng khác, tùy nhu cầu.
-
-### 13.2. Phần B: lập hai loại quan hệ
-
-Vẽ riêng:
+For the following items, choose how to represent them and explain:
 
 ```text
-Quan hệ tổ chức:
-  thành phần nào thuộc system Checkout?
-
-Quan hệ phụ thuộc:
-  thành phần nào cần thành phần nào để làm việc?
+An API handling order placement.
+A public interface consisting of multiple endpoints.
+A shared database.
+An event-delivery queue.
+A web application using RUM.
+The entire Checkout capability.
+A newly deployed version.
+A runbook document.
 ```
 
-Ghi mỗi quan hệ là khai báo theo kiến trúc hay đã được xác nhận bằng telemetry. Nếu chưa có bằng chứng, đánh dấu phần cần kiểm tra.
+Note that a version and a runbook do not have to be entities. They may be change context or metadata on another object, depending on needs.
 
-### 13.3. Phần C: tìm lỗi trong một inventory giả định
+### 13.2. Part B: mapping two relationship types
 
-Giả sử:
+Draw separately:
 
 ```text
-APM dùng checkout-api.
-Definition dùng checkout-backend.
-Owner là Checkout Team nhưng Team handle là checkout-platform.
-Runbook dẫn tới tài liệu cũ.
-System có database nhưng không có queue.
-Worker chưa được instrument.
+Organizational relationship:
+  which components belong to system Checkout?
+
+Dependency relationship:
+  which component needs which component to work?
 ```
 
-Với từng vấn đề, ghi:
+Mark each relationship as architecturally declared or confirmed by telemetry. If evidence is missing, mark what needs verification.
 
-- Ảnh hưởng khi điều tra.
-- Nguồn cần sửa.
-- Bằng chứng xác nhận đã sửa đúng.
-- Giới hạn còn lại sau khi sửa.
+### 13.3. Part C: finding errors in a hypothetical inventory
 
-Không cần instrument worker ngay trong bài mô hình hóa. Cần phân biệt công việc metadata với công việc thu thập dữ liệu.
+Suppose:
 
-### 13.4. Mẫu bàn giao
+```text
+APM uses checkout-api.
+Definition uses checkout-backend.
+Owner is Checkout Team, while the Team handle is checkout-platform.
+Runbook points to an outdated document.
+System includes the database but not the queue.
+Worker is not instrumented yet.
+```
+
+For each issue, record:
+
+- Impact during investigation.
+- Source that needs fixing.
+- Evidence confirming the fix worked.
+- Remaining limitations after the fix.
+
+You do not need to instrument the worker right away during the modeling exercise. Separate metadata work from data collection work.
+
+### 13.4. Handoff template
 
 ```text
 System:
   checkout.
 
 Entities:
-  danh sách kind và name đã xác minh.
+  list of verified kinds and names.
 
 Owners:
-  team chính và bên phối hợp.
+  primary team and collaborating parties.
 
 Definitions:
-  nguồn quản lý và phiên bản schema.
+  authoritative source and schema version.
 
 Relationships:
-  thành phần của system và dependency.
+  system membership and dependencies.
 
 Observability:
-  telemetry đã liên kết, phạm vi và phần còn thiếu.
+  linked telemetry, scope, and missing parts.
 
 Investigation:
-  runbook, dashboard và mã nguồn.
+  runbook, dashboard, and source code.
 
 Next maintenance:
-  những thay đổi nào cần cập nhật definition.
+  which changes require updating the definition.
 ```
 
-Một người mới nhận bàn giao nên tìm được đúng thành phần và bắt đầu điều tra mà không phải hỏi lại toàn bộ kiến trúc.
+A newcomer receiving the handoff should be able to find the right component and start investigating without asking about the entire architecture again.
 
-## 14. Các nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 | --- | --- |
-| Catalog chỉ là danh sách APM service | Mô hình entity còn có system, API, datastore, queue, frontend và loại tùy chỉnh |
-| Một entity luôn bằng một container | Entity thể hiện đối tượng theo mô hình quản lý |
-| Khai báo YAML tự tạo traces | Metadata và instrumentation là hai công việc khác nhau |
-| displayName khớp là đủ | Cần đúng định danh kỹ thuật với nguồn telemetry |
-| Mỗi version phải có entity riêng | Version thường là ngữ cảnh thay đổi cần được mô hình hóa có chủ đích |
-| Thuộc cùng system nghĩa là gọi nhau | Membership và dependency là hai quan hệ khác nhau |
-| Cạnh khai báo chứng minh có traffic hiện tại | Cần xem nguồn và khoảng quan sát |
-| Owner đã có nghĩa là mọi alert tới đúng lịch trực | Cần kiểm tra kênh và cấu hình thông báo |
-| Schema hợp lệ nghĩa là metadata còn đúng | Cần xác minh nội dung và khả năng sử dụng |
-| Cập nhật cùng definition từ nhiều nguồn luôn được hợp nhất | Có thể ghi đè; cần nguồn quản lý rõ |
-| Không thấy entity nghĩa là thành phần không tồn tại | Có thể chưa được phát hiện, nhập hoặc khai báo |
-| Có nhiều metadata hơn luôn hữu ích hơn | Ưu tiên dữ liệu phục vụ câu hỏi và hành động thực tế |
+| Catalog is only a list of APM services | The entity model also includes system, API, datastore, queue, frontend, and custom types |
+| One entity always equals one container | Entities represent objects per the management model |
+| Declaring YAML automatically creates traces | Metadata and instrumentation are two separate tasks |
+| Matching displayName is enough | Technical identifiers must match telemetry sources |
+| Every version must have its own entity | Version is typically change context modeled intentionally |
+| Belonging to the same system means calling each other | Membership and dependency are two different relationships |
+| A declared edge proves current traffic exists | Check the source and observation window |
+| Having an owner means all alerts reach the right on-call schedule | Check notification channels and configuration |
+| Valid schema means metadata is still accurate | Verify content and usability |
+| Updating the same definition from multiple sources always merges | Overwrites can occur; a clear authoritative source is needed |
+| Not seeing an entity means the component does not exist | It may not yet be discovered, imported, or declared |
+| More metadata is always more useful | Prioritize data that serves actual questions and actions |
 
-Catalog có giá trị khi **danh tính nối được với telemetry, ownership dẫn được đến trách nhiệm và quan hệ giúp định hướng điều tra**. Bắt đầu từ một mô hình nhỏ, dùng đúng schema và giữ dữ liệu theo vòng đời phần mềm sẽ tạo nền tảng để phân tích thay đổi và vận hành hệ thống dựa trên dữ liệu.
+Catalog is valuable when **identity connects to telemetry, ownership leads to responsibility, and relationships guide investigation**. Starting with a small model, using the right schema, and keeping data aligned with the software lifecycle builds the foundation for analyzing changes and operating systems based on data.

@@ -1,29 +1,29 @@
-# Endpoint /actuator/metrics để tìm và đọc phép đo
+# Using the /actuator/metrics Endpoint to Find and Read Measurements
 
-Spring Boot Actuator cung cấp endpoint `/actuator/metrics` để khám phá tên các meter đang có trong ứng dụng và đọc số đo của một meter cụ thể. Endpoint này hữu ích khi phát triển instrumentation, kiểm tra metric tự động do Spring Boot tạo ra và điều tra nhanh một giá trị đang được Micrometer quản lý.
+Spring Boot Actuator provides the `/actuator/metrics` endpoint to discover the names of meters currently registered in the application and read measurements for a specific meter. This endpoint is useful when developing instrumentation, checking automatic metrics created by Spring Boot, and quickly inspecting a value managed by Micrometer.
 
-Endpoint có hai thao tác chính: gọi `/actuator/metrics` để xem danh sách tên meter; gọi `/actuator/metrics/{metricName}` để đọc các measurement của một meter, có thể lọc theo tag. Kết quả là JSON phản ánh dữ liệu hiện có trong `MeterRegistry` tại thời điểm truy vấn.
+The endpoint supports two main operations: calling `/actuator/metrics` to view the list of meter names; and calling `/actuator/metrics/{metricName}` to read the measurements of a meter, optionally filtered by tags. The result is JSON reflecting the data currently in `MeterRegistry` at query time.
 
-Endpoint này phục vụ việc kiểm tra và chẩn đoán. Nó không phải API truy vấn lịch sử như PromQL và cũng không phải định dạng exposition mà Prometheus scrape. Với Prometheus, endpoint chuyên dụng thường là `/actuator/prometheus` khi ứng dụng có Prometheus registry.
+This endpoint is for inspection and diagnostics. It is not a historical query API like PromQL, nor is it the exposition format that Prometheus scrapes. For Prometheus, the dedicated endpoint is typically `/actuator/prometheus` when the application includes the Prometheus registry.
 
-## 1. Vai trò của endpoint /actuator/metrics
+## 1. Role of the /actuator/metrics Endpoint
 
-Trong ứng dụng thuộc module OBSERVABILITY_INSTRUMENTATION_MICROMETER, các component có thể đăng ký `Counter`, `Gauge`, `Timer`, `DistributionSummary` hoặc function-tracking meter thông qua `MeterRegistry`. Spring Boot còn có thể tự đăng ký meter từ JVM, HTTP server, datasource, cache và các thành phần được hỗ trợ.
+In an application belonging to the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, components can register `Counter`, `Gauge`, `Timer`, `DistributionSummary`, or function-tracking meters via `MeterRegistry`. Spring Boot can also automatically register meters from the JVM, HTTP server, datasource, cache, and supported components.
 
-Endpoint `/actuator/metrics` giúp quan sát những meter đó mà không cần viết controller riêng. Có thể dùng nó để:
+The `/actuator/metrics` endpoint lets you observe those meters without writing a custom controller. You can use it to:
 
-- Khám phá metric name thực tế đang được đăng ký.
-- Kiểm tra meter tùy chỉnh sau khi gọi một luồng nghiệp vụ.
-- Xem loại measurement mà meter cung cấp, chẳng hạn `COUNT`, `TOTAL_TIME`, `MAX` hoặc `VALUE`.
-- Khám phá tag key và các tag value có sẵn.
-- Lọc một meter theo tag để kiểm tra từng nhóm dữ liệu.
-- Phát hiện metric chưa được đăng ký, tag sai hoặc tên metric không đúng với dự kiến.
+- Discover the actual registered metric names.
+- Check custom meters after invoking a business flow.
+- View the measurement types provided by a meter, such as `COUNT`, `TOTAL_TIME`, `MAX`, or `VALUE`.
+- Discover available tag keys and tag values.
+- Filter a meter by tags to inspect each data group.
+- Detect unregistered metrics, wrong tags, or unexpected metric names.
 
-Endpoint trả về snapshot hiện tại từ registry. Nó không lưu lịch sử theo thời gian và không thay thế backend giám sát.
+The endpoint returns a current snapshot from the registry. It does not store history over time and does not replace a monitoring backend.
 
-## 2. Thêm Actuator và expose endpoint metrics
+## 2. Adding Actuator and Exposing the Metrics Endpoint
 
-Với Maven, thêm Spring Boot Actuator vào ứng dụng:
+With Maven, add Spring Boot Actuator to the application:
 
 ```xml
 <dependency>
@@ -32,9 +32,9 @@ Với Maven, thêm Spring Boot Actuator vào ứng dụng:
 </dependency>
 ```
 
-Micrometer thường đã được đưa vào thông qua các dependency quản lý metrics của Spring Boot. Nếu ứng dụng dùng một registry cụ thể như Prometheus hoặc OTLP, cần thêm dependency registry tương ứng theo kiến trúc export.
+Micrometer is typically already brought in via Spring Boot's metrics dependency management. If the application uses a specific registry such as Prometheus or OTLP, add the corresponding registry dependency according to the export architecture.
 
-Endpoint web không tự động được expose chỉ vì Actuator có trên classpath. Cấu hình `application.yml` để expose `metrics`:
+Web endpoints are not automatically exposed simply because Actuator is on the classpath. Configure `application.yml` to expose `metrics`:
 
 ```yaml
 management:
@@ -47,25 +47,25 @@ management:
           - metrics
 ```
 
-Nếu chỉ cần endpoint metrics trong môi trường phát triển, có thể expose riêng endpoint đó theo policy của dự án. Không nên expose toàn bộ actuator endpoint một cách tùy tiện.
+If the metrics endpoint is only needed in development environments, expose that specific endpoint according to your project's policy. Do not expose all actuator endpoints indiscriminately.
 
-Với cấu hình mặc định, URL thường là:
+With the default configuration, the URL is typically:
 
 ```text
 http://localhost:8080/actuator/metrics
 ```
 
-URL thực tế còn phụ thuộc `management.server.port`, `management.endpoints.web.base-path`, context path và cấu hình reverse proxy. Nếu management server chạy ở port riêng, hãy dùng port đó thay cho cổng ứng dụng.
+The actual URL also depends on `management.server.port`, `management.endpoints.web.base-path`, context path, and reverse proxy configuration. If the management server runs on a separate port, use that port instead of the application port.
 
-## 3. Liệt kê các tên meter
+## 3. Listing Meter Names
 
-Gửi GET đến `/actuator/metrics` để nhận danh sách tên meter mà registry đang cung cấp:
+Send a GET request to `/actuator/metrics` to receive the list of meter names currently provided by the registry:
 
 ```bash
 curl.exe -i http://localhost:8080/actuator/metrics
 ```
 
-Phản hồi thường có cấu trúc tương tự:
+The response typically has a structure similar to:
 
 ```json
 {
@@ -80,11 +80,11 @@ Phản hồi thường có cấu trúc tương tự:
 }
 ```
 
-Danh sách trên chỉ là ví dụ minh họa. Tên và số lượng meter phụ thuộc dependency, binder, cấu hình và những meter đã được đăng ký trong ứng dụng.
+The list above is illustrative only. Actual names and counts depend on dependencies, binders, configuration, and the meters registered in the application.
 
-### 3.1. Tên trong endpoint là tên Micrometer
+### 3.1. Names in the Endpoint Are Micrometer Names
 
-Endpoint metrics làm việc với tên meter trong `MeterRegistry`. Ví dụ, nếu code đăng ký:
+The metrics endpoint operates on meter names inside `MeterRegistry`. For example, if code registers:
 
 ```java
 Counter.builder("shop.orders.created")
@@ -92,31 +92,31 @@ Counter.builder("shop.orders.created")
         .register(registry);
 ```
 
-thì tên cần dùng để tra cứu trong endpoint thường là `shop.orders.created`.
+then the name to look up in the endpoint is typically `shop.orders.created`.
 
-Đừng tự đổi tên thành `shop_orders_created_total` khi gọi `/actuator/metrics` chỉ vì Prometheus export counter với tên đã chuẩn hóa. Endpoint Actuator và endpoint Prometheus có mục đích, cách biểu diễn khác nhau.
+Do not change the name to `shop_orders_created_total` when calling `/actuator/metrics` merely because Prometheus exports counters with normalized names. The Actuator endpoint and the Prometheus endpoint serve different purposes and use different representations.
 
-### 3.2. Metric chỉ xuất hiện khi meter được đăng ký
+### 3.2. Metrics Appear Only When Registered
 
-Danh sách tên phản ánh meter mà registry biết tại thời điểm truy vấn. Một metric tùy chỉnh có thể chưa xuất hiện nếu:
+The list of names reflects meters known to the registry at query time. A custom metric might not appear yet if:
 
-- Bean chứa instrumentation chưa được tạo do điều kiện cấu hình.
-- Đường nghiệp vụ chưa khởi tạo meter theo cách mà ứng dụng đang dùng.
-- Một `MeterFilter` từ chối meter.
-- Tên metric bị nhập sai khi tra cứu.
-- Meter được đăng ký vào registry khác với registry mà Actuator endpoint đang sử dụng.
+- The bean containing the instrumentation has not been created due to configuration conditions.
+- The business path has not initialized the meter in the way the application uses it.
+- A `MeterFilter` denied the meter.
+- The metric name was typed incorrectly during lookup.
+- The meter was registered in a different registry from the one the Actuator endpoint uses.
 
-Với các meter được đăng ký tĩnh trong constructor của bean singleton, chúng thường có mặt sau khi application context khởi động thành công. Với meter chỉ được tạo khi một nhánh code chạy, hãy kích hoạt nhánh đó trước khi kết luận metric không tồn tại.
+For meters registered statically in a singleton bean's constructor, they are typically present after the application context starts successfully. For meters created only when a code branch executes, trigger that branch before concluding the metric does not exist.
 
-## 4. Đọc một meter cụ thể
+## 4. Reading a Specific Meter
 
-Sau khi tìm được tên, gọi endpoint với tên meter ở phần path:
+Once you find the name, call the endpoint with the meter name in the path:
 
 ```bash
 curl.exe -i http://localhost:8080/actuator/metrics/shop.orders.created
 ```
 
-Ví dụ phản hồi cho một counter:
+Example response for a counter:
 
 ```json
 {
@@ -137,25 +137,25 @@ Ví dụ phản hồi cho một counter:
 }
 ```
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `name` | Tên meter theo registry mà endpoint đang đọc. |
-| `description` | Mô tả meter nếu được khai báo. |
-| `baseUnit` | Đơn vị cơ sở nếu meter cung cấp. |
-| `measurements` | Danh sách các thống kê và giá trị hiện tại. |
-| `availableTags` | Các tag key và value có thể dùng để lọc meter. |
+| `name` | Meter name according to the registry read by the endpoint. |
+| `description` | Meter description if declared. |
+| `baseUnit` | Base unit if provided by the meter. |
+| `measurements` | List of statistics and current values. |
+| `availableTags` | Tag keys and values available for filtering the meter. |
 
-Một meter có thể trả về nhiều measurement. Ý nghĩa cụ thể phụ thuộc loại meter và registry. Không nên giả định mọi meter đều có cùng tập statistic.
+A meter can return multiple measurements. Exact meanings depend on the meter type and registry. Do not assume every meter has the same set of statistics.
 
-## 5. Hiểu measurements theo từng loại meter
+## 5. Understanding Measurements by Meter Type
 
-Endpoint không trả về một trường `value` chung cho tất cả loại meter. Thay vào đó, `measurements` chứa các cặp `statistic` và `value`.
+The endpoint does not return a single generic `value` field for all meter types. Instead, `measurements` contains `statistic` and `value` pairs.
 
 ### 5.1. Counter
 
-Counter thường cung cấp statistic `COUNT`, thể hiện tổng số lần tăng tích lũy:
+A Counter typically provides the `COUNT` statistic, representing the cumulative total increments:
 
 ```json
 {
@@ -170,11 +170,11 @@ Counter thường cung cấp statistic `COUNT`, thể hiện tổng số lần t
 }
 ```
 
-Nếu gọi `increment()` thêm một lần, lần truy vấn sau có thể thấy count tăng lên 43. Endpoint chỉ cho biết giá trị tại thời điểm đọc; muốn tính tốc độ tăng theo thời gian cần một hệ thống lưu mẫu và phép tính như `rate()` hoặc `increase()`.
+If `increment()` is called once more, the next query will show count increased to 43. The endpoint only reports the value at read time; computing a rate of increase over time requires a system that stores samples and functions like `rate()` or `increase()`.
 
 ### 5.2. Gauge
 
-Gauge thường cung cấp statistic `VALUE`, thể hiện trạng thái tại thời điểm callback được đọc:
+A Gauge typically provides the `VALUE` statistic, representing the state at the moment the callback is read:
 
 ```json
 {
@@ -189,11 +189,11 @@ Gauge thường cung cấp statistic `VALUE`, thể hiện trạng thái tại t
 }
 ```
 
-Giá trị có thể tăng hoặc giảm giữa các lần gọi endpoint. Nếu queue thay đổi sau khi truy vấn, kết quả JSON trước đó không tự cập nhật; cần gọi lại endpoint để lấy snapshot mới.
+The value can increase or decrease between endpoint calls. If the queue changes after querying, the previous JSON result does not update on its own; call the endpoint again to get a new snapshot.
 
 ### 5.3. Timer
 
-Timer thường cung cấp các statistic như `COUNT`, `TOTAL_TIME` và `MAX`:
+A Timer typically provides statistics such as `COUNT`, `TOTAL_TIME`, and `MAX`:
 
 ```json
 {
@@ -218,11 +218,11 @@ Timer thường cung cấp các statistic như `COUNT`, `TOTAL_TIME` và `MAX`:
 }
 ```
 
-Trong ví dụ, ba thao tác có tổng thời lượng 0,84 giây và max hiện tại 0,42 giây. Giá trị `MAX` của Micrometer có thể là time-window maximum; nó có thể giảm hoặc trở về 0 khi các mẫu cũ hết hạn và không có mẫu mới. Không diễn giải nó như max trọn đời.
+In this example, three operations have a total duration of 0.84 seconds and a current max of 0.42 seconds. Micrometer's `MAX` value may be a time-window maximum; it can decrease or return to 0 when older samples expire and no new samples arrive. Do not interpret it as an all-time lifetime max.
 
 ### 5.4. DistributionSummary
 
-DistributionSummary thường cung cấp `COUNT`, `TOTAL` và `MAX` cho các giá trị đã ghi nhận:
+A DistributionSummary typically provides `COUNT`, `TOTAL`, and `MAX` for recorded values:
 
 ```json
 {
@@ -246,11 +246,11 @@ DistributionSummary thường cung cấp `COUNT`, `TOTAL` và `MAX` cho các gi�
 }
 ```
 
-Đây là số đo ví dụ. Tập statistic thực tế tùy cấu hình và implementation. Nếu cần phân tích phân phối hoặc percentile, hãy cấu hình histogram phù hợp và dùng backend lưu trữ metrics; endpoint Actuator không thay thế truy vấn lịch sử.
+These are example measurements. The actual set of statistics depends on configuration and implementation. If distribution or percentile analysis is needed, configure appropriate histograms and use a metrics storage backend; the Actuator endpoint does not replace historical queries.
 
-## 6. Khám phá tag qua availableTags
+## 6. Discovering Tags via availableTags
 
-Trường `availableTags` cho biết các tag key và value hiện có cho meter name đang được tra cứu. Ví dụ:
+The `availableTags` field shows the tag keys and values currently available for the queried meter name. Example:
 
 ```json
 {
@@ -278,61 +278,61 @@ Trường `availableTags` cho biết các tag key và value hiện có cho meter
 }
 ```
 
-Danh sách này giúp khám phá cách meter được phân loại. Ví dụ, `http.server.requests` có thể có các chiều method, status và uri. Bạn có thể chọn một hoặc nhiều tag để drill-down.
+This list helps discover how a meter is categorized. For example, `http.server.requests` can have `method`, `status`, and `uri` dimensions. You can choose one or more tags to drill down.
 
-`availableTags` không phải danh sách schema được khai báo vĩnh viễn cho mọi môi trường. Nó phản ánh các tag value mà registry hiện có cho meter đó. Nếu một route hoặc trạng thái chưa từng xuất hiện, value đó có thể chưa được liệt kê.
+`availableTags` is not a permanently declared schema list for all environments. It reflects the tag values currently present in the registry for that meter. If a route or status has never occurred, that value may not be listed yet.
 
-Nếu thấy tag có giá trị động như URL chứa order ID, user ID hoặc request ID, đó là dấu hiệu cần xem lại instrumentation vì cardinality có thể tăng mạnh.
+If you see dynamic tag values such as URLs containing order IDs, user IDs, or request IDs, that is a sign to review instrumentation because cardinality could grow rapidly.
 
-## 7. Lọc meter theo tag
+## 7. Filtering Meters by Tag
 
-Thêm query parameter `tag` theo dạng `KEY:VALUE` để chỉ đọc meter phù hợp với tag đó:
+Add the `tag` query parameter in `KEY:VALUE` format to read only meters matching that tag:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.server.requests?tag=method:GET"
 ```
 
-Có thể truyền nhiều tag để lọc một tổ hợp:
+Multiple tags can be passed to filter a combination:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.server.requests?tag=method:GET&tag=status:200"
 ```
 
-Ví dụ đọc timer checkout theo kênh web:
+Example reading the checkout timer for the web channel:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/shop.checkout.duration?tag=channel:web"
 ```
 
-Nếu meter có các tag `channel` và `result`, có thể lọc cả hai:
+If the meter has both `channel` and `result` tags, both can be filtered:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/shop.checkout.duration?tag=channel:web&tag=result:success"
 ```
 
-Khi value có dấu cách, ký tự đặc biệt hoặc dấu phân cách, hãy URL-encode query parameter theo quy tắc HTTP. Dùng đúng tag key/value đã được đăng ký; endpoint không tự chuẩn hóa giá trị đầu vào theo logic nghiệp vụ của ứng dụng.
+When values contain spaces, special characters, or delimiters, URL-encode query parameters according to HTTP rules. Use the exact registered tag key/value; the endpoint does not automatically normalize input values according to application business logic.
 
-### 7.1. Lọc tag để điều tra một nhóm dữ liệu
+### 7.1. Filtering Tags to Investigate a Data Group
 
-Giả sử metric `http.server.requests` có tag method, status và uri. Có thể tiến hành:
+Suppose the `http.server.requests` metric has `method`, `status`, and `uri` tags. You can proceed as follows:
 
-1. Gọi endpoint không có tag để xem các tag value hiện có.
-2. Chọn một method như `POST`.
-3. Thêm status như `500` để tập trung vào request lỗi.
-4. Thêm uri template để tìm route có vấn đề.
-5. So sánh các measurement của nhóm đã lọc với kết quả không lọc.
+1. Call the endpoint without tags to inspect available tag values.
+2. Pick a method such as `POST`.
+3. Add a status such as `500` to focus on failed requests.
+4. Add a URI template to locate the problematic route.
+5. Compare the filtered group's measurements with the unfiltered result.
 
-Ví dụ:
+Example:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/http.server.requests?tag=method:POST&tag=status:500&tag=uri:/orders"
 ```
 
-Nếu tag value chứa ký tự `/`, dấu cách hoặc `&`, nên encode URL đầy đủ bằng client HTTP phù hợp để tránh parser hiểu sai query string.
+If tag values contain `/`, spaces, or `&`, properly URL-encode them using an appropriate HTTP client so parsers do not misinterpret the query string.
 
-## 8. Đăng ký metric tùy chỉnh để kiểm tra qua endpoint
+## 8. Registering Custom Metrics to Inspect via the Endpoint
 
-Ví dụ component đăng ký counter và timer bằng constructor injection:
+Example component registering a counter and timer via constructor injection:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -365,60 +365,60 @@ public class CheckoutMetrics {
 }
 ```
 
-Sau khi gọi `recordCompleted(280)` ba lần, có thể đọc hai metric:
+After calling `recordCompleted(280)` three times, both metrics can be read:
 
 ```bash
 curl.exe "http://localhost:8080/actuator/metrics/shop.checkout.completed?tag=channel:web"
 curl.exe "http://localhost:8080/actuator/metrics/shop.checkout.duration?tag=channel:web"
 ```
 
-Counter cung cấp số lần hoàn tất; Timer cung cấp count, tổng thời lượng và max theo cấu hình. Hai meter dùng cùng tag `channel=web`, giúp kết quả có thể được đối chiếu theo cùng nhóm nghiệp vụ.
+The Counter provides the completion count; the Timer provides count, total duration, and max per configuration. Both meters share the `channel=web` tag, allowing results to be correlated within the same business group.
 
-Trong ví dụ này, tag value cố định. Nếu channel đến từ request, hãy chuẩn hóa về một tập giá trị hữu hạn trước khi đăng ký meter để tránh cardinality không kiểm soát.
+In this example, the tag value is fixed. If `channel` comes from a request, normalize it to a finite set of values before registering the meter to avoid uncontrolled cardinality.
 
-## 9. Phân biệt /actuator/metrics với /actuator/prometheus
+## 9. Distinguishing /actuator/metrics from /actuator/prometheus
 
-Hai endpoint thường bị nhầm vì đều đọc dữ liệu Micrometer, nhưng phục vụ mục đích khác nhau:
+The two endpoints are often confused because both read Micrometer data, yet they serve different purposes:
 
-| Tiêu chí | `/actuator/metrics` | `/actuator/prometheus` |
+| Criterion | `/actuator/metrics` | `/actuator/prometheus` |
 | --- | --- | --- |
-| Mục đích | Khám phá và đọc một meter để chẩn đoán | Cung cấp toàn bộ exposition cho Prometheus scrape |
-| Cách gọi | Gọi tên meter trong path, lọc bằng query tag | Prometheus scrape endpoint theo chu kỳ |
-| Định dạng | JSON | Prometheus exposition text |
-| Phạm vi | Một meter mỗi lần drill-down | Các metric được Prometheus registry xuất ra |
-| Lịch sử | Không cung cấp lịch sử | Endpoint cũng chỉ cung cấp snapshot; Prometheus lưu lịch sử sau scrape |
-| Truy vấn | Lọc theo tag cụ thể | PromQL truy vấn dữ liệu đã lưu ở Prometheus |
+| Purpose | Discover and read a single meter for diagnostics | Provide full exposition for Prometheus scraping |
+| How it is called | Meter name in path, filtered by tag query params | Prometheus scrapes the endpoint periodically |
+| Format | JSON | Prometheus exposition text |
+| Scope | One meter per drill-down | Metrics exported by the Prometheus registry |
+| History | Does not provide history | Endpoint also only provides a snapshot; Prometheus stores history after scraping |
+| Querying | Filter by specific tags | PromQL queries data stored in Prometheus |
 
-Ví dụ, meter Micrometer có tên `shop.orders.created`. Actuator metrics endpoint thường dùng đúng tên đó. Prometheus endpoint có thể xuất tên đã chuẩn hóa như `shop_orders_created_total`.
+For example, a Micrometer meter is named `shop.orders.created`. The Actuator metrics endpoint typically uses that exact name. The Prometheus endpoint may export a normalized name such as `shop_orders_created_total`.
 
-Không cấu hình Prometheus scrape `/actuator/metrics` để thu thập exposition. Hãy dùng `/actuator/prometheus` khi ứng dụng có Prometheus registry và endpoint tương ứng đã được expose.
+Do not configure Prometheus to scrape `/actuator/metrics` to collect exposition. Use `/actuator/prometheus` when the application has the Prometheus registry and the corresponding endpoint is exposed.
 
-## 10. Đọc endpoint đúng cách và tránh diễn giải sai
+## 10. Reading the Endpoint Properly and Avoiding Misinterpretation
 
-Endpoint trả giá trị hiện tại của meter, nhưng mỗi loại statistic có semantics riêng:
+The endpoint returns the current value of a meter, but each statistic has its own semantics:
 
-- `COUNT` của Counter là tổng tích lũy, không phải tốc độ request/giây.
-- `VALUE` của Gauge là trạng thái hiện tại, có thể thay đổi ngay sau khi response được tạo.
-- `TOTAL_TIME` của Timer là tổng thời lượng đã ghi nhận, không phải thời gian của request gần nhất.
-- `MAX` có thể là max trong cửa sổ thống kê, không phải max trọn đời.
-- `availableTags` cho biết các giá trị hiện có để lọc, không đảm bảo tất cả giá trị có thể xuất hiện trong tương lai.
+- `COUNT` on a Counter is a cumulative total, not a requests-per-second rate.
+- `VALUE` on a Gauge is the current state, which can change immediately after the response is built.
+- `TOTAL_TIME` on a Timer is the cumulative recorded duration, not the duration of the most recent request.
+- `MAX` may be the max within a statistics window, not a lifetime maximum.
+- `availableTags` shows currently available values for filtering, and does not guarantee all values that may appear in the future.
 
-Nếu cần biết tốc độ tăng, xu hướng theo giờ hoặc p95 trong 5 phút, hãy gửi metrics đến backend lưu time series và dùng ngôn ngữ truy vấn tương ứng. Endpoint Actuator không nhận tham số time range để dựng lại lịch sử.
+If you need growth rates, hourly trends, or 5-minute p95, send metrics to a time-series backend and use its query language. The Actuator endpoint does not accept time range parameters to reconstruct history.
 
-## 11. Bảo mật endpoint metrics
+## 11. Securing the Metrics Endpoint
 
-Endpoint metrics có thể tiết lộ tên route, loại request, trạng thái dependency, dung lượng bộ nhớ, số connection và thông tin vận hành khác. Việc expose endpoint qua HTTP không đồng nghĩa mọi người dùng đều nên truy cập được.
+The metrics endpoint can reveal route names, request types, dependency states, memory sizes, connection counts, and other operational information. Exposing an endpoint over HTTP does not mean every user should be able to access it.
 
-Trong production:
+In production:
 
-- Chỉ expose endpoint cần thiết.
-- Giới hạn network access cho management port hoặc route actuator.
-- Cấu hình Spring Security để yêu cầu xác thực/ủy quyền nếu endpoint không chỉ dành cho mạng nội bộ tin cậy.
-- Không đưa token, email, user ID hoặc dữ liệu nhạy cảm vào tag.
-- Cân nhắc tách management port khỏi cổng HTTP nghiệp vụ.
-- Theo dõi log truy cập và các request bất thường đến actuator.
+- Expose only necessary endpoints.
+- Restrict network access to the management port or actuator routes.
+- Configure Spring Security to require authentication/authorization if the endpoint is not restricted exclusively to a trusted internal network.
+- Do not put tokens, emails, user IDs, or sensitive data into tags.
+- Consider separating the management port from the business HTTP port.
+- Monitor access logs and unusual requests to actuator endpoints.
 
-Ví dụ cấu hình exposure chỉ giới hạn những endpoint cần dùng:
+Example exposure configuration limiting to only needed endpoints:
 
 ```yaml
 management:
@@ -430,26 +430,26 @@ management:
           - metrics
 ```
 
-Cấu hình exposure quyết định endpoint nào có thể được phục vụ qua web. Security policy vẫn cần được thiết lập riêng theo yêu cầu triển khai.
+Exposure configuration determines which endpoints can be served over the web. Security policies still must be configured separately according to deployment requirements.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `/actuator/metrics` trả 404 | Actuator chưa có hoặc endpoint chưa expose | Kiểm tra dependency và `management.endpoints.web.exposure.include`. |
-| `/actuator/metrics` trả 401/403 | Security policy chặn truy cập | Kiểm tra SecurityFilterChain, quyền và thông tin xác thực. |
-| Danh sách `names` không có metric tùy chỉnh | Bean chưa tạo, meter chưa đăng ký hoặc bị filter từ chối | Kiểm tra lifecycle bean, registry được inject và meter filter. |
-| Truy vấn tên metric trả 404 | Sai tên hoặc meter chưa tồn tại | Sao chép đúng tên từ danh sách `names`. |
-| Measurement bằng 0 | Chưa có sự kiện hoặc gauge đang có trạng thái 0 | Gọi luồng nghiệp vụ và truy vấn lại. |
-| Không có tag mong đợi | Meter không đăng ký tag đó hoặc chưa có value tương ứng | Kiểm tra `availableTags` và cách tạo meter. |
-| Lọc tag không ra kết quả | Sai key/value hoặc tổ hợp tag chưa xuất hiện | Bỏ từng filter để xác định tag gây loại hết kết quả. |
-| Không thấy metric ở Prometheus | Nhầm endpoint hoặc Prometheus registry chưa cấu hình | Kiểm tra `/actuator/prometheus` và scrape target. |
+| `/actuator/metrics` returns 404 | Actuator missing or endpoint not exposed | Check dependencies and `management.endpoints.web.exposure.include`. |
+| `/actuator/metrics` returns 401/403 | Security policy blocks access | Check SecurityFilterChain, roles, and credentials. |
+| `names` list lacks custom metric | Bean not created, meter not registered, or denied by filter | Check bean lifecycle, injected registry, and meter filters. |
+| Querying metric name returns 404 | Wrong name or meter does not exist yet | Copy the exact name from the `names` list. |
+| Measurement equals 0 | No events yet or gauge currently has state 0 | Trigger the business flow and query again. |
+| Expected tag missing | Meter does not register that tag or value has not occurred | Check `availableTags` and how the meter is built. |
+| Tag filter returns no results | Wrong key/value or tag combination has not appeared | Remove filters one by one to find which tag filters out all results. |
+| Metric missing in Prometheus | Wrong endpoint or Prometheus registry not configured | Check `/actuator/prometheus` and scrape target. |
 
-Khi điều tra, hãy bắt đầu từ danh sách tên meter, sau đó đọc meter không lọc tag, rồi mới thêm từng tag filter. Cách này giúp xác định rõ lỗi nằm ở tên meter, tag hay dữ liệu chưa được ghi nhận.
+When investigating, start with the list of meter names, then read the meter without tag filters, and only then add tag filters one by one. This makes clear whether the issue is the meter name, a tag, or unrecorded data.
 
-## 13. Kiểm thử endpoint bằng Spring Boot integration test
+## 13. Testing the Endpoint with a Spring Boot Integration Test
 
-Có thể dùng `MockMvc` để kiểm tra endpoint đã expose và đọc được meter sau khi component được inject:
+You can use `MockMvc` to verify that the endpoint is exposed and returns the meter after the component is injected:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -492,23 +492,23 @@ class MetricsEndpointTest {
 }
 ```
 
-Đây là ví dụ cấu trúc cho Spring Boot test với Actuator MVC endpoint. Tùy phiên bản và security config, có thể cần cấu hình test security hoặc import các thành phần ứng dụng phù hợp. Nếu dùng WebFlux, hãy dùng WebTestClient thay cho MockMvc.
+This is a structural example for a Spring Boot test with an Actuator MVC endpoint. Depending on version and security configuration, you may need to configure test security or import appropriate application components. If using WebFlux, use `WebTestClient` instead of `MockMvc`.
 
-Test này xác minh endpoint web và meter trong registry tích hợp. Nó không kiểm tra backend đã lưu lịch sử hoặc Prometheus scrape thành công; các việc đó cần integration test riêng cho đường export.
+This test verifies the web endpoint and the meter in the integrated registry. It does not check whether a backend stored history or whether Prometheus scraped successfully; those require separate integration tests for the export path.
 
-## 14. Checklist sử dụng /actuator/metrics
+## 14. Checklist for Using /actuator/metrics
 
-- [ ] Thêm `spring-boot-starter-actuator`.
-- [ ] Expose endpoint `metrics` qua cấu hình management web exposure.
-- [ ] Xác định đúng port, base path và context path của management server.
-- [ ] Gọi `/actuator/metrics` để khám phá tên meter.
-- [ ] Dùng đúng tên Micrometer trong `/actuator/metrics/{metricName}`.
-- [ ] Đọc `measurements` theo statistic và loại meter.
-- [ ] Dùng `availableTags` để khám phá tag key/value.
-- [ ] Lọc bằng một hoặc nhiều query parameter `tag=KEY:VALUE`.
-- [ ] Không nhầm endpoint JSON này với `/actuator/prometheus`.
-- [ ] Không xem endpoint như kho dữ liệu lịch sử hoặc công cụ tính rate/percentile.
-- [ ] Bảo vệ management endpoint bằng network policy và security phù hợp.
-- [ ] Có integration test xác minh endpoint trả metric tùy chỉnh.
+- [ ] Add `spring-boot-starter-actuator`.
+- [ ] Expose the `metrics` endpoint via management web exposure configuration.
+- [ ] Identify the exact port, base path, and context path of the management server.
+- [ ] Call `/actuator/metrics` to discover meter names.
+- [ ] Use the exact Micrometer name in `/actuator/metrics/{metricName}`.
+- [ ] Read `measurements` according to statistic and meter type.
+- [ ] Use `availableTags` to discover tag keys/values.
+- [ ] Filter with one or more `tag=KEY:VALUE` query parameters.
+- [ ] Do not confuse this JSON endpoint with `/actuator/prometheus`.
+- [ ] Do not treat the endpoint as a historical data store or a rate/percentile calculator.
+- [ ] Protect management endpoints with appropriate network policies and security.
+- [ ] Have an integration test verifying the endpoint returns custom metrics.
 
-`/actuator/metrics` là công cụ chẩn đoán nhanh để tìm meter và đọc snapshot của nó. Bắt đầu từ danh sách tên, mở một meter cụ thể, đọc các statistic và dùng `availableTags` để lọc sâu. Khi cần lịch sử, rate, histogram hoặc percentile theo thời gian, hãy dựa vào backend metrics chuyên dụng; khi cần Prometheus scrape, dùng endpoint exposition riêng.
+`/actuator/metrics` is a quick diagnostic tool to find meters and read their snapshots. Start from the name list, open a specific meter, read the statistics, and use `availableTags` to drill down. When history, rates, histograms, or percentiles over time are needed, rely on a dedicated metrics backend; when Prometheus scraping is needed, use the dedicated exposition endpoint.

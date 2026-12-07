@@ -1,107 +1,107 @@
-# Thu thập JMX bằng JMXFetch
+# Collecting JMX with JMXFetch
 
-Một ứng dụng Java có CPU bình thường nhưng số thread tăng dần hoặc thời gian xử lý xấu đi cùng áp lực bộ nhớ. Metrics hạ tầng giúp thấy trạng thái máy, còn dữ liệu JVM và các thành phần Java có thể cần được đọc qua JMX.
+A Java application may show normal CPU usage while thread count rises steadily or processing time degrades alongside memory pressure. Infrastructure metrics show machine status, whereas JVM data and Java components may need to be read via JMX.
 
-**JMXFetch** là thành phần được Datadog sử dụng trong các luồng thu thập JMX được hỗ trợ để đọc dữ liệu MBean và chuyển thành metrics. Nó giúp đưa các chỉ số như thread, bộ nhớ, garbage collection hoặc trạng thái của hệ thống Java có MBean vào cùng ngữ cảnh quan sát.
+**JMXFetch** is the component Datadog uses in supported JMX collection flows to read MBean data and convert it into metrics. It helps bring indicators such as threads, memory, garbage collection, or the state of Java systems exposing MBeans into the same observability context.
 
-Bài học giải thích đường thu thập, cấu hình chọn attribute, các điều kiện JMX/RMI và cách kiểm tra. Các ví dụ chỉ là phần cấu hình có phạm vi; yêu cầu bảo mật và tùy chọn kết nối phải được đối chiếu với JVM, integration và phiên bản Agent thực tế.
+This lesson explains the collection path, attribute-selection configuration, JMX/RMI prerequisites, and verification methods. Examples are scoped configuration snippets; security requirements and connection options must be checked against the actual JVM, integration, and Agent versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt JMX, MBean, attribute và JMXFetch.
-- Mô tả đường dữ liệu từ JVM tới metrics Datadog.
-- Nhận diện nhu cầu Java runtime ở nơi chạy bộ thu thập.
-- Viết một cấu hình chọn attribute số có tập giá trị hữu hạn.
-- Phân biệt cổng RMI registry với địa chỉ kết nối mà registry quảng bá.
-- Kiểm tra xác thực, TLS, quyền đọc và dữ liệu thu được.
-- Kiểm soát số metric, cardinality và tải thu thập.
+- Distinguish JMX, MBean, attribute, and JMXFetch.
+- Describe the data path from JVM to Datadog metrics.
+- Identify the Java runtime requirement where the collector runs.
+- Write a configuration selecting numeric attributes with a bounded value set.
+- Distinguish the RMI registry port from the connection address advertised by the registry.
+- Verify authentication, TLS, read permissions, and collected data.
+- Control metric count, cardinality, and collection load.
 
-Bạn nên hiểu Java chạy trong JVM, Agent check có `init_config` và `instances`, và metric có thể mang tag. Bài học không yêu cầu mở JMX của dịch vụ production.
+You should know that Java runs in a JVM, Agent checks have `init_config` and `instances`, and metrics can carry tags. This lesson does not require opening JMX on a production service.
 
-## 2. JMX cung cấp loại dữ liệu nào?
+## 2. What types of data does JMX provide?
 
-JMX, Java Management Extensions, là cơ chế quản lý và quan sát trong hệ sinh thái Java. JVM hoặc ứng dụng có thể đăng ký các MBean trong MBean server.
+JMX (Java Management Extensions) is a management and observability mechanism in the Java ecosystem. A JVM or application can register MBeans in an MBean server.
 
 ### MBean
 
-MBean là đối tượng quản lý có tên và các thành phần được công bố. Tên đối tượng thường gồm domain và những cặp thuộc tính.
+An MBean is a managed object with a name and exposed members. Object names usually consist of a domain and key-value property pairs.
 
-Ví dụ:
+Example:
 
 ```text
 java.lang:type=Threading
 ```
 
-Ở đây:
+Here:
 
-- `java.lang` là domain.
-- `type=Threading` mô tả đối tượng quản lý thread của JVM.
+- `java.lang` is the domain.
+- `type=Threading` describes the JVM thread management object.
 
 ### Attribute
 
-Attribute là một thuộc tính có thể được đọc từ MBean theo quyền và khả năng của nguồn. Ví dụ `ThreadCount` là số thread sống trong JVM tại thời điểm đọc theo ngữ nghĩa của chỉ số đó.
+An attribute is a property readable from an MBean according to source permissions and capabilities. For instance, `ThreadCount` is the number of live threads in the JVM at read time per that indicator's semantics.
 
-Một attribute số có thể được chuyển thành metric khi được cấu hình phù hợp.
+A numeric attribute can be converted into a metric when properly configured.
 
 ### Operation
 
-MBean cũng có thể công bố operation. Một số operation có tác động thay đổi trạng thái. Việc quan sát metrics không có nghĩa cần cho phép thực hiện mọi operation quản trị.
+An MBean can also expose operations. Some operations mutate state. Observing metrics does not imply needing permission to execute every administrative operation.
 
-Thiết kế quyền thu thập phải dựa trên nhu cầu đọc thực tế. Không cấp quyền điều khiển rộng chỉ vì có một MBean không đọc được.
+Collection permission design must be based on actual read needs. Do not grant broad control privileges just because one MBean cannot be read.
 
-## 3. JMXFetch nằm ở đâu trong đường dữ liệu?
+## 3. Where does JMXFetch sit in the data path?
 
-Có thể hình dung một mô hình Agent thu thập JMX như sau:
+An Agent JMX collection model can be pictured as follows:
 
 ```mermaid
 flowchart LR
-    A[JVM ứng dụng: MBean server] -->|Kết nối JMX được cấu hình| B[JMXFetch trong môi trường Agent]
-    C[Cấu hình instance và bộ chọn attribute] --> B
-    B --> D[Pipeline metrics của Agent]
-    D --> E[Datadog site và organization đích]
+    A[Application JVM: MBean server] -->|Configured JMX connection| B[JMXFetch in Agent environment]
+    C[Instance config and attribute selectors] --> B
+    B --> D[Agent metrics pipeline]
+    D --> E[Destination Datadog site and organization]
 ```
 
-Cách giao tiếp nội bộ và đóng gói phụ thuộc triển khai. Điểm cần nhớ là có một thành phần đọc MBean, một cấu hình chuyển dữ liệu sang metric và một đường gửi tiếp tới Datadog.
+Internal communication and packaging depend on deployment. The key point is having a component that reads MBeans, configuration that maps data to metrics, and a forwarding path to Datadog.
 
-### JVM nguồn khác runtime của bộ thu thập
+### Source JVM differs from collector runtime
 
-Ứng dụng Java có JVM riêng. JMXFetch cũng cần môi trường Java phù hợp tại nơi nó chạy theo cách đóng gói được hỗ trợ.
+The Java application has its own JVM. JMXFetch also requires a compatible Java environment where it runs, according to the supported packaging.
 
-Java đã có trong container ứng dụng không chứng minh container Agent có runtime mà JMXFetch cần. Với Agent container, chọn image hoặc cách cung cấp runtime hỗ trợ JMX theo triển khai. Không giả định mọi biến thể image có cùng thành phần.
+Java already present in the application container does not prove the Agent container has the runtime JMXFetch needs. For container Agents, choose an image or runtime-provisioning approach that supports JMX for your deployment. Do not assume all image variants contain the same components.
 
-Kiểm tra tương thích của runtime thu thập, phiên bản Agent và integration; không chỉ kiểm tra phiên bản Java của ứng dụng.
+Verify compatibility across the collector runtime, Agent version, and integration—not only the application's Java version.
 
-### JMX metrics khác APM traces
+### JMX metrics differ from APM traces
 
-JMXFetch đọc trạng thái hoặc bộ đếm được MBean công bố. Nó không tự mô tả đường đi từng request, mọi method call hoặc toàn bộ lỗi nghiệp vụ.
+JMXFetch reads states or counters exposed by MBeans. It does not by itself describe per-request paths, every method call, or all business errors.
 
-APM tracing cần instrumentation phù hợp cho ứng dụng. Dữ liệu JMX bổ sung ngữ cảnh JVM để đối chiếu với độ trễ và lỗi quan sát qua APM.
+APM tracing requires appropriate instrumentation in the application. JMX data adds JVM context to correlate with latency and errors observed via APM.
 
-## 4. Chọn integration có sẵn hay cấu hình JMX tùy chỉnh
+## 4. Built-in integration or custom JMX configuration
 
-Nếu công nghệ Java đã có integration phù hợp, ưu tiên kiểm tra cấu hình và danh sách metrics của integration đó. Nó có thể đã định nghĩa các MBean và attribute cần thu thập.
+If the Java technology already has a suitable integration, prioritize checking that integration's configuration and metric list. It may already define the MBeans and attributes to collect.
 
-Cấu hình tùy chỉnh có ích khi ứng dụng công bố MBean riêng hoặc bạn có một nhu cầu chưa được bộ metric hiện có đáp ứng.
+Custom configuration is useful when the application exposes custom MBeans or you have a requirement not covered by existing metric sets.
 
-Trước khi thêm metric, xác định:
+Before adding metrics, specify:
 
 ```text
-Câu hỏi vận hành:
-MBean chứa thông tin:
-Attribute cần đọc:
-Kiểu và đơn vị:
-Alias metric:
-Tag cần giữ:
-Chu kỳ cần thiết:
+Operational question:
+MBean containing the info:
+Attribute to read:
+Type and unit:
+Metric alias:
+Tags to keep:
+Required cadence:
 ```
 
-Không đọc mọi MBean chỉ vì có thể liệt kê được. Một hệ thống Java có thể công bố rất nhiều đối tượng và thuộc tính không phục vụ mục tiêu vận hành hiện tại.
+Do not read every MBean simply because it can be listed. A Java system can expose many objects and attributes that serve no current operational goal.
 
-## 5. Cấu hình JMX tùy chỉnh tối thiểu về mặt ngữ nghĩa
+## 5. Semantically minimal custom JMX configuration
 
-Ví dụ sau chọn hai attribute số từ MBean quản lý thread:
+The following example selects two numeric attributes from the thread-management MBean:
 
 ```yaml
 init_config:
@@ -130,66 +130,66 @@ instances:
       - project:jmx-learning
 ```
 
-Đây là đoạn minh họa cho cấu hình JMXFetch kiểu Agent check. Vị trí file, các tùy chọn TLS và cách khai báo nguồn phải theo integration cùng phiên bản đang dùng.
+This is an illustrative snippet for an Agent-check style JMXFetch configuration. File location, TLS options, and source declarations must follow the integration and version in use.
 
-`ENC[jmx_monitor_password]` chỉ có tác dụng khi cơ chế secret backend đã được cấu hình phù hợp. Nó không tự tạo mật khẩu hoặc làm cho kết nối được mã hóa.
+`ENC[jmx_monitor_password]` only works when a secret backend mechanism is properly configured. It does not generate a password or encrypt the connection on its own.
 
-### Vai trò từng phần
+### Role of each section
 
-| Phần | Ý nghĩa trong ví dụ |
+| Section | Meaning in example |
 | --- | --- |
-| `is_jmx: true` | Xác định cấu hình sử dụng đường thu thập JMX tương ứng |
-| `collect_default_metrics: false` | Ví dụ tập trung vào bộ chọn tùy chỉnh thay vì thêm bộ mặc định |
-| `conf` | Danh sách quy tắc chọn MBean và attribute |
-| `domain`, `type` | Chọn đối tượng thuộc phạm vi cần đọc |
-| `attribute` | Chọn thuộc tính và cách chuyển thành metric |
-| `alias` | Tên metric dùng để nhận diện dữ liệu gửi đi |
-| `metric_type: gauge` | Biểu diễn giá trị tức thời theo ngữ nghĩa hai chỉ số thread |
-| `instances` | Các nguồn JMX và thông tin kết nối riêng |
+| `is_jmx: true` | Indicates the config uses the corresponding JMX collection path |
+| `collect_default_metrics: false` | Focuses the example on custom selectors rather than adding defaults |
+| `conf` | List of rules selecting MBeans and attributes |
+| `domain`, `type` | Selects objects within the scope to read |
+| `attribute` | Selects attributes and how to convert them into metrics |
+| `alias` | Metric name used to identify emitted data |
+| `metric_type: gauge` | Represents instantaneous values matching the semantics of both thread metrics |
+| `instances` | Individual JMX sources and connection details |
 
-Không chuyển tùy tiện các tùy chọn giữa `init_config` và `instances`. Vị trí được hỗ trợ phụ thuộc schema và ý nghĩa cấu hình.
+Do not arbitrarily move options between `init_config` and `instances`. Supported placement depends on schema and configuration semantics.
 
-### Chọn loại metric theo ngữ nghĩa
+### Choose metric type by semantics
 
-Số thread sống là một giá trị có thể tăng hoặc giảm, nên gauge phù hợp với câu hỏi trong ví dụ. Một bộ đếm tích lũy từ khi JVM khởi động có ngữ nghĩa khác và cần được xử lý đúng, kể cả khi JVM restart.
+Live thread count is a value that can rise or fall, so `gauge` fits the question in the example. A cumulative counter since JVM startup has different semantics and must be handled appropriately, including across JVM restarts.
 
-Không chọn loại metric chỉ vì attribute là số. Cần biết đó là giá trị tức thời, tổng tích lũy, thời lượng hay một đại lượng khác.
+Do not pick a metric type merely because an attribute is numeric. You must know whether it is an instantaneous value, cumulative total, duration, or another quantity.
 
-## 6. Attribute đơn giản khác dữ liệu phức hợp
+## 6. Simple attributes differ from composite data
 
-Không phải mọi attribute đều là một số đơn giản. JMX có thể trả về chuỗi, dữ liệu phức hợp, bảng hoặc kiểu đặc thù.
+Not every attribute is a simple number. JMX can return strings, composite data, tables, or specialized types.
 
-Ví dụ thông tin bộ nhớ có thể gồm nhiều trường như used, committed và max. Cách chọn trường con và tạo metric cần theo khả năng cấu hình của JMXFetch.
+For example, memory info may contain multiple fields such as `used`, `committed`, and `max`. How subfields are selected and turned into metrics must follow JMXFetch configuration capabilities.
 
-Trước khi cấu hình:
+Before configuring:
 
-1. Xác định MBean và attribute thực sự tồn tại.
-2. Kiểm tra kiểu dữ liệu và đơn vị.
-3. Xác định trường con cần dùng nếu dữ liệu phức hợp.
-4. Chọn alias và metric type phù hợp.
-5. Xác nhận output bằng dữ liệu mẫu.
+1. Confirm the MBean and attribute actually exist.
+2. Check data type and unit.
+3. Identify needed subfields if data is composite.
+4. Choose an appropriate alias and metric type.
+5. Verify output with sample data.
 
-Không ép một chuỗi trạng thái thành gauge hoặc coi một đối tượng phức hợp là một giá trị duy nhất khi chưa hiểu schema.
+Do not force a status string into a gauge or treat a composite object as a single value without understanding the schema.
 
-## 7. Kết nối JMX từ xa thường liên quan RMI
+## 7. Remote JMX connections often involve RMI
 
-Một kết nối JMX/RMI có thể gồm nhiều bước hơn việc mở một cổng:
+A JMX/RMI connection can involve more steps than opening a single port:
 
 ```text
-Bộ thu thập kết nối tới RMI registry
+Collector connects to the RMI registry
         ↓
-Nhận thông tin đích của JMX connector
+Receives destination info of the JMX connector
         ↓
-Kết nối tới địa chỉ và cổng được quảng bá
+Connects to the advertised address and port
         ↓
-Thực hiện xác thực, thiết lập bảo vệ phù hợp và đọc MBean
+Authenticates, establishes appropriate protection, and reads MBeans
 ```
 
-Bạn có thể kết nối được registry nhưng vẫn không đọc được dữ liệu nếu địa chỉ được quảng bá không truy cập được từ nơi JMXFetch chạy.
+You can reach the registry yet still fail to read data if the advertised address is unreachable from where JMXFetch runs.
 
-### Những cấu hình định tuyến thường phải hiểu
+### Routing settings commonly needed to understand
 
-Các JVM có cơ chế quản lý JMX từ xa có thể dùng những thuộc tính như:
+JVMs with remote JMX management mechanisms may use properties such as:
 
 ```text
 com.sun.management.jmxremote.port
@@ -197,113 +197,113 @@ com.sun.management.jmxremote.rmi.port
 java.rmi.server.hostname
 ```
 
-Các tên trên chỉ minh họa phần định tuyến; chúng không tạo một cấu hình bảo mật hoàn chỉnh. Cần bổ sung và kiểm tra xác thực, TLS, file quyền hoặc cơ chế quản trị phù hợp với JVM cùng môi trường.
+These names only illustrate routing; they do not form a complete security configuration. You must add and verify authentication, TLS, permission files, or management mechanisms appropriate to the JVM and environment.
 
-`java.rmi.server.hostname` liên quan địa chỉ được quảng bá cho bên kết nối. Không coi nó là một quy tắc firewall hoặc mặc định là địa chỉ bind của mọi socket.
+`java.rmi.server.hostname` relates to the address advertised to connecting clients. Do not treat it as a firewall rule or assume it is the bind address of every socket.
 
-### Vấn đề thường gặp trong container
+### Common problem in containers
 
-JVM có thể quảng bá tên hoặc địa chỉ chỉ có ý nghĩa bên trong container, trong khi JMXFetch chạy bên ngoài mạng đó. Một cổng được ánh xạ thành công chưa đủ nếu chặng tiếp theo dùng địa chỉ khác.
+A JVM might advertise a name or address meaningful only inside its container, while JMXFetch runs outside that network. Mapping a port successfully is not enough if the next hop uses a different address.
 
-Cần kiểm tra:
+Check:
 
-- Hostname trong cấu hình instance được phân giải từ đâu?
-- Registry nằm ở đâu?
-- Connector quảng bá địa chỉ và cổng nào?
-- Cả hai chặng có truy cập được từ JMXFetch không?
-- Có NAT, proxy hoặc network policy nào ảnh hưởng không?
+- Where is the hostname in instance config resolved from?
+- Where is the registry located?
+- Which address and port does the connector advertise?
+- Are both hops reachable from JMXFetch?
+- Do any NATs, proxies, or network policies interfere?
 
-Không mở rộng bừa phạm vi truy cập để tránh hiểu RMI. Chọn cổng và địa chỉ có thể kiểm soát, rồi cấp đường mạng đúng nhu cầu.
+Do not open access indiscriminately to avoid understanding RMI. Pick controllable ports and addresses, then grant network paths matching actual needs.
 
-## 8. Xác thực, TLS và quyền đọc là các điều kiện riêng
+## 8. Authentication, TLS, and read permissions are separate conditions
 
-| Lớp | Cần xác nhận |
+| Layer | Must confirm |
 | --- | --- |
-| Đường mạng | Nơi chạy JMXFetch tới được các địa chỉ và cổng cần thiết |
-| Xác minh đích | Cấu hình TLS và chứng chỉ phù hợp với kết nối |
-| Danh tính | Tài khoản hoặc cơ chế xác thực được JVM chấp nhận |
-| Quyền | Danh tính được đọc các thuộc tính cần thiết |
-| Cấu hình thu thập | Bộ chọn khớp MBean và chuyển dữ liệu đúng |
+| Network path | Where JMXFetch runs can reach the required addresses and ports |
+| Destination verification | TLS configuration and certificates match the connection |
+| Identity | Account or auth mechanism accepted by the JVM |
+| Permissions | Identity is authorized to read the required attributes |
+| Collection config | Selectors match MBeans and convert data properly |
 
-### Quyền quan sát không nên mở mọi operation
+### Observability permissions should not open all operations
 
-JMX là giao diện quản lý có thể bao gồm thao tác thay đổi trạng thái. Tài khoản thu thập cần quyền quan sát phù hợp, không phải quyền điều khiển rộng mặc định.
+JMX is a management interface that can include state-mutating operations. The collection account needs appropriate observability permissions, not broad control privileges by default.
 
-Một chế độ đọc cũng có thể cho thấy nhiều thông tin JVM. Cần đánh giá dữ liệu được công bố và ai được truy cập, thay vì coi “chỉ đọc” là không có rủi ro dữ liệu.
+Even read-only mode can expose substantial JVM information. Evaluate what data is exposed and who has access rather than treating "read-only" as zero data risk.
 
-### TLS liên quan JVM của JMXFetch
+### TLS involves JMXFetch's JVM
 
-Khi nguồn yêu cầu TLS, runtime thực hiện kết nối cần tin cậy chứng chỉ phù hợp và có cấu hình xác thực theo yêu cầu. Thêm chứng chỉ vào một container khác không tự sửa trust của JMXFetch.
+When the source requires TLS, the runtime making the connection must trust the appropriate certificate and have the required auth configuration. Adding a certificate to another container does not automatically fix JMXFetch's trust.
 
-Tên tùy chọn trust store, xác thực connector hoặc registry và cách cung cấp chúng phải theo integration cùng phiên bản. Không bỏ xác minh chứng chỉ để che lỗi chưa được khoanh vùng.
+Trust store option names, connector or registry auth settings, and how they are supplied must follow the integration and version. Do not skip certificate verification to mask an unisolated error.
 
-### Thông tin xác thực nguồn khác API key Datadog
+### Source credentials differ from the Datadog API key
 
-Tài khoản JMX dùng để đọc JVM nguồn. API key Datadog dùng cho luồng gửi dữ liệu tới organization. Sai mật khẩu JMX không được giải quyết bằng cách thay API key Datadog.
+The JMX account is used to read the source JVM. The Datadog API key is used for sending data to the organization. An incorrect JMX password is not solved by rotating the Datadog API key.
 
-Không in mật khẩu hoặc tham số secret vào log chẩn đoán. Dùng tên tham chiếu secret và nội dung lỗi đã che thông tin nhạy cảm.
+Never print passwords or secret parameters into diagnostic logs. Use secret reference names and redacted error messages.
 
-## 9. Kiểm tra trạng thái JMXFetch
+## 9. Checking JMXFetch status
 
-Trên triển khai phù hợp, bắt đầu với trạng thái Agent:
+On an appropriate deployment, start with Agent status:
 
 ```bash
 sudo datadog-agent status
 ```
 
-Tìm phần liên quan JMXFetch hoặc các instance JMX theo output của phiên bản. Cần trả lời:
+Locate the section related to JMXFetch or JMX instances per your version's output. Answer:
 
-- Thành phần thu thập có khởi tạo được runtime không?
-- Instance có được nhận diện và kết nối không?
-- Có lỗi xác thực, TLS hoặc RMI không?
-- Số metric và dữ liệu thu được có phù hợp với bộ chọn không?
-- Có giới hạn hoặc warning ảnh hưởng dữ liệu không?
+- Did the collection component initialize the runtime?
+- Were instances recognized and connected?
+- Are there authentication, TLS, or RMI errors?
+- Do collected metric counts and data match the selectors?
+- Are there limits or warnings affecting data?
 
-Không dùng việc CPU metrics của host còn xuất hiện làm bằng chứng JMXFetch hoạt động. Đó có thể là một pipeline khác.
+Do not use still-appearing host CPU metrics as proof JMXFetch is working. Those may belong to a different pipeline.
 
-### Các lệnh liệt kê hỗ trợ chẩn đoán
+### Listing commands that assist diagnosis
 
-Một số phiên bản Agent cung cấp nhóm lệnh JMX để xem các bean hoặc attribute được chọn. Có thể kiểm tra các tùy chọn được hỗ trợ trước:
+Some Agent versions provide a `jmx` command group to inspect matched or collected beans and attributes. Check supported options first:
 
 ```bash
 sudo datadog-agent jmx --help
 ```
 
-Ví dụ các thao tác thường gặp trong nhóm lệnh:
+Examples of common operations in the command group:
 
 ```bash
 sudo datadog-agent jmx list matching
 sudo datadog-agent jmx list collected
 ```
 
-Cú pháp và lựa chọn phạm vi check cần theo phiên bản đang sử dụng. Những lệnh này có thể thực hiện kết nối và đọc dữ liệu nguồn; không xem chúng như thao tác chỉ đọc một file trạng thái cục bộ.
+Syntax and check-scoping options must match the version in use. These commands may connect to and read source data; do not treat them as reading only a local status file.
 
-Danh sách MBean hoặc attribute có thể chứa thông tin nội bộ. Chỉ thu thập phạm vi cần thiết và kiểm tra nội dung trước khi chia sẻ.
+MBean or attribute lists can contain internal details. Collect only the necessary scope and review contents before sharing.
 
-### Matching khác collected
+### Matching differs from collected
 
-Một bộ chọn khớp đối tượng chưa chắc mọi attribute đã được đọc và chuyển thành metric thành công. Cần phân biệt:
+A selector matching an object does not guarantee all attributes were successfully read and turned into metrics. Distinguish:
 
 ```text
-Đối tượng có tồn tại?
-→ Bộ chọn có khớp?
-→ Attribute có đọc được?
-→ Kiểu dữ liệu có được xử lý?
-→ Metric có được tạo và gửi?
+Does the object exist?
+→ Does the selector match?
+→ Can the attribute be read?
+→ Is the data type handled?
+→ Is the metric created and sent?
 ```
 
-Nếu không có metric, hãy xác định chặng cuối đã có bằng chứng thay vì đổi nhiều tùy chọn cùng lúc.
+If metrics are missing, identify the last hop with evidence rather than changing many options at once.
 
-## 10. Xác nhận dữ liệu ở Datadog
+## 10. Confirming data in Datadog
 
-Với ví dụ cấu hình, tìm các metric:
+With the example configuration, look for metrics:
 
 ```text
 lab.jvm.thread_count
 lab.jvm.daemon_thread_count
 ```
 
-Chọn đúng organization, site và khoảng thời gian. Đối chiếu tag như:
+Choose the right organization, site, and time range. Cross-check tags such as:
 
 ```text
 env:lab
@@ -311,120 +311,120 @@ service:java-jmx-lab
 project:jmx-learning
 ```
 
-Không kỳ vọng số thread có một giá trị cố định. Nó phụ thuộc JVM, thư viện, thread pool và hoạt động lab.
+Do not expect thread count to be a constant number. It depends on the JVM, libraries, thread pools, and lab activity.
 
-Để kiểm tra độ mới, quan sát mẫu dữ liệu trong cửa sổ phù hợp với chu kỳ thu thập. Một biểu đồ còn giá trị cũ hoặc có nội suy chưa đủ để xác nhận lần đọc mới thành công.
+To verify freshness, observe data samples in a window matching the collection interval. A chart still showing old values or interpolation is insufficient to confirm a fresh read succeeded.
 
-Nếu instance đã đọc được dữ liệu nhưng không thấy metric, kiểm tra chuyển tiếp, tên alias, tag, quyền xem và bộ lọc. Nếu alias mới được triển khai, dữ liệu cũ có thể vẫn mang tên trước đó.
+If the instance read data yet metrics do not appear, check forwarding, alias names, tags, view permissions, and filters. If a new alias was recently deployed, historical data may still carry the previous name.
 
-## 11. Cardinality và giới hạn số metric
+## 11. Cardinality and metric count limits
 
-MBean có thể được tạo theo từng cache, queue, tenant hoặc đối tượng ứng dụng. Wildcard quá rộng có thể thu rất nhiều attribute và đưa các giá trị động thành tag hoặc ngữ cảnh metric.
+MBeans can be created per cache, queue, tenant, or application object. Overly broad wildcards can collect vast numbers of attributes and turn dynamic values into tags or metric contexts.
 
-Trước khi mở rộng bộ chọn:
+Before broadening selectors:
 
-- Có bao nhiêu MBean khớp trong điều kiện bình thường?
-- Số đối tượng có tăng theo người dùng hoặc request không?
-- Mỗi đối tượng tạo bao nhiêu metric?
-- Những thuộc tính nào trở thành chiều dữ liệu?
-- Integration hoặc cấu hình có giới hạn số metric nào cần biết không?
+- How many MBeans match under normal conditions?
+- Does the object count grow with users or requests?
+- How many metrics does each object produce?
+- Which properties become data dimensions?
+- Does the integration or configuration have metric count limits to note?
 
-Giới hạn và cách xử lý tùy integration cùng phiên bản. Kiểm tra trạng thái và tài liệu của cấu hình đang dùng, không dựa vào một con số chung cho mọi nguồn.
+Limits and handling depend on integration and version. Check status and docs for the exact config in use rather than relying on a single universal number across all sources.
 
-### Ví dụ một lựa chọn cần cân nhắc
+### Example of a choice needing care
 
-Một MBean riêng cho mỗi request có tên chứa `request_id`. Thu mọi thuộc tính từ mọi bean đó có thể tạo danh mục thay đổi liên tục. Với metrics vận hành, thường nên công bố số lượng, thời lượng hoặc trạng thái đã tổng hợp theo tập chiều hữu hạn.
+Suppose a dedicated MBean is created per request with a name containing `request_id`. Collecting all attributes from every such bean can create a constantly growing catalog. For operational metrics, it is usually better to emit counts, durations, or aggregated statuses across a bounded set of dimensions.
 
-Chi tiết từng request thích hợp hơn với tracing hoặc logs được thiết kế cho mục đích đó, theo quyền và chính sách dữ liệu tương ứng.
+Per-request details are better suited to tracing or logs designed for that purpose, subject to appropriate permissions and data policies.
 
-## 12. Tải thu thập và ý nghĩa các chỉ số JVM
+## 12. Collection load and interpreting JVM indicators
 
-Đọc JMX sử dụng tài nguyên ở cả nguồn và bộ thu thập. Chu kỳ ngắn, nhiều MBean hoặc attribute có cách tính đắt có thể làm tăng tải.
+Reading JMX consumes resources on both the source and the collector. Short intervals, many MBeans, or expensive-to-compute attributes can increase load.
 
-Chọn chu kỳ theo freshness cần thiết và khả năng nguồn. Đo tác động trong điều kiện đại diện thay vì bật toàn bộ bộ chọn trên hệ thống thật ngay từ đầu.
+Choose the interval based on required freshness and source capacity. Measure impact under representative conditions rather than enabling broad selectors on a real system upfront.
 
-### Một số cách đọc cần giữ bối cảnh
+### Some readings requiring context
 
-| Quan sát | Điều nên kiểm tra thêm |
+| Observation | What else to check |
 | --- | --- |
-| Thread count tăng | Lưu lượng, thread pool, loại thread và xu hướng theo thời gian |
-| Heap used cao | Cách JVM dùng bộ nhớ, GC và mức sử dụng sau các chu kỳ phù hợp |
-| Bộ đếm GC tăng | Đơn vị, loại bộ đếm, thời gian JVM chạy và tác động tới request |
-| Metric đột ngột giảm về giá trị ban đầu | JVM có restart hoặc nguồn thu thập có thay đổi không? |
+| Thread count rises | Traffic, thread pools, thread types, and trend over time |
+| Heap used is high | How the JVM uses memory, GC activity, and usage after suitable cycles |
+| GC counter rises | Units, counter type, JVM uptime, and impact on requests |
+| Metric suddenly drops to baseline | Did the JVM restart or did the collection source change? |
 
-Một giá trị heap cao không tự chứng minh memory leak. Số thread lớn không tự chứng minh deadlock. JMX cung cấp bằng chứng để đặt và kiểm tra giả thuyết, cần đối chiếu với logs, traces và điều kiện ứng dụng.
+A high heap value does not by itself prove a memory leak. A large thread count does not by itself prove a deadlock. JMX provides evidence to form and test hypotheses, which must be cross-checked with logs, traces, and application conditions.
 
-## 13. Bảng khoanh vùng lỗi
+## 13. Fault isolation table
 
-| Hiện tượng | Chặng cần xem xét |
+| Symptom | Hop to examine |
 | --- | --- |
-| JMXFetch không khởi tạo | Java runtime ở môi trường Agent, cấu hình và tương thích |
-| Không kết nối được registry | Host, port, DNS và đường mạng từ JMXFetch |
-| Kết nối registry rồi lỗi chặng sau | Địa chỉ hoặc cổng RMI được quảng bá và khả năng truy cập |
-| Bị từ chối xác thực | Tài khoản JMX, secret có hiệu lực và cơ chế xác thực |
-| Lỗi chứng chỉ | Trust và cấu hình TLS của runtime kết nối |
-| Kết nối được nhưng không có attribute cần đọc | MBean tồn tại, bộ chọn, quyền và phiên bản nguồn |
-| Attribute khớp nhưng không tạo metric | Kiểu dữ liệu, quy tắc chuyển đổi, giới hạn và warning |
-| Có dữ liệu cục bộ nhưng Datadog trống | Pipeline gửi, alias, site, organization, thời gian và tag |
-| Số metric tăng bất ngờ | Wildcard, MBean động và các chiều phát sinh |
+| JMXFetch fails to initialize | Java runtime in Agent environment, config, and compatibility |
+| Cannot connect to registry | Host, port, DNS, and network path from JMXFetch |
+| Connects to registry then fails next hop | Advertised RMI address or port and reachability |
+| Authentication rejected | JMX account, valid secret, and auth mechanism |
+| Certificate error | Trust and TLS config of the connecting runtime |
+| Connects but target attribute missing | MBean existence, selector, permissions, and source version |
+| Attribute matches but no metric emitted | Data type, conversion rules, limits, and warnings |
+| Local data exists yet Datadog is empty | Sending pipeline, alias, site, organization, time, and tags |
+| Metric count spikes unexpectedly | Wildcards, dynamic MBeans, and generated dimensions |
 
-Mỗi dòng là hướng kiểm tra, không phải kết luận tự động. Một lỗi có thể liên quan nhiều yếu tố, chẳng hạn vừa quảng bá địa chỉ sai vừa thiếu trust chứng chỉ.
+Each row is a direction to inspect, not an automatic conclusion. One failure can involve multiple factors, such as both an unreachable advertised address and missing certificate trust.
 
-## 14. Bài tập thực hành tư duy
+## 14. Reasoning practice exercise
 
-Một ứng dụng có MBean `java.lang:type=Threading`. Agent ở container riêng. Người học cấu hình host bằng `localhost`, Agent có CPU metrics nhưng JMXFetch không có metric. Sau khi đổi host, kết nối registry được nhưng connector trả địa chỉ nội bộ không truy cập được.
+An application has the MBean `java.lang:type=Threading`. The Agent is in a separate container. A learner configures `host` as `localhost`; the Agent has CPU metrics, yet JMXFetch produces no metrics. After changing `host`, the registry connects, but the connector returns an unreachable internal address.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao CPU metrics không xác nhận JMXFetch hoạt động?
-2. `localhost` có ý nghĩa gì ở container Agent?
-3. RMI có những chặng kết nối nào cần kiểm tra?
-4. Cần xác định địa chỉ quảng bá ở đâu và từ góc nhìn nào?
-5. Những điều kiện xác thực, TLS và quyền đọc nào còn phải kiểm tra?
-6. Làm sao xác nhận `ThreadCount` được chọn và chuyển thành đúng metric?
-7. Bằng chứng nào xác nhận dữ liệu đã tới đúng organization?
+1. Why do CPU metrics not confirm JMXFetch is working?
+2. What does `localhost` mean inside the Agent container?
+3. Which RMI connection hops must be checked?
+4. Where and from which perspective must the advertised address be determined?
+5. Which authentication, TLS, and read permission conditions remain to be checked?
+6. How do you confirm `ThreadCount` is selected and converted into the right metric?
+7. What evidence confirms data reached the right organization?
 
-Tiếp theo, giả sử người học thay bộ chọn hẹp bằng wildcard toàn bộ MBean. Nêu ba điều cần đánh giá trước khi áp dụng: số metric, cardinality và tải nguồn.
+Next, suppose the learner replaces the narrow selector with a wildcard across all MBeans. State three things to evaluate before applying: metric count, cardinality, and source load.
 
-Bài làm đạt yêu cầu khi không mở quyền hoặc mạng rộng chỉ để vượt lỗi, kiểm tra runtime ở nơi thu thập và phân biệt từng chặng trước khi kết luận.
+Your solution meets requirements when it does not open broad permissions or networks just to bypass errors, checks the runtime where collection occurs, and separates each hop before drawing conclusions.
 
-## 15. Mẫu ghi nhận cấu hình JMX
+## 15. JMX configuration record template
 
 ```text
-Ứng dụng / JVM / môi trường:
-Agent và integration:
-Runtime chạy JMXFetch:
+Application / JVM / environment:
+Agent and integration:
+Runtime executing JMXFetch:
 
-Nguồn JMX:
-Registry và connector:
-Địa chỉ quảng bá:
-Cơ chế TLS / xác thực:
-Danh tính quan sát và tham chiếu secret:
+JMX source:
+Registry and connector:
+Advertised address:
+TLS / authentication mechanism:
+Observability identity and secret reference:
 
-MBean / attribute được chọn:
-Kiểu và đơn vị:
-Alias và metric type:
-Tag cần giữ:
-Chu kỳ và số metric dự kiến:
+Selected MBeans / attributes:
+Type and unit:
+Alias and metric type:
+Tags to retain:
+Cadence and expected metric count:
 
-Bằng chứng kết nối:
-Bằng chứng attribute được thu thập:
-Bằng chứng metric tại Datadog:
-Giới hạn hoặc khoảng trống còn tồn tại:
+Connectivity evidence:
+Collected attribute evidence:
+Datadog metric evidence:
+Remaining limits or gaps:
 ```
 
-Không ghi password, API key hoặc thông tin nhạy cảm của MBean vào biểu mẫu. Dùng mã tham chiếu và mô tả đủ để người có quyền tái hiện phép kiểm tra.
+Do not record passwords, API keys, or sensitive MBean details in the form. Use reference IDs and enough description for an authorized person to reproduce the check.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. JMX, MBean, attribute và JMXFetch có vai trò gì trong đường thu thập?
-2. Vì sao Java trong container ứng dụng chưa đủ để xác nhận môi trường JMXFetch sẵn sàng?
-3. JMX metrics khác tracing từng request như thế nào?
-4. Vì sao mở một cổng registry chưa chắc đủ cho kết nối JMX/RMI?
-5. `java.rmi.server.hostname` cần được hiểu theo vai trò nào?
-6. Matching attribute khác đọc và tạo metric thành công ra sao?
-7. Vì sao phải chọn metric type theo ngữ nghĩa thay vì chỉ theo kiểu số?
-8. Wildcard MBean có thể tác động đến cardinality và tải như thế nào?
-9. Cần dữ liệu gì thêm trước khi kết luận heap cao là memory leak?
+1. What roles do JMX, MBeans, attributes, and JMXFetch play in the collection path?
+2. Why is Java in the application container insufficient to confirm JMXFetch's environment is ready?
+3. How do JMX metrics differ from per-request tracing?
+4. Why is opening a single registry port not necessarily enough for a JMX/RMI connection?
+5. In what role should `java.rmi.server.hostname` be understood?
+6. How does matching an attribute differ from successfully reading and generating a metric?
+7. Why must metric types be chosen by semantics rather than solely by numeric type?
+8. How can MBean wildcards affect cardinality and load?
+9. What additional data is needed before concluding high heap usage is a memory leak?
 
-Hãy trả lời theo chuỗi: MBean nguồn, kết nối JMX, cấu hình chọn attribute, metric được tạo và dữ liệu mới tại Datadog. Cách nhìn này giúp bổ sung góc quan sát JVM mà vẫn kiểm soát quyền, khối lượng và ý nghĩa dữ liệu.
+Answer following the chain: source MBean, JMX connection, attribute-selection config, generated metric, and fresh data in Datadog. This perspective adds JVM visibility while keeping permissions, volume, and data semantics under control.

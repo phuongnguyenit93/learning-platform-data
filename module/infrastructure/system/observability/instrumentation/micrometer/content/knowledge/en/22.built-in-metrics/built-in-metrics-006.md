@@ -1,57 +1,57 @@
-# Phép đo HTTP phía máy chủ và chuẩn hóa đường dẫn yêu cầu
+# Server-Side HTTP Metrics and Request Path Normalization
 
-Spring Boot Actuator tích hợp Micrometer để tự động ghi nhận thời gian xử lý HTTP ở phía máy chủ. Meter phổ biến là `http.server.requests`, một `Timer` ghi nhận số request hoàn tất và thời lượng xử lý. Các tag như method, status, outcome và URI giúp phân tích lưu lượng theo nhóm request.
+Spring Boot Actuator integrates with Micrometer to automatically record server-side HTTP processing times. The standard meter is `http.server.requests`, a `Timer` that tracks completed request counts and processing durations. Tags such as method, status, outcome, and URI help break down traffic by request group.
 
-Đường dẫn cần được chuẩn hóa về route template, ví dụ `/orders/{orderId}`, thay vì giữ giá trị thực tế như `/orders/12345`. Nếu dùng URL thô làm tag, mỗi ID tài nguyên hoặc mỗi đường dẫn ngẫu nhiên có thể tạo một chuỗi thời gian mới. Cardinality tăng nhanh làm tốn bộ nhớ, chi phí ingest và khiến dashboard khó sử dụng.
+Paths must be normalized to route templates, such as `/orders/{orderId}`, rather than keeping literal values like `/orders/12345`. Using raw URLs as tags means every resource ID or arbitrary path can generate a new time series. Rapidly growing cardinality consumes memory, increases ingestion cost, and makes dashboards difficult to use.
 
-## HTTP server metrics được tạo như thế nào?
+## How Are HTTP Server Metrics Generated?
 
-Khi ứng dụng dùng Spring Boot Actuator cùng web stack được hỗ trợ, Spring Boot tích hợp observation cho request phía máy chủ. Với Spring MVC, observation được tạo quanh vòng đời xử lý request của servlet; với WebFlux, observation được gắn vào luồng xử lý reactive. Micrometer chuyển observation thành meter và registry xuất dữ liệu đến backend.
+When an application uses Spring Boot Actuator alongside a supported web stack, Spring Boot integrates observations for server-side requests. With Spring MVC, an observation wraps the servlet request lifecycle; with WebFlux, the observation attaches to the reactive processing pipeline. Micrometer converts observations into meters, and the registry exports the data to the backend.
 
-Meter mặc định thường có tên:
+The default meter is typically named:
 
 ```text
 http.server.requests
 ```
 
-Đây là `Timer`, nên dữ liệu cơ bản gồm:
+Because this is a `Timer`, its baseline data includes:
 
-- `count`: tổng số request đã hoàn tất được ghi nhận.
-- `total time`: tổng thời gian xử lý của các request.
-- `max`: thời lượng lớn nhất trong cửa sổ thống kê hiện tại của registry; giá trị có thể hết hạn hoặc giảm khi không còn mẫu mới tùy cấu hình registry.
-- Histogram bucket hoặc percentile nếu được cấu hình và registry hỗ trợ.
+- `count`: total number of completed requests recorded.
+- `total time`: cumulative processing duration across requests.
+- `max`: maximum duration observed within the registry's current statistical window; this value may expire or decay when no new samples arrive depending on registry configuration.
+- Histogram buckets or percentiles if configured and supported by the registry.
 
-Các tag phổ biến gồm `method`, `uri`, `status`, `outcome` và thông tin lỗi/exception. Tập tag chính xác có thể khác theo phiên bản Spring Boot, Spring Framework và web stack. Hãy kiểm tra meter thực tế trong Actuator hoặc endpoint exposition thay vì giả định mọi phiên bản đều có cùng tập tag.
+Common tags include `method`, `uri`, `status`, `outcome`, and error/exception information. The exact tag set can differ across Spring Boot versions, Spring Framework versions, and web stacks. Inspect the actual meter in Actuator or the exposition endpoint rather than assuming every version emits the identical tag set.
 
-Spring Boot cũng có thể xuất các meter riêng của web server hoặc container, chẳng hạn số thread và connection của Tomcat. Các meter đó bổ sung thông tin tài nguyên máy chủ; chúng không thay thế `http.server.requests`, vốn đo thời lượng và số lượng request.
+Spring Boot may also export web server or container-specific meters, such as Tomcat thread and connection counts. Those meters complement server resource visibility; they do not replace `http.server.requests`, which measures request duration and volume.
 
-## Những chiều dữ liệu của một request
+## Request Dimensions
 
-Các tag giúp chia metric tổng hợp thành nhóm có ý nghĩa vận hành:
+Tags partition aggregate metrics into operationally meaningful groups:
 
-| Tag | Ví dụ giá trị | Câu hỏi có thể trả lời |
+| Tag | Example Values | Questions Answered |
 |---|---|---|
-| `method` | `GET`, `POST`, `PUT` | Method nào tạo nhiều lưu lượng hoặc chậm? |
-| `uri` | `/orders/{orderId}` | Route nào có latency hoặc error rate cao? |
-| `status` | `200`, `404`, `500` | Mã HTTP nào xuất hiện nhiều? |
-| `outcome` | `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR` | Tỷ lệ thành công và lỗi theo nhóm ra sao? |
-| `exception` hoặc tag lỗi tương đương | Tên exception hoặc giá trị fallback | Nhóm lỗi nào gắn với request? |
+| `method` | `GET`, `POST`, `PUT` | Which HTTP method generates the most traffic or latency? |
+| `uri` | `/orders/{orderId}` | Which route has high latency or error rate? |
+| `status` | `200`, `404`, `500` | Which HTTP status codes occur most frequently? |
+| `outcome` | `SUCCESS`, `CLIENT_ERROR`, `SERVER_ERROR` | What are the success and error rates by outcome group? |
+| `exception` or equivalent error tag | Exception class name or fallback value | Which error categories correlate with requests? |
 
-Tên tag và cách biểu diễn exception phụ thuộc phiên bản và convention đang dùng. `method`, `status`, `outcome` thường có tập giá trị hữu hạn. `uri` chỉ an toàn cho cardinality khi chứa route template hoặc giá trị fallback có giới hạn.
+Tag names and exception representation depend on the version and conventions in use. `method`, `status`, and `outcome` typically have bounded value sets. `uri` is safe for cardinality only when it contains a route template or a bounded fallback value.
 
-Không đưa các giá trị sau vào tag HTTP:
+Do not put any of the following into HTTP tags:
 
-- ID người dùng, đơn hàng, tài khoản hoặc session.
-- URL đầy đủ có query string.
-- Tên file do người dùng gửi lên.
-- Request ID, trace ID hoặc correlation ID.
-- Nội dung exception tùy ý hoặc thông báo lỗi chứa dữ liệu đầu vào.
+- User IDs, order IDs, account IDs, or session IDs.
+- Full URLs including query strings.
+- User-uploaded filenames.
+- Request IDs, trace IDs, or correlation IDs.
+- Arbitrary exception messages or error strings containing user input.
 
-Metric dùng để phân tích theo nhóm. Nếu cần tìm một request cụ thể, dùng log hoặc distributed trace với ID tương quan; không tạo một time series cho mỗi request.
+Metrics are meant for group-level analysis. When you need to look up a single specific request, use logs or distributed traces with correlation IDs; never create a separate time series per request.
 
-## Chuẩn hóa URI bằng route template
+## Normalizing URIs with Route Templates
 
-Giả sử controller khai báo endpoint:
+Suppose a controller declares an endpoint:
 
 ```java
 @RestController
@@ -64,22 +64,22 @@ public class OrderController {
 }
 ```
 
-Hai request sau cùng khớp một route:
+These two requests match the same route:
 
 ```text
 GET /orders/10001
 GET /orders/10002
 ```
 
-Giá trị tag `uri` được chuẩn hóa theo route template:
+The `uri` tag value is normalized to the route template:
 
 ```text
 /orders/{orderId}
 ```
 
-Nhờ đó, cả hai request được ghi vào cùng một meter ID cho tổ hợp tag tương ứng. Dữ liệu vẫn có thể phân tích theo method, status và outcome, nhưng không phát sinh một chuỗi mới cho mỗi đơn hàng.
+As a result, both requests are recorded under the same meter ID for that tag combination. Data can still be analyzed by method, status, and outcome without spawning a new series for every order.
 
-Đường dẫn có query string cũng cần được chuẩn hóa. Các request:
+Paths with query strings must also be normalized. Requests such as:
 
 ```text
 GET /orders?page=1
@@ -87,17 +87,17 @@ GET /orders?page=2
 GET /orders?page=3
 ```
 
-nên cùng thuộc route `/orders`; giá trị `page` là tham số đầu vào, không phải chiều metric mặc định. Nếu cần phân tích giá trị query, hãy cân nhắc log hoặc trace, hoặc ánh xạ thành một nhóm hữu hạn có lý do rõ ràng.
+should map to the `/orders` route; the `page` value is an input parameter, not a default metric dimension. If you need to analyze query parameter values, consider logs or traces, or map them to a finite, well-justified bucket set.
 
-### Đường dẫn không khớp route
+### Unmatched routes
 
-Request không khớp handler, chẳng hạn một URL 404 ngẫu nhiên, không có route template hợp lệ. Convention mặc định thường dùng giá trị fallback có giới hạn như `UNKNOWN` thay vì lưu toàn bộ đường dẫn. Hành vi cụ thể phụ thuộc web stack và phiên bản Spring Boot.
+Requests that do not match any handler—such as an arbitrary 404 URL—have no valid route template. Default conventions typically assign a bounded fallback value such as `UNKNOWN` rather than storing the full path. Exact behavior depends on the web stack and Spring Boot version.
 
-Đây là điểm quan trọng khi ứng dụng nhận nhiều request không hợp lệ hoặc bị dò quét. Nếu metric ghi raw path cho request 404, các đường dẫn như `/random-a`, `/random-b` và `/random-c` sẽ tạo các chuỗi riêng dù không có endpoint tương ứng. Hãy giữ fallback hữu hạn cho request không khớp route.
+This is crucial when an application receives high volumes of invalid requests or scanners. If metrics recorded raw paths for 404 requests, paths like `/random-a`, `/random-b`, and `/random-c` would each create distinct series even though no corresponding endpoint exists. Keep a bounded fallback for unmatched routes.
 
-## Kiểm tra meter qua Actuator
+## Inspecting Meters via Actuator
 
-Thêm Actuator vào ứng dụng:
+Add Actuator to the application:
 
 ```kotlin
 dependencies {
@@ -105,31 +105,31 @@ dependencies {
 }
 ```
 
-Expose endpoint `metrics` trong môi trường phát triển:
+Expose the `metrics` endpoint in development:
 
 ```properties
 management.endpoints.web.exposure.include=health,metrics
 ```
 
-Sau khi ứng dụng chạy, gọi:
+Once the application is running, call:
 
 ```text
 GET /actuator/metrics/http.server.requests
 ```
 
-Endpoint trả về các measurement và danh sách tag có sẵn cho meter. Có thể lọc theo một tag, ví dụ:
+The endpoint returns measurements and available tags for the meter. You can filter by tags, for example:
 
 ```text
 GET /actuator/metrics/http.server.requests?tag=method:GET&tag=uri:/orders/{orderId}
 ```
 
-Khi gọi URL có dấu ngoặc nhọn hoặc ký tự đặc biệt, client HTTP có thể cần URL-encode giá trị tag. Tên tag và giá trị phải khớp chính xác dữ liệu thực tế của meter. Endpoint Actuator giúp kiểm tra dữ liệu trong registry của ứng dụng; nó không chứng minh Prometheus hoặc backend khác đã scrape/ingest thành công.
+When passing URLs containing braces or special characters, HTTP clients may need to URL-encode the tag values. Tag keys and values must match the meter's actual data exactly. The Actuator endpoint verifies data in the application's registry; it does not prove that Prometheus or another backend has successfully scraped or ingested it.
 
-Trong production, chỉ expose các endpoint cần thiết và bảo vệ chúng bằng mạng nội bộ, xác thực hoặc chính sách truy cập phù hợp.
+In production, expose only necessary endpoints and protect them via internal networking, authentication, or appropriate access policies.
 
-## Kiểm tra exposition Prometheus
+## Inspecting Prometheus Exposition
 
-Nếu ứng dụng dùng Prometheus registry, thêm dependency:
+If the application uses the Prometheus registry, add the dependency:
 
 ```kotlin
 dependencies {
@@ -138,19 +138,19 @@ dependencies {
 }
 ```
 
-Expose endpoint Prometheus:
+Expose the Prometheus endpoint:
 
 ```properties
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Đọc:
+Inspect:
 
 ```text
 GET /actuator/prometheus
 ```
 
-Tên meter Micrometer `http.server.requests` thường được chuyển thành các metric dạng:
+The Micrometer meter `http.server.requests` is typically exported as metrics like:
 
 ```text
 http_server_requests_seconds_count
@@ -158,7 +158,7 @@ http_server_requests_seconds_sum
 http_server_requests_seconds_max
 ```
 
-Tag Micrometer trở thành label Prometheus. Một mẫu minh họa:
+Micrometer tags become Prometheus labels. Illustrative sample:
 
 ```text
 http_server_requests_seconds_count{
@@ -169,11 +169,11 @@ http_server_requests_seconds_count{
 } 42
 ```
 
-Tên metric, tập label và hậu tố phụ thuộc registry cùng phiên bản. Luôn lấy endpoint exposition làm căn cứ để viết PromQL.
+Metric names, label sets, and suffixes depend on the registry and version. Always treat the exposition endpoint as the source of truth when writing PromQL.
 
-## Đọc lưu lượng và lỗi bằng PromQL
+## Querying Traffic and Errors with PromQL
 
-Sau khi xác nhận tên và label thực tế, có thể tính tốc độ request theo route:
+Once actual names and labels are confirmed, you can calculate request rate by route:
 
 ```promql
 sum by (uri, method) (
@@ -181,7 +181,7 @@ sum by (uri, method) (
 )
 ```
 
-Tính tỷ lệ request 5xx:
+Calculate the 5xx request ratio:
 
 ```promql
 sum by (uri) (
@@ -193,9 +193,9 @@ sum by (uri) (
 )
 ```
 
-Kết quả là tỷ lệ từ 0 đến 1 cho mỗi route có dữ liệu. Có thể nhân 100 để hiển thị phần trăm. Cần xử lý trường hợp không có request trong cửa sổ để tránh diễn giải mẫu số bằng 0 thành error rate 0%.
+The result is a ratio from 0 to 1 for each route with traffic. Multiply by 100 to display as a percentage. Handle zero-traffic intervals properly so a zero denominator is not misinterpreted as a 0% error rate.
 
-Tính thời gian xử lý trung bình theo route:
+Calculate average processing duration by route:
 
 ```promql
 sum by (uri) (
@@ -207,11 +207,11 @@ sum by (uri) (
 )
 ```
 
-Kết quả là giây/request. Không lấy trung bình các giá trị mean riêng của từng instance; hãy cộng rate của tổng thời gian và số lần rồi chia để có trung bình toàn nhóm.
+The result is in seconds per request. Do not average per-instance means; sum the rates of total time and request count first, then divide to obtain the group-wide average.
 
-## Bật histogram để phân tích latency percentile
+## Enabling Histograms for Latency Percentiles
 
-Timer cơ bản cung cấp count, sum và max. Nếu cần ước lượng p95 hoặc p99 có thể tổng hợp giữa nhiều instance, bật histogram cho meter `http.server.requests`:
+A basic `Timer` provides count, sum, and max. When you need aggregatable p95 or p99 estimates across multiple instances, enable histograms on `http.server.requests`:
 
 ```yaml
 management:
@@ -223,9 +223,9 @@ management:
         http.server.requests: 100ms, 250ms, 500ms, 1s
 ```
 
-`percentiles-histogram` yêu cầu xuất bucket histogram. `slo` thêm các ranh giới cụ thể có ý nghĩa với mục tiêu vận hành. Tên thuộc tính và cách bind phụ thuộc phiên bản Spring Boot; xác nhận với metadata cấu hình của phiên bản dự án nếu cấu hình không được áp dụng.
+`percentiles-histogram` enables publishing histogram buckets. `slo` adds explicit boundaries aligned with operational targets. Exact property names and binding rules depend on the Spring Boot version; check your version's configuration metadata if settings do not take effect.
 
-Khi histogram được xuất theo Prometheus classic format, có thể truy vấn p95:
+When histograms are exported in Prometheus classic format, you can query p95:
 
 ```promql
 histogram_quantile(
@@ -236,13 +236,13 @@ histogram_quantile(
 )
 ```
 
-Histogram bucket có thể cộng giữa các instance nếu chúng dùng cùng ranh giới. Percentile tính phía client của từng JVM thì không thể lấy trung bình để thành percentile toàn dịch vụ. Histogram cũng tạo thêm nhiều chuỗi; số bucket nhân với tổ hợp tag và số instance, vì vậy chỉ bật khi dashboard hoặc cảnh báo cần.
+Histogram buckets can be summed across instances provided they share identical boundaries. Client-side percentiles computed per JVM cannot be averaged to produce a service-wide percentile. Histograms also multiply series counts—buckets times tag combinations times instances—so enable them only where dashboards or alerts actually require them.
 
-## Giới hạn cardinality của URI
+## Bounding URI Cardinality
 
-Cardinality của `http.server.requests` phụ thuộc số tổ hợp method, uri, status, outcome và các tag khác. Nếu `uri` là route template, số giá trị thường gắn với số endpoint được khai báo. Nếu `uri` chứa raw path, số giá trị có thể tăng theo số tài nguyên hoặc số request không hợp lệ.
+Cardinality of `http.server.requests` depends on the combinations of method, uri, status, outcome, and any other tags. When `uri` uses route templates, distinct values track declared endpoints. When `uri` contains raw paths, distinct values can grow with resource IDs or invalid requests.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 /orders/10001
@@ -250,21 +250,21 @@ Ví dụ không an toàn:
 /orders/10003
 ```
 
-Ví dụ đã chuẩn hóa:
+Normalized example:
 
 ```text
 /orders/{orderId}
 ```
 
-Với một route có 3 method, 5 nhóm status, 4 outcome và 30 URI template, số tổ hợp tối đa trước khi tính instance là:
+With 3 methods, 5 status groups, 4 outcomes, and 30 URI templates, maximum combinations before multiplying by instances are:
 
 \[
 3 \times 5 \times 4 \times 30 = 1.800
 \]
 
-Nếu có 10 instance, cùng các tổ hợp có thể tạo ra 18.000 chuỗi cơ bản. Bật histogram sẽ nhân thêm số bucket và các measurement liên quan.
+Across 10 instances, those same combinations can yield 18,000 base series. Enabling histograms further multiplies by the bucket count and related measurements.
 
-Có thể đặt giới hạn bảo vệ bổ sung bằng `MeterFilter`:
+You can add a defensive cap using `MeterFilter`:
 
 ```java
 @Bean
@@ -277,36 +277,36 @@ MeterFilter limitHttpUriValues() {
 }
 ```
 
-Giới hạn này từ chối meter mới khi số giá trị `uri` vượt ngưỡng. Nó không chuẩn hóa raw path thành route template và không sửa các meter đã đăng ký trước đó. Biện pháp chính vẫn là dùng route template và fallback hữu hạn ngay tại convention tạo tag.
+This cap rejects new meters once distinct `uri` tag values cross the threshold. It does not normalize raw paths into route templates, nor does it alter already-registered meters. The primary defense remains route templates and bounded fallbacks right inside the tag-producing convention.
 
-## Khi nào cần tùy chỉnh observation convention?
+## When Do You Need a Custom Observation Convention?
 
-Convention mặc định của Spring Boot thường đã dùng route mapping để tạo giá trị URI có cardinality thấp. Chỉ tùy chỉnh khi framework hoặc router của ứng dụng không cung cấp route template phù hợp, hoặc cần một cách nhóm endpoint có chủ đích.
+Spring Boot's default convention already uses route mappings to emit low-cardinality URI values. Customize it only when your framework or router fails to supply a proper route template, or when you need intentional endpoint grouping.
 
-Với Spring MVC/WebFlux dựa trên Observation API, có thể cung cấp `ServerRequestObservationConvention` bean để tùy chỉnh low-cardinality key values. Khi làm vậy:
+For Spring MVC/WebFlux built on the Observation API, you can provide a `ServerRequestObservationConvention` bean to customize low-cardinality key values. When doing so:
 
-1. Dùng route pattern đã được router phân giải, ví dụ `/customers/{customerId}`.
-2. Ánh xạ endpoint không khớp về một số giá trị fallback hữu hạn như `UNKNOWN` hoặc `NOT_FOUND`.
-3. Không lấy raw request URI, query string, user ID hoặc request ID làm low-cardinality value.
-4. Giữ các chiều mặc định hữu ích như method, status và outcome, trừ khi có lý do vận hành rõ ràng để thay đổi.
-5. Kiểm thử route có path variable, query string, 404 và route lồng nhau để phát hiện cardinality bất ngờ.
+1. Use the router-resolved route pattern, such as `/customers/{customerId}`.
+2. Map unmatched endpoints to a bounded fallback set such as `UNKNOWN` or `NOT_FOUND`.
+3. Never use the raw request URI, query string, user ID, or request ID as a low-cardinality value.
+4. Preserve useful default dimensions like method, status, and outcome unless there is a clear operational reason to alter them.
+5. Test routes with path variables, query strings, 404s, and nested routes to catch unexpected cardinality.
 
-API tùy chỉnh observation convention có thể khác giữa các phiên bản Spring Framework. Nên kế thừa convention mặc định tương ứng phiên bản nếu có thể, chỉ thay đổi phần cần thiết và xác nhận bean được web stack sử dụng. Không dùng `MeterFilter` để cố đoán route bằng cách xóa chuỗi số trong raw path; cách đó dễ làm hỏng các route hợp lệ và không xử lý được mọi kiểu ID.
+Observation convention customization APIs may differ across Spring Framework versions. Extend the default convention for your version where possible, change only what is required, and verify the web stack actually picks up your bean. Do not use `MeterFilter` to guess routes by stripping numeric substrings from raw paths; that easily corrupts valid routes and misses non-numeric IDs.
 
-## Tránh ghi nhận trùng request
+## Avoiding Duplicate Request Recording
 
-Khi Actuator đã tự động tạo `http.server.requests`, không cần tạo thêm một Timer cùng tên cho mỗi request trong controller. Làm vậy có thể gây xung đột meter hoặc đếm trùng thời lượng.
+Since Actuator already creates `http.server.requests`, do not create an additional `Timer` with the same name inside controllers for each request. Doing so can cause meter conflicts or double-count durations.
 
-Nếu cần đo một đoạn nghiệp vụ bên trong request, hãy dùng metric riêng, ví dụ `checkout.payment.duration`, để phân biệt thời gian xử lý thanh toán với toàn bộ thời gian HTTP. Hai meter trả lời hai câu hỏi khác nhau:
+If you need to time a business segment inside a request, use a distinct metric name such as `checkout.payment.duration` to separate payment processing from overall HTTP handling. The two meters answer different questions:
 
-- `http.server.requests`: request mất bao lâu từ góc nhìn server observation.
-- `checkout.payment.duration`: thao tác thanh toán bên trong luồng nghiệp vụ mất bao lâu.
+- `http.server.requests`: how long the request took from the server observation perspective.
+- `checkout.payment.duration`: how long the payment step took inside the business flow.
 
-Không đặt cùng tên và cùng tag cho hai phép đo có ranh giới thời gian khác nhau.
+Never reuse the same meter name and tags for two measurements with different timing boundaries.
 
-## Kiểm thử route normalization
+## Testing Route Normalization
 
-Integration test với server Spring Boot thật giúp xác nhận URI tag được tạo theo route template. Ví dụ dưới đây giả định ứng dụng có endpoint `GET /orders/{orderId}` và cấu hình `@SpringBootTest(webEnvironment = RANDOM_PORT)`:
+An integration test against a real Spring Boot server verifies that the `uri` tag uses the route template. The example below assumes an endpoint `GET /orders/{orderId}` and `@SpringBootTest(webEnvironment = RANDOM_PORT)`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -352,49 +352,49 @@ class HttpServerMetricsTest {
 }
 ```
 
-Test gọi hai ID khác nhau và xác nhận count của cùng route template tăng ít nhất hai lần. Trong dự án thực tế, có thể cần thêm tag `status` hoặc `outcome` khi tìm meter nếu convention của phiên bản đang dùng yêu cầu. Tránh assert tổng count tuyệt đối vì các test khác hoặc request nền có thể dùng cùng registry.
+The test hits two different IDs and verifies that the count for the same route template increases by at least two. In real projects, you may also need `status` or `outcome` tags when looking up the meter if your version's convention requires them. Avoid asserting absolute total counts, because other tests or background calls may share the same registry.
 
-Nên bổ sung trường hợp 404 với nhiều đường dẫn ngẫu nhiên và xác nhận chúng được gom vào một giá trị fallback hữu hạn. Đây là cách kiểm tra quan trọng để phát hiện raw path lọt vào tag `uri`.
+Add a 404 test case hitting multiple arbitrary paths and confirm they collapse into a bounded fallback value. This is a critical check for catching raw paths leaking into the `uri` tag.
 
-## Quy trình điều tra cardinality HTTP tăng bất thường
+## Investigating Unexpected HTTP Cardinality Growth
 
-Khi số chuỗi `http.server.requests` tăng nhanh:
+When `http.server.requests` series counts climb rapidly:
 
-1. Kiểm tra số lượng giá trị label `uri` ở backend.
-2. Liệt kê một số giá trị `uri` dài hoặc có ID để tìm raw path.
-3. So sánh route template với request mapping của ứng dụng.
-4. Kiểm tra request không khớp route và cách convention gán fallback.
-5. Kiểm tra custom observation convention, filter rename và common tags.
-6. Tính thêm số method, status, outcome, instance và histogram bucket.
-7. Sửa nguồn tạo URI tag, sau đó kiểm tra lại endpoint exposition và cardinality backend.
+1. Check the count of distinct `uri` label values in the backend.
+2. List sample long `uri` values or those containing IDs to spot raw paths.
+3. Compare route templates against the application's request mappings.
+4. Check unmatched requests and how the convention assigns fallbacks.
+5. Inspect custom observation conventions, rename filters, and common tags.
+6. Account for method, status, outcome, instance counts, and histogram buckets.
+7. Fix the root source of the `uri` tag, then re-verify the exposition endpoint and backend cardinality.
 
-Đừng chỉ giảm giới hạn `maximumAllowableTags` để che vấn đề. Filter có thể làm mất metric của route hợp lệ sau khi chạm ngưỡng. Cần sửa cách chuẩn hóa URI trước, sau đó dùng giới hạn như hàng rào bảo vệ.
+Do not simply lower the `maximumAllowableTags` cap to hide the problem. The filter can drop metrics for legitimate routes once the threshold is reached. Fix URI normalization first, then keep the cap as a guardrail.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không thấy `http.server.requests` | Actuator thiếu, web stack không được instrument hoặc registry chưa được cấu hình | Kiểm tra dependency, web stack và registry bean |
-| Tag `uri` chứa ID từng request | Raw path được dùng thay route template hoặc convention tùy chỉnh sai | Dùng route pattern và fallback hữu hạn |
-| Nhiều request 404 tạo nhiều chuỗi | Đường dẫn không khớp route bị ghi nguyên văn | Ánh xạ unmatched request về giá trị cố định |
-| PromQL không tìm thấy meter | Dùng tên Micrometer thay tên Prometheus đã chuẩn hóa | Đọc `/actuator/prometheus` để xác nhận metric name |
-| p95 không có dữ liệu | Histogram chưa bật hoặc registry không xuất bucket | Kiểm tra cấu hình distribution và exposition |
-| Timer count lớn hơn số request dự kiến | Request bị ghi nhận thêm thủ công hoặc có nhiều lớp instrumentation trùng | Dùng built-in observation và metric riêng cho đoạn nghiệp vụ |
-| Filter giới hạn làm mất một số route | Số URI vượt ngưỡng hoặc filter được áp dụng sau khi meter đã tạo | Chuẩn hóa route trước và cấu hình filter sớm |
-| Metric HTTP khác nhau giữa các phiên bản | Tag/convention thay đổi theo Spring Boot và web stack | Kiểm tra tag thực tế và tài liệu đúng phiên bản |
+| `http.server.requests` missing | Actuator missing, web stack uninstrumented, or registry unconfigured | Check dependencies, web stack, and registry bean |
+| `uri` tag contains per-request IDs | Raw path used instead of route template, or faulty custom convention | Use route patterns and bounded fallbacks |
+| 404 requests spawn many series | Unmatched paths recorded verbatim | Map unmatched requests to a fixed fallback |
+| PromQL finds no meter | Using dotted Micrometer name instead of normalized Prometheus name | Check `/actuator/prometheus` for actual metric names |
+| p95 returns no data | Histograms disabled or registry not exporting buckets | Check distribution config and exposition |
+| Timer count exceeds expected requests | Requests manually timed twice or overlapping instrumentation layers | Rely on built-in observation and separate names for business steps |
+| Limiting filter drops valid routes | URI count exceeded cap or filter applied after meters registered | Normalize routes first and configure filters early |
+| HTTP metrics differ across versions | Tags/conventions change by Spring Boot and web stack | Inspect runtime tags and version-specific docs |
 
-## Checklist triển khai
+## Deployment Checklist
 
-- [ ] `http.server.requests` được tạo bởi instrumentation của Spring Boot.
-- [ ] Đã xác nhận tập tag thực tế của phiên bản và web stack đang dùng.
-- [ ] Tag `uri` sử dụng route template thay vì raw path.
-- [ ] Request 404 hoặc không khớp route được gom vào fallback hữu hạn.
-- [ ] Query string, ID, request ID và dữ liệu nhạy cảm không trở thành tag.
-- [ ] Tag method, status và outcome đủ để phân tích nhưng vẫn có cardinality hữu hạn.
-- [ ] Đã kiểm tra meter qua `/actuator/metrics` và exposition backend.
-- [ ] Histogram chỉ bật khi cần p95/p99 hoặc SLO bucket.
-- [ ] Đã tính cardinality theo URI, method, status, instance và bucket.
-- [ ] Không tạo Timer thủ công trùng với built-in HTTP request timer.
-- [ ] Integration test xác nhận nhiều ID cùng route template dùng chung một nhóm metric.
+- [ ] `http.server.requests` is generated by Spring Boot instrumentation.
+- [ ] Actual tag set for your Spring Boot version and web stack has been verified.
+- [ ] `uri` tag uses route templates instead of raw paths.
+- [ ] 404 or unmatched requests collapse into a bounded fallback.
+- [ ] Query strings, resource IDs, request IDs, and sensitive data never become tags.
+- [ ] `method`, `status`, and `outcome` tags suffice for analysis while keeping bounded cardinality.
+- [ ] Meters verified via `/actuator/metrics` and backend exposition.
+- [ ] Histograms enabled only where p95/p99 or SLO buckets are required.
+- [ ] Cardinality calculated across URI, method, status, instances, and buckets.
+- [ ] No manual `Timer` duplicates the built-in HTTP request timer.
+- [ ] Integration tests verify multiple IDs under one route template share a single metric group.
 
-HTTP server metrics cho biết request nào đang tạo lưu lượng, độ trễ và lỗi ở phía máy chủ. Giá trị `uri` cần phản ánh route template để mọi ID tài nguyên cùng endpoint được gom vào một nhóm. Khi giữ tag hữu hạn, xác minh convention thực tế và kiểm tra exposition, `http.server.requests` có thể hỗ trợ dashboard, cảnh báo latency và điều tra cardinality mà không tạo hàng loạt chuỗi theo từng URL.
+HTTP server metrics show which requests drive server-side traffic, latency, and errors. The `uri` tag must reflect route templates so all resource IDs for the same endpoint aggregate together. By keeping tags bounded, verifying runtime conventions, and inspecting exposition output, `http.server.requests` supports dashboards, latency alerting, and cardinality control without exploding series per URL.

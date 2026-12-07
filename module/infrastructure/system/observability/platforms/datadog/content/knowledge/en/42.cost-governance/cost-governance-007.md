@@ -1,133 +1,133 @@
-# Điều chỉnh APM ingestion và retention có đo chất lượng
+# Tuning APM Ingestion and Retention with Quality Measurement
 
-Giảm lượng traces chỉ có giá trị khi đội vẫn tìm được bằng chứng cần thiết để vận hành. Một cấu hình làm volume giảm mạnh nhưng khiến lỗi thanh toán hiếm không còn truy ra được là thay đổi cần xem lại.
+Reducing trace volume is valuable only when teams can still find the evidence needed to operate. A configuration that sharply cuts volume yet makes rare payment errors untraceable is a change that needs revisiting.
 
-Vì vậy, tối ưu APM cần đo hai nhóm kết quả cùng lúc:
+Therefore, APM optimization must measure two groups of outcomes simultaneously:
 
-- **Usage:** dữ liệu được ingest và spans được index thay đổi thế nào.
-- **Chất lượng quan sát:** còn phát hiện, tìm lại và giải thích được những tình huống quan trọng hay không.
+- **Usage:** how ingested data and indexed spans change.
+- **Observability quality:** whether critical scenarios can still be detected, retrieved, and explained.
 
-Bài học dùng hệ thống giả gồm gateway, checkout, payment và database. Các tên, số liệu, tỷ lệ và mục tiêu là dữ liệu học tập; không phải cấu hình khuyến nghị áp dụng đồng loạt cho production.
+This lesson uses a hypothetical system comprising gateway, checkout, payment, and database. Names, figures, rates, and targets are learning data; they are not recommended settings to apply uniformly to production.
 
-## 1. Hai giai đoạn cần điều chỉnh riêng
+## 1. Two stages to tune separately
 
-Datadog tách ingestion khỏi retention. Ingestion controls quyết định dữ liệu được gửi tới Datadog; retention filters hoạt động sau ingestion để quyết định phần được index. [Trace Pipeline](https://docs.datadoghq.com/tracing/trace_pipeline/).
+Datadog separates ingestion from retention. Ingestion controls determine what data is sent to Datadog; retention filters operate after ingestion to determine what gets indexed. [Trace Pipeline](https://docs.datadoghq.com/tracing/trace_pipeline/).
 
 ```text
-Request thật
-→ instrumentation tạo spans
-→ quyết định ingestion và vận chuyển
-→ Datadog nhận spans
+Real request
+→ instrumentation creates spans
+→ ingestion and transport decisions
+→ Datadog receives spans
 → retention/indexing
-→ tìm kiếm và điều tra trên dataset phù hợp
+→ search and investigation on appropriate dataset
 ```
 
-| Giai đoạn | Câu hỏi | Một giới hạn quan trọng |
+| Stage | Question | An important limitation |
 | --- | --- | --- |
-| Ingestion | Dữ liệu nào đến Datadog? | Retention không lấy lại dữ liệu chưa đến |
-| Retention | Phần nào được index để tìm lại? | Không tự làm ingestion giảm |
-| Query | Đang tìm trong dataset nào? | Kết quả có phạm vi và lựa chọn mẫu |
-| Điều tra | Bằng chứng có đủ trả lời câu hỏi? | Có trace không đồng nghĩa trace đầy đủ |
+| Ingestion | Which data reaches Datadog? | Retention cannot recover data that never arrived |
+| Retention | Which portion is indexed for lookup? | Does not itself reduce ingestion |
+| Query | Which dataset is being searched? | Results have scope and sample selection |
+| Investigation | Is the evidence enough to answer the question? | Having a trace does not mean the trace is complete |
 
-Đổi retention rate từ một mức cao xuống thấp không phải cách giảm cùng tỷ lệ bytes đã ingest.
+Lowering a retention rate from high to low does not cut ingested bytes at the same percentage.
 
-Tăng retention lên 100% cho một nhóm cũng không bảo đảm giữ mọi request thật nếu nhóm đó đã bị sampling trước ingestion.
+Setting retention to 100% for a group also does not guarantee keeping every real request if that group was already sampled prior to ingestion.
 
-## 2. Dùng đúng đơn vị chi phí
+## 2. Use the right cost units
 
-APM usage có các metric riêng cho ingested bytes, spans, traces và indexed spans. Tài liệu xác định ingestion được đo theo volume; indexed usage theo spans. [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
+APM usage has separate metrics for ingested bytes, spans, traces, and indexed spans. Documentation specifies ingestion is measured by volume and indexed usage by spans. [APM Usage Metrics](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/).
 
-Bảng theo dõi:
+Tracking table:
 
-| Quantity | Dùng để hiểu |
+| Quantity | Used to understand |
 | --- | --- |
-| Ingested bytes/GB | Volume được gửi và nhận |
-| Ingested spans | Số spans đến, giúp phân tích cấu trúc |
-| Ingested traces | Chỉ số theo định nghĩa và cơ chế của nguồn |
-| Indexed spans | Lượng được index theo các filters liên quan |
-| APM resource usage | Hosts/tasks/serverless hoặc model của tài khoản |
-| Billable usage | Đối chiếu kỳ, plan và các allowances |
+| Ingested bytes/GB | Volume sent and received |
+| Ingested spans | Arriving spans, aiding structural analysis |
+| Ingested traces | Indicator per source definition and mechanism |
+| Indexed spans | Volume indexed per relevant filters |
+| APM resource usage | Hosts/tasks/serverless or account model |
+| Billable usage | Reconcile period, plan, and allowances |
 
-Không gọi mọi quantity là “số traces”. Một request có thể tạo nhiều spans; cùng số spans có thể mang lượng bytes khác nhau.
+Do not call every quantity "trace count." One request can generate many spans; identical span counts can carry different byte volumes.
 
-Giảm ingestion/indexing không tự làm host-based quantity giảm. Cũng không lấy giảm một estimated meter làm mức giảm tổng phí chắc chắn.
+Reducing ingestion/indexing does not automatically reduce host-based quantities. Nor should a drop in an estimated meter be treated as a guaranteed total-fee reduction.
 
-Trong báo cáo, ghi:
+In reports, record:
 
 ```text
 Organization/site:
 Billing model:
 Dimension:
-Quantity và unit:
+Quantity and unit:
 Window:
-Nguồn estimated/billable:
-Mốc dữ liệu hoàn chỉnh:
+Estimated/billable source:
+Data completeness watermark:
 ```
 
-Không cần thay plan hoặc mua thêm quota để bắt đầu đo chất lượng của một proposal.
+You do not need to change plans or buy extra quota to start measuring a proposal's quality.
 
-## 3. Bắt đầu bằng nhu cầu điều tra cụ thể
+## 3. Start with concrete investigative needs
 
-Với checkout, các câu hỏi cần giữ có thể là:
+For checkout, questions to preserve might be:
 
 ```text
-Một payment thất bại đi qua những service nào?
-Độ trễ nằm ở checkout, payment hay database?
-Phiên bản mới có lỗi khác phiên bản cũ không?
-Một lần xử lý hiếm có tìm lại được khi khách hàng báo muộn không?
-Trace có liên hệ với log hoặc RUM session phù hợp không?
+Which services does a failed payment pass through?
+Is latency in checkout, payment, or database?
+Does the new version show errors different from the old version?
+Can a rare execution still be retrieved when a customer reports late?
+Does the trace link to appropriate logs or RUM sessions?
 ```
 
-Từ đó chọn các kịch bản:
+From there, choose scenarios:
 
-| Kịch bản | Bằng chứng cần |
+| Scenario | Required evidence |
 | --- | --- |
-| Lưu lượng thành công phổ biến | Mẫu đại diện và số liệu tổng hợp |
-| Timeout payment | Trace đủ các chặng cần để định vị |
-| Refund hiếm | Có ví dụ trong khoảng điều tra |
-| Canary có lỗi | Phân biệt version/environment |
-| Luồng queue/worker | Context propagation qua bất đồng bộ |
-| Báo lỗi sau thời gian Live | Có dữ liệu trong đường indexed phù hợp |
+| Common successful traffic | Representative sample and aggregate metrics |
+| Payment timeout | Trace with enough hops to pinpoint |
+| Rare refund | Example present in investigation window |
+| Canary with errors | Distinguishes version/environment |
+| Queue/worker flow | Context propagation across async hops |
+| Bug reported after Live window | Data present in appropriate indexed path |
 
-Không chỉ đặt mục tiêu “giữ lỗi”. Cần định nghĩa lỗi nào, ở chặng nào và người trực cần thấy gì để hành động.
+Do not set a vague goal like "keep errors." Define which errors, at which hops, and what on-call needs to see to act.
 
-Nếu không có câu hỏi sử dụng, một tỷ lệ giữ lại như 10% chưa có cơ sở để gọi là đủ.
+Without usage questions, a retention rate such as 10% has no basis to be called sufficient.
 
-## 4. Lập baseline trước khi sửa
+## 4. Establish a baseline before making edits
 
-Baseline có cả volume, cấu hình và workload.
+A baseline captures volume, configuration, and workload.
 
 ```text
-Khoảng thời gian:
-Traffic và các nhóm endpoints:
+Time range:
+Traffic and endpoint groups:
 Service/env/version:
 Ingested volume:
 Indexed spans:
-Sampling mechanisms hiện hành:
-Retention filters và thứ tự:
-Tình trạng SDK/Agent/collector:
-Các kịch bản chất lượng:
-Owner và nguồn xác nhận:
+Active sampling mechanisms:
+Retention filters and order:
+SDK/Agent/collector health:
+Quality scenarios:
+Owner and verification source:
 ```
 
-Không chọn một giờ thấp tải rồi so với giờ cao điểm sau thay đổi. Nếu không có hai cửa sổ tương đồng, ghi sự khác nhau và dùng thêm các chỉ số chuẩn hóa để diễn giải.
+Do not pick a low-traffic hour and compare it against a post-change peak hour. When two comparable windows are unavailable, note the differences and use normalized indicators for interpretation.
 
-Ví dụ:
+Example:
 
-| Trước | Sau | Cần hiểu |
+| Before | After | What to understand |
 | --- | --- | --- |
-| 1 triệu requests | 600 nghìn requests | Volume giảm có thể do traffic |
-| Một version | Canary và version cũ | Thành phần workload thay đổi |
-| Ít downstream calls | Nhiều retries | Số spans/request có thể tăng |
-| Agent khỏe | Queue/drop bất thường | Chất lượng vận chuyển thay đổi |
+| 1 million requests | 600 thousand requests | Volume drop may be traffic-driven |
+| Single version | Canary and old version | Workload composition changed |
+| Few downstream calls | Many retries | Spans/request may rise |
+| Healthy Agent | Abnormal queue/drops | Transport quality changed |
 
-Giữ timestamp của deploy và thay cấu hình. Những mốc này giúp phân biệt tác động sampling với thay đổi ứng dụng.
+Keep timestamps of deploys and config edits. These markers separate sampling impacts from application changes.
 
-Baseline thiếu dữ liệu về lỗi hiếm không đủ để kết luận lỗi hiếm sẽ tiếp tục được quan sát sau khi giảm mẫu.
+A baseline lacking rare-error data is insufficient to conclude rare errors will remain observable after reducing sampling.
 
-## 5. Tìm service quyết định sampling
+## 5. Find the service making sampling decisions
 
-Usage metric có chiều `sampling_service`, chỉ service đưa ra quyết định sampling, khác service phát ra từng span. Một trace bắt đầu ở gateway có thể đưa bytes của nhiều downstream services vào cùng quyết định. [Sampling Service](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/#what-is-the-sampling-service).
+Usage metrics include the `sampling_service` dimension, indicating which service made the sampling decision, distinct from the service emitting each span. A trace starting at gateway can bring bytes from many downstream services under that same decision. [Sampling Service](https://docs.datadoghq.com/tracing/trace_pipeline/metrics/#what-is-the-sampling-service).
 
 ```text
 gateway
@@ -136,144 +136,144 @@ gateway
     └── database
 ```
 
-Nếu gateway quyết định giữ trace và context được truyền đúng, dữ liệu downstream có thể theo quyết định đó.
+If gateway decides to keep a trace and context propagates properly, downstream data can follow that decision.
 
-Vì vậy:
+Therefore:
 
-| Câu hỏi | Chiều cần xem |
+| Question | Dimension to check |
 | --- | --- |
-| Service nào phát ra nhiều dữ liệu? | service |
-| Điểm nào quyết định giữ nhiều đường đi? | sampling_service |
-| Cơ chế nào giữ? | ingestion_reason |
-| Môi trường nào đóng góp? | env |
+| Which service emits the most data? | service |
+| Where are decisions keeping many paths? | sampling_service |
+| Which mechanism kept it? | ingestion_reason |
+| Which environment contributes? | env |
 
-Không sửa sampling của database chỉ vì database phát nhiều spans nếu quyết định ở gateway mới là yếu tố chi phối trace đó.
+Do not edit database sampling solely because database emits many spans if gateway's decision governs that trace.
 
-Cũng không nhân các tỷ lệ cấu hình của mọi service trong sơ đồ để tuyên bố tỷ lệ cuối cùng. Cần biết cơ chế hiệu lực và propagation thực tế.
+Also do not multiply configured rates across every service in the diagram to claim a final rate. You must know the effective mechanism and actual propagation.
 
-## 6. Kiểm tra nhiều cơ chế ingestion
+## 6. Check multiple ingestion mechanisms
 
-Ingestion có thể đến từ sampling của Datadog SDK/Agent, OpenTelemetry hoặc sản phẩm khác. Ingestion Control cung cấp thông tin nguồn và cấu hình theo service. [Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
+Ingestion can come from Datadog SDK/Agent sampling, OpenTelemetry, or other products. Ingestion Control shows source and configuration details per service. [Ingestion Controls](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_controls/).
 
-Những lớp cần kiểm kê:
+Layers to inventory:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| SDK local | Có rules, manual decisions hoặc rate limit không? |
-| Remote configuration | Có cấu hình ghi đè hoặc target đang áp dụng không? |
-| Agent | Sampling, tài nguyên và vận chuyển có phù hợp không? |
-| OTel SDK/collector | Sampling đặt trước hay sau bước tạo metrics? |
-| RUM/Synthetics/security | Có đường giữ trace liên quan không? |
-| Retention | Bộ filters nào index dữ liệu đã đến? |
+| Local SDK | Are there rules, manual decisions, or rate limits? |
+| Remote configuration | Are override configs or targets active? |
+| Agent | Are sampling, resources, and transport appropriate? |
+| OTel SDK/collector | Is sampling placed before or after metric generation? |
+| RUM/Synthetics/security | Are there paths keeping related traces? |
+| Retention | Which filters index data that already arrived? |
 
-Không xem một file environment variables là toàn bộ cấu hình hiệu lực.
+Do not treat one environment-variables file as the entire effective configuration.
 
-Với Remote Configuration, đối chiếu SDK, Agent, quyền và khả năng hỗ trợ của site. Nếu một phần instances chưa nhận cấu hình, kết quả chưa phải thử nghiệm đồng nhất.
+With Remote Configuration, check SDK, Agent, permissions, and site support. If only a subset of instances received the config, results are not yet a uniform test.
 
-Một proposal cần nêu đúng lớp thay đổi:
-
-```text
-Đổi local SDK rule
-hoặc
-Đổi remote sampling rule
-hoặc
-Đổi retention filter
-
-Không ghi chung: giảm APM xuống 10%.
-```
-
-## 7. Head-based sampling và lỗi hiếm
-
-Datadog mô tả head-based sampling là quyết định ở đầu trace, được truyền qua request context để các service theo cùng quyết định. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/#head-based-sampling).
-
-Vì quyết định ở đầu, không nên mặc định nó biết trước kết quả cuối cùng của request.
-
-Một route hiếm có thể chỉ xuất hiện vài lần trong cửa sổ điều tra. Nếu giảm đều mọi route, khả năng không có ví dụ của route đó có thể cao.
-
-Mô hình toán học minh họa, giả định mỗi request được giữ độc lập với xác suất cố định `p`:
+A proposal must specify the exact layer being changed:
 
 ```text
-P(không có mẫu nào trong n request) = (1 - p)^n
+Change local SDK rule
+or
+Change remote sampling rule
+or
+Change retention filter
+
+Do not write generically: cut APM to 10%.
 ```
 
-Với ba requests hiếm và `p = 0,1`:
+## 7. Head-based sampling and rare errors
+
+Datadog describes head-based sampling as a decision made at the start of a trace, propagated via request context so services follow the same decision. [Ingestion Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/#head-based-sampling).
+
+Because the decision happens at the start, do not assume it knows the request's eventual outcome in advance.
+
+A rare route may appear only a few times in an investigation window. Cutting all routes uniformly can make the chance of missing any example of that route high.
+
+Illustrative mathematical model, assuming each request is kept independently with fixed probability `p`:
 
 ```text
-P(không có mẫu) = 0,9^3 = 0,729
-P(có ít nhất một mẫu) = 0,271
+P(no sample in n requests) = (1 - p)^n
 ```
 
-Đây là mô hình giải thích rủi ro lấy mẫu, không phải công thức mô phỏng mọi sampler Datadog. Rules, giới hạn, adaptive sampling và cơ chế khác làm xác suất thực tế phức tạp hơn.
-
-Nó cho thấy “10% toàn hệ thống” không tự là đủ cho route chỉ có ba lần trong khoảng quan sát.
-
-## 8. Đừng giả định sampler khác sẽ cứu mọi trace lỗi
-
-Datadog có các cơ chế bổ sung cho error/rare traces, nhưng hành vi phụ thuộc rules, versions và cấu hình. Các trường hợp local trace hoặc single-span sampling cũng không bảo đảm có toàn bộ distributed trace. [Error, Rare and Single-Span Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/).
-
-Vì vậy, không dùng câu:
+For three rare requests and `p = 0.1`:
 
 ```text
-Cứ giảm head sampling; mọi errors vẫn tự được giữ.
+P(no sample) = 0.9^3 = 0.729
+P(at least one sample) = 0.271
 ```
 
-Thay bằng kiểm chứng:
+This is a model explaining sampling risk, not a formula simulating every Datadog sampler. Rules, limits, adaptive sampling, and other mechanisms make actual probabilities more complex.
+
+It demonstrates why "10% system-wide" is not automatically enough for a route occurring only three times in an observation window.
+
+## 8. Do not assume another sampler rescues every error trace
+
+Datadog provides supplementary mechanisms for error/rare traces, yet behavior depends on rules, versions, and configuration. Local traces or single-span sampling also do not guarantee having the full distributed trace. [Error, Rare and Single-Span Mechanisms](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/).
+
+Therefore, avoid saying:
 
 ```text
-Những lỗi nào thật sự đến?
-Đến qua ingestion_reason nào?
-Có đủ các chặng cần thiết không?
-Có còn tìm lại sau cửa sổ Live không?
-Rate limits có tác động lúc burst không?
+Just lower head sampling; all errors are automatically kept.
 ```
 
-Nếu yêu cầu là điều tra một payment timeout xuyên nhiều service, một error span đơn lẻ có thể chưa đủ.
-
-Khi dùng một cơ chế giữ thêm spans, xem đó là lựa chọn có mục tiêu. Đừng báo “complete trace coverage” nếu chỉ kiểm tra số error spans tăng.
-
-## 9. Sampling rate không phải budget cap tuyệt đối
-
-Một tỷ lệ giữ cho route còn chịu ảnh hưởng:
-
-- Lưu lượng route.
-- Số spans và bytes của mỗi request.
-- Tài nguyên hoặc rate limit.
-- Các cơ chế giữ bổ sung.
-- Quyết định từ upstream.
-- Cấu hình được áp dụng trên từng instance.
-
-Ví dụ giả định:
+Replace with verification:
 
 ```text
-Trace nhỏ:
-5 spans với ít attributes.
-
-Trace lớn:
-80 spans, retries và nhiều attributes.
+Which errors actually arrived?
+Via which ingestion_reason?
+Are all necessary hops present?
+Are they still searchable after the Live window?
+Do rate limits take effect during bursts?
 ```
 
-Cùng tỷ lệ trace được giữ có thể tạo volume khác nhau rất lớn.
+If the requirement is investigating a payment timeout across multiple services, a single isolated error span may be insufficient.
 
-Không hứa “giảm từ 50% xuống 25% chắc chắn giảm một nửa GB” nếu workload và các cơ chế khác chưa được giữ ổn định.
+When using a mechanism that retains extra spans, treat it as a targeted choice. Do not report "complete trace coverage" simply after seeing error span counts rise.
 
-Đo cả bytes lẫn số spans để hiểu biến động. Nếu bytes/span tăng vì thêm payload lớn, sampling không phải câu hỏi duy nhất; xem nội dung instrumentation và dữ liệu được phép thu thập.
+## 9. Sampling rate is not a hard budget cap
 
-Giữ mục tiêu cost và mục tiêu chất lượng riêng để không che một vấn đề instrumentation bằng cách giảm mẫu quá mức.
+A keep rate on a route is still affected by:
 
-## 10. Ví dụ proposal theo resource
+- Route traffic volume.
+- Spans and bytes per request.
+- Resources or rate limits.
+- Supplementary retention mechanisms.
+- Upstream decisions.
+- Configuration applied on each instance.
 
-Resource-based sampling cho phép điều chỉnh theo service/resource khi môi trường hỗ trợ, gồm các điều kiện SDK, Agent, Remote Configuration và quyền. [Resource-Based Sampling](https://docs.datadoghq.com/tracing/guide/resource_based_sampling/).
+Hypothetical example:
 
-Một policy thiết kế, chưa phải cấu hình runtime:
+```text
+Small trace:
+5 spans with few attributes.
 
-| Nhóm | Đề xuất minh họa | Mục tiêu kiểm chứng |
+Large trace:
+80 spans, retries, and many attributes.
+```
+
+The same trace keep rate can produce vastly different byte volumes.
+
+Do not promise "cutting from 50% to 25% definitely halves GB" unless workload and other mechanisms are held steady.
+
+Measure both bytes and span counts to understand variance. If bytes/span rises due to adding large payloads, sampling is not the only question; inspect instrumentation contents and permitted data collection.
+
+Keep cost targets and quality targets separate so an instrumentation problem is not masked by over-aggressive sampling cuts.
+
+## 10. Example resource-based proposal
+
+Resource-based sampling enables tuning by service/resource where supported by the environment, including SDK, Agent, Remote Configuration, and permissions. [Resource-Based Sampling](https://docs.datadoghq.com/tracing/guide/resource_based_sampling/).
+
+A design policy, not runtime configuration:
+
+| Group | Illustrative proposal | Verification goal |
 | --- | --- | --- |
-| Route thành công có tải lớn | Giảm mẫu có kiểm soát | Còn mẫu đại diện |
-| Refund hiếm | Giữ ưu tiên cao hơn | Không mất đường đi quan trọng |
-| Canary | Giữ đủ theo version | Có bằng chứng phân biệt deploy |
-| Health endpoint | Đánh giá giá trị thực tế | Không làm mất phát hiện cần thiết |
+| High-traffic successful route | Controlled sample reduction | Representative sample remains |
+| Rare refund | Keep higher priority | Critical paths are not lost |
+| Canary | Keep sufficient per version | Evidence distinguishes deploys |
+| Health endpoint | Evaluate actual value | Required detection is preserved |
 
-Nếu dùng Java Datadog SDK phù hợp, một rule mẫu độc lập cho route học tập có thể được biểu diễn:
+With a compatible Java Datadog SDK, a standalone sample rule for a learning route can be expressed as:
 
 ```json
 [
@@ -285,131 +285,131 @@ Nếu dùng Java Datadog SDK phù hợp, một rule mẫu độc lập cho route
 ]
 ```
 
-Đây là minh họa một rule, không phải khuyến nghị thay toàn bộ rules hiện có. Java dùng cấu hình sampling rules theo schema của SDK; resource/service phải khớp giá trị thật. [SDK Sampling Rules](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/#in-sdks-user-defined-rules).
+This illustrates a single rule, not a recommendation to replace all existing rules. Java uses sampling rule configurations per SDK schema; resource/service must match real values. [SDK Sampling Rules](https://docs.datadoghq.com/tracing/trace_pipeline/ingestion_mechanisms/#in-sdks-user-defined-rules).
 
-Trước khi áp dụng:
+Before applying:
 
-1. Xác nhận route là giá trị resource đã chuẩn hóa.
-2. Xem rules khác và nguồn cấu hình hiệu lực.
-3. Kiểm tra constraints/rate limits.
-4. Đọc tác động tới upstream/downstream.
-5. Chuẩn bị các requests giả và tiêu chí chất lượng.
-6. Thử trong phạm vi đã chọn.
+1. Confirm the route is the normalized resource value.
+2. Check other rules and effective config sources.
+3. Check constraints/rate limits.
+4. Read upstream/downstream impacts.
+5. Prepare synthetic test requests and quality criteria.
+6. Test in the selected scope.
 
-`sample_rate: 1.0` trong một proposal không phải bằng chứng tất cả requests thật đã đến Datadog.
+`sample_rate: 1.0` in a proposal is not proof that all real requests reached Datadog.
 
-## 11. Adaptive sampling vẫn cần đo chất lượng
+## 11. Adaptive sampling still requires quality measurement
 
-Datadog adaptive sampling điều chỉnh sampling rates theo target ingestion và có yêu cầu về Agent, SDK, Remote Configuration cùng khả năng hỗ trợ. [Adaptive Sampling](https://docs.datadoghq.com/tracing/trace_pipeline/adaptive_sampling/).
+Datadog adaptive sampling adjusts sampling rates toward an ingestion target and carries requirements for Agent, SDK, Remote Configuration, and support eligibility. [Adaptive Sampling](https://docs.datadoghq.com/tracing/trace_pipeline/adaptive_sampling/).
 
-Có thể cân nhắc khi cần quản lý nhiều services mà vẫn duy trì mức quan sát phù hợp. Tuy nhiên, target là một phần của cấu hình, không thay thế kiểm chứng kịch bản.
+It can be considered when managing many services while preserving appropriate visibility. However, a target is part of configuration, not a replacement for scenario verification.
 
-Phiếu cần ghi:
+Tickets must record:
 
 ```text
-Strategy và target:
-Services/env được onboard:
-Phần instances tương thích:
-Dữ liệu ngoài phạm vi target:
+Strategy and target:
+Onboarded services/envs:
+Compatible instance share:
+Data outside target scope:
 Baseline:
-Coverage của các kịch bản:
-Giới hạn và owner:
+Scenario coverage:
+Limits and owner:
 ```
 
-Không coi target của một nhóm services là cap cho mọi APM data trong organization. Các services chưa onboard hoặc nguồn ingestion khác cần được theo dõi riêng.
+Do not treat one service group's target as a cap on all APM data in the organization. Non-onboarded services or other ingestion sources must be tracked separately.
 
-Khi thêm service vào target cố định, xem lại phân bổ và kết quả ở services cũ. Không để phần traffic quan trọng bị giảm khả năng điều tra mà chỉ biết tổng gần mục tiêu.
+When adding a service under a fixed target, re-check allocations and outcomes on existing services. Do not let critical traffic lose investigative capability just because the aggregate stays near target.
 
-Chọn công cụ tự động không có nghĩa bỏ bảng chất lượng.
+Choosing an automated tool does not mean discarding the quality scorecard.
 
-## 12. Retention giữ dữ liệu đã ingest, không giữ mọi request thật
+## 12. Retention keeps ingested data, not every real request
 
-Retention filters chọn spans đã đến Datadog. Datadog có Intelligent Retention, default filters và custom filters; các tập này phục vụ các cách giữ dữ liệu khác nhau. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
+Retention filters select spans that reached Datadog. Datadog provides Intelligent Retention, default filters, and custom filters; these sets serve different retention patterns. [Trace Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/).
 
-Một retention rate 100% cho một nhóm nghĩa là lựa chọn theo dataset/filter ở giai đoạn này; nó không tạo lại phần đã bị loại trước ingestion.
+A 100% retention rate for a group means selection against the dataset/filter at this stage; it does not recreate what was dropped before ingestion.
 
-Ví dụ logic:
+Logic example:
 
 ```text
-100 requests thật
-→ 20 trace được ingest theo một cơ chế giả định
-→ retention giữ toàn bộ nhóm đã đến
+100 real requests
+→ 20 traces ingested under a hypothetical mechanism
+→ retention keeps the entire arriving set
 ```
 
-Không thể từ đó kết luận đã lưu đủ 100 requests.
+You cannot conclude from that that all 100 requests were stored.
 
-Đối với người nhận điều tra muộn, cần xác định dữ liệu có trong dataset indexed thích hợp và thời hạn tương ứng. Không chỉ kiểm tra Live ngay sau khi sinh request.
+For investigators handling late reports, confirm data exists in the proper indexed dataset and corresponding duration. Do not check only Live immediately after generating requests.
 
-Không dùng retention để hứa giữ một request chưa đến backend.
+Do not use retention to promise preserving a request that never reached the backend.
 
-## 13. Span-level và trace-level phục vụ nhu cầu khác nhau
+## 13. Span-level and trace-level serve different needs
 
-API retention filter có `rate` cho spans và `trace_rate` cho traces chứa spans phù hợp. [Create Retention Filter](https://docs.datadoghq.com/api/latest/apm-retention-filters/create-a-retention-filter/).
+The retention filter API has `rate` for spans and `trace_rate` for traces containing matching spans. [Create Retention Filter](https://docs.datadoghq.com/api/latest/apm-retention-filters/create-a-retention-filter/).
 
-| Nhu cầu | Điều cần xem |
+| Need | What to check |
 | --- | --- |
-| Tìm span payment lỗi | Query cùng span retention phù hợp |
-| Tìm toàn đường đi chứa payment lỗi | Trace-level indexing và trace đầy đủ đã ingest |
-| Query quan hệ nhiều spans | Dataset hỗ trợ Trace Queries |
-| Đếm một nhóm lỗi | Population và sampling của dataset |
+| Find failed payment span | Query with appropriate span retention |
+| Find full path containing failed payment | Trace-level indexing and full trace ingested |
+| Query multi-span relationships | Dataset supporting Trace Queries |
+| Count an error group | Dataset population and sampling |
 
-Trace Queries dùng các traces được index qua Intelligent Retention hoặc trace-level retention filters. [Trace Queries Data Sources](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#how-trace-queries-source-data).
+Trace Queries use traces indexed via Intelligent Retention or trace-level retention filters. [Trace Queries Data Sources](https://docs.datadoghq.com/tracing/trace_explorer/trace_queries/#how-trace-queries-source-data).
 
-Giữ một span có giá trị không có nghĩa mọi spans của distributed trace đều đã được index hoặc đã đến hệ thống.
+Keeping one valuable span does not mean all spans of the distributed trace were indexed or reached the system.
 
-Trace-level retention có thể tăng lượng indexed spans vì giữ cả spans khác trong traces được chọn. Đo tác động bằng volume thực tế, không chỉ số spans match query.
+Trace-level retention can increase indexed spans by keeping other spans in selected traces. Measure impact via actual volume, not just query-matching spans.
 
-Nếu trace đã thiếu chặng do instrumentation hoặc propagation, tăng trace_rate không tự bổ sung chặng chưa được gửi.
+If a trace already lost a hop due to instrumentation or propagation, raising `trace_rate` cannot fill in a hop that was never sent.
 
 
-## 14. Thứ tự retention filters là một phần của cấu hình
+## 14. Retention filter order is part of the configuration
 
-Tài liệu retention nêu span đã match filter sớm được xử lý giữ/bỏ tại đó; filter custom thấp hơn không bắt lại span đã được xử lý. Không cộng các retention rates của các filters như những cơ hội độc lập. [Retention Filter Order](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#retention-filters).
+Retention documentation states a span matching an earlier filter is kept/dropped right there; lower custom filters do not re-capture spans already handled. Do not add retention rates of filters as independent chances. [Retention Filter Order](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#retention-filters).
 
-Ví dụ logic:
+Logic example:
 
 ```text
 Filter A:
-Một phạm vi checkout rất rộng, retention thấp.
+A very broad checkout scope, low retention.
 
 Filter B:
-Lỗi payment cần ưu tiên, đặt thấp hơn.
+High-priority payment errors, placed lower.
 ```
 
-Nếu B trùng phần đã được A xử lý, câu “B giữ 100% nên chắc chắn cứu toàn bộ errors” có thể sai.
+If B overlaps what A already processed, saying "B keeps 100% so it definitely rescues all errors" can be false.
 
-Trước thay đổi, ghi:
+Before changing, record:
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| ID/name | Đúng filter |
-| Query | Dataset match |
-| Enabled | Trạng thái hiện tại |
-| Span rate | Tỷ lệ ở giai đoạn span |
-| Trace rate | Nếu cấu hình |
-| Order | Vị trí thực thi |
-| Owner | Nhu cầu và người duy trì |
+| ID/name | Exact filter |
+| Query | Matching dataset |
+| Enabled | Current state |
+| Span rate | Rate at span stage |
+| Trace rate | If configured |
+| Order | Execution position |
+| Owner | Need and maintainer |
 
-Datadog có API riêng để đổi execution order; vì vậy thứ tự cần được xem và đọc lại như các fields khác. [Re-order Retention Filters](https://docs.datadoghq.com/api/latest/apm-retention-filters/re-order-retention-filters/).
+Datadog provides a dedicated API to change execution order; therefore, order must be inspected and read back just like other fields. [Re-order Retention Filters](https://docs.datadoghq.com/api/latest/apm-retention-filters/re-order-retention-filters/).
 
-Không chỉ chụp tên filters. Một lần hoàn tác thiếu order có thể chưa phục hồi hành vi ban đầu.
+Do not snapshot filter names alone. A rollback missing order may fail to restore original behavior.
 
-## 15. Thiết kế retention theo giá trị điều tra
+## 15. Design retention by investigative value
 
-Một bảng nhu cầu:
+A needs table:
 
-| Nhóm dữ liệu | Lý do giữ | Cần kiểm chứng |
+| Data group | Reason to retain | What to verify |
 | --- | --- | --- |
-| Lỗi nghiệp vụ quan trọng | Điều tra khi người dùng báo muộn | Có trace/span phù hợp sau Live |
-| High latency | Phân tích dependency hoặc retries | Có đủ các chặng |
-| Route hiếm | Khả năng tìm ví dụ | Không bị che bởi nhóm phổ biến |
-| Canary | Phân biệt phiên bản | Đúng version/env |
-| Thành công phổ biến | So sánh với lỗi | Có nhóm đối chứng |
-| Dữ liệu tổng hợp | Theo dõi sức khỏe | Dataset có phù hợp thống kê không |
+| Critical business errors | Investigate late user reports | Usable trace/span exists after Live |
+| High latency | Analyze dependencies or retries | Sufficient hops present |
+| Rare routes | Ability to find examples | Not drowned out by common groups |
+| Canary | Distinguish versions | Exact version/env |
+| Common successes | Compare against errors | Control group present |
+| Aggregate data | Health tracking | Is dataset statistically suitable? |
 
-Đừng giữ chỉ errors rồi dùng dataset đó làm tỷ lệ lỗi toàn traffic. Nếu mọi requests lỗi được giữ ưu tiên còn success chỉ giữ một phần, tỷ lệ trong indexed spans có selection bias.
+Do not retain errors exclusively and then use that dataset as the overall traffic error rate. If all error requests are prioritized while successes are sampled down, rates inside indexed spans carry selection bias.
 
-Một proposal JSON cho filter học tập:
+A JSON proposal for a learning filter:
 
 ```json
 {
@@ -429,92 +429,92 @@ Một proposal JSON cho filter học tập:
 }
 ```
 
-Đây là definition minh họa đang disabled, không phải policy sẵn sàng cho production. API create định nghĩa rate, trace_rate, query, enabled và quyền ghi tương ứng. [Retention Filter Schema](https://docs.datadoghq.com/api/latest/apm-retention-filters/create-a-retention-filter/).
+This is an illustrative disabled definition, not a production-ready policy. The create API defines rate, trace_rate, query, enabled, and corresponding write permissions. [Retention Filter Schema](https://docs.datadoghq.com/api/latest/apm-retention-filters/create-a-retention-filter/).
 
-Nếu bật filter, phải xem scope, thứ tự, lượng match và lượng spans của toàn traces có thể được index. Không lấy một payload có `rate: 1.0` làm cam kết end-to-end coverage.
+If enabling the filter, review scope, order, match volume, and spans across full traces that may get indexed. Do not treat a payload with `rate: 1.0` as a guarantee of end-to-end coverage.
 
-Đối với route hiếm không có error span được đánh dấu đúng, chỉ một query `status:error` có thể không phục vụ nhu cầu. Đầu tiên xác minh attributes thực tế.
+For rare routes lacking properly tagged error spans, a `status:error` query alone may not serve the need. Verify actual attributes first.
 
-## 16. Intelligent Retention không thay thế mọi filter theo nghiệp vụ
+## 16. Intelligent Retention does not replace every business filter
 
-Intelligent Retention giữ mẫu theo cơ chế diversity/flat sampling; phần spans giữ bởi Intelligent Retention không được tính vào indexed span usage theo tài liệu hiện hành. [Intelligent Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#datadog-intelligent-retention-filter).
+Intelligent Retention samples via diversity/flat sampling; spans kept by Intelligent Retention do not count toward indexed span usage under current documentation. [Intelligent Retention](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#datadog-intelligent-retention-filter).
 
-Điều này giúp có ví dụ để điều tra, nhưng không nên suy rằng mọi nhóm nghiệp vụ hiếm đều có đủ mẫu trong mọi cửa sổ.
+This helps keep examples for investigation, yet do not infer every rare business group will have enough samples in every window.
 
-Cần kiểm tra nhu cầu cụ thể:
+Check specific needs:
 
 ```text
-Một loại timeout đặc biệt:
-Có mẫu không?
+A particular timeout type:
+Are there samples?
 
-Một version chỉ tồn tại ngắn:
-Có ví dụ đủ so sánh không?
+A short-lived version:
+Are there enough examples to compare?
 
-Một nhóm nghiệp vụ không có tag rõ:
-Có tìm được không?
+A business group without clear tags:
+Is it searchable?
 
-Một trace cần nhiều chặng:
-Có dataset phù hợp không?
+A trace needing many hops:
+Is the dataset suitable?
 ```
 
-Không xóa tất cả custom filters chỉ vì nhìn thấy vài traces nhờ Intelligent Retention.
+Do not delete all custom filters simply because a few traces appear via Intelligent Retention.
 
-Ngược lại, không tạo filter giữ toàn bộ dữ liệu nếu nhu cầu chỉ cần một số nhóm được chọn. Bắt đầu từ những câu hỏi chưa được đáp ứng và lượng match thực tế.
+Conversely, do not build filters keeping everything if only selected groups are needed. Start from unmet questions and actual match volumes.
 
-Giữ filter có owner và lý do để lần review sau hiểu tại sao nó tồn tại.
+Keep filters tagged with owners and rationale so future reviews know why they exist.
 
-## 17. Đặt một bộ đo chất lượng trước khi thử
+## 17. Set a quality scorecard before testing
 
-Một bảng scorecard có thể gồm:
+A scorecard table might include:
 
-| Chỉ số | Định nghĩa minh họa | Dữ liệu cần |
+| Metric | Illustrative definition | Required data |
 | --- | --- | --- |
-| Coverage kịch bản | Kịch bản cần thiết có bằng chứng dùng được / kịch bản đã thử | Danh sách thử đã biết |
-| Error example coverage | Nhóm lỗi có ví dụ / nhóm lỗi đã tạo hoặc biết xảy ra | Nguồn kiểm chứng độc lập |
-| Path completeness | Trace kiểm tra có đủ chặng yêu cầu / trace kiểm tra | Expected topology |
-| Delayed search success | Ca tìm lại thành công / ca cần tìm sau Live | IDs/time và dataset |
-| Correlation success | Ca chuyển từ log/RUM sang trace hữu ích / ca đã thử | Links/context đã biết |
-| Investigation task time | Thời gian hoàn thành cùng tác vụ | Kịch bản và người thử |
-| Sample sufficiency | Số ví dụ dùng được theo các nhóm | Service/resource/version |
+| Scenario coverage | Required scenarios with usable evidence / scenarios tested | Known test list |
+| Error example coverage | Error groups with examples / error groups generated or known | Independent verification source |
+| Path completeness | Test traces with required hops / test traces | Expected topology |
+| Delayed search success | Successful post-Live lookups / cases needing lookup | IDs/timestamps and dataset |
+| Correlation success | Useful log/RUM-to-trace transitions / cases tested | Known links/context |
+| Investigation task time | Time to finish identical task | Scenario and tester |
+| Sample sufficiency | Usable examples across groups | Service/resource/version |
 
-Đây là bộ đo do đội thiết kế cho nhu cầu của mình, không phải dashboard chất lượng có sẵn áp cho mọi tổ chức.
+This is a team-designed measurement set for its own needs, not an out-of-the-box quality dashboard for every organization.
 
-Đặt mẫu số rõ. Nếu chỉ đếm “errors tìm thấy” mà không biết errors đã xảy ra, không thể biết mất bao nhiêu.
+Set denominators clearly. Counting "errors found" without knowing errors that occurred hides how many were missed.
 
-Các ngưỡng chấp nhận cần do đội chọn. Ví dụ “mọi kịch bản hoàn tiền học tập phải có trace đủ payment và database” là một mục tiêu cho bài thử, không phải bảo đảm hệ thống sampling luôn giữ mọi lỗi ngoài thực tế.
+Acceptance thresholds must be chosen by the team. For instance, "every learning refund scenario must have a trace covering payment and database" is a test-exercise target, not a guarantee sampling always captures every real-world error.
 
-Không gộp mọi chỉ số thành một điểm trung bình làm che mất một kịch bản quan trọng đã thất bại.
+Do not collapse all metrics into one average score that masks a failed critical scenario.
 
-## 18. Dùng bộ kịch bản giả có nguồn kiểm chứng
+## 18. Use synthetic scenarios with an independent verification source
 
-Một bộ thử nhỏ:
+A small test suite:
 
 ```text
-T1 — Thành công:
+T1 — Success:
 gateway → checkout → payment → database.
 
 T2 — Payment timeout:
-Độ trễ được tạo có kiểm soát trong môi trường học tập.
+Controlled latency created in a learning environment.
 
-T3 — Refund hiếm:
-Ít requests, có định danh thử nghiệm không nhạy cảm.
+T3 — Rare refund:
+Few requests, with non-sensitive test identifiers.
 
 T4 — Canary:
-Cùng route nhưng hai versions.
+Same route across two versions.
 
 T5 — Queue:
-Producer → queue → worker, có context cần kiểm tra.
+Producer → queue → worker, with context to verify.
 ```
 
-Với mỗi ca, ghi thời điểm, route, expected path và kết quả thật từ nguồn kiểm chứng được phép.
+For each case, record timestamp, route, expected path, and true outcome from a permitted verification source.
 
-Không dùng lỗi production mới để làm mẫu thử nếu đã có thể tạo dữ liệu học tập an toàn phù hợp công việc. Bài này không yêu cầu gây sự cố ở hệ thống thật.
+Do not trigger new production bugs as test samples when safe learning data suffices. This lesson does not require causing real-system incidents.
 
-Một phiếu kiểm tra:
+A verification ticket:
 
 ```text
 Case ID:
-Request/trace ID nếu được ghi nhận:
+Request/trace ID if recorded:
 Expected services/spans:
 Expected result:
 Timestamp/window:
@@ -525,325 +525,325 @@ Correlation:
 Investigation outcome:
 ```
 
-Một request không có trace có thể do sampling, instrumentation, propagation hoặc vận chuyển. Ghi dữ liệu để phân biệt thay vì gán mọi trường hợp cho một tỷ lệ sampling.
+A request missing a trace can stem from sampling, instrumentation, propagation, or transport. Record data to distinguish rather than blaming everything on one sampling rate.
 
-Với luồng bất đồng bộ, không đánh giá trace đầy đủ bằng việc nó có ít nhất một worker span. Cần đối chiếu quan hệ và context mong đợi.
+For async flows, do not judge trace completeness solely by having at least one worker span. Verify expected relationships and context.
 
-## 19. Tính completeness theo topology cần thiết
+## 19. Measure completeness by required topology
 
-Không phải trace nhiều spans nhất là trace chất lượng nhất. Cần đủ chặng và attributes cho câu hỏi.
+The trace with the most spans is not necessarily the highest quality. You need sufficient hops and attributes for the question.
 
-Ví dụ:
+Example:
 
-| Chặng cần | Vì sao |
+| Required hop | Why |
 | --- | --- |
-| Gateway/root | Biết đầu vào và request scope |
-| Checkout | Biết xử lý ứng dụng |
-| Payment call | Xác định dependency |
-| Database operation | Đối chiếu độ trễ hoặc lỗi DB |
-| Queue/worker nếu có | Nối phần xử lý bất đồng bộ |
+| Gateway/root | Know entry point and request scope |
+| Checkout | Know application processing |
+| Payment call | Identify dependency |
+| Database operation | Correlate DB latency or error |
+| Queue/worker if present | Link async processing |
 
-Định nghĩa:
+Definition:
 
 ```text
-Một trace dùng được cho T2:
-Có checkout và payment call,
-thời gian/quan hệ hợp lý,
-có kết quả lỗi đủ diễn giải,
-không cần mọi internal method span.
+A usable trace for T2:
+Contains checkout and payment call,
+reasonable timings/relationships,
+interpretable error outcome,
+without needing every internal method span.
 ```
 
-Kiểm tra:
+Checks:
 
-- Trace/parent IDs có nhất quán không?
-- Service/env/version có đúng không?
-- Có khoảng trống ở ranh giới cần điều tra không?
-- Span errors có mô tả đúng sự kiện kiểm chứng không?
-- Các durations có thể được diễn giải không?
-- Có dữ liệu nhạy cảm không cần thiết không?
+- Are trace/parent IDs consistent?
+- Are service/env/version accurate?
+- Are there gaps at boundaries needing investigation?
+- Do span errors accurately describe the verification event?
+- Are durations interpretable?
+- Is there unnecessary sensitive data?
 
-Không bổ sung raw payload chỉ để làm trace “đầy đủ hơn”. Completeness là đủ bằng chứng cần thiết, không phải càng nhiều nội dung càng tốt.
+Do not add raw payloads just to make traces "more complete." Completeness means enough needed evidence, not maximum content.
 
-Đừng lấy số span trung bình làm chỉ số duy nhất: một trace mất payment có thể vẫn có nhiều spans nội bộ khác.
+Do not rely on average span count as the sole metric: a trace missing payment may still have many internal spans.
 
-## 20. Kiểm tra sau cửa sổ Live
+## 20. Verify after the Live window
 
-Trace Explorer phân biệt Live trên dữ liệu ingest gần đây với dữ liệu indexed để tìm lại. Tài liệu hiện mô tả Live là cửa sổ trượt 15 phút. [Trace Explorer Datasets](https://docs.datadoghq.com/tracing/trace_explorer/).
+Trace Explorer distinguishes Live on recently ingested data from indexed data for retrieval. Current documentation describes Live as a sliding 15-minute window. [Trace Explorer Datasets](https://docs.datadoghq.com/tracing/trace_explorer/).
 
-Do đó, thử tìm ngay sau khi tạo request chủ yếu chứng minh đường ingestion/search hiện tại. Nó chưa chứng minh retention phục vụ một báo lỗi muộn.
+Hence, testing lookup right after firing requests mainly proves the current ingestion/search path. It does not prove retention serves late bug reports.
 
-Thiết kế hai phép kiểm tra:
+Design two checks:
 
-| Thời điểm | Điều cần chứng minh |
+| Timing | What to prove |
 | --- | --- |
-| Trong Live | Dữ liệu đã đến và có thể dùng ở cửa sổ đó |
-| Sau khi ca thử ra khỏi Live | Có dữ liệu trong đường indexed cần cho nhiệm vụ |
+| During Live | Data arrived and is usable in that window |
+| After test case exits Live | Data exists in the indexed path required by the task |
 
-Ghi cùng trace ID hoặc tiêu chí phù hợp, đúng time range và dataset. Không đổi sang tìm một request mới trong Live rồi báo ca cũ đã được giữ.
+Record the same trace ID or matching criteria, exact time range, and dataset. Do not switch to checking a fresh request in Live and report the old case was retained.
 
-Nếu không có dữ liệu sau Live, kiểm tra:
+If no data appears post-Live, check:
 
-1. Span đã đến chưa?
-2. Query retention có match attributes thật không?
-3. Filter có enabled không?
-4. Order/rate hiệu lực là gì?
-5. Đang tìm span hay trace-level structure?
-6. Dataset và quyền đọc có đúng không?
+1. Did the span arrive?
+2. Does the retention query match actual attributes?
+3. Is the filter enabled?
+4. What are the effective order and rates?
+5. Are you searching span-level or trace-level structures?
+6. Are dataset and read permissions correct?
 
-Không suy “không tìm được nên request không từng xảy ra”. Nguồn kiểm chứng của ca thử giúp phân biệt mất mẫu với không có sự kiện.
+Do not infer "not found so the request never happened." Independent verification of test cases distinguishes lost samples from non-events.
 
-## 21. Metrics, span-based metrics và indexed analytics khác nhau
+## 21. Metrics, span-based metrics, and indexed analytics differ
 
-Datadog Trace Metrics được thiết kế từ traffic ứng dụng theo cơ chế instrumentation; tài liệu nêu ingestion sampling của Datadog không làm thay đổi population tính các metrics đó. Với OTel SDK sampling, metrics có thể được tính từ dữ liệu đã sample; vị trí connector/processor cần được xem riêng. [Trace Metrics and Sampling](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
+Datadog Trace Metrics are built from application traffic via instrumentation; documentation notes Datadog ingestion sampling does not alter the population computing those metrics. With OTel SDK sampling, metrics can be computed from sampled data; connector/processor placement must be examined separately. [Trace Metrics and Sampling](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
 
-Phân biệt:
+Distinguish:
 
-| Nguồn | Câu hỏi cần đặt |
+| Source | Question to ask |
 | --- | --- |
-| APM Trace Metrics | Population thực tế của pipeline này là gì? |
-| Custom metrics từ ingested spans | Ingestion thay đổi thì đầu vào thay đổi thế nào? |
-| Indexed span analytics | Retention ưu tiên những nhóm nào? |
-| Request metrics độc lập | Có phù hợp làm mẫu số/đối chứng không? |
+| APM Trace Metrics | What is the actual population of this pipeline? |
+| Custom metrics from ingested spans | If ingestion changes, how do inputs change? |
+| Indexed span analytics | Which groups does retention prioritize? |
+| Independent request metrics | Suitable as denominator/control? |
 
-Custom metrics tạo từ spans sử dụng dữ liệu đã ingest, không phụ thuộc việc span đó có được retention index; spans bị loại trước ingestion không tạo metric theo đường này. [Generate Metrics from Spans](https://docs.datadoghq.com/tracing/trace_pipeline/generate_metrics/).
+Custom metrics generated from spans use ingested data, regardless of whether the span is retention-indexed; spans dropped before ingestion do not generate metrics via this path. [Generate Metrics from Spans](https://docs.datadoghq.com/tracing/trace_pipeline/generate_metrics/).
 
-Vì vậy, không khẳng định mọi metric APM đều không đổi khi sampling thay đổi. Cần biết đang nhìn trace metric có sẵn hay custom metric được tạo từ tập spans.
+Thus, do not claim every APM metric stays unchanged when sampling changes. Know whether you are viewing built-in trace metrics or custom metrics generated from spans.
 
-Nếu dùng span-based custom count làm SLO, kiểm tra thiết kế trước khi giảm ingestion. Đừng tiếp tục coi count đó là toàn traffic chỉ vì tên metric vẫn giữ nguyên.
+If using span-based custom counts for SLOs, check the design before reducing ingestion. Stop treating that count as full traffic just because the metric name stayed the same.
 
-## 22. Kiểm tra monitors theo dataset của chúng
+## 22. Check monitors against their datasets
 
-APM metric monitors và Trace Analytics monitors dùng những loại dữ liệu khác nhau; Trace Analytics dựa trên indexed spans. [APM Monitors](https://docs.datadoghq.com/monitors/types/apm/).
+APM metric monitors and Trace Analytics monitors use different data types; Trace Analytics relies on indexed spans. [APM Monitors](https://docs.datadoghq.com/monitors/types/apm/).
 
-Tài liệu retention nêu spans thuộc Intelligent Retention không được đưa vào đánh giá Trace Analytics monitors. [Retention and Analytics Monitors](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#in-trace-analytics-monitors).
+Retention documentation notes spans under Intelligent Retention are not evaluated by Trace Analytics monitors. [Retention and Analytics Monitors](https://docs.datadoghq.com/tracing/trace_pipeline/trace_retention/#in-trace-analytics-monitors).
 
-Vì vậy, giảm custom retention có thể làm một monitor dựa trên indexed data thay đổi coverage dù vẫn tìm thấy traces từ dataset khác trong Explorer.
+Consequently, cutting custom retention can change coverage on an indexed-data monitor even when traces from another dataset still appear in Explorer.
 
-Phiếu monitor:
+Monitor ticket:
 
 ```text
 Monitor:
-Nguồn metrics hay indexed spans:
+Source metrics or indexed spans:
 Scope/groups:
 Population:
-Phụ thuộc filter:
-Kịch bản kiểm chứng:
-Trạng thái trước/sau:
+Filter dependencies:
+Verification scenario:
+Before/after status:
 Owner:
 ```
 
-Không kết luận “alert vẫn xanh nên chất lượng không đổi”. Xanh có thể là không có sự cố, nhưng cũng có thể thiếu dataset hoặc điều kiện không được thử.
+Do not conclude "alert is still green so quality did not change." Green can mean no incident occurred, yet it can also mean missing dataset or untested conditions.
 
-Trong môi trường học tập, kiểm chứng bằng các ca giả và dữ liệu được phép. Nếu chưa kiểm tra alert path, ghi phần đó chưa xác minh.
+In learning environments, verify with synthetic cases and permitted data. If alert paths were not tested, mark that portion unverified.
 
-## 23. RUM, Synthetics và OTel cần được tính trong phạm vi
+## 23. Account for RUM, Synthetics, and OTel in scope
 
-Một thay đổi browser sampling hoặc liên kết RUM/APM có thể ảnh hưởng trace ingestion. Tài liệu RUM without Limits mô tả tương tác giữa session sampling và trace sampling. [RUM/APM Sampling Interaction](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
+Browser sampling or RUM/APM linking changes can affect trace ingestion. RUM without Limits documentation describes interactions between session sampling and trace sampling. [RUM/APM Sampling Interaction](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/).
 
-Với các sản phẩm liên quan:
+For related products:
 
-| Nguồn | Cần xem |
+| Source | What to review |
 | --- | --- |
-| RUM | Trace correlation và sampling của ứng dụng client |
-| Synthetics | Ca kiểm tra và dữ liệu cần giữ để phân tích |
-| Security | Cơ chế thu thập/giữ dữ liệu liên quan |
-| OTel | SDK sampling, collector processors và đường xuất |
-| Datadog SDK | Local/remote rules, manual decisions và rate limits |
+| RUM | Trace correlation and client app sampling |
+| Synthetics | Test cases and data needed for analysis |
+| Security | Related collection/retention mechanisms |
+| OTel | SDK sampling, collector processors, and export paths |
+| Datadog SDK | Local/remote rules, manual decisions, and rate limits |
 
-Không coi phần trace data đến từ một sản phẩm khác là “nhiễu” để giảm tùy ý nếu nó phục vụ kịch bản quan trọng.
+Do not dismiss trace data originating from another product as "noise" to cut blindly if it serves an essential scenario.
 
-OTel có cách đặt sampling ở SDK hoặc collector; lựa chọn ảnh hưởng dữ liệu nào tới backend. [OpenTelemetry Ingestion Sampling](https://docs.datadoghq.com/opentelemetry/ingestion_sampling/).
+OTel supports setting sampling in SDK or collector; choices affect what data reaches the backend. [OpenTelemetry Ingestion Sampling](https://docs.datadoghq.com/opentelemetry/ingestion_sampling/).
 
-Nếu sampling ở SDK đã loại trace, một tail processor downstream không thể xem trace chưa được gửi tới nó. Chọn vị trí theo yêu cầu và tài nguyên, không chỉ theo tên cơ chế.
+If SDK sampling already dropped a trace, a downstream tail processor cannot inspect a trace never sent to it. Place sampling based on requirements and resources, not merely mechanism names.
 
-Bài thử cần ghi rõ pipeline nào được đo. Không dùng kết quả của một service Datadog SDK để bảo đảm các services OTel có cùng hành vi.
+Tests must state which pipeline is measured. Do not use results from a Datadog SDK service to guarantee identical behavior for OTel services.
 
-## 24. Thử thay đổi theo từng bước có thể giải thích
+## 24. Test changes in explainable increments
 
-Một trình tự:
+A sequence:
 
 ```text
 Baseline
 → proposal
-→ kiểm chứng cấu hình hiệu lực
-→ thay một lớp trong phạm vi nhỏ
-→ kiểm tra volume và scorecard
-→ quyết định giữ/mở rộng/hoàn tác
-→ theo dõi dài hơn
+→ verify effective configuration
+→ change one layer in a small scope
+→ check volume and scorecard
+→ decide keep/expand/revert
+→ monitor longer term
 ```
 
-Nếu đổi cả ingestion lẫn retention đồng thời, việc phân biệt mất dữ liệu ở lớp nào khó hơn. Chỉ làm vậy khi thiết kế thử có thể tách tác động và công việc cần thiết.
+Changing both ingestion and retention simultaneously makes pinpointing where data was lost harder. Only do so when test design can separate impacts and required work.
 
-Chọn phạm vi có ý nghĩa:
+Pick a meaningful scope:
 
-- Một environment học tập.
-- Một service/resource đã có owner.
-- Một nhóm instances có thể xác nhận cấu hình.
-- Các đường downstream cần đo.
+- A learning environment.
+- An owned service/resource.
+- A group of instances whose config can be confirmed.
+- Downstream paths to measure.
 
-Đừng chia hai nửa của cùng một distributed trace thành các cấu hình tùy ý rồi coi hai nhóm độc lập. Quyết định upstream và context có thể liên hệ các nhóm.
+Do not split two halves of the same distributed trace into arbitrary configurations and treat the groups as independent. Upstream decisions and context can couple them.
 
-Ghi mốc bắt đầu/kết thúc cùng ca thử. Một thay đổi chưa áp đều không nên được báo như policy mới đã hiệu lực toàn bộ.
+Record start/end timestamps alongside test cases. An unevenly rolled-out change should not be reported as a policy active everywhere.
 
-## 25. So sánh trước–sau không chỉ bằng tỷ lệ volume
+## 25. Compare before–after beyond volume ratios
 
-Một bảng học tập:
+A learning table:
 
-| Mặt | Trước | Sau | Cách kết luận |
+| Aspect | Before | After | How to conclude |
 | --- | --- | --- | --- |
-| Traffic | Có giá trị và nguồn | Có giá trị và nguồn | Có tương đồng không? |
-| Ingested bytes | Cửa sổ/đơn vị | Cùng cách đọc | Mức đổi quan sát được |
-| Indexed spans | Cửa sổ/đơn vị | Cùng cách đọc | Tác động retention |
-| Error cases | Số đã tạo/biết | Số tìm được | Coverage theo mẫu số |
-| Complete paths | Theo expected topology | Cùng bộ tiêu chí | Đủ điều tra không? |
-| Delayed search | Ca cũ tìm được | Ca mới tìm được | Retention phục vụ nhu cầu |
-| Task time | Tác vụ giống nhau | Tác vụ giống nhau | Có chậm hơn rõ không? |
+| Traffic | Value and source | Value and source | Are they comparable? |
+| Ingested bytes | Window/unit | Same reading | Observed change |
+| Indexed spans | Window/unit | Same reading | Retention impact |
+| Error cases | Generated/known count | Found count | Coverage against denominator |
+| Complete paths | Per expected topology | Same criteria | Enough to investigate? |
+| Delayed search | Old case found | New case found | Retention serves need |
+| Task time | Same task | Same task | Noticeably slower? |
 
-Nếu traffic khác, có thể dùng chỉ số giải thích như bytes trên một request từ nguồn độc lập phù hợp. Nhưng đó không phải công thức billing và cần giữ population nhất quán.
+If traffic differs, explanatory ratios like bytes per request from an appropriate independent source can help. Yet that is not a billing formula and requires consistent populations.
 
-Không lấy indexed errors chia indexed total rồi coi là error rate của mọi requests khi retention ưu tiên errors.
+Do not divide indexed errors by indexed total and call it all-request error rate when retention prioritizes errors.
 
-Một kết luận tốt nêu cả dữ liệu và giới hạn:
-
-```text
-Volume giảm trong cửa sổ thử.
-Các ca lỗi hiếm đã có bằng chứng dùng được.
-Chưa thử burst cao điểm và báo lỗi muộn ngoài khoảng đã chọn.
-Chưa kết luận mức giảm phí cả kỳ.
-```
-
-## 26. Đặt điều kiện giữ hoặc hoàn tác trước khi triển khai
-
-Ví dụ tiêu chí do đội học tập tự chọn:
+A good conclusion states both data and limitations:
 
 ```text
-Giữ proposal khi:
-Các kịch bản trọng yếu có bằng chứng dùng được.
-Không mất chặng cần cho điều tra.
-Delayed search đạt mục tiêu ca thử.
-Volume thay đổi theo hướng dự kiến.
-
-Dừng/mở rộng kiểm tra khi:
-Không biết configuration hiệu lực.
-Mất một route hiếm quan trọng.
-Có gaps không giải thích được.
-Monitor dùng dataset bị ảnh hưởng chưa được kiểm chứng.
+Volume decreased in the test window.
+Rare error cases have usable evidence.
+Peak bursts and late bug reports outside the selected range are untested.
+Full-period fee reduction is not yet concluded.
 ```
 
-Không chọn ngưỡng sau khi xem kết quả chỉ để proposal được gọi là thành công.
+## 26. Set keep or rollback conditions before rollout
 
-Hoàn tác cần khôi phục đúng lớp:
+Example criteria chosen by a learning team:
 
-| Đã đổi | Cần khôi phục |
+```text
+Keep proposal when:
+Critical scenarios have usable evidence.
+No hops needed for investigation are lost.
+Delayed search meets test-case target.
+Volume moves in expected direction.
+
+Stop/expand checks when:
+Effective configuration is unknown.
+An important rare route is lost.
+Unexplained gaps appear.
+Monitors using affected datasets remain unverified.
+```
+
+Do not pick thresholds after seeing results just to declare the proposal a success.
+
+Rollback must restore the right layer:
+
+| Changed | What to restore |
 | --- | --- |
-| SDK local rules | Giá trị và vòng triển khai phù hợp |
-| Remote rules | Cấu hình remote cùng phạm vi |
+| SDK local rules | Values and appropriate rollout cycle |
+| Remote rules | Remote config with same scope |
 | Retention | Query/rates/enabled/order |
-| Collector | Processor/order/configuration liên quan |
+| Collector | Related processors/order/configuration |
 
-Sau hoàn tác, đọc lại cấu hình hiệu lực và thử requests mới. Dữ liệu đã bỏ ở thời gian trước không được giả định sẽ tự xuất hiện lại.
+After rollback, read back effective configuration and test fresh requests. Do not assume previously dropped data will reappear on its own.
 
-Nếu thay đổi cần một vòng deploy, kế hoạch hoàn tác phải tính thời gian deploy đó.
+If a change requires a deployment cycle, rollback plans must account for that deploy time.
 
-## 27. Tình huống: giảm thành công phổ biến, giữ khả năng điều tra timeout
+## 27. Scenario: reduce common successes, preserve timeout investigation
 
-Đội checkout thấy ingestion tăng vì route có tải lớn. Payment timeout vẫn hiếm nhưng cần trace xuyên gateway, checkout và payment.
+The checkout team sees ingestion rising due to a high-traffic route. Payment timeouts remain rare yet require traces across gateway, checkout, and payment.
 
 ### Baseline
 
-Đội thu thập:
+The team gathers:
 
 ```text
-Volume theo env/service/sampling_service/ingestion_reason.
-Các rules hiệu lực.
+Volume by env/service/sampling_service/ingestion_reason.
+Effective rules.
 Retention queries/rates/order.
-Traffic theo route và version.
-Bộ ca timeout/refund/canary/queue.
+Traffic by route and version.
+Suite of timeout/refund/canary/queue cases.
 ```
 
-Không giảm sampling của mọi service theo cùng tỷ lệ. Trước hết tìm điểm quyết định ở upstream và các nguồn trace khác.
+Do not cut every service's sampling by the same percentage. First find upstream decision points and other trace sources.
 
 ### Proposal
 
-Đội chọn thử giảm mẫu nhóm success phổ biến, giữ khả năng quan sát route hiếm theo cơ chế phù hợp, đồng thời xem riêng retention cho các lỗi cần tìm lại.
+The team tests sampling down common successes, preserving visibility on rare routes via an appropriate mechanism, and separately reviewing retention for errors needing late lookup.
 
-Proposal còn nêu:
+The proposal also states:
 
-- Những query/monitors cần giữ.
-- Expected paths của các ca.
-- Cửa sổ tìm sau Live.
-- Cách đo volume cùng đơn vị.
-- Điều kiện rollback.
+- Queries/monitors to protect.
+- Expected paths of test cases.
+- Post-Live lookup window.
+- Volume measurement in consistent units.
+- Rollback conditions.
 
-### Phát hiện cần xử lý
+### Finding to address
 
-Trong lần thử đầu, Live có error span của payment nhưng thiếu checkout/gateway ở dataset cần dùng. Đội chưa gọi đó là thành công chỉ vì indexed error count đủ lớn.
+In the first test, Live shows the payment error span yet lacks checkout/gateway in the target dataset. The team does not call it a success merely because indexed error count is large enough.
 
-Họ kiểm tra context, cơ chế ingest, loại retention và trace-level indexing. Nếu trace thiếu ngay từ ingestion, sửa retention không thể tự tạo phần thiếu.
+They inspect context, ingest mechanisms, retention types, and trace-level indexing. If the trace was already incomplete at ingestion, editing retention cannot conjure missing spans.
 
-### Kết quả bàn giao
+### Handoff outcome
 
-Đội báo ca nào có trace dùng được, ca nào chưa đạt và volume trước/sau. Khi tất cả tiêu chí đã chọn đạt, họ mới mở rộng phạm vi theo công việc.
+The team reports which cases yielded usable traces, which fell short, and before/after volumes. Only when all chosen criteria pass do they broaden scope by workload.
 
-Kết quả không cần tuyên bố giữ mọi lỗi thật. Nó cần phản ánh chính xác mức đã kiểm chứng và các giới hạn còn lại.
+Results need not claim capturing every real-world error. They must accurately reflect what was verified and remaining limitations.
 
-## 28. Bài thực hành đo chất lượng của một proposal
+## 28. Practice exercise measuring a proposal's quality
 
-### Chuẩn bị
+### Preparation
 
-Dùng một môi trường được phép, tên service/env rõ và dữ liệu giả. Chọn một pipeline Datadog SDK hoặc OTel cụ thể.
+Use a permitted environment, clear service/env names, and synthetic data. Choose a specific Datadog SDK or OTel pipeline.
 
-Ghi cấu hình ingestion/retention hiện tại, rates, order và versions liên quan. Không gửi credentials hoặc customer payload vào bài thử.
+Record current ingestion/retention config, rates, order, and relevant versions. Never send credentials or customer payloads in test runs.
 
-### Chọn ca chất lượng
+### Select quality cases
 
-Ít nhất gồm:
+Include at least:
 
 ```text
-Một ca success phổ biến.
-Một ca lỗi hoặc timeout.
-Một route ít traffic.
-Một trace cần nhiều service.
-Một ca cần tìm sau Live.
+One common success case.
+One error or timeout case.
+One low-traffic route.
+One trace spanning multiple services.
+One case needing lookup after Live.
 ```
 
-Với mỗi ca, ghi expected path và nguồn kiểm chứng độc lập.
+For each case, record expected path and independent verification source.
 
-### Thử một thay đổi
+### Test one change
 
-Chọn một lớp cần điều chỉnh và lập proposal. Nếu chưa được phép ghi cấu hình, hoàn thành thiết kế và ghi rõ chưa áp dụng.
+Select one layer to adjust and draft a proposal. If write permissions are unavailable, complete the design and note it was not applied.
 
-Nếu có quyền thực hiện, áp dụng trong phạm vi đã chọn, đọc lại cấu hình hiệu lực và ghi timestamp.
+If authorized, apply in the selected scope, read back effective config, and record the timestamp.
 
-### Đo kết quả
+### Measure results
 
-Đối chiếu:
+Compare:
 
-- Ingested bytes và indexed spans đúng cửa sổ.
-- Coverage ca thử.
-- Trace completeness theo nhu cầu.
-- Khả năng tìm sau Live.
-- Các monitor/consumer quan trọng.
-- Phần chưa kiểm chứng.
+- Ingested bytes and indexed spans over exact windows.
+- Test-case coverage.
+- Trace completeness per requirements.
+- Post-Live searchability.
+- Critical monitors/consumers.
+- Unverified portions.
 
-Không dùng số trace tìm được làm mẫu số của toàn traffic nếu sampling đã chọn dataset.
+Do not use found trace counts as the denominator for all traffic if sampling already filtered the dataset.
 
-### Bàn giao
+### Handoff
 
 ```text
-Phạm vi/pipeline:
+Scope/pipeline:
 Owner:
-Mục tiêu usage:
-Kịch bản chất lượng:
+Usage goal:
+Quality scenarios:
 Baseline:
-Cấu hình đề xuất:
-Cấu hình hiệu lực:
-Kết quả volume:
-Kết quả scorecard:
-Giới hạn:
-Quyết định:
-Cách hoàn tác:
-Thời điểm xem lại:
+Proposed configuration:
+Effective configuration:
+Volume outcomes:
+Scorecard outcomes:
+Limitations:
+Decision:
+Rollback method:
+Review date:
 ```
 
-Bài thực hành đạt mục tiêu khi có quyết định dựa trên cả usage và khả năng điều tra, với bằng chứng và giới hạn được ghi rõ.
+The exercise succeeds when a decision rests on both usage and investigative capability, with evidence and limitations clearly recorded.

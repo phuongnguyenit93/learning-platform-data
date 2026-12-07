@@ -1,109 +1,109 @@
-# Che nội dung, giới hạn dữ liệu và xử lý consent
+# Masking Content, Limiting Data, and Handling Consent
 
-RUM và Session Replay có thể giúp điều tra trải nghiệm người dùng mà không cần gửi mọi nội dung người dùng nhìn thấy hoặc nhập vào. Để đạt điều đó, ứng dụng phải kiểm soát đồng thời dữ liệu DOM được ghi, metadata của events, danh tính/context và thời điểm cho phép thu.
+RUM and Session Replay help investigate user experiences without shipping everything users see or type. Achieving that requires controlling recorded DOM content, event metadata, user identities/context, and collection consent simultaneously.
 
-Bài này tập trung vào Browser RUM và Browser Session Replay trong Datadog. Mục tiêu là thiết kế cấu hình có thể kiểm chứng bằng dữ liệu tổng hợp, không coi một tùy chọn masking hay một cookie banner là đủ cho mọi đường dữ liệu.
+This lesson focuses on Browser RUM and Browser Session Replay in Datadog. The goal is designing a configuration verifiable with synthetic data, rather than treating one masking toggle or cookie banner as sufficient for every data path.
 
-## 1. Phân biệt bốn lớp kiểm soát
+## 1. Distinguish Four Control Layers
 
-| Lớp | Câu hỏi | Cơ chế thường dùng |
+| Layer | Question | Common mechanism |
 |---|---|---|
-| Consent | Có được bắt đầu/tiếp tục thu theo quyết định của ứng dụng không? | `trackingConsent`, `setTrackingConsent` và tích hợp CMP |
-| Nội dung Replay | Phần nào của giao diện được ghi, che hoặc ẩn? | Privacy level, DOM overrides và lựa chọn recording |
-| Metadata RUM | URL, action name, error và custom context có dữ liệu gì? | Thiết kế schema, nhãn ổn định, `beforeSend` |
-| Phạm vi/volume/lưu giữ | Thu bao nhiêu, giữ bao lâu, ai được xem? | Sampling, retention, quyền truy cập và quy trình xử lý dữ liệu |
+| Consent | May collection start/continue per app decision? | `trackingConsent`, `setTrackingConsent`, and CMP integration |
+| Replay content | Which UI elements are recorded, masked, or hidden? | Privacy level, DOM overrides, and recording selection |
+| RUM metadata | What appears in URLs, action names, errors, and custom context? | Schema design, stable labels, `beforeSend` |
+| Scope/volume/retention | How much is collected, how long kept, and who may view? | Sampling, retention, access permissions, and data workflows |
 
-Các lớp bổ sung cho nhau. Ví dụ:
+These layers complement each other. For example:
 
-- Replay có thể che ô nhập email nhưng email vẫn nằm trong query string.
-- RUM event đã scrub URL nhưng custom action vẫn gửi nguyên form.
-- Replay sampling bằng 0 vẫn có thể để RUM thu views/errors/resources.
-- Trạng thái consent trong một tab chưa tự trở thành trạng thái trong mọi tab hoặc lần navigation sau.
+- Replay may mask an email input while the email still sits in the query string.
+- RUM events may scrub URLs while a custom action ships the raw form object.
+- Zero Replay sampling still lets RUM collect views, errors, and resources.
+- Consent state in one tab does not automatically carry across tabs or future navigations.
 
-Datadog cung cấp các cơ chế kiểm soát; ứng dụng chịu trách nhiệm lựa chọn dữ liệu, cấu hình và tích hợp quyết định của người dùng. Yêu cầu áp dụng cho sản phẩm phải được chuyển thành chính sách cụ thể của tổ chức; một đoạn code SDK không tự xác lập toàn bộ yêu cầu đó. [RUM data security](https://docs.datadoghq.com/data_security/real_user_monitoring/).
+Datadog supplies technical controls; the application owns data choices, configuration, and integrating user decisions. Product policies must translate into concrete organizational rules—an SDK snippet alone does not satisfy policy obligations. [RUM Data Security](https://docs.datadoghq.com/data_security/real_user_monitoring/).
 
-## 2. Lập bản đồ những nơi dữ liệu có thể đi ra
+## 2. Map Out Every Data Exit Path
 
 ```mermaid
 flowchart LR
-    U[DOM và hoạt động người dùng] --> R[Replay recorder]
+    U[DOM and user activity] --> R[Replay recorder]
     U --> E[RUM events]
-    C[Context do code cung cấp] --> E
-    N[URLs và network metadata] --> E
-    R --> M[Mask hoặc hide tại SDK]
-    E --> F[Schema và beforeSend]
-    M --> I[Đường gửi đã được cho phép]
+    C[Code-supplied context] --> E
+    N[URLs and network metadata] --> E
+    R --> M[Mask or hide at SDK]
+    E --> F[Schema and beforeSend]
+    M --> I[Permitted transmission path]
     F --> I
-    I --> D[Datadog và quyền xem dữ liệu]
+    I --> D[Datadog and viewing permissions]
 ```
 
-Ngoài nội dung hiển thị trên page, kiểm tra các nguồn sau:
+Beyond visible page text, audit these sources:
 
-| Nguồn | Ví dụ dữ liệu ngoài ý muốn |
+| Source | Example of unintended data |
 |---|---|
-| URL path/query/hash | User ID, email, reset token hoặc nội dung tìm kiếm |
-| Action name | Tên khách hàng lấy từ label hoặc text của phần tử |
-| Custom action/global/view context | Object người dùng, cart, form hay API response đầy đủ |
-| Error message/stack | Giá trị input, SQL hoặc URL có query nhạy cảm |
-| Resource URL/referrer | Token ở query, đường dẫn tài liệu riêng |
-| User/account identity | Email hoặc định danh trực tiếp không cần thiết |
-| DOM mới được render | Thông tin xác nhận sau submit không còn nằm trong input |
-| Thành phần bên thứ ba | Widget, iframe, ảnh hoặc cách render có cơ chế thu khác |
+| URL path/query/hash | User ID, email, reset token, or search terms |
+| Action name | Customer name pulled from element text or attributes |
+| Custom action/global/view context | Full user objects, carts, forms, or API payloads |
+| Error message/stack | Input values, SQL, or URLs with sensitive queries |
+| Resource URL/referrer | Tokens in queries, private document paths |
+| User/account identity | Email or unnecessary direct identifiers |
+| Newly rendered DOM | Post-submit confirmation text outside form inputs |
+| Third-party components | Widgets, iframes, images, or alternate rendering paths |
 
-Bắt đầu bằng việc không tạo URL hoặc thông báo lỗi chứa secret. Scrubbing ở telemetry là một lớp bổ sung; dữ liệu nằm trong URL vẫn có thể đi tới server logs, browser history hoặc những SDK khác.
+Start by keeping secrets out of URLs and error messages in the first place. Telemetry scrubbing is a secondary defense; URL data still reaches server logs, browser history, and other SDKs.
 
-Không dùng việc SDK che password input làm bằng chứng rằng bản sao của password trong custom context cũng được che. Các bản sao đi qua những đường thu độc lập.
+Never cite password input masking as proof that a copy of the password inside custom context is also masked. Those copies travel down independent collection paths.
 
-## 3. Chọn privacy level của Replay một cách tường minh
+## 3. Choose Replay Privacy Levels Explicitly
 
-Browser Session Replay hỗ trợ các mức cấu hình chính:
+Browser Session Replay supports these primary configuration levels:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General meaning |
 |---|---|
-| `mask` | Che nội dung theo chế độ masking rộng, giữ hình dạng để điều tra |
-| `mask-user-input` | Che phần lớn giá trị form, còn text khác có thể được ghi |
-| `allow` | Cho phép nội dung hiển thị không bị che theo mức này, vẫn có các hạn chế riêng của SDK |
+| `mask` | Broadly masks content while preserving layout shapes for investigation |
+| `mask-user-input` | Masks most form input values while recording other text |
+| `allow` | Permits content to render unmasked at this level, subject to built-in SDK restrictions |
 
-Masking của Replay được thực hiện tại SDK: nội dung đã mask không được gửi ở dạng gốc qua đường recording đó. Không thể dùng Replay để mở lại nguyên văn dữ liệu đã bị mask. [Session Replay privacy configuration](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#configuration).
+Replay masking happens at the SDK: masked text is never transmitted in raw form through that recording path. You cannot unmask masked Replay content later inside Datadog. [Session Replay Privacy Configuration](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#configuration).
 
-Đặt giá trị rõ trong code khi chính sách yêu cầu:
+Set the level explicitly in code when policy requires it:
 
 ```javascript
 datadogRum.init({
-  // Các giá trị application/site và cấu hình khác của ứng dụng.
+  // Application/site values and other app configuration.
   defaultPrivacyLevel: 'mask'
 });
 ```
 
-Khối trên chỉ minh họa một tùy chọn trong lần `init` đầy đủ; không gọi `init` lần hai để đổi riêng tùy chọn.
+This snippet illustrates one option within a complete `init` call; never call `init` a second time just to change one setting.
 
-### Kiểm tra SDK major trước khi dựa vào defaults
+### Check SDK Major Versions Before Relying on Defaults
 
-Migration guide v7 ghi `defaultPrivacyLevel` chuyển sang `mask-user-input`, trong khi các ví dụ/nhánh tài liệu cũ có thể nói mặc định là `mask`. Khi muốn giữ masking rộng, đặt `defaultPrivacyLevel: 'mask'` và pin phiên bản SDK để kiểm chứng. [Browser SDK v7 privacy defaults](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/#new-default-for-defaultprivacylevel).
+The v7 migration guide notes `defaultPrivacyLevel` changed to `mask-user-input`, whereas older docs or snippets mention `mask` as default. To enforce broad masking, set `defaultPrivacyLevel: 'mask'` explicitly and pin your SDK version for verification. [Browser SDK v7 Privacy Defaults](https://docs.datadoghq.com/real_user_monitoring/guide/browser-sdk-upgrade/#new-default-for-defaultprivacylevel).
 
-Không nâng major rồi chỉ xác nhận ứng dụng vẫn khởi động. So lại recording và event payload của những vùng nhạy cảm vì privacy defaults hoặc cách tính tên action có thể thay đổi.
+Never upgrade major versions and merely verify the app boots. Re-check recordings and event payloads across sensitive views, because privacy defaults and action-naming rules can shift.
 
-### `mask-user-input` không che mọi thông tin người dùng
+### `mask-user-input` Does Not Hide All User Data
 
-Một email có thể được người dùng nhập vào form rồi được render thành dòng “Đã gửi tới …” ở vùng text. Che input chưa chắc che vùng text xác nhận. Tương tự, địa chỉ giao hàng, số dư, tên tài liệu hoặc ảnh hồ sơ có thể hiển thị ngoài form.
+An email typed into a form may later render as "Sent to ..." in plain text. Masking the input does not mask the confirmation text. Similarly, shipping addresses, balances, document titles, or profile photos often appear outside form fields.
 
-Với màn hình có nhiều dữ liệu cá nhân, chọn default rộng hơn và mở từng vùng tĩnh đã biết cần dùng. Không áp `allow` trên một container lớn chỉ để thấy một nhãn nút.
+On screens displaying personal data, choose a stricter default and selectively allow known static regions. Never place `allow` on a huge container merely to read a single button label.
 
-## 4. Override DOM ở phạm vi nhỏ
+## 4. Apply DOM Overrides at Narrow Scopes
 
-Browser SDK cho phép đặt privacy bằng attribute như `data-dd-privacy="mask"` hoặc các classes privacy tương ứng. `hidden` thay vùng được chỉ định bằng một block trong recording, thay vì chỉ che text. [DOM privacy overrides](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#override-an-html-element).
+The Browser SDK supports element-level overrides using attributes like `data-dd-privacy="mask"` or corresponding privacy classes. `hidden` replaces the designated region with a blank block in recordings instead of only masking characters. [DOM Privacy Overrides](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#override-an-html-element).
 
-Ví dụ với dữ liệu hoàn toàn tổng hợp:
+Example using purely synthetic data:
 
 ```html
 <header data-dd-privacy="allow">
-  <h1>Trang lab quan sát đơn hàng</h1>
-  <p>Nhãn giao diện tĩnh đã được chọn để hiển thị.</p>
+  <h1>Order observability lab page</h1>
+  <p>Static UI label explicitly selected for visibility.</p>
 </header>
 
 <section data-dd-privacy="mask">
-  <p>Tên tổng hợp: FAKE_CUSTOMER_NAME_731</p>
-  <input type="text" value="FAKE_INPUT_VALUE_924" aria-label="Dữ liệu lab">
+  <p>Synthetic name: FAKE_CUSTOMER_NAME_731</p>
+  <input type="text" value="FAKE_INPUT_VALUE_924" aria-label="Lab data">
 </section>
 
 <section data-dd-privacy="hidden">
@@ -111,27 +111,27 @@ Ví dụ với dữ liệu hoàn toàn tổng hợp:
 </section>
 ```
 
-Privacy override chỉ ảnh hưởng cách SDK thu recording, không phải thuộc tính CSS làm ẩn phần tử khỏi người dùng thật. Người dùng trên page lab vẫn thấy các vùng này; người xem Replay nhìn thấy cách che/ẩn tương ứng.
+Privacy overrides govern SDK recording only—not CSS visibility for real users. Users on the lab page still see those regions; Replay viewers see the masked or hidden placeholders.
 
-Đặt overrides ngay khi component xuất hiện. Nếu render text trước rồi mới gắn privacy attribute ở bước sau, bạn tạo khoảng thời gian nội dung có thể bị quan sát theo cấu hình cũ.
+Attach overrides as soon as components mount. Rendering text first and adding privacy attributes in a later effect opens a window where unmasked text can be captured under the fallback setting.
 
-Tài liệu Browser nêu một số inputs nhạy cảm như password/email/tel và các trường autocomplete thanh toán luôn được mask. Dù vậy, vẫn kiểm tra loại input và những bản sao dữ liệu ngoài input. [Browser Replay privacy restrictions](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#privacy-restrictions).
+Browser docs note that sensitive inputs such as password/email/tel and payment autocomplete fields are always masked. Even so, test actual input types and copies rendered outside inputs. [Browser Replay Privacy Restrictions](https://docs.datadoghq.com/session_replay/privacy_options/?platform=browser#privacy-restrictions).
 
-Với iframe, Shadow DOM, canvas hoặc widget bên thứ ba, kiểm chứng theo khả năng SDK và cách render thực. Không suy ra một attribute trên component cha chắc chắn xử lý được mọi cơ chế hiển thị lồng bên trong.
+For iframes, Shadow DOM, `<canvas>`, or third-party widgets, verify against actual SDK capabilities and rendering paths. Do not assume an attribute on a parent wrapper governs nested rendering mechanisms.
 
-## 5. Tên action và metadata cần chính sách riêng
+## 5. Action Names and Metadata Need Their Own Policy
 
-Auto action names có thể dựa vào text/attributes của phần tử. Đặt `data-dd-action-name` bằng một nhãn ổn định giúp giữ ý nghĩa kỹ thuật mà không chứa dữ liệu khách hàng:
+Auto action names often derive from element text or attributes. Setting `data-dd-action-name` to a stable label keeps technical meaning without leaking customer text:
 
 ```html
 <button data-dd-action-name="Open order details">
-  Mở chi tiết cho FAKE_CUSTOMER_731
+  Open details for FAKE_CUSTOMER_731
 </button>
 ```
 
-Nhãn override được chọn có thể vẫn hiện dù các action names khác bị mask. Vì vậy override cũng phải được xem là dữ liệu sẽ gửi, không đưa tên/email vào đó. SDK v7 bật privacy cho action names theo defaults mới; các SDK cũ cần đối chiếu tùy chọn và phiên bản. [Control action names](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/#manage-information-being-collected).
+Explicit override labels can still be sent unmasked even when other action names are masked. Treat overrides as transmitted telemetry and never place names or emails inside them. SDK v7 enables action name privacy under updated defaults; check options and versions for older SDKs. [Control Action Names](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/#manage-information-being-collected).
 
-Với custom events, chọn trường ngay tại nơi phát:
+For custom events, filter attributes right at emission time:
 
 ```javascript
 datadogRum.addAction('order_details_opened', {
@@ -141,29 +141,29 @@ datadogRum.addAction('order_details_opened', {
 });
 ```
 
-Không truyền `currentUser`, `formValues`, `response.data` hoặc toàn bộ đối tượng exception vào context chỉ để tiện debug. Một allowlist nhỏ theo câu hỏi điều tra thường dễ kiểm chứng hơn việc phát mọi thứ rồi cố tìm các trường nhạy cảm để xóa.
+Never dump `currentUser`, `formValues`, `response.data`, or raw exception objects into context for debugging convenience. A tight allowlist tied to investigation questions is far easier to verify than emitting everything and trying to scrub sensitive fields later.
 
-Giữ IDs có cardinality cao cho nhu cầu đối soát đã được xác định, không làm tên action/view. Một ID ngẫu nhiên hoặc một giá trị hash vẫn có thể nối các hoạt động; đừng mặc định chúng làm dữ liệu mất khả năng nhận diện theo mọi cách.
+Reserve high-cardinality IDs strictly for approved correlation flows—never as action or view names. Even hashed or random IDs can still correlate activities; do not assume hashing automatically anonymizes data in every context.
 
-## 6. Dùng `beforeSend` cho những trường được hỗ trợ
+## 6. Use `beforeSend` for Supported Fields
 
-`beforeSend` chạy với event trước khi SDK gửi, cho phép sửa các thuộc tính được hỗ trợ hoặc bỏ một số loại events. Nó xử lý RUM events, không phải một bộ lọc tổng quát cho mọi bytes của Replay, Browser Logs hay SDK khác. [Control Browser RUM with beforeSend](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/).
+`beforeSend` runs before the SDK transmits RUM events, allowing edits to supported properties or dropping eligible events. It governs RUM events—not a universal filter over raw Replay bytes, Browser Logs, or other SDKs. [Control Browser RUM with beforeSend](https://docs.datadoghq.com/real_user_monitoring/guide/enrich-and-control-rum-data/).
 
-Những nhóm cần có quy tắc gồm:
+Categories needing explicit rules:
 
-| Nhóm | Quy tắc thiết kế |
+| Category | Design rule |
 |---|---|
-| View/resource/referrer URLs | Bỏ query/hash không cần, chuẩn hóa path có ID |
-| Action labels | Chọn nhãn ổn định tại source và kiểm tra privacy behavior |
-| Error text/stack | Không nhúng payload; scrub những phần có thể chứa dữ liệu |
-| Custom context | Chỉ giữ các trường và giá trị được phép |
-| Tính năng chuyên biệt | Kiểm tra thêm GraphQL/WebSocket hoặc plugin đang bật |
+| View/resource/referrer URLs | Strip unnecessary query/hash, normalize paths containing IDs |
+| Action labels | Use stable source labels and verify privacy behavior |
+| Error text/stack | Avoid embedding payloads; scrub dynamic segments |
+| Custom context | Retain only approved keys and value types |
+| Specialized features | Audit GraphQL, WebSocket, or active plugins |
 
-Danh sách editable properties có giới hạn; tự sửa một field không được hỗ trợ có thể bị SDK bỏ qua. View events không thể bị loại bằng `return false`; một số event chuyên biệt cũng có giới hạn riêng. Vì vậy không dùng “drop mọi event bằng beforeSend” thay cho consent hoặc quyết định không instrument. [Editable properties and discard limits](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#modify-the-content-of-a-rum-event).
+Editable properties are constrained; mutating unsupported fields may be ignored by the SDK. View events cannot be discarded via `return false`, and specialized events carry their own limits. Never use "drop everything in `beforeSend`" as a substitute for consent or omitting instrumentation. [Editable Properties and Discard Limits](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#modify-the-content-of-a-rum-event).
 
-### Ví dụ scrub URLs và context cho lab
+### Lab Example Scrubbing URLs and Context
 
-Đoạn sau cố ý giữ rất ít chi tiết. Nó chỉ dành cho trang lab có tập paths đã biết, không phải sanitizer đầy đủ cho một ứng dụng thật:
+The snippet below is intentionally minimal. It handles only known lab paths and is not a production-grade sanitizer:
 
 ```javascript
 const labPaths = new Set(['/privacy-lab', '/rum-lab/sample.json']);
@@ -190,7 +190,7 @@ function keepLabContext(input) {
 }
 
 function beforeSendLab(event) {
-  // Marker tổng hợp chỉ dùng để thử drop các loại event được phép.
+  // Synthetic marker strictly used to test dropping permitted event types.
   if (['action', 'resource', 'error'].includes(event.type) &&
       event.context?.privacy_class === 'exclude') {
     return false;
@@ -217,53 +217,53 @@ function beforeSendLab(event) {
 }
 ```
 
-Đoạn lọc không log raw event và không đưa dữ liệu gốc vào một field “backup”. URLs external bị gom về một placeholder; error details bị thay rộng, nên mất thông tin chẩn đoán. Đó là đánh đổi có chủ đích của lab để dễ kiểm chứng, không phải cấu hình production tối ưu.
+This callback does not log raw events or stash original data in a "backup" field. External URLs collapse to one placeholder; error details are broadly redacted, sacrificing diagnostic stack info. That is an intentional lab trade-off for easy verification, not an optimal production setup.
 
-Nó minh họa các đường phổ biến, chưa xử lý mọi field đặc thù như URL của LCP, long-task scripts, GraphQL hoặc WebSocket metadata. Với ứng dụng thật, lập danh sách fields theo những tính năng đang bật và kiểm thử chúng. Một regex tìm email đơn lẻ không thể được gọi là bộ lọc mọi dữ liệu nhạy cảm.
+It covers common paths without addressing specialized fields like LCP target URLs, long-task scripts, GraphQL payloads, or WebSocket metadata. In real applications, audit every field emitted by enabled features and test them. A lone email regex does not qualify as a comprehensive sensitive-data filter.
 
-View có thể được SDK gửi cập nhật nhiều lần, kể cả view cũ sau khi route mới hoạt động. Scrub dựa trên URL của chính event, không lấy route hiện tại ghi đè mọi event. Callback cần chạy nhanh và không throw để không làm việc thu dữ liệu khó dự đoán.
+Views can send multiple update payloads over time, including old views after route changes. Scrub using each event's own URL rather than overwriting with the active route. Keep `beforeSend` fast and exception-free so telemetry delivery stays predictable.
 
-## 7. Tích hợp consent như một trạng thái của ứng dụng
+## 7. Model Consent as Application State
 
-Browser SDK nhận `trackingConsent` lúc init và đổi bằng `setTrackingConsent`. `not-granted` không thu; chuyển từ granted sang not-granted dừng session và ngừng gửi dữ liệu. Quyết định này không tự được lưu qua navigation hoặc đồng bộ giữa tabs; ứng dụng phải cấp lại giá trị đúng. [Browser tracking consent](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#user-tracking-consent).
+The Browser SDK accepts `trackingConsent` at initialization and updates via `setTrackingConsent`. `not-granted` collects nothing; transitioning from `granted` to `not-granted` stops the session and halts transmission. Consent is not persisted across navigations or synced across tabs automatically; the app must supply the right state. [Browser Tracking Consent](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/advanced_configuration/#user-tracking-consent).
 
-Một state machine cho ứng dụng có thể là:
+An application state machine might look like:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Waiting: Chưa có quyết định hiệu lực
-    Waiting --> Disabled: Từ chối hoặc không được phép thu
-    Waiting --> Enabled: Quyết định cho phép
-    Enabled --> Disabled: Thu hồi
-    Disabled --> Enabled: Quyết định cho phép mới
+    [*] --> Waiting: No effective decision yet
+    Waiting --> Disabled: Declined or disallowed
+    Waiting --> Enabled: Consent granted
+    Enabled --> Disabled: Revoked
+    Disabled --> Enabled: New grant decision
 ```
 
-Đây là mô hình ứng dụng; SDK có hai giá trị granted/not-granted, nên trạng thái chưa biết thường được ánh xạ sang not-granted khi chính sách yêu cầu chưa được thu. Đừng coi giá trị không tồn tại hoặc lỗi đọc trạng thái là tự động đồng ý.
+This models application state; the SDK accepts `granted` or `not-granted`, so unknown states normally map to `not-granted` when policy prohibits pre-consent tracking. Never treat missing values or storage read errors as implicit consent.
 
-CMP hoặc cơ chế quản lý lựa chọn của sản phẩm sở hữu việc lưu/đọc quyết định. SDK không tự vẽ banner, không xác định ý nghĩa pháp lý của thao tác và không quản lý thay mọi hệ thống analytics khác.
+A CMP or product preference layer owns storing and reading decisions. The SDK does not render banners, interpret legal consent semantics, or manage unrelated analytics tools.
 
-### Xử lý bootstrap, SPA và nhiều tabs
+### Handling Bootstrap, SPAs, and Multiple Tabs
 
-Khi tải page mới, đọc quyết định hiệu lực trước khi bật thu. Nếu phải chờ một API hoặc CMP callback, khởi tạo ở trạng thái không thu hoặc hoãn cách cài đặt theo thiết kế sản phẩm. Tránh init mặc định granted rồi vài giây sau mới đổi sang not-granted.
+On fresh page loads, read the effective decision before enabling collection. If waiting on an API or CMP callback, initialize as `not-granted` or defer installation per product design. Never initialize as `granted` by default and flip to `not-granted` seconds later.
 
-Trong SPA, đăng nhập/đăng xuất hoặc đổi account có thể diễn ra mà không reload. Cần cập nhật context và các flags liên quan theo đúng người dùng đang có. Với nhiều tabs, ứng dụng phải truyền thay đổi consent qua cơ chế đồng bộ đã chọn rồi gọi API trên từng tab; không giả định thay đổi ở tab A đã dừng tab B.
+In SPAs, logins, logouts, and account switches happen without page reloads. Update user context and consent flags to match the active user. Across multiple tabs, propagate consent changes via your app's sync mechanism and call the SDK API in each tab—never assume revoking in Tab A stops Tab B.
 
-Khi refresh hoặc điều hướng đầy đủ, trạng thái tiếp tục phải được lấy từ nguồn quyết định, không từ một biến JavaScript cũ đã mất. Khi gặp lỗi CMP/network, hành vi fallback cần được định nghĩa trước và được kiểm thử.
+On reloads or full navigations, read state from the durable decision source rather than an in-memory JavaScript variable. Define and test fallback behavior when the CMP or network fails.
 
-### Thu hồi không phải xóa dữ liệu lịch sử
+### Revoking Consent Does Not Delete Historical Data
 
-Dừng thu là quyết định cho những hoạt động tiếp theo. Nó không thể được dùng làm bằng chứng mọi request đã bay trên mạng đã được thu hồi hoặc dữ liệu trước đó đã bị xóa. Việc lưu giữ, quyền xem và xử lý yêu cầu về dữ liệu có quy trình riêng.
+Stopping collection governs future activity. It does not recall requests already in flight or delete previously ingested telemetry. Data retention, access control, and deletion requests require separate operational processes.
 
-Tương tự, `clearUser` hoặc xóa context không xóa những events đã gửi. Đừng chỉ xóa tên ở UI rồi tuyên bố session trước đó không còn dữ liệu định danh.
+Likewise, `clearUser` and clearing context do not erase previously sent events. Never clear a name in the UI and claim earlier sessions lost their identifying attributes.
 
-## 8. Cấu hình lab có điểm bật/tắt rõ ràng
+## 8. Lab Config with Explicit Start/Stop Controls
 
-Dùng Browser SDK v7 được pin và một application lab riêng. Kết hợp các hàm ở phần trước vào cùng module khởi tạo, chẳng hạn `lab-rum.js`. Thay placeholders bằng application/site và client token của lab, không dùng API key trong frontend:
+Use a pinned Browser SDK v7 and a dedicated lab application. Combine the helpers from earlier sections in one initialization module, such as `lab-rum.js`. Supply your lab application, site, and client token—never use an API key in frontend code:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
 
-// beforeSendLab cùng các helpers ở phần trước phải nằm trong scope.
+// beforeSendLab and its helpers from the previous section must be in scope.
 datadogRum.init({
   applicationId: '<RUM_APPLICATION_ID>',
   clientToken: '<RUM_CLIENT_TOKEN>',
@@ -310,33 +310,33 @@ export function sendExcludedLabProbe() {
 }
 ```
 
-Chỉ các hàm và cấu hình lab đã nêu được minh họa. Không bật thêm payload collection, tracing hay plugins trong lượt thử này. Nếu ứng dụng thật dùng chúng, cần bổ sung kiểm soát tương ứng cho những đường dữ liệu đó.
+Only the listed lab functions and settings are illustrated here. Keep payload capture, tracing, and extra plugins disabled during this run. If your real app uses them, add matching controls across those paths too.
 
-Việc clear user/global context ở đây không thay đổi trạng thái đăng nhập của sản phẩm. Nếu sản phẩm có account/view context hoặc persistence riêng, thiết kế cả quy tắc xóa/cấp lại cho những dữ liệu đó khi cần. Không gửi một user/account mới từ dữ liệu cũ còn trong cache sau khi đã rút consent.
+Clearing user/global context here does not log the user out of the app. If your product maintains custom account/view context or local storage, implement cleanup and re-hydration rules for those too. Never emit stale cached user attributes after consent is revoked.
 
-## 9. Lab: chứng minh những gì được thu và không được thu
+## 9. Lab: Proving What Is and Is Not Collected
 
-Dùng môi trường dev riêng với dữ liệu tổng hợp, route `/privacy-lab`, Browser SDK đã pin và cấu hình phần trước. Các mức sampling 100/100 trong ví dụ chỉ nhằm làm lượt thử dễ quan sát, không phải cấu hình đề xuất cho mọi traffic thực.
+Use an isolated dev environment with synthetic data, route `/privacy-lab`, a pinned Browser SDK, and the config above. The 100/100 sampling rates exist solely to make lab runs easy to observe, not as general production defaults.
 
-Thêm controls vào trang cùng các vùng DOM mask/hidden ở phần trước:
+Add controls alongside the `mask`/`hidden` DOM regions from earlier:
 
 ```html
 <div data-dd-privacy="allow">
   <p>STATIC_LAB_LABEL_OK</p>
   <button id="grant-lab" data-dd-action-name="Grant lab tracking">
-    Cho phép thu lab
+    Grant lab tracking
   </button>
   <button id="revoke-lab" data-dd-action-name="Revoke lab tracking">
-    Dừng thu lab
+    Stop lab tracking
   </button>
   <button id="probe-lab" data-dd-action-name="Send lab probe">
-    Thử phát event tổng hợp
+    Send synthetic probe
   </button>
 </div>
-<p id="consent-lab-state" data-dd-privacy="allow">Chưa cho phép thu</p>
+<p id="consent-lab-state" data-dd-privacy="allow">Tracking not granted</p>
 ```
 
-Gắn các controls từ entry point sau khi DOM tồn tại:
+Attach listeners from your entry point after the DOM exists:
 
 ```javascript
 import {
@@ -349,12 +349,12 @@ const state = document.getElementById('consent-lab-state');
 
 document.getElementById('grant-lab').addEventListener('click', () => {
   applyLabConsent(true);
-  state.textContent = 'Đã cho phép thu dữ liệu tổng hợp';
+  state.textContent = 'Synthetic tracking granted';
 });
 
 document.getElementById('revoke-lab').addEventListener('click', () => {
   applyLabConsent(false);
-  state.textContent = 'Đã dừng thu dữ liệu tổng hợp';
+  state.textContent = 'Synthetic tracking stopped';
 });
 
 document.getElementById('probe-lab').addEventListener('click', () => {
@@ -363,122 +363,122 @@ document.getElementById('probe-lab').addEventListener('click', () => {
 });
 ```
 
-Đây là giao diện điều khiển bài thực hành, không phải CMP sản phẩm hoàn chỉnh. Nó không lưu quyết định hoặc đồng bộ nhiều tabs. Lần reload trở lại not-granted là hành vi có chủ đích của cấu hình lab; trong sản phẩm thật cần nối với nguồn quyết định bền vững đã chọn.
+This is a lab control panel, not a full CMP. It neither persists state nor syncs tabs. Returning to `not-granted` on reload is intentional here; real products must read from their durable decision store.
 
-### A. Kiểm tra trước khi cho phép
+### A. Verify Prior to Consent
 
-Mở trang lab mới ở trạng thái chưa cho phép. Tương tác với các nút probe và vùng nội dung tổng hợp, rồi kiểm tra đường thu RUM/replay theo cửa sổ thử.
+Open a fresh lab page in the unconsented state. Click the probe buttons and interact with synthetic regions, then inspect RUM/Replay intake over that test window.
 
-Cần phân biệt request tải bundle SDK với request intake chứa dữ liệu RUM/replay. Có request tải thư viện không tự chứng minh đã thu hành trình. Đồng thời, một query không có events chưa đủ chứng minh consent hoạt động nếu site/token hoặc mạng đang hỏng.
+Distinguish requests fetching the SDK bundle from intake requests shipping RUM/Replay payloads. Downloading the script does not prove telemetry was sent. Likewise, an empty query does not prove consent works if site, token, or network connectivity is broken.
 
-Lưu thời điểm và cấu hình của lượt thử. Không dùng dữ liệu thật làm sentinel để kiểm tra “có bị lộ không”.
+Record timestamps and config for the run. Never use real customer data as a canary to test "whether it leaks."
 
-### B. Tạo positive control sau khi cho phép
+### B. Generate a Positive Control After Granting Consent
 
-Chọn cho phép, thực hiện một số tương tác rồi bấm probe. Chờ dữ liệu lab có thời gian gửi và được xử lý. Xác nhận:
+Click grant, perform several interactions, and click probe. Allow time for data transmission and indexing. Verify:
 
-- Có session/events của đúng application/service/env và cửa sổ lab.
-- Có custom action `privacy_lab_probe` trong phần dữ liệu được thu.
-- Context chỉ có các trường được `keepLabContext` giữ lại.
-- Có recording phù hợp với cấu hình và đường Replay đang hoạt động.
-- Vùng tĩnh đã allow vẫn giúp nhận diện bố cục và bước thao tác.
+- A session and events appear under the right application, service, env, and lab window.
+- Custom action `privacy_lab_probe` appears in collected telemetry.
+- Context contains only fields kept by `keepLabContext`.
+- A Replay recording appears per config and pipeline settings.
+- Allowed static regions remain readable for UI orientation.
 
-Nếu positive control không xuất hiện, sửa đường ingest/configuration trước khi coi việc không thấy sentinel là thành công privacy.
+If the positive control fails to appear, fix ingestion/configuration before treating an absent canary string as privacy success.
 
-### C. Tìm các dấu thử trong Replay và metadata
+### C. Search for Synthetic Sentinels in Replay and Metadata
 
-Một ma trận kiểm tra:
+Verification matrix:
 
-| Dấu thử tổng hợp | Vị trí thử | Kỳ vọng |
+| Synthetic sentinel | Test location | Expectation |
 |---|---|---|
-| `STATIC_LAB_LABEL_OK` | Vùng tĩnh allow | Có thể đọc trong recording để làm control |
-| `FAKE_CUSTOMER_NAME_731` | Text trong vùng mask | Không xuất hiện nguyên văn trong recording |
-| `FAKE_INPUT_VALUE_924` | Input trong vùng mask | Không xuất hiện nguyên văn trong recording |
-| `FAKE_PRIVATE_PANEL_512` | Vùng hidden | Nội dung bị thay bằng vùng ẩn trong recording |
-| `FAKE_CONTEXT_VALUE_863` | Custom context ngoài allowlist | Không còn trong event gửi/được lưu của probe |
-| `privacy_lab_excluded` | Custom event có marker exclude | Không có custom event này do callback loại bỏ |
+| `STATIC_LAB_LABEL_OK` | Static `allow` region | Readable in recording as positive control |
+| `FAKE_CUSTOMER_NAME_731` | Text in `mask` region | Does not appear verbatim in recording |
+| `FAKE_INPUT_VALUE_924` | Input in `mask` region | Does not appear verbatim in recording |
+| `FAKE_PRIVATE_PANEL_512` | `hidden` region | Content replaced by hidden block in recording |
+| `FAKE_CONTEXT_VALUE_863` | Custom context outside allowlist | Absent from transmitted/stored probe event |
+| `privacy_lab_excluded` | Custom event with exclude marker | Absent because callback dropped it |
 
-Khi tìm event excluded, phân biệt nó với auto click action của nút probe. Một click vẫn có thể được thu hợp lệ trong khi custom event cụ thể bị drop.
+When checking for the excluded event, distinguish it from the probe button's auto-click action. The click may still be collected validly while the targeted custom event is dropped.
 
-Kiểm tra cả DOM xuất hiện ban đầu lẫn nội dung được cập nhật sau khi đã bắt đầu recording. Giữ privacy attribute trên component trong mọi trạng thái, đặc biệt lỗi validation hoặc trang xác nhận sau submit.
+Inspect both initial DOM content and text updated dynamically after recording starts. Preserve privacy attributes across all component states—especially validation errors and post-submit confirmations.
 
-Có thể mở URL lab chứa query/hash tổng hợp, ví dụ một tham số `lab_secret=FAKE_QUERY_123`. Xác nhận URLs trong RUM đã đi qua rule dự kiến, không chỉ nhìn URL ở thanh địa chỉ. Sentinel vẫn có thể hiện trong request tải page của dev server vì đó là đường khác; không nhầm điều đó với payload của SDK đã scrub.
+You can also open a lab URL with a synthetic query/hash such as `lab_secret=FAKE_QUERY_123`. Confirm RUM URLs pass through expected scrubbing rules rather than looking only at the browser address bar. The sentinel may still appear in the dev server's page-load request; do not confuse server access logs with SDK-scrubbed payloads.
 
-Việc nhìn một replay đã mask chỉ kiểm chứng đường recording. Phải xem event panel hoặc payload đã xử lý để đánh giá custom context, URLs và errors. Nếu payload được nén, đừng suy ra không có dữ liệu từ việc tìm text thô không thấy.
+Inspecting a masked replay verifies only the recording stream. Always inspect event panels or processed payloads to audit custom context, URLs, and errors. If network payloads are compressed, never assume missing plain-text grep matches mean data was scrubbed.
 
-### D. Thu hồi và kiểm tra hoạt động mới
+### D. Revoke Consent and Test Subsequent Activity
 
-Chọn dừng thu, ghi thời điểm rồi tương tác/phát probe mới. Đánh giá events theo thời điểm hoạt động mới và session phù hợp. Request đã khởi tạo trước thu hồi có thể hoàn tất sau đó; đó không tự chứng minh SDK tiếp tục thu tương tác mới.
+Click stop tracking, note the timestamp, then interact and fire a fresh probe. Evaluate events against the post-revocation timestamp and session. Requests already queued prior to revocation may finish afterward; that does not mean the SDK keeps collecting new interactions.
 
-Không xóa mọi cookie/session thủ công trước mỗi probe để làm bài thử luôn sạch rồi bỏ qua tình huống thật. Kiểm tra thêm reload, SPA navigation, thay người dùng/account và nhiều tabs theo cách ứng dụng sẽ tích hợp.
+Do not manually wipe all cookies/sessions before every probe just to keep tests artificially clean while ignoring real-world edge cases. Also test reloads, SPA navigation, user/account switches, and multiple tabs matching your app's integration.
 
-Một lượt thử thu hồi cần positive control từ trước đó và bằng chứng trạng thái API đã được áp. Chỉ có chart im lặng sau khi mạng mất kết nối không đủ chứng minh hành vi consent.
+Revocation tests require an earlier positive control and proof the SDK API ran. A silent chart after dropping network connectivity does not verify consent handling.
 
-## 10. Giới hạn volume không thay việc giới hạn nội dung
+## 10. Limiting Volume Does Not Replace Limiting Content
 
-`sessionSampleRate` chọn tỷ lệ sessions RUM, còn `sessionReplaySampleRate` áp trên phần sessions được thu để chọn khả năng recording. Tắt Replay không tắt mọi RUM events. [Browser RUM and Replay sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
+`sessionSampleRate` picks RUM session percentages, while `sessionReplaySampleRate` picks Replay eligibility among captured sessions. Disabling Replay does not turn off all RUM events. [Browser RUM and Replay Sampling](https://docs.datadoghq.com/real_user_monitoring/guide/sampling-browser-plans/).
 
-Một tỷ lệ thu thấp chỉ làm giảm khả năng gặp dữ liệu ngoài ý muốn, không làm dữ liệu trong session được chọn trở nên an toàn. Thiết kế masking/schema/consent trước, rồi chọn sampling theo mục tiêu điều tra và chi phí.
+Low sampling merely lowers the odds of capturing unintended fields—it never makes data inside sampled sessions safe. Design masking, schemas, and consent first, then set sampling for investigation needs and budget.
 
-Tương tự, drop resources hoặc errors làm dữ liệu ít hơn nhưng có thể mất khả năng giải thích một sự cố. Chọn mục tiêu có thể kiểm tra: cần giữ tên route logic, loại thao tác, status và timing nào để điều tra mà không giữ nội dung người dùng?
+Similarly, dropping all resources or errors reduces volume at the cost of losing root-cause visibility. Pick a verifiable balance: which logical route names, action types, statuses, and timings suffice for debugging without storing user content?
 
-Trong production, giám sát lượng sessions/recordings, event volume và overhead thực tế. Không phát debug event có cả raw payload rồi quên gỡ sau thử nghiệm. Không bật “log mọi event” trong `beforeSend` vì bản log đó có thể trở thành một đường thu thứ hai.
+In production, monitor session/recording counts, event volume, and client overhead. Never ship debug events carrying raw payloads and forget to remove them. Never `console.log` every event inside `beforeSend`, as logs themselves can become a second leaky telemetry stream.
 
-## 11. Quyền truy cập và vòng đời dữ liệu sau thu
+## 11. Access Control and Data Lifecycle Post-Collection
 
-Sau khi hạn chế nội dung tại SDK, xác định tiếp ai có thể xem sessions, replay, errors và exports. Dữ liệu cần thiết cho một lần hỗ trợ không có nghĩa mọi thành viên đều cần quyền truy cập như nhau.
+After minimizing content at the SDK, define who can view sessions, replays, errors, and exports. Data needed by one support workflow does not justify granting identical access to every member.
 
-Bản ghi vận hành nên bao gồm:
+Operational records should specify:
 
-| Phần | Điều cần xác định |
+| Area | What to define |
 |---|---|
-| Application/site | Dữ liệu của môi trường nào, đi tới tổ chức nào |
-| Retention | Loại dữ liệu nào được giữ theo cấu hình/khả năng sản phẩm |
-| Người xem | Nhóm điều tra và quyền truy cập cần thiết |
-| Chia sẻ/export | Nội dung nào có thể rời khỏi dashboard/replay |
-| Xử lý sự cố dữ liệu | Owner, phạm vi, thời gian và quy trình phản ứng |
-| Xử lý yêu cầu về dữ liệu | Quy trình riêng, không thay bằng clear context phía client |
+| Application/site | Which environment's data goes to which organization |
+| Retention | Which data classes are kept per product config/tier |
+| Viewers | Investigation groups and required permissions |
+| Sharing/exports | What content may leave dashboards/replays |
+| Data incidents | Owner, scope, timeline, and response runbook |
+| Data requests | Dedicated process, never replaced by client-side `clearUser` |
 
-Đừng hard-code một số ngày lưu rồi coi đó là đặc tính bất biến của mọi loại dữ liệu và mọi gói sử dụng. Kiểm tra điều kiện thực tế của organization và cập nhật bản ghi khi cấu hình hoặc sản phẩm thay đổi.
+Never hard-code a fixed day count as an immutable property across all data types and billing tiers. Verify actual organization settings and update records whenever plans or configurations change.
 
-Nếu phát hiện dữ liệu ngoài phạm vi dự kiến đã được thu, dừng nguồn thu liên quan theo quy trình, giữ bằng chứng tối thiểu về phạm vi/thời gian và xử lý dữ liệu đã gửi bằng cơ chế vận hành phù hợp. Đổi masking hôm nay không tự sửa recording/event của hôm qua.
+If out-of-scope data is accidentally collected, halt the offending source per runbook, preserve minimal scope/time evidence, and remediate ingested data through authorized operational channels. Tightening masking today does not alter yesterday's recordings or events.
 
-## 12. Những lỗi triển khai dễ tạo cảm giác an toàn giả
+## 12. Implementation Mistakes That Create False Confidence
 
-| Lỗi | Vì sao chưa đủ | Hướng sửa |
+| Mistake | Why it falls short | Fix |
 |---|---|---|
-| Mask input nhưng để URL chứa token | RUM URLs đi qua đường metadata khác | Sửa URL design và scrub đúng fields |
-| `mask-user-input` trên màn hình xác nhận | Thông tin có thể là text ngoài form | Mask/hide vùng phù hợp và kiểm chứng |
-| Allow một container lớn | Nội dung động mới cũng có thể nằm trong đó | Thu hẹp allow vào vùng tĩnh cần thiết |
-| `beforeSend` chỉ trả false trên route riêng tư | View không thể bị drop theo cách đó | Dùng thiết kế thu/consent phù hợp và scrub view |
-| Init granted rồi mới đọc CMP | Có khoảng thời gian thu trước quyết định | Cấp trạng thái bootstrap đúng ngay từ đầu |
-| Chỉ sửa consent ở một tab | Những tab khác có state riêng | Đồng bộ quyết định qua cơ chế ứng dụng |
-| Clear user thay cho revoke | Xóa identity không tương đương dừng thu | Dùng consent API và quản lý contexts riêng |
-| Giảm sampling để xử lý dữ liệu nhạy cảm | Session được chọn vẫn có thể chứa nguyên dữ liệu | Sửa schema/masking trước khi chỉnh volume |
-| Dùng dữ liệu thật để thử lọc | Test có thể chính là lần gửi dữ liệu ngoài ý muốn | Dùng sentinel tổng hợp và positive control |
-| Xem Replay mà bỏ qua events | URLs/action/context vẫn có thể còn dữ liệu | Kiểm tra cả recording và metadata |
+| Mask inputs while putting tokens in URLs | RUM URLs flow through separate metadata paths | Fix URL design and scrub fields |
+| `mask-user-input` on confirmation screens | Sensitive data often renders as plain text | Mask/hide appropriate regions and verify |
+| `allow` on a large parent container | Dynamic child content gets exposed too | Narrow `allow` to exact static elements |
+| `beforeSend` returns false on private routes | View events cannot be dropped that way | Use proper collection/consent gating and scrub views |
+| Init as `granted`, read CMP later | Telemetry leaks before decision resolves | Supply proper bootstrap state from the start |
+| Update consent in only one tab | Other tabs retain independent state | Sync decisions through app mechanisms |
+| Call `clearUser` instead of revoking | Clearing identity does not stop collection | Call consent API and clear contexts separately |
+| Lower sampling to mitigate sensitive fields | Sampled sessions still carry full payloads | Fix schema/masking before tuning volume |
+| Test filters with real customer data | Testing itself becomes an unintended leak | Use synthetic sentinels and positive controls |
+| Inspect Replay while ignoring events | URLs, actions, and context may still leak | Audit both recordings and event metadata |
 
-Với errors, scrub quá rộng như lab có thể làm mất stack hữu ích; scrub quá hẹp có thể bỏ sót input động. Thiết kế messages không chứa dữ liệu và chỉ giữ loại lỗi/context cần điều tra, rồi kiểm chứng trên các kịch bản cụ thể.
+For errors, overly broad scrubbing like the lab snippet discards useful stacks; overly narrow scrubbing misses dynamic inputs. Design messages without user data, retain only actionable error classes/context, and verify across concrete failure scenarios.
 
-Với custom context, một allowlist top-level chưa đủ nếu trường được giữ lại là object lồng có dữ liệu tự do. Kiểm tra cả kiểu dữ liệu, tập giá trị và độ sâu được chấp nhận. Khi bật thêm GraphQL, WebSocket, tracing hoặc plugin, coi đó là thay đổi phạm vi dữ liệu cần đánh giá.
+For custom context, a top-level key allowlist fails if retained keys hold arbitrary nested objects. Validate types, allowed value sets, and nesting depth. Whenever enabling GraphQL, WebSocket, tracing, or plugins, treat it as a data-scope change requiring fresh review.
 
-## 13. Bản ghi triển khai và kiểm chứng
+## 13. Deployment and Verification Record
 
-Một bản ghi đủ dùng:
+A complete record includes:
 
 ```text
 SDK version / application / env / service:
-Nguồn quyết định consent và trạng thái bootstrap:
-Cách cập nhật qua reload, SPA và nhiều tabs:
-Default privacy level và các DOM overrides:
-Vùng allow cùng lý do cần quan sát:
-URLs/action names/errors/custom context được giữ:
-Những field hoặc tính năng ngoài phạm vi bộ lọc hiện tại:
-Positive control và danh sách sentinel tổng hợp:
-Bằng chứng Replay masking và metadata scrubbing:
-Kết quả trước consent / sau cho phép / sau thu hồi:
-Sampling, retention và quyền truy cập thực tế:
-Owner và quy trình khi phát hiện dữ liệu ngoài dự kiến:
+Consent decision source and bootstrap state:
+Handling across reload, SPA navigation, and multiple tabs:
+Default privacy level and DOM overrides:
+Allowed regions and investigation rationale:
+Retained URLs / action names / errors / custom context:
+Fields or features outside current filter scope:
+Positive controls and synthetic sentinel list:
+Evidence of Replay masking and metadata scrubbing:
+Observed results pre-consent / post-grant / post-revocation:
+Actual sampling, retention, and access permissions:
+Owner and runbook if unintended data is detected:
 ```
 
-Hoàn tất khi chứng minh được cả phần có ích vẫn quan sát được và phần cần hạn chế không đi qua đường thu đang kiểm tra. Cách này giữ RUM/Replay phục vụ điều tra lỗi và độ trễ, đồng thời làm rõ dữ liệu nào được thu, thời điểm nào được thu và giới hạn nào còn cần xử lý.
+Verification is complete when you prove useful diagnostics remain observable while restricted content stays out of the active collection paths. That keeps RUM and Replay effective for debugging latency and errors while making collected scope, timing boundaries, and residual limitations explicit.

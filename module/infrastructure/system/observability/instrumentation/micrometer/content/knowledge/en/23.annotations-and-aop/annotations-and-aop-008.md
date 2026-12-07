@@ -1,14 +1,14 @@
-# Đo phương thức trả CompletableFuture và xác minh thời điểm hoàn tất
+# Measuring Methods Returning `CompletableFuture` and Verifying Completion Timing
 
-Khi một phương thức trả về `CompletableFuture`, việc gọi phương thức và việc hoàn thành công việc là hai thời điểm khác nhau. Phương thức có thể trả future gần như ngay lập tức, trong khi tác vụ bên trong tiếp tục chạy trên executor trong vài mili giây, vài giây hoặc lâu hơn.
+When a method returns a `CompletableFuture`, calling the method and completing the work happen at two different times. The method may return the future almost immediately, while the underlying task continues running on an executor for milliseconds, seconds, or longer.
 
-Nếu dừng Timer ngay khi phương thức trả về, số đo chỉ phản ánh thời gian tạo hoặc lấy future, không phản ánh thời gian hoàn thành công việc bất đồng bộ. Micrometer xử lý trường hợp này trong `TimedAspect`: khi kiểu trả về của phương thức là `CompletionStage` hoặc một kiểu con như `CompletableFuture`, Timer chỉ được dừng khi stage hoàn tất bình thường hoặc exceptional.
+If the `Timer` stops right when the method returns, the measurement reflects only the time spent creating or obtaining the future, not the time spent completing the asynchronous work. Micrometer handles this in `TimedAspect`: when the method's return type is `CompletionStage` or a subtype such as `CompletableFuture`, the `Timer` is stopped only when the stage completes normally or exceptionally.
 
-Để dùng cách đo này, cần có `@Timed`, một `TimedAspect` được đăng ký trong ứng dụng và một cơ chế AOP thực sự chặn lời gọi phương thức. Bài học tập trung vào ranh giới đo, các đường hoàn tất của future và cách viết kiểm thử chứng minh Timer chưa dừng khi future còn pending.
+To use this measurement approach, you need `@Timed`, a `TimedAspect` registered in the application, and an AOP mechanism that actually intercepts the method call. This lesson focuses on measurement boundaries, future completion paths, and writing tests that prove the `Timer` has not stopped while the future is still pending.
 
-## 1. Vì sao đo CompletableFuture khác đo phương thức đồng bộ?
+## 1. Why Does Measuring `CompletableFuture` Differ from Synchronous Methods?
 
-Với phương thức đồng bộ, khi lời gọi trả về thì công việc đã kết thúc:
+With synchronous methods, when the call returns, the work is finished:
 
 ~~~java
 @Timed("report.generate")
@@ -17,9 +17,9 @@ public Report generate() {
 }
 ~~~
 
-Timer có thể dừng khi phương thức trả về hoặc ném exception. Thời lượng phản ánh khoảng thời gian thực thi của phương thức.
+The `Timer` can stop when the method returns or throws an exception. Duration reflects the execution time of the method.
 
-Với phương thức bất đồng bộ:
+With asynchronous methods:
 
 ~~~java
 @Timed("report.generate")
@@ -28,53 +28,53 @@ public CompletableFuture<Report> generateAsync() {
 }
 ~~~
 
-Phương thức thường chỉ tạo và trả về một CompletableFuture. Công việc `reportGenerator.generate()` có thể chưa bắt đầu hoặc vẫn đang chạy sau khi lời gọi đã trả về.
+The method often just creates and returns a `CompletableFuture`. The `reportGenerator.generate()` task may not have started yet or may still be running after the call returns.
 
-Hai khoảng thời gian khác nhau:
+These are two distinct intervals:
 
-| Khoảng đo | Điểm bắt đầu | Điểm kết thúc | Ý nghĩa |
+| Measurement Interval | Start Point | End Point | Meaning |
 |---|---|---|---|
-| Thời gian gọi method | Khi AOP bắt đầu chặn lời gọi | Khi method trả future | Chi phí tạo hoặc lấy future |
-| Thời gian hoàn tất async | Khi AOP bắt đầu chặn lời gọi | Khi future hoàn tất | Thời gian từ lúc gọi method đến khi kết quả async kết thúc |
+| Method invocation time | When AOP intercepts the call | When method returns the future | Cost of creating or obtaining the future |
+| Async completion time | When AOP intercepts the call | When the future completes | Time from calling the method until the async result finishes |
 
-Với `TimedAspect`, trường hợp trả `CompletionStage` sử dụng khoảng thứ hai. Đây là điều cần thiết nếu mục tiêu là đo thời gian hoàn thành một công việc bất đồng bộ.
+With `TimedAspect`, the `CompletionStage` return case uses the second interval. This is essential when the goal is measuring how long asynchronous work takes to complete.
 
-## 2. CompletableFuture là CompletionStage
+## 2. `CompletableFuture` Is a `CompletionStage`
 
-`CompletableFuture<T>` triển khai interface `CompletionStage<T>`. Micrometer dùng abstraction `CompletionStage` để nhận diện các kết quả bất đồng bộ, vì vậy không chỉ riêng CompletableFuture mới được hỗ trợ.
+`CompletableFuture<T>` implements the `CompletionStage<T>` interface. Micrometer uses the `CompletionStage` abstraction to detect asynchronous results, so support is not limited solely to `CompletableFuture`.
 
-Các kiểu trả về được nhận diện gồm:
+Recognized return types include:
 
 - `CompletableFuture<T>`.
 - `CompletionStage<T>`.
-- Các lớp khác triển khai hoặc mở rộng `CompletionStage<T>`.
+- Other classes implementing or extending `CompletionStage<T>`.
 
-`Future<T>` thông thường không triển khai `CompletionStage`. Nếu phương thức khai báo kiểu trả về chỉ là `Future<T>`, `TimedAspect` không thể gắn callback `whenComplete` theo cơ chế này.
+A plain `Future<T>` does not implement `CompletionStage`. If a method declares its return type as only `Future<T>`, `TimedAspect` cannot attach a `whenComplete` callback through this mechanism.
 
-Điểm quan trọng: `TimedAspect` xác định khả năng bất đồng bộ dựa trên **kiểu trả về được khai báo của phương thức**, không chỉ dựa trên kiểu object thực tế tại runtime. Ví dụ, phương thức khai báo trả về `Object` nhưng thực tế trả một CompletableFuture sẽ không được nhận diện như phương thức CompletionStage.
+Key point: `TimedAspect` determines asynchronous capability from the **declared return type of the method**, not merely the runtime object type. For example, a method declared to return `Object` that returns a `CompletableFuture` at runtime will not be recognized as a `CompletionStage` method.
 
 ~~~java
-// Được nhận diện là asynchronous return type
+// Recognized as an asynchronous return type
 public CompletableFuture<String> loadAsync() {
     return CompletableFuture.supplyAsync(this::load);
 }
 
-// Cũng được nhận diện
+// Also recognized
 public CompletionStage<String> loadStage() {
     return CompletableFuture.supplyAsync(this::load);
 }
 
-// Không được nhận diện bằng kiểm tra kiểu trả về CompletionStage
+// Not recognized by the CompletionStage return type check
 public Object loadAsObject() {
     return CompletableFuture.supplyAsync(this::load);
 }
 ~~~
 
-Hãy khai báo kiểu trả về cụ thể và đúng với hợp đồng bất đồng bộ của API.
+Declare specific return types that accurately match the asynchronous contract of the API.
 
-## 3. Cấu hình TimedAspect
+## 3. Configuring `TimedAspect`
 
-`@Timed` nằm trong `micrometer-core`, nhưng annotation không tự tạo ra AOP interceptor. Cần đăng ký `TimedAspect`:
+`@Timed` lives in `micrometer-core`, but the annotation does not create an AOP interceptor on its own. You must register `TimedAspect`:
 
 ~~~java
 import io.micrometer.core.aop.TimedAspect;
@@ -91,7 +91,7 @@ class MetricsAopConfiguration {
 }
 ~~~
 
-Với Spring Boot, thêm AOP starter để kích hoạt cơ chế proxy:
+With Spring Boot, add the AOP starter to activate proxying:
 
 ~~~xml
 <dependency>
@@ -100,15 +100,15 @@ Với Spring Boot, thêm AOP starter để kích hoạt cơ chế proxy:
 </dependency>
 ~~~
 
-Ứng dụng cũng cần registry Micrometer tương ứng, thường đã được cấu hình qua Spring Boot Actuator và exporter. Không tạo một SimpleMeterRegistry riêng trong TimedAspect nếu mục tiêu là xuất dữ liệu vào registry đang được ứng dụng sử dụng.
+The application also needs the corresponding Micrometer registry, usually already configured via Spring Boot Actuator and an exporter. Do not create a separate `SimpleMeterRegistry` inside `TimedAspect` if your goal is exporting data into the registry used by the application.
 
-Với Spring Framework không dùng Spring Boot, cần cấu hình Spring AOP, chẳng hạn `@EnableAspectJAutoProxy`, và dependency AOP tương ứng. Nếu dùng AspectJ weaving thay cho Spring proxy, cần cấu hình weaving theo môi trường.
+For Spring Framework without Spring Boot, configure Spring AOP—such as `@EnableAspectJAutoProxy`—and the corresponding AOP dependencies. If using AspectJ weaving instead of Spring proxies, configure weaving for your environment.
 
-Spring Boot không tự áp dụng `@Timed` cho mọi phương thức tùy ý chỉ vì có Actuator. Đối với các service method thông thường, cần đăng ký `TimedAspect` hoặc dùng một cơ chế instrumentation khác đã được cấu hình.
+Spring Boot does not automatically apply `@Timed` to arbitrary service methods just because Actuator is present. For regular service methods, register `TimedAspect` or use another configured instrumentation mechanism.
 
-## 4. Đánh dấu phương thức trả CompletableFuture bằng @Timed
+## 4. Annotating a `CompletableFuture`-Returning Method with `@Timed`
 
-Ví dụ một service tạo báo cáo bất đồng bộ:
+Example of an asynchronous report generation service:
 
 ~~~java
 import io.micrometer.core.annotation.Timed;
@@ -141,62 +141,62 @@ class ReportService {
 }
 ~~~
 
-Khi lời gọi đi qua Spring proxy:
+When the call passes through the Spring proxy:
 
-1. `TimedAspect` bắt đầu một `Timer.Sample`.
-2. Aspect gọi phương thức gốc.
-3. Phương thức trả về CompletableFuture.
-4. Aspect gắn callback hoàn tất vào CompletionStage.
-5. Timer được ghi khi stage hoàn tất bình thường hoặc exceptional.
+1. `TimedAspect` starts a `Timer.Sample`.
+2. The aspect invokes the underlying method.
+3. The method returns a `CompletableFuture`.
+4. The aspect attaches a completion callback to the `CompletionStage`.
+5. The `Timer` is recorded when the stage completes normally or exceptionally.
 
-Tag cố định trong `extraTags` được gắn vào Timer. `TimedAspect` cũng ghi tag `exception` để phân biệt hoàn tất bình thường và exceptional. Giá trị mặc định cho trường hợp không có exception là `none`; khi có lỗi, aspect dùng tên lớp exception theo cơ chế của phiên bản Micrometer.
+Fixed tags in `extraTags` are attached to the `Timer`. `TimedAspect` also records an `exception` tag to distinguish normal from exceptional completion. The default value for no exception is `none`; when an error occurs, the aspect uses the exception class name according to the Micrometer version's implementation.
 
-Không đưa request ID, report ID, user ID hoặc exception message vào tag. Những giá trị này có cardinality cao; hãy dùng log hoặc trace để liên kết một lần chạy cụ thể.
+Do not put request IDs, report IDs, user IDs, or exception messages into tags. Those values have high cardinality; use logs or traces to correlate a specific execution.
 
-## 5. Thời điểm Timer bắt đầu và kết thúc
+## 5. When the `Timer` Starts and Ends
 
-Giả sử phương thức trả future sau 2 ms, nhưng future chỉ hoàn tất sau 800 ms:
+Suppose the method returns the future in 2 ms, while the future completes after 800 ms:
 
 ~~~text
-T0        AOP bắt đầu và Timer.Sample được tạo
-T0 + 2ms  Method trả CompletableFuture đang pending
-T0 + 2ms  TimedAspect gắn callback hoàn tất
-T0 + 800ms CompletableFuture hoàn tất
-T0 + 800ms Timer.Sample được dừng và ghi vào Timer
+T0        AOP starts and Timer.Sample is created
+T0 + 2ms  Method returns pending CompletableFuture
+T0 + 2ms  TimedAspect attaches completion callback
+T0 + 800ms CompletableFuture completes
+T0 + 800ms Timer.Sample is stopped and recorded into Timer
 ~~~
 
-Thời lượng được ghi xấp xỉ 800 ms, không phải 2 ms. Thời gian từ lúc gọi method đến khi future hoàn tất được tính vào cùng một lần đo.
+The recorded duration is approximately 800 ms, not 2 ms. The elapsed time from method entry until future completion is captured in one measurement.
 
-Điều này có ý nghĩa với các công việc như:
+This is meaningful for tasks such as:
 
-- Gọi dịch vụ ngoài theo kiểu bất đồng bộ.
-- Sinh báo cáo trên executor.
-- Đọc dữ liệu từ nhiều nguồn rồi tổng hợp bằng CompletableFuture.
-- Chạy pipeline xử lý có nhiều stage.
-- Gửi message và chờ kết quả xử lý bất đồng bộ.
+- Asynchronous external service calls.
+- Report generation on an executor.
+- Reading from multiple sources and combining via `CompletableFuture`.
+- Multi-stage processing pipelines.
+- Sending messages and awaiting asynchronous processing results.
 
-Nếu cần đo riêng thời gian tạo future và thời gian thực thi background, hãy tạo hai phép đo có tên và ranh giới khác nhau. Không diễn giải một Timer duy nhất như thể nó chỉ đo CPU time của worker.
+If you need to measure future creation time and background execution time separately, create two measurements with distinct names and boundaries. Do not interpret a single `Timer` as measuring only worker CPU time.
 
-## 6. Hoàn tất bình thường
+## 6. Normal Completion
 
-Khi future hoàn tất với kết quả, callback của aspect dừng sample:
+When the future completes with a result, the aspect's callback stops the sample:
 
 ~~~java
 CompletableFuture<String> result =
         CompletableFuture.supplyAsync(() -> "done", executor);
 ~~~
 
-Sau khi stage hoàn tất:
+After the stage completes:
 
-- Timer count tăng một.
-- Total time tăng theo thời lượng từ lúc aspect bắt đầu đến lúc stage hoàn tất.
-- Tag `exception` có giá trị biểu thị không có exception.
+- `Timer` count increases by one.
+- Total time increases by the elapsed time from when the aspect started until stage completion.
+- The `exception` tag holds the value indicating no exception.
 
-Giá trị kết quả không cần là một kiểu cụ thể. Aspect chỉ quan tâm CompletionStage đã hoàn tất; nó không đo kích thước hoặc nội dung object kết quả trừ khi ứng dụng tự bổ sung instrumentation.
+The result value does not need to be any particular type. The aspect only cares that the `CompletionStage` finished; it does not measure result object size or content unless the application adds extra instrumentation.
 
-## 7. Hoàn tất exceptional
+## 7. Exceptional Completion
 
-CompletableFuture có thể hoàn tất với lỗi:
+A `CompletableFuture` can complete with an error:
 
 ~~~java
 CompletableFuture<Report> future =
@@ -205,29 +205,29 @@ CompletableFuture<Report> future =
         }, executor);
 ~~~
 
-Khi future hoàn tất exceptional, callback vẫn chạy và Timer được dừng. Như vậy, lỗi không làm mất thời lượng của lần thực thi.
+When the future completes exceptionally, the callback still runs and the `Timer` is stopped. Thus, errors do not lose the execution's duration.
 
-Micrometer ghi nhận exception bằng tag riêng. Trong ví dụ, tag có thể phản ánh lớp `ReportGenerationException` hoặc lớp cause theo cách triển khai của phiên bản Micrometer. Không nên dựa vào message lỗi để tạo tag vì message có thể chứa dữ liệu thay đổi liên tục.
+Micrometer records the exception using a dedicated tag. In this example, the tag may reflect `ReportGenerationException` or the cause class depending on the Micrometer version's implementation. Do not build tags from error messages, as messages can contain constantly changing data.
 
-Future exceptional khác với phương thức ném exception đồng bộ:
+Exceptional future completion differs from a method throwing synchronously:
 
-- **Exceptional completion:** method trả về future trước, sau đó future hoàn tất với lỗi. Aspect dừng Timer trong callback.
-- **Synchronous throw:** method ném exception trước khi trả future. Aspect bắt lỗi quanh `proceed()`, dừng Timer ngay và ném lại exception.
+- **Exceptional completion:** the method returns the future first, and later the future completes with an error. The aspect stops the `Timer` inside the callback.
+- **Synchronous throw:** the method throws an exception before returning a future. The aspect catches the error around `proceed()`, stops the `Timer` immediately, and rethrows the exception.
 
-Cả hai đường đều cần được kiểm thử.
+Both paths need to be tested.
 
-## 8. Hủy future và timeout
+## 8. Future Cancellation and Timeouts
 
-Hủy CompletableFuture làm stage hoàn tất theo trạng thái cancellation, thường được biểu diễn bằng `CancellationException`. Vì đây là một dạng hoàn tất exceptional, callback của `TimedAspect` vẫn được gọi và Timer được ghi nhận.
+Cancelling a `CompletableFuture` completes the stage in a cancelled state, typically represented by `CancellationException`. Because this is a form of exceptional completion, `TimedAspect`'s callback is still invoked and the `Timer` is recorded.
 
 ~~~java
 CompletableFuture<Report> future = reportService.generateAsync(request);
 future.cancel(true);
 ~~~
 
-Lưu ý rằng `cancel(true)` không bảo đảm mọi công việc nền thực sự dừng. Với CompletableFuture, cancellation chủ yếu làm thay đổi trạng thái future; tác vụ đang chạy có thể tiếp tục nếu executor hoặc công việc không hỗ trợ hủy tương ứng. Timer đo thời gian đến khi future chuyển sang trạng thái hoàn tất, không chứng minh tài nguyên nền đã được giải phóng.
+Note that `cancel(true)` does not guarantee the underlying background work actually stops. With `CompletableFuture`, cancellation primarily transitions the future's state; a running task may continue if the executor or task does not support interruption/cancellation accordingly. The `Timer` measures until the future enters a completed state, not proving background resources were released.
 
-Timeout có thể được tạo bằng:
+Timeouts can be created via:
 
 ~~~java
 CompletableFuture<Report> timed =
@@ -235,24 +235,24 @@ CompletableFuture<Report> timed =
                 .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Khi timeout làm future hoàn tất exceptional, Timer dừng ở thời điểm đó. Nếu công việc nền tiếp tục chạy sau timeout, thời gian chạy thực tế của công việc có thể dài hơn thời gian được ghi bởi future đã timeout. Nếu cần quan sát cả vòng đời worker, instrument worker riêng hoặc dùng LongTaskTimer.
+When a timeout completes the future exceptionally, the `Timer` stops at that point. If background work keeps running past the timeout, actual worker runtime can exceed the duration recorded on the timed-out future. If you need visibility into the worker lifecycle as well, instrument the worker separately or use a `LongTaskTimer`.
 
-## 9. Future không bao giờ hoàn tất
+## 9. Futures That Never Complete
 
-Nếu CompletableFuture vẫn pending, callback không được gọi và Timer chưa được ghi nhận. Điều này đúng với ngữ nghĩa đo: thao tác chưa kết thúc nên chưa có duration hoàn chỉnh.
+If a `CompletableFuture` stays pending, the callback is not invoked and the `Timer` is not recorded. This matches measurement semantics: the operation has not finished, so there is no completed duration yet.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Timer count không tăng cho future đang pending.
-- Không có mẫu duration hoàn tất cho thao tác bị treo.
-- Dashboard Timer có thể trông bình thường dù có future tồn tại quá lâu.
+- `Timer` count does not increment for pending futures.
+- There is no completed duration sample for hung operations.
+- A `Timer` dashboard may look normal even while futures remain stuck for a long time.
 
-Để quan sát các công việc đang chạy, kết hợp LongTaskTimer hoặc một Gauge đếm số future pending. Ví dụ, LongTaskTimer có thể bắt đầu khi submit và dừng khi stage hoàn tất. Khi đó:
+To observe in-flight work, combine a `LongTaskTimer` or a `Gauge` counting pending futures. For example, a `LongTaskTimer` can start at submission and stop when the stage completes. Then:
 
-- LongTaskTimer cho biết tác vụ nào đang active và đã chạy bao lâu.
-- Timer cho biết duration của các lần đã hoàn tất.
+- `LongTaskTimer` shows which tasks are active and how long they have been running.
+- `Timer` shows the durations of completed runs.
 
-Có thể yêu cầu `TimedAspect` dùng LongTaskTimer bằng thuộc tính `longTask`:
+You can instruct `TimedAspect` to use a `LongTaskTimer` via the `longTask` attribute:
 
 ~~~java
 @Timed(value = "report.generate.active", longTask = true)
@@ -261,25 +261,25 @@ public CompletableFuture<Report> generateAsync(ReportRequest request) {
 }
 ~~~
 
-Với CompletionStage, LongTaskTimer cũng được dừng khi stage hoàn tất. Meter này hữu ích để quan sát số tác vụ active và thời lượng đang chạy; khi sample dừng, nó không giữ lại phân phối duration của các lần đã hoàn tất như Timer.
+With `CompletionStage`, the `LongTaskTimer` also stops when the stage completes. This meter is useful for tracking active task counts and running durations; once the sample stops, it does not retain the duration distribution of completed runs like a regular `Timer`.
 
-Không dùng Timer hoàn tất như tín hiệu duy nhất để phát hiện future bị treo.
+Do not rely on a completion `Timer` as the sole signal for detecting stuck futures.
 
-## 10. Method trả null
+## 10. Methods Returning `null`
 
-Nếu một phương thức khai báo trả CompletionStage nhưng thực tế trả `null`, aspect không thể chờ một stage không tồn tại. `TimedAspect` ghi Timer ngay sau khi method trả về null.
+If a method declared to return `CompletionStage` actually returns `null`, the aspect cannot wait on a nonexistent stage. `TimedAspect` records the `Timer` immediately after the method returns `null`.
 
-Đây thường là dấu hiệu hợp đồng API không nhất quán. Phương thức bất đồng bộ nên luôn trả về một CompletionStage hợp lệ, kể cả khi không có kết quả:
+This usually indicates an inconsistent API contract. Asynchronous methods should always return a valid `CompletionStage`, even when there is no result:
 
 ~~~java
 return CompletableFuture.completedFuture(null);
 ~~~
 
-hoặc trả về một stage hoàn tất với trạng thái nghiệp vụ phù hợp. Không dùng null để biểu diễn một future chưa sẵn sàng.
+or return a stage completed with an appropriate business state. Do not use `null` to represent an unready future.
 
-## 11. Kiểu trả về khai báo ảnh hưởng đến hành vi
+## 11. Declared Return Type Determines Behavior
 
-Aspect kiểm tra kiểu trả về được khai báo của phương thức:
+The aspect inspects the method's declared return type:
 
 ~~~java
 private static boolean stopWhenCompleted(Method method) {
@@ -287,21 +287,21 @@ private static boolean stopWhenCompleted(Method method) {
 }
 ~~~
 
-Vì vậy:
+Consequently:
 
-| Khai báo method | Giá trị runtime | Dừng Timer |
+| Method Declaration | Runtime Value | `Timer` Stops |
 |---|---|---|
-| `CompletableFuture<T>` | CompletableFuture | Khi future hoàn tất |
-| `CompletionStage<T>` | CompletableFuture | Khi stage hoàn tất |
-| Một lớp con CompletionStage | Lớp con đó | Khi stage hoàn tất |
-| `Future<T>` | FutureTask | Khi method trả về |
-| `Object` | CompletableFuture | Khi method trả về |
+| `CompletableFuture<T>` | `CompletableFuture` | When the future completes |
+| `CompletionStage<T>` | `CompletableFuture` | When the stage completes |
+| A `CompletionStage` subclass | That subclass | When the stage completes |
+| `Future<T>` | `FutureTask` | When the method returns |
+| `Object` | `CompletableFuture` | When the method returns |
 
-Nếu cần đo đến khi hoàn tất, hãy khai báo kiểu trả về là CompletionStage hoặc một kiểu con. Với API chỉ có Future, có thể chuyển đổi sang CompletableFuture/CompletionStage hoặc tự quản lý Timer.Sample.
+If you need to measure until completion, declare the return type as `CompletionStage` or a subtype. For APIs returning only `Future`, convert to `CompletableFuture`/`CompletionStage` or manage `Timer.Sample` manually.
 
-## 12. @Async kết hợp @Timed
+## 12. Combining `@Async` with `@Timed`
 
-Micrometer minh họa việc dùng `@Async` cùng `@Timed`:
+Micrometer demonstrates combining `@Async` with `@Timed`:
 
 ~~~java
 @Async("reportExecutor")
@@ -312,29 +312,29 @@ public CompletableFuture<Report> generateAsync(ReportRequest request) {
 }
 ~~~
 
-Trong ví dụ này, Spring `@Async` đưa phần thân method lên `reportExecutor`; method trả một future đã hoàn tất với kết quả tính được. Nếu thay phần thân bằng một `supplyAsync` khác, hãy tránh vô tình submit công việc hai lần lên hai executor khác nhau.
+In this example, Spring `@Async` dispatches the method body onto `reportExecutor`; the method returns an already-completed future holding the computed result. If you replace the body with another `supplyAsync`, avoid accidentally submitting work twice onto two different executors.
 
-Thứ tự interceptor/proxy ảnh hưởng đến ranh giới bắt đầu của Timer khi có nhiều advice như `@Async` và `@Timed`. Tùy cách proxy được sắp xếp, thời gian chờ trong hàng đợi executor có thể nằm trong hoặc ngoài khoảng đo. Nếu SLA yêu cầu bao gồm queue wait, hãy kiểm tra cấu hình thực tế bằng test; nếu muốn tách queue wait và execution time, hãy instrument hai giai đoạn riêng.
+Interceptor/proxy ordering affects where the `Timer` starts when multiple advices like `@Async` and `@Timed` are present. Depending on proxy ordering, executor queue wait time may sit inside or outside the measured interval. If your SLA requires including queue wait, verify the actual configuration with a test; if you want to separate queue wait from execution time, instrument the two phases separately.
 
-Không giả định chỉ nhìn annotation là biết Timer có bao gồm thời gian chờ executor hay không. Hãy xác minh bằng một executor có thể điều khiển và một future được hoàn tất có chủ đích.
+Do not assume from reading annotations alone whether a `Timer` includes executor queue wait time. Verify with a controllable executor and an intentionally completed future.
 
-## 13. Spring AOP proxy boundary
+## 13. Spring AOP Proxy Boundaries
 
-Annotation chỉ có tác dụng khi lời gọi đi qua proxy hoặc được AspectJ weaving. Với Spring AOP proxy:
+Annotations only take effect when calls pass through a proxy or are woven by AspectJ. With Spring AOP proxies:
 
-- Method cần được gọi từ một bean khác qua proxy.
-- Self-invocation qua `this.method()` không đi qua proxy nên aspect thường không chạy.
-- Private method không phải điểm join phù hợp cho proxy-based Spring AOP.
-- Final method không thể được override bởi class-based proxy.
-- Với JDK dynamic proxy, caller phải gọi qua interface mà proxy expose.
+- Methods must be called from another bean through the proxy.
+- Self-invocation via `this.method()` bypasses the proxy, so the aspect typically does not run.
+- `private` methods are not suitable join points for proxy-based Spring AOP.
+- `final` methods cannot be overridden by class-based proxies.
+- With JDK dynamic proxies, callers must invoke through an interface exposed by the proxy.
 
-Ví dụ self-invocation:
+Self-invocation example:
 
 ~~~java
 @Service
 class ReportService {
     public CompletableFuture<Report> start() {
-        return generateAsync(); // gọi nội bộ, bỏ qua proxy của generateAsync
+        return generateAsync(); // internal call, bypasses generateAsync's proxy
     }
 
     @Timed("report.generate")
@@ -344,7 +344,7 @@ class ReportService {
 }
 ~~~
 
-Trong ví dụ, `generateAsync()` được gọi trực tiếp trên `this`, không qua proxy. Có thể chuyển phương thức được đo sang một bean riêng hoặc gọi qua một collaborator được inject.
+In the example, `generateAsync()` is called directly on `this`, not through a proxy. Move the measured method into a separate bean or call through an injected collaborator.
 
 ~~~java
 @Service
@@ -369,22 +369,22 @@ class TimedReportWorker {
 }
 ~~~
 
-## 14. Tránh đo trùng với instrumentation của framework
+## 14. Avoiding Duplicate Measurements with Framework Instrumentation
 
-Spring Boot và các integration có thể đã instrument một số điểm như HTTP server request. Nếu thêm `@Timed` lên controller hoặc phương thức được framework đo sẵn, có thể xuất hiện hai meter mô tả các khoảng thời gian khác nhau hoặc trùng ý nghĩa.
+Spring Boot and integrations may already instrument points such as HTTP server requests. Adding `@Timed` onto a controller or method already measured by the framework can produce two meters describing overlapping or identical intervals.
 
-Trước khi thêm annotation:
+Before adding annotations:
 
-1. Kiểm tra framework đã tạo meter nào.
-2. Xác định ranh giới của meter có sẵn.
-3. Chỉ thêm `@Timed` nếu cần đo một thao tác nghiệp vụ riêng.
-4. Dùng tên metric khác nếu ý nghĩa hoặc phạm vi đo khác.
+1. Check which meters the framework already creates.
+2. Identify the boundaries of existing meters.
+3. Add `@Timed` only if you need to measure a distinct business operation.
+4. Use a different metric name if the meaning or measurement scope differs.
 
-Ví dụ, `http.server.requests` đo vòng đời request ở server. `report.generate` đo thời gian tạo báo cáo bất đồng bộ bên trong request. Hai meter có thể bổ sung cho nhau nếu được đặt tên và giải thích rõ.
+For example, `http.server.requests` measures the server request lifecycle. `report.generate` measures asynchronous report generation inside the request. The two meters complement each other when named and documented clearly.
 
-## 15. Tự quản lý Timer.Sample khi không dùng AOP
+## 15. Managing `Timer.Sample` Manually Without AOP
 
-Nếu method không đi qua proxy, hoặc cần kiểm soát chính xác callback và tag kết quả, có thể dùng `Timer.Sample`:
+If a method does not pass through a proxy, or you need exact control over callbacks and outcome tags, use `Timer.Sample`:
 
 ~~~java
 public CompletableFuture<Report> generateAsync(ReportRequest request) {
@@ -419,15 +419,15 @@ public CompletableFuture<Report> generateAsync(ReportRequest request) {
 }
 ~~~
 
-Ví dụ này minh họa việc chọn tag ở thời điểm hoàn tất. Trong ứng dụng thực tế, cần chuẩn hóa outcome thành tập hữu hạn và quyết định hợp đồng xử lý null. Nếu future có thể bị hủy, callback `whenComplete` vẫn nhận completion exceptional và sample được dừng.
+This example illustrates selecting a tag at completion time. In real applications, normalize `outcome` to a bounded set and decide the `null`-handling contract. If the future can be cancelled, the `whenComplete` callback still receives exceptional completion and stops the sample.
 
-Không dùng cả @Timed và Timer.Sample thủ công cho cùng một ranh giới đo, nếu không thời lượng có thể bị ghi hai lần.
+Do not use both `@Timed` and manual `Timer.Sample` for the same measurement boundary, or durations may be recorded twice.
 
-## 16. Kiểm thử thời điểm hoàn tất bằng CompletableFuture điều khiển được
+## 16. Testing Completion Timing with a Controllable `CompletableFuture`
 
-Một kiểm thử tốt không nên dùng `Thread.sleep()` để đoán thời điểm future hoàn tất. Hãy giữ một CompletableFuture chưa hoàn tất, gọi method qua Spring proxy, xác minh Timer chưa tăng count, sau đó chủ động hoàn tất future.
+A good test should not use `Thread.sleep()` to guess when a future completes. Keep an incomplete `CompletableFuture`, invoke the method through the Spring proxy, verify the `Timer` count has not incremented yet, and then explicitly complete the future.
 
-Service được kiểm thử:
+Service under test:
 
 ~~~java
 @Service
@@ -445,7 +445,7 @@ public class AsyncReportService {
 }
 ~~~
 
-Cấu hình test cần bật AOP và đăng ký TimedAspect:
+Test configuration must enable AOP and register `TimedAspect`:
 
 ~~~java
 @Configuration
@@ -473,7 +473,7 @@ class TimedTestConfiguration {
 }
 ~~~
 
-Kiểm thử:
+Test:
 
 ~~~java
 @SpringJUnitConfig(TimedTestConfiguration.class)
@@ -506,13 +506,13 @@ class AsyncReportServiceTest {
 }
 ~~~
 
-Điểm cần xác minh không phải duration chính xác bằng bao nhiêu nanosecond. Kiểm thử cần chứng minh count vẫn bằng 0 khi future pending và chỉ tăng sau khi future hoàn tất.
+What matters is not the exact duration to the nanosecond. The test must prove that count remains 0 while the future is pending and increases only after the future completes.
 
-Lưu ý: aspect gắn callback `whenComplete`, vì vậy stage được trả qua proxy có thể là một CompletionStage phụ thuộc được tạo bởi `whenComplete`, không nhất thiết cùng object identity với future ban đầu. Hãy kiểm tra kết quả và completion semantics thay vì dùng `assertSame` để yêu cầu proxy trả đúng cùng tham chiếu.
+Note: the aspect attaches a `whenComplete` callback, so the stage returned through the proxy may be a dependent `CompletionStage` created by `whenComplete`, not necessarily the exact same object identity as the original future. Assert results and completion semantics rather than using `assertSame` to demand the proxy return the exact same reference.
 
-## 17. Kiểm thử exceptional completion
+## 17. Testing Exceptional Completion
 
-Dùng `completeExceptionally` để xác minh Timer vẫn được ghi:
+Use `completeExceptionally` to verify the `Timer` is still recorded:
 
 ~~~java
 CompletableFuture<String> returned = service.load();
@@ -528,7 +528,7 @@ assertThatThrownBy(returned::join)
 assertThat(timer.count()).isEqualTo(1);
 ~~~
 
-Trong ví dụ, service cần cung cấp phương thức test hoặc collaborator để hoàn tất future exceptional:
+In the example, the service needs a test method or collaborator to complete the future exceptionally:
 
 ~~~java
 void fail(Throwable error) {
@@ -536,38 +536,38 @@ void fail(Throwable error) {
 }
 ~~~
 
-Kiểm thử này xác nhận exceptional completion vẫn dừng Timer. Không kiểm tra tag exception bằng message lỗi; hãy kiểm tra tag theo lớp exception nếu cần và giữ danh mục tag hữu hạn.
+This test confirms that exceptional completion still stops the `Timer`. Do not assert exception tags by error message; assert by exception class if needed and keep the tag vocabulary bounded.
 
-## 18. Kiểm thử synchronous throw và cancellation
+## 18. Testing Synchronous Throws and Cancellation
 
-Hai đường kết thúc khác cần được kiểm thử riêng:
+Two other termination paths need separate testing:
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected Behavior |
 |---|---|
-| Method ném exception trước khi trả stage | Aspect ghi Timer ngay rồi ném lại lỗi |
-| Future bị cancel | Stage hoàn tất exceptional; callback ghi Timer |
-| Future timeout | Stage hoàn tất exceptional; callback ghi Timer |
-| Future pending mãi | Timer chưa được ghi vì chưa có completion |
-| Method trả null | Aspect ghi Timer tại thời điểm method trả về null |
+| Method throws exception before returning stage | Aspect records `Timer` immediately and rethrows the error |
+| Future is cancelled | Stage completes exceptionally; callback records `Timer` |
+| Future times out | Stage completes exceptionally; callback records `Timer` |
+| Future stays pending indefinitely | `Timer` is not recorded yet because there is no completion |
+| Method returns `null` | Aspect records `Timer` when method returns `null` |
 
-Với cancellation, hãy kiểm tra count tăng sau khi stage chuyển sang trạng thái cancelled. Không giả định tác vụ nền đã thực sự dừng; cần kiểm thử riêng cơ chế hủy của executor hoặc thư viện thực hiện công việc.
+For cancellation, verify that count increments after the stage transitions to cancelled. Do not assume background work actually stopped; test the cancellation mechanics of your executor or task library separately.
 
-## 19. Quan sát Timer trên backend
+## 19. Observing the `Timer` on the Backend
 
-Với Prometheus registry, Timer thường xuất các chuỗi thời gian count và sum; tên cuối cùng phụ thuộc naming convention:
+With a Prometheus registry, a `Timer` typically exports count and sum time series; exact final names depend on naming conventions:
 
 ~~~text
 report_async_seconds_count
 report_async_seconds_sum
 ~~~
 
-Tốc độ hoàn tất:
+Completion rate:
 
 ~~~promql
 rate(report_async_seconds_count[5m])
 ~~~
 
-Thời lượng trung bình của các future hoàn tất trong cửa sổ:
+Average duration of completed futures within the window:
 
 ~~~promql
 rate(report_async_seconds_sum[5m])
@@ -575,7 +575,7 @@ rate(report_async_seconds_sum[5m])
 rate(report_async_seconds_count[5m])
 ~~~
 
-Nếu aspect ghi tag `exception`, có thể phân tích số lần hoàn tất theo loại kết quả:
+If the aspect records an `exception` tag, you can break down completions by outcome type:
 
 ~~~promql
 sum by (exception) (
@@ -583,75 +583,75 @@ sum by (exception) (
 )
 ~~~
 
-Kiểm tra scrape output để xác nhận tên và label thực tế. Không giả định tên metric luôn giống ví dụ vì registry có thể chuẩn hóa tên, thêm hậu tố đơn vị hoặc thay đổi convention.
+Inspect scrape output to confirm actual names and labels. Do not assume metric names always match examples verbatim, as registries may normalize names, append unit suffixes, or change conventions.
 
-Timer chỉ có dữ liệu cho các lần đã hoàn tất. Nếu cần biết số future pending hiện tại, bổ sung Gauge hoặc LongTaskTimer; không suy ra số future đang chạy từ Timer count.
+A `Timer` only contains data for completed runs. If you need the current number of pending futures, add a `Gauge` or `LongTaskTimer`; do not infer active future counts from `Timer` count.
 
-## 20. Cardinality của exception và tag
+## 20. Cardinality of Exceptions and Tags
 
-`TimedAspect` thêm tag exception để phân biệt hoàn tất bình thường và exceptional. Thông tin exception thường là tên lớp, không phải message. Dù vậy, ứng dụng có thể tạo nhiều lớp exception động hoặc lớp proxy sinh tự động; cần quan sát số giá trị tag thực tế.
+`TimedAspect` adds an `exception` tag to distinguish normal from exceptional completion. Exception info is typically the class name, not the message. Even so, applications might generate many dynamic exception classes or auto-generated proxy classes; monitor actual tag values.
 
-Các tag an toàn hơn:
+Safer tags:
 
 - `outcome=success|failure|cancelled`.
 - `operation=generate|refresh|export`.
 - `dependency=inventory|pricing|catalog`.
 
-Tránh:
+Avoid:
 
-- Exception message.
-- Stack trace.
-- Request ID hoặc trace ID.
-- User ID, tenant ID hoặc report ID.
-- URL có path động.
+- Exception messages.
+- Stack traces.
+- Request IDs or trace IDs.
+- User IDs, tenant IDs, or report IDs.
+- URLs with dynamic path segments.
 
-Metrics cần nhóm sự kiện để tổng hợp. Log và trace mới là nơi phù hợp để truy tìm một lần thực thi cụ thể.
+Metrics need to group events for aggregation. Logs and traces are the right place to look up an individual execution.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-**Dừng Timer khi method trả future.** Duration chỉ đo thời gian tạo future. Để aspect nhận diện CompletionStage và dừng khi future hoàn tất.
+**Stopping the `Timer` when the method returns the future.** Duration only measures future creation time. Let the aspect recognize `CompletionStage` and stop on completion.
 
-**Khai báo kiểu trả về là Object hoặc Future.** Aspect không nhận diện được CompletionStage theo kiểu khai báo. Dùng CompletableFuture hoặc CompletionStage khi hợp đồng API là bất đồng bộ.
+**Declaring return type as `Object` or `Future`.** The aspect does not recognize `CompletionStage` from the declared type. Use `CompletableFuture` or `CompletionStage` when the API contract is asynchronous.
 
-**Cho rằng @Timed tự hoạt động.** Cần TimedAspect và AOP proxy hoặc AspectJ weaving. Spring Boot Actuator không tự áp dụng annotation cho mọi service method.
+**Assuming `@Timed` works by itself.** You need `TimedAspect` and AOP proxying or AspectJ weaving. Spring Boot Actuator does not automatically apply the annotation to every service method.
 
-**Gọi method nội bộ qua this.** Self-invocation bỏ qua Spring proxy. Chuyển phương thức sang bean khác hoặc gọi qua proxy.
+**Calling methods internally via `this`.** Self-invocation bypasses Spring proxies. Move the method to another bean or invoke through a proxy.
 
-**Chỉ xử lý nhánh thành công.** Future exceptional hoặc cancelled cũng là completion. TimedAspect ghi Timer ở các nhánh này; với instrumentation thủ công phải gắn whenComplete hoặc xử lý mọi đường kết thúc.
+**Handling only the success path.** Exceptional or cancelled futures are still completions. `TimedAspect` records the `Timer` on these paths; with manual instrumentation, attach `whenComplete` or handle every exit path.
 
-**Dùng sleep để kiểm thử.** Thời gian thực khiến test chậm và không ổn định. Dùng future điều khiển được để xác minh count trước và sau completion.
+**Using sleep in tests.** Wall-clock sleeps make tests slow and flaky. Use controllable futures to assert counts before and after completion.
 
-**Cho rằng cancel luôn dừng công việc nền.** Cancellation của future không đảm bảo executor hoặc thư viện dừng tác vụ. Theo dõi lifecycle của worker riêng.
+**Assuming `cancel` always stops background work.** Future cancellation does not guarantee the executor or library aborts the task. Track worker lifecycles separately.
 
-**Không quan sát future pending.** Timer chưa ghi nhận khi stage chưa hoàn tất. Dùng LongTaskTimer hoặc Gauge để theo dõi công việc đang chạy.
+**Not observing pending futures.** `Timer` has no data while a stage is still pending. Use `LongTaskTimer` or `Gauge` to monitor in-flight work.
 
-**Đo trùng cùng một thao tác.** Kiểm tra framework đã tạo HTTP/server Timer hay chưa và tránh kết hợp @Timed với Timer.Sample cho cùng ranh giới.
+**Double-measuring the same operation.** Check whether the framework already creates HTTP/server timers and avoid combining `@Timed` with `Timer.Sample` on the same boundary.
 
-## 22. Checklist triển khai
+## 22. Implementation Checklist
 
-Trước khi đưa annotation vào service bất đồng bộ, hãy xác minh:
+Before introducing annotations into asynchronous services, verify:
 
-- [ ] Phương thức khai báo trả về CompletableFuture hoặc CompletionStage.
-- [ ] TimedAspect được đăng ký vào MeterRegistry đang xuất metrics.
-- [ ] Spring AOP proxy hoặc AspectJ weaving thực sự hoạt động.
-- [ ] Lời gọi đi qua proxy, không phải self-invocation.
-- [ ] Timer chưa tăng count khi future còn pending.
-- [ ] Timer tăng count khi future hoàn tất bình thường.
-- [ ] Timer tăng count khi future hoàn tất exceptional.
-- [ ] Synchronous throw được ghi nhận và exception vẫn được ném lại.
-- [ ] Cancellation và timeout có hành vi được kiểm thử.
-- [ ] Future không hoàn tất được theo dõi bằng LongTaskTimer hoặc Gauge nếu cần.
-- [ ] Tag exception và extraTags có cardinality được kiểm soát.
-- [ ] Không ghi trùng với instrumentation của framework.
-- [ ] Dashboard phân biệt duration hoàn tất và số tác vụ đang active.
+- [ ] The method declares a return type of `CompletableFuture` or `CompletionStage`.
+- [ ] `TimedAspect` is registered with the `MeterRegistry` exporting metrics.
+- [ ] Spring AOP proxies or AspectJ weaving are actually active.
+- [ ] Calls pass through the proxy, not self-invocation.
+- [ ] `Timer` count stays unchanged while the future is pending.
+- [ ] `Timer` count increments when the future completes normally.
+- [ ] `Timer` count increments when the future completes exceptionally.
+- [ ] Synchronous throws are recorded and the exception is still rethrown.
+- [ ] Cancellation and timeout behavior are tested.
+- [ ] Uncompleted futures are tracked with `LongTaskTimer` or `Gauge` if needed.
+- [ ] `exception` tags and `extraTags` have controlled cardinality.
+- [ ] No duplicate recording with framework instrumentation.
+- [ ] Dashboards distinguish completed durations from active task counts.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Với phương thức trả CompletableFuture, thời điểm method trả về không phải thời điểm công việc hoàn tất. `TimedAspect` nhận diện phương thức có kiểu trả về `CompletionStage` hoặc kiểu con, gắn callback hoàn tất và chỉ dừng Timer khi stage hoàn tất bình thường hoặc exceptional. Synchronous throw cũng được ghi nhận; stage bị hủy hoặc timeout được xem là hoàn tất exceptional.
+For methods returning `CompletableFuture`, method return time is not work completion time. `TimedAspect` recognizes methods returning `CompletionStage` or subtypes, attaches a completion callback, and stops the `Timer` only when the stage completes normally or exceptionally. Synchronous throws are also recorded; cancelled or timed-out stages count as exceptional completions.
 
-Để phép đo hoạt động, cần đăng ký `TimedAspect`, bật AOP proxy và bảo đảm lời gọi đi qua proxy. Hãy kiểm thử bằng CompletableFuture điều khiển được: Timer count phải bằng 0 khi future pending và tăng sau khi future hoàn tất. Nếu cần theo dõi các future chưa hoàn tất hoặc bị treo, bổ sung LongTaskTimer/Gauge vì Timer chỉ ghi nhận các lần đã kết thúc.
+For measurements to work, register `TimedAspect`, enable AOP proxying, and ensure calls pass through the proxy. Test with a controllable `CompletableFuture`: `Timer` count must be 0 while pending and increment after completion. If you need visibility into incomplete or stuck futures, add a `LongTaskTimer` or `Gauge`, since `Timer` only records finished executions.
 
-## Tài liệu tham khảo
+## References
 
 - [Micrometer – Timers and @Timed](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer – Timed annotation API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/annotation/Timed.html)

@@ -1,47 +1,47 @@
-# Chọn registry Prometheus tương thích với thế hệ Prometheus Java Client
+# Choosing a Prometheus registry compatible with the Prometheus Java Client generation
 
-Micrometer cung cấp registry Prometheus để chuyển các meter trong ứng dụng Java thành định dạng mà Prometheus có thể scrape. Khi thêm dependency, cần xác định thế hệ Prometheus Java Client mà ứng dụng đang sử dụng. Prometheus Java Client 0.x (thường được gọi là simpleclient) và Prometheus Java Client 1.x có thay đổi lớn về package, API và cách quản lý registry. Micrometer cung cấp các artifact khác nhau để kết nối với từng thế hệ.
+Micrometer provides a Prometheus registry to convert meters in a Java application into a format that Prometheus can scrape. When adding the dependency, you need to identify the Prometheus Java Client generation that the application is using. Prometheus Java Client 0.x (commonly referred to as simpleclient) and Prometheus Java Client 1.x have major changes in packages, APIs, and how registries are managed. Micrometer provides different artifacts to connect to each generation.
 
-Lựa chọn registry phải khớp với phiên bản Micrometer, dependency management của Spring Boot và các thư viện Prometheus khác trên runtime classpath. Nếu trộn hai thế hệ client hoặc ghép registry với client không tương thích, ứng dụng có thể gặp lỗi biên dịch, lỗi nạp class hoặc lỗi khi khởi tạo registry.
+The registry choice must match the Micrometer version, Spring Boot's dependency management, and other Prometheus libraries on the runtime classpath. Mixing two client generations or pairing a registry with an incompatible client can cause compilation errors, class loading failures, or errors when initializing the registry.
 
-## 1. Hai thế hệ Prometheus Java Client
+## 1. Two generations of Prometheus Java Client
 
-Prometheus Java Client 0.x là thế hệ cũ, thường được gọi là simpleclient. API của thế hệ này dùng package io.prometheus.client và các kiểu như CollectorRegistry, Collector hoặc Counter.
+Prometheus Java Client 0.x is the legacy generation, commonly known as simpleclient. This generation's API uses the io.prometheus.client package and types such as CollectorRegistry, Collector, or Counter.
 
-Prometheus Java Client 1.x là thế hệ mới, có thay đổi namespace sang io.prometheus.metrics. Các artifact và API được tổ chức lại, bao gồm registry, model metrics và exporter. Đây là một thay đổi tương thích quan trọng khi ứng dụng có code tích hợp trực tiếp với Prometheus client.
+Prometheus Java Client 1.x is the new generation, changing the namespace to io.prometheus.metrics. Artifacts and APIs are reorganized, including the registry, metrics model, and exporters. This is an important compatibility change when an application has code integrating directly with the Prometheus client.
 
-| Nội dung | Client 0.x (simpleclient) | Client 1.x |
+| Aspect | Client 0.x (simpleclient) | Client 1.x |
 | --- | --- | --- |
-| Namespace chính | io.prometheus.client.* | io.prometheus.metrics.* |
-| Registry phía client | CollectorRegistry | PrometheusRegistry |
-| Artifact thường gặp | simpleclient, simpleclient_hotspot | prometheus-metrics-core, các artifact prometheus-metrics-* |
-| Tích hợp Micrometer ở dòng Micrometer mới | micrometer-registry-prometheus-simpleclient | micrometer-registry-prometheus |
-| Phù hợp khi | Thư viện hoặc code cũ còn phụ thuộc simpleclient | Ứng dụng mới hoặc hệ sinh thái đã chuyển sang client 1.x |
+| Main namespace | io.prometheus.client.* | io.prometheus.metrics.* |
+| Client-side registry | CollectorRegistry | PrometheusRegistry |
+| Common artifacts | simpleclient, simpleclient_hotspot | prometheus-metrics-core, prometheus-metrics-* artifacts |
+| Micrometer integration in newer Micrometer lines | micrometer-registry-prometheus-simpleclient | micrometer-registry-prometheus |
+| Suitable when | Legacy libraries or code still depend on simpleclient | New applications or ecosystems that have moved to client 1.x |
 
-Không thể thay một artifact client 0.x bằng artifact 1.x chỉ bằng cách đổi số phiên bản. Namespace và hợp đồng API đã thay đổi; code sử dụng trực tiếp các class của client cũng cần được chuyển đổi.
+You cannot replace a client 0.x artifact with a 1.x artifact merely by changing the version number. Namespaces and API contracts have changed; code that directly uses client classes also needs to be migrated.
 
-## 2. Artifact registry tương ứng trong Micrometer
+## 2. Corresponding registry artifacts in Micrometer
 
-Từ Micrometer 1.13, tích hợp Prometheus được tách rõ theo thế hệ client:
+Starting from Micrometer 1.13, Prometheus integration is clearly split by client generation:
 
-- micrometer-registry-prometheus sử dụng Prometheus Java Client 1.x.
-- micrometer-registry-prometheus-simpleclient sử dụng Prometheus Java Client 0.x (simpleclient).
+- micrometer-registry-prometheus uses Prometheus Java Client 1.x.
+- micrometer-registry-prometheus-simpleclient uses Prometheus Java Client 0.x (simpleclient).
 
-Với các dòng Micrometer cũ hơn 1.13, artifact micrometer-registry-prometheus thuộc tích hợp simpleclient cũ. Vì vậy, khi đọc hướng dẫn hoặc ví dụ trên Internet, cần xem cả phiên bản Micrometer mà tài liệu đang nói đến. Cùng tên artifact micrometer-registry-prometheus có thể mang implementation khác nhau giữa các dòng Micrometer.
+In Micrometer lines older than 1.13, the micrometer-registry-prometheus artifact belongs to the legacy simpleclient integration. Therefore, when reading guides or examples on the Internet, check the Micrometer version that the documentation is referring to. The same micrometer-registry-prometheus artifact name can carry different implementations across Micrometer lines.
 
-| Dòng Micrometer | Artifact registry | Thế hệ client |
+| Micrometer line | Registry artifact | Client generation |
 | --- | --- | --- |
-| Micrometer trước 1.13 | micrometer-registry-prometheus | Prometheus Java Client 0.x |
-| Micrometer 1.13 trở lên | micrometer-registry-prometheus | Prometheus Java Client 1.x |
-| Micrometer 1.13 trở lên, cần giữ client cũ | micrometer-registry-prometheus-simpleclient | Prometheus Java Client 0.x |
+| Micrometer before 1.13 | micrometer-registry-prometheus | Prometheus Java Client 0.x |
+| Micrometer 1.13 and later | micrometer-registry-prometheus | Prometheus Java Client 1.x |
+| Micrometer 1.13 and later, needing to keep legacy client | micrometer-registry-prometheus-simpleclient | Prometheus Java Client 0.x |
 
-Hãy kiểm tra tài liệu của đúng phiên bản Micrometer đang được dependency management chọn. Không lấy tên artifact từ một ví dụ mới rồi áp dụng nguyên trạng cho một dự án đang dùng Micrometer cũ.
+Check the documentation for the exact Micrometer version selected by dependency management. Do not take an artifact name from a newer example and apply it verbatim to a project using an older Micrometer version.
 
-## 3. Chọn registry theo Spring Boot dependency management
+## 3. Choosing a registry via Spring Boot dependency management
 
-Spring Boot quản lý phiên bản Micrometer thông qua dependency BOM. Khi dự án dùng Spring Boot, nên để BOM chọn phiên bản Micrometer và registry tương thích, trừ khi có yêu cầu nâng cấp đã được kiểm tra rõ ràng.
+Spring Boot manages Micrometer versions through a dependency BOM. When a project uses Spring Boot, you should let the BOM select compatible Micrometer and registry versions, unless there is a clearly verified upgrade requirement.
 
-Ví dụ Gradle Kotlin DSL cho ứng dụng Spring Boot dùng registry Prometheus hiện hành:
+Gradle Kotlin DSL example for a Spring Boot application using the current Prometheus registry:
 
 ~~~kotlin
 dependencies {
@@ -50,7 +50,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -67,25 +67,25 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Hai ví dụ trên dựa vào dependency management của Spring Boot để chọn phiên bản. Nếu ứng dụng cần giữ Prometheus Java Client 0.x trong một dòng Micrometer có hỗ trợ artifact legacy, thay artifact registry bằng:
+Both examples above rely on Spring Boot's dependency management to select versions. If the application needs to keep Prometheus Java Client 0.x in a Micrometer line that supports the legacy artifact, replace the registry artifact with:
 
 ~~~kotlin
 runtimeOnly("io.micrometer:micrometer-registry-prometheus-simpleclient")
 ~~~
 
-Chỉ chọn artifact legacy khi có lý do tương thích cụ thể, chẳng hạn một thư viện nội bộ hoặc custom collector vẫn phụ thuộc API simpleclient. Trước khi đổi, hãy kiểm tra toàn bộ runtime classpath và code nào đang import trực tiếp package Prometheus.
+Only choose the legacy artifact when there is a specific compatibility reason, such as an internal library or custom collector still depending on the simpleclient API. Before switching, inspect the entire runtime classpath and any code directly importing Prometheus packages.
 
-### Mốc chuyển đổi của Spring Boot
+### Spring Boot transition milestones
 
-Spring Boot 3.3 chuyển sang dòng Micrometer 1.13, vì vậy tích hợp Prometheus mặc định của dòng này dùng Prometheus Java Client 1.x. Spring Boot 3.2 thuộc dòng Micrometer 1.12 và tích hợp Prometheus simpleclient cũ.
+Spring Boot 3.3 moved to the Micrometer 1.13 line, so this line's default Prometheus integration uses Prometheus Java Client 1.x. Spring Boot 3.2 belongs to the Micrometer 1.12 line and integrates the legacy Prometheus simpleclient.
 
-Đây là mốc tham khảo theo các dòng phát hành nền tảng. Các dự án có thể override BOM hoặc nâng riêng dependency, nên phiên bản thực tế trên runtime classpath mới là căn cứ cuối cùng. Không suy ra thế hệ client chỉ từ tên Spring Boot hoặc từ một khai báo dependency riêng lẻ.
+These are reference milestones based on platform release lines. Projects can override the BOM or upgrade individual dependencies, so the actual version on the runtime classpath is the final authority. Do not infer the client generation solely from the Spring Boot name or a single dependency declaration.
 
-## 4. Package API giúp nhận diện thế hệ client
+## 4. API packages that identify the client generation
 
-Khi ứng dụng tự tạo PrometheusMeterRegistry, package import cho biết registry đang dùng thế hệ nào.
+When an application creates PrometheusMeterRegistry itself, the import package indicates which generation the registry uses.
 
-Với Prometheus Java Client 1.x và artifact micrometer-registry-prometheus trong Micrometer 1.13 trở lên:
+With Prometheus Java Client 1.x and the micrometer-registry-prometheus artifact in Micrometer 1.13 and later:
 
 ~~~java
 import io.micrometer.prometheusmetrics.PrometheusConfig;
@@ -95,7 +95,7 @@ PrometheusMeterRegistry registry =
     new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 ~~~
 
-Với Prometheus Java Client 0.x và artifact micrometer-registry-prometheus-simpleclient:
+With Prometheus Java Client 0.x and the micrometer-registry-prometheus-simpleclient artifact:
 
 ~~~java
 import io.micrometer.prometheus.PrometheusConfig;
@@ -105,15 +105,15 @@ PrometheusMeterRegistry registry =
     new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
 ~~~
 
-Hai ví dụ có cách khởi tạo tương tự nhưng package khác nhau. Không thay package bằng phỏng đoán; hãy để IDE hoặc compiler xác nhận class đến từ artifact registry nào trên classpath.
+Both examples have similar initialization syntax but different packages. Do not change packages by guessing; let the IDE or compiler confirm which registry artifact on the classpath provides the class.
 
-Nếu ứng dụng chỉ inject MeterRegistry và để Spring Boot auto-configure, thường không cần import trực tiếp PrometheusMeterRegistry. Khi đó registry implementation được chọn bởi dependency và auto-configuration.
+If the application only injects MeterRegistry and lets Spring Boot auto-configure it, you typically do not need to import PrometheusMeterRegistry directly. In that case, the registry implementation is chosen by the dependencies and auto-configuration.
 
-## 5. Khác biệt khi code trực tiếp với Prometheus client
+## 5. Differences when coding directly against the Prometheus client
 
-Một số ứng dụng chỉ dùng API Micrometer, nhưng một số khác còn khai báo collector, registry hoặc exporter trực tiếp từ Prometheus Java Client. Khi chuyển từ 0.x sang 1.x, phần code tích hợp trực tiếp này cần được rà soát.
+Some applications only use the Micrometer API, while others also declare collectors, registries, or exporters directly from the Prometheus Java Client. When migrating from 0.x to 1.x, this direct integration code must be reviewed.
 
-Ví dụ về namespace registry:
+Registry namespace example:
 
 ~~~java
 // Prometheus Java Client 0.x
@@ -129,19 +129,19 @@ import io.prometheus.metrics.model.registry.PrometheusRegistry;
 PrometheusRegistry prometheusRegistry = new PrometheusRegistry();
 ~~~
 
-CollectorRegistry và PrometheusRegistry thuộc hai API khác nhau. Không truyền object của thế hệ này vào constructor hoặc adapter của thế hệ kia. Custom collector, instrumentation JVM và exporter HTTP cũng cần dùng artifact/API đúng thế hệ.
+CollectorRegistry and PrometheusRegistry belong to two different APIs. Do not pass an object from one generation into a constructor or adapter of the other generation. Custom collectors, JVM instrumentation, and HTTP exporters also need to use artifacts/APIs of the right generation.
 
-Nếu code chỉ gọi API Micrometer như registry.counter(...), Timer.builder(...) hoặc Gauge.builder(...), phần lớn mã instrumentation không cần phụ thuộc trực tiếp vào Prometheus client. Đây là một lợi ích của lớp abstraction Micrometer: có thể đổi registry mà không phải viết lại logic đo lường nghiệp vụ, miễn là không ràng buộc vào API riêng của backend.
+If code only calls Micrometer APIs like registry.counter(...), Timer.builder(...), or Gauge.builder(...), most instrumentation code does not need a direct dependency on the Prometheus client. This is a benefit of Micrometer's abstraction layer: you can swap registries without rewriting business measurement logic, provided it is not coupled to backend-specific APIs.
 
-## 6. Cấu hình endpoint scrape trong Spring Boot
+## 6. Configuring the scrape endpoint in Spring Boot
 
-Khi dùng Spring Boot Actuator cùng Prometheus registry, endpoint thường được expose tại /actuator/prometheus. Có thể cấu hình:
+When using Spring Boot Actuator with the Prometheus registry, the endpoint is typically exposed at /actuator/prometheus. You can configure:
 
 ~~~properties
 management.endpoints.web.exposure.include=health,prometheus
 ~~~
 
-Prometheus scrape endpoint của ứng dụng bằng cấu hình tương tự:
+Prometheus scrapes the application's endpoint using a configuration similar to:
 
 ~~~yaml
 scrape_configs:
@@ -152,15 +152,15 @@ scrape_configs:
           - localhost:8080
 ~~~
 
-Endpoint Actuator cung cấp dữ liệu theo registry đã được Spring Boot cấu hình. Với cùng endpoint và cùng cấu hình exposure, việc đổi thế hệ client chủ yếu nằm ở dependency và implementation phía ứng dụng; cấu hình scrape phía Prometheus thường không cần đổi chỉ vì thay client Java.
+The Actuator endpoint serves data according to the registry configured by Spring Boot. With the same endpoint and exposure configuration, switching the client generation mainly happens in dependencies and application-side implementation; the Prometheus scrape configuration generally does not need to change just because the Java client changed.
 
-Tuy nhiên, hãy kiểm tra nội dung exposition sau khi đổi registry. Naming convention, kiểu histogram, exemplar hoặc các khả năng riêng của client có thể ảnh hưởng đến cách dữ liệu được xuất và truy vấn.
+However, inspect the exposition content after switching the registry. Naming conventions, histogram types, exemplars, or client-specific capabilities can affect how data is exported and queried.
 
-## 7. Kiểm tra dependency graph trước khi chọn
+## 7. Inspecting the dependency graph before choosing
 
-Đừng chỉ nhìn file build. Một thư viện khác có thể kéo theo simpleclient hoặc Prometheus client 1.x thông qua dependency bắc cầu. Hãy kiểm tra runtime classpath để biết artifact thực sự được giải quyết.
+Do not look only at the build file. Another library may pull in simpleclient or Prometheus client 1.x via transitive dependencies. Inspect the runtime classpath to see which artifacts are actually resolved.
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -172,61 +172,61 @@ Với Gradle:
   --configuration runtimeClasspath
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=io.micrometer,io.prometheus
 ~~~
 
-Các dấu hiệu thường gặp:
+Common indicators:
 
-| Artifact hoặc package | Gợi ý thế hệ |
+| Artifact or package | Suggested generation |
 | --- | --- |
 | io.prometheus:simpleclient | Client 0.x |
-| io.prometheus:simpleclient_hotspot | Instrumentation JVM của client 0.x |
+| io.prometheus:simpleclient_hotspot | Client 0.x JVM instrumentation |
 | io.prometheus:prometheus-metrics-core | Client 1.x |
 | io.prometheus:prometheus-metrics-model | Client 1.x |
-| io.prometheus.metrics.* | API client 1.x |
-| io.prometheus.client.* | API client 0.x |
+| io.prometheus.metrics.* | Client 1.x API |
+| io.prometheus.client.* | Client 0.x API |
 
-Tên artifact cụ thể có thể khác theo phiên bản và tính năng được dùng. Hãy xem toàn bộ cây dependency, bao gồm cả các module exporter và instrumentation, thay vì chỉ tìm một dòng trong file khai báo.
+Exact artifact names can vary by version and features used. Inspect the entire dependency tree, including exporter and instrumentation modules, rather than checking only a single line in the build declaration.
 
-## 8. Tránh trộn hai thế hệ client
+## 8. Avoiding mixing two client generations
 
-Một số tình huống dễ gây xung đột:
+Situations that easily cause conflicts:
 
-- Thêm cả micrometer-registry-prometheus và micrometer-registry-prometheus-simpleclient mà không có yêu cầu rõ ràng.
-- Thêm trực tiếp một phiên bản simpleclient không khớp với registry legacy.
-- Nâng registry lên client 1.x nhưng vẫn dùng custom collector được viết cho io.prometheus.client.
-- Có thư viện khác yêu cầu client 0.x trong khi ứng dụng đã chuyển sang client 1.x.
-- Override riêng một module Micrometer làm các module Micrometer khác lệch phiên bản.
+- Adding both micrometer-registry-prometheus and micrometer-registry-prometheus-simpleclient without an explicit requirement.
+- Directly adding a simpleclient version that does not match the legacy registry.
+- Upgrading the registry to client 1.x while still using custom collectors written for io.prometheus.client.
+- Having another library require client 0.x while the application has moved to client 1.x.
+- Overriding a single Micrometer module individually, causing other Micrometer modules to have mismatched versions.
 
-Lỗi có thể xuất hiện dưới dạng ClassNotFoundException, NoClassDefFoundError, NoSuchMethodError, lỗi cast hoặc lỗi khởi tạo registry. Một số xung đột chỉ xảy ra lúc chạy nên compile thành công chưa đủ chứng minh classpath tương thích.
+Errors can appear as ClassNotFoundException, NoClassDefFoundError, NoSuchMethodError, cast errors, or registry initialization failures. Some conflicts only occur at runtime, so successful compilation is not sufficient proof of classpath compatibility.
 
-Không cố giải quyết bằng cách thêm mọi artifact vào dependency list. Trước hết xác định thư viện nào yêu cầu client nào, sau đó chọn một thế hệ làm chuẩn hoặc lên kế hoạch chuyển đổi thư viện phụ thuộc. Chỉ dùng cả hai thế hệ trong cùng ứng dụng nếu kiến trúc và các integration thực sự tách biệt, đã xác minh không xung đột và có lý do cụ thể.
+Do not try to resolve issues by adding every artifact to the dependency list. First identify which library requires which client, then standardize on one generation or plan a migration for the dependent library. Only use both generations in the same application if architectures and integrations are genuinely isolated, verified conflict-free, and there is a specific reason.
 
-## 9. Quy trình chuyển từ simpleclient sang client 1.x
+## 9. Procedure for migrating from simpleclient to client 1.x
 
-Khi muốn chuyển ứng dụng từ Prometheus Java Client 0.x sang 1.x:
+When migrating an application from Prometheus Java Client 0.x to 1.x:
 
-1. Kiểm tra Spring Boot BOM và phiên bản Micrometer đang được quản lý.
-2. Liệt kê dependency trực tiếp và bắc cầu liên quan đến io.prometheus.
-3. Xác định custom collector, servlet exporter hoặc instrumentation nào import io.prometheus.client.
-4. Chọn micrometer-registry-prometheus khi dùng client 1.x trong Micrometer 1.13 trở lên.
-5. Chuyển code Prometheus client trực tiếp sang namespace và API 1.x nếu có.
-6. Loại bỏ artifact simpleclient cũ khi không còn thư viện nào cần nó.
-7. Kiểm tra runtime dependency tree để xác nhận không còn xung đột ngoài dự kiến.
-8. Khởi động ứng dụng và kiểm tra registry được tạo thành công.
-9. Scrape endpoint, xác minh tên metric, tags, counter, timer và histogram.
-10. Chạy thử truy vấn/dashboard/alert quan trọng để phát hiện thay đổi trong exposition.
+1. Check the Spring Boot BOM and the managed Micrometer version.
+2. List direct and transitive dependencies related to io.prometheus.
+3. Identify any custom collectors, servlet exporters, or instrumentation importing io.prometheus.client.
+4. Choose micrometer-registry-prometheus when using client 1.x in Micrometer 1.13 or later.
+5. Migrate direct Prometheus client code to the 1.x namespace and API if any exists.
+6. Remove legacy simpleclient artifacts once no library needs them.
+7. Check the runtime dependency tree to confirm there are no unexpected conflicts.
+8. Start the application and verify that the registry is created successfully.
+9. Scrape the endpoint and verify metric names, tags, counters, timers, and histograms.
+10. Test key queries/dashboards/alerts to detect changes in exposition.
 
-Nếu chưa thể chuyển toàn bộ thư viện phụ thuộc, có thể tiếp tục dùng registry simpleclient tương ứng trong dòng Micrometer hỗ trợ nó. Cần ghi nhận rõ lý do giữ client cũ và kế hoạch loại bỏ phụ thuộc legacy.
+If not all dependent libraries can be migrated yet, you can continue using the corresponding simpleclient registry in a Micrometer line that supports it. Document clearly why the legacy client is retained and the plan to remove the legacy dependency.
 
-## 10. Kiểm thử registry được chọn
+## 10. Testing the chosen registry
 
-Kiểm thử nên xác nhận cả hai lớp: Micrometer đăng ký meter đúng và Prometheus registry export dữ liệu đúng.
+Testing should verify both layers: Micrometer registers meters properly and the Prometheus registry exports data properly.
 
-Ví dụ kiểm tra meter với API Micrometer:
+Example testing a meter with the Micrometer API:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -249,40 +249,40 @@ public class OrderMetrics {
 }
 ~~~
 
-Với integration test, có thể khởi tạo ứng dụng cùng registry Prometheus đã chọn, gọi recordCreated() rồi đọc endpoint scrape hoặc nội dung scrape của registry. Xác minh:
+In an integration test, you can start the application with the selected Prometheus registry, call recordCreated(), and read the scrape endpoint or the registry's scrape output. Verify:
 
-- Metric orders.created xuất hiện.
-- Tag channel có giá trị web.
-- Counter tăng đúng sau thao tác.
-- Timer và histogram có bucket theo cấu hình nếu ứng dụng sử dụng chúng.
-- Không có lỗi khởi tạo do thiếu class hoặc API không tương thích.
-- Endpoint được expose và Prometheus có thể scrape.
+- The orders.created metric appears.
+- The channel tag has value web.
+- The counter increments properly after the operation.
+- Timers and histograms have buckets as configured if the application uses them.
+- There are no initialization errors due to missing classes or incompatible APIs.
+- The endpoint is exposed and Prometheus can scrape it.
 
-Một unit test chỉ dùng SimpleMeterRegistry không kiểm tra được Prometheus client generation, vì registry đó không sử dụng Prometheus exporter. Cần ít nhất một integration test với đúng dependency registry sẽ chạy trong production.
+A unit test using only SimpleMeterRegistry cannot verify Prometheus client generation, because that registry does not use a Prometheus exporter. You need at least one integration test with the exact registry dependency that will run in production.
 
-## 11. Bảng quyết định chọn registry
+## 11. Registry selection decision table
 
-| Tình huống dự án | Lựa chọn |
+| Project situation | Choice |
 | --- | --- |
-| Ứng dụng mới, Spring Boot/Micrometer hiện hành và không có phụ thuộc simpleclient | micrometer-registry-prometheus |
-| Micrometer 1.13 trở lên, một thư viện còn yêu cầu Prometheus Java Client 0.x | Cân nhắc micrometer-registry-prometheus-simpleclient và xác minh toàn bộ dependency graph |
-| Dự án dùng Micrometer trước 1.13 | Dùng artifact micrometer-registry-prometheus theo implementation simpleclient của dòng đó |
-| Code có custom collector dùng io.prometheus.client.* | Giữ registry simpleclient tương thích hoặc chuyển collector sang API 1.x trước khi đổi |
-| Ứng dụng chỉ dùng API Micrometer và muốn giảm phụ thuộc backend | Ưu tiên registry do BOM hiện hành quản lý, tránh import API Prometheus trực tiếp |
+| New application, current Spring Boot/Micrometer, and no simpleclient dependency | micrometer-registry-prometheus |
+| Micrometer 1.13+, a library still requires Prometheus Java Client 0.x | Consider micrometer-registry-prometheus-simpleclient and verify the entire dependency graph |
+| Project using Micrometer before 1.13 | Use the micrometer-registry-prometheus artifact matching that line's simpleclient implementation |
+| Code has custom collectors using io.prometheus.client.* | Keep the compatible simpleclient registry or migrate collectors to the 1.x API before switching |
+| Application only uses the Micrometer API and wants to reduce backend coupling | Prefer the registry managed by the current BOM, avoiding direct Prometheus API imports |
 
-Quyết định cuối cùng cần dựa trên phiên bản Micrometer thực tế và runtime classpath. Một dự án có thể khai báo đúng artifact nhưng vẫn không tương thích nếu thư viện khác kéo vào API Prometheus thuộc thế hệ còn lại.
+The final decision must be based on the actual Micrometer version and runtime classpath. A project can declare the right artifact and still be incompatible if another library pulls in the Prometheus API of the other generation.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-release checklist
 
-- [ ] Đã xác định phiên bản Micrometer được Spring Boot BOM quản lý.
-- [ ] Đã xác định registry artifact tương ứng với Prometheus Java Client 0.x hoặc 1.x.
-- [ ] Không override rời rạc các module Micrometer.
-- [ ] Đã kiểm tra runtime dependency tree và dependency bắc cầu.
-- [ ] Custom collector/exporter dùng đúng namespace và API.
-- [ ] Ứng dụng khởi tạo được registry trong môi trường tích hợp.
-- [ ] Endpoint /actuator/prometheus trả về dữ liệu khi được cấu hình.
-- [ ] Prometheus scrape thành công.
-- [ ] Metric name, tags, counter và histogram được xác minh.
-- [ ] Dashboard và alert quan trọng vẫn truy vấn đúng dữ liệu sau thay đổi.
+- [ ] Identified the Micrometer version managed by the Spring Boot BOM.
+- [ ] Identified the registry artifact corresponding to Prometheus Java Client 0.x or 1.x.
+- [ ] Not overriding individual Micrometer modules piecemeal.
+- [ ] Checked the runtime dependency tree and transitive dependencies.
+- [ ] Custom collectors/exporters use the correct namespace and API.
+- [ ] The application initializes the registry in an integration environment.
+- [ ] The /actuator/prometheus endpoint returns data when configured.
+- [ ] Prometheus scrapes successfully.
+- [ ] Metric names, tags, counters, and histograms are verified.
+- [ ] Key dashboards and alerts still query the right data after changes.
 
-Micrometer giúp mã nghiệp vụ không phụ thuộc trực tiếp vào Prometheus Java Client, nhưng registry vẫn phải được ghép với đúng thế hệ client. Hãy để Spring Boot BOM quản lý phiên bản khi có thể, kiểm tra package và dependency graph khi dự án có tích hợp Prometheus trực tiếp, rồi xác minh bằng endpoint scrape thực tế. Cách làm này giảm lỗi tương thích và giúp quá trình nâng cấp client có thể kiểm soát.
+Micrometer keeps business code independent of the Prometheus Java Client, yet the registry still has to be paired with the right client generation. Let the Spring Boot BOM manage versions whenever possible, check packages and the dependency graph when the project has direct Prometheus integrations, and verify with an actual scrape endpoint. This approach reduces compatibility errors and makes client upgrades controllable.

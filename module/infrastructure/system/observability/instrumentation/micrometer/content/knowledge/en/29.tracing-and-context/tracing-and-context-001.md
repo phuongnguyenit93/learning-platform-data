@@ -1,22 +1,22 @@
-# Micrometer Tracing kết nối vòng đời quan sát với tracer như thế nào
+# How Micrometer Tracing Connects the Observation Lifecycle to a Tracer
 
-Micrometer Observation cung cấp một vòng đời chung cho hoạt động cần quan sát; Micrometer Tracing kết nối vòng đời đó với tracer để tạo và quản lý span. Khi một observation được bắt đầu, tracing handler có thể tạo span tương ứng. Khi observation được mở scope, span trở thành context hiện tại trên thread. Khi có lỗi, observation chuyển thông tin lỗi cho handler. Khi observation dừng, tracing handler kết thúc span và chuyển nó cho exporter hoặc hệ thống tracing tương ứng.
+Micrometer Observation provides a unified lifecycle for an observed operation; Micrometer Tracing connects that lifecycle to a tracer to create and manage spans. When an observation starts, a tracing handler can create a corresponding span. When an observation opens a scope, the span becomes the current context on the thread. When an error occurs, the observation passes the error information to the handler. When an observation stops, the tracing handler ends the span and forwards it to the exporter or corresponding tracing system.
 
-Nhờ cách tích hợp này, cùng một observation có thể được nhiều handler xử lý: metrics handler tạo số đo Micrometer, tracing handler tạo span. Mã nghiệp vụ chỉ làm việc với `ObservationRegistry` và Observation API; bridge kết nối API tracing chung của Micrometer với implementation như Brave hoặc OpenTelemetry.
+Thanks to this integration, the same observation can be processed by multiple handlers: a metrics handler produces Micrometer measurements, and a tracing handler creates spans. Business code only interacts with `ObservationRegistry` and the Observation API; a bridge connects Micrometer's common tracing API to an implementation such as Brave or OpenTelemetry.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, Counter, Gauge, Timer, DistributionSummary và tag giúp mô tả hành vi của một service. Micrometer Tracing bổ sung chiều liên kết theo request và dependency: observation của cùng một thao tác có thể đồng thời tạo metric để tổng hợp và span để điều tra đường đi của request qua nhiều thành phần.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Counter, Gauge, Timer, DistributionSummary, and tags help describe the behavior of a service. Micrometer Tracing adds the correlation dimension across requests and dependencies: an observation of the same operation can simultaneously produce metrics for aggregation and spans for investigating a request's path across multiple components.
 
-## 1. Observation, Tracer và Span có vai trò khác nhau
+## 1. Observation, Tracer, and Span Have Distinct Roles
 
-Ba khái niệm cần được phân biệt:
+Three concepts need to be distinguished:
 
-| Thành phần | Vai trò | Câu hỏi được trả lời |
+| Component | Role | Question answered |
 | --- | --- | --- |
-| `Observation` | Mô tả một thao tác có vòng đời và context | Thao tác nào đang được quan sát? |
-| `Tracer` | API chung để tạo span, truy cập span hiện tại và quản lý scope | Làm thế nào để tạo và liên kết các span? |
-| `Span` | Đại diện cho một đơn vị công việc trong distributed trace | Công việc bắt đầu, kết thúc, lỗi và quan hệ cha-con ra sao? |
+| `Observation` | Describes an operation with a lifecycle and context | What operation is being observed? |
+| `Tracer` | Common API to create spans, access the current span, and manage scope | How are spans created and linked? |
+| `Span` | Represents a unit of work in a distributed trace | How does the work start, end, fail, and relate in a parent-child hierarchy? |
 
-`ObservationRegistry` điều phối Observation API và các handler được đăng ký. Tracing handler nhận các lifecycle callback từ registry rồi dùng `Tracer` để quản lý span. Bridge chuyển lời gọi API Micrometer Tracing sang tracer backend cụ thể.
+`ObservationRegistry` coordinates the Observation API and registered handlers. The tracing handler receives lifecycle callbacks from the registry and uses `Tracer` to manage spans. The bridge translates Micrometer Tracing API calls to a specific tracer backend.
 
 ```mermaid
 flowchart TD
@@ -33,20 +33,20 @@ flowchart TD
     J --> L[Metrics backend]
 ```
 
-Observation là điểm tích hợp chung. Tracer và span là phần triển khai tracing được handler sử dụng để biểu diễn quan hệ và thời gian của thao tác.
+Observation is the common integration point. Tracer and span are the tracing implementation layer used by the handler to represent the relationships and timing of an operation.
 
-## 2. ObservationRegistry điều phối các handler
+## 2. ObservationRegistry Coordinates Handlers
 
-Khi tạo observation từ `ObservationRegistry`, registry áp dụng predicate, conventions và các handler đã được cấu hình. Mỗi handler có thể khai báo loại context mà nó hỗ trợ thông qua `supportsContext(...)`.
+When creating an observation from `ObservationRegistry`, the registry applies configured predicates, conventions, and handlers. Each handler can declare the context type it supports via `supportsContext(...)`.
 
-Trong ứng dụng có Micrometer metrics và tracing, registry thường có ít nhất hai nhóm handler:
+In an application using Micrometer metrics and tracing, the registry typically has at least two groups of handlers:
 
-- **Metrics handler**: chuyển lifecycle thành meter như Timer hoặc LongTaskTimer.
-- **Tracing handler**: chuyển lifecycle thành span và quản lý trace context.
+- **Metrics handler**: translates the lifecycle into meters such as Timer or LongTaskTimer.
+- **Tracing handler**: translates the lifecycle into spans and manages trace context.
 
-Các handler cùng nhận lifecycle event của một observation được chấp nhận. Mã nghiệp vụ không cần tự gọi một API riêng cho metrics rồi gọi thêm một API khác cho tracing.
+Handlers receive lifecycle events for an accepted observation together. Business code does not need to call one API separately for metrics and another API for tracing.
 
-Ví dụ tạo observation:
+Example of creating an observation:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -68,79 +68,79 @@ public final class OrderService {
     }
 
     private OrderResult doProcess(Order order) {
-        // Thực hiện nghiệp vụ.
+        // Execute business logic.
         return new OrderResult();
     }
 }
 ```
 
-`observe(...)` quản lý lifecycle đồng bộ: bắt đầu observation, mở scope trong lúc chạy callback, ghi nhận lỗi nếu callback ném exception và kết thúc observation. Nếu registry có tracing handler, handler có thể tạo span cho thao tác này; nếu có metrics handler, handler có thể ghi nhận thời lượng.
+`observe(...)` manages the synchronous lifecycle: starts the observation, opens a scope while running the callback, records an error if the callback throws an exception, and stops the observation. If the registry has a tracing handler, the handler can create a span for this operation; if it has a metrics handler, the handler can record its duration.
 
-## 3. Bridge kết nối API Micrometer với tracer cụ thể
+## 3. Bridges Connect the Micrometer API to a Concrete Tracer
 
-Micrometer Tracing cung cấp API chung để ứng dụng không phụ thuộc trực tiếp vào Brave hoặc OpenTelemetry SDK. Bridge triển khai API chung bằng tracer của hệ sinh thái được chọn.
+Micrometer Tracing provides a common API so the application does not depend directly on the Brave or OpenTelemetry SDK. A bridge implements the common API using the chosen ecosystem's tracer.
 
-| Bridge | Tracer phía dưới | Khi nào dùng |
+| Bridge | Underlying tracer | When to use |
 | --- | --- | --- |
-| `micrometer-tracing-bridge-brave` | Brave | Hệ thống đang dùng Brave hoặc Zipkin ecosystem. |
-| `micrometer-tracing-bridge-otel` | OpenTelemetry | Hệ thống dùng OpenTelemetry SDK và exporter. |
+| `micrometer-tracing-bridge-brave` | Brave | The system uses the Brave or Zipkin ecosystem. |
+| `micrometer-tracing-bridge-otel` | OpenTelemetry | The system uses the OpenTelemetry SDK and exporter. |
 
-Các dependency exporter thường đi kèm bridge tương ứng, ví dụ Zipkin reporter cho Brave hoặc OTLP exporter cho OpenTelemetry. Chỉ thêm bridge phù hợp với backend và phiên bản Spring Boot/Micrometer đang dùng; tránh đưa đồng thời nhiều bridge cạnh tranh vào cùng application context nếu không có kiến trúc cụ thể cho việc đó.
+Exporter dependencies typically accompany the corresponding bridge, such as a Zipkin reporter for Brave or an OTLP exporter for OpenTelemetry. Add only the bridge that matches the backend and Spring Boot/Micrometer version in use; avoid bringing multiple competing bridges into the same application context unless there is a specific architecture for it.
 
-Bridge không phải backend lưu trữ. Nó chuyển API Micrometer Tracing sang tracer implementation. Exporter chịu trách nhiệm gửi span đến hệ thống nhận; backend tracing lưu trữ và cung cấp khả năng tìm kiếm, hiển thị trace.
+A bridge is not a storage backend. It translates the Micrometer Tracing API to a tracer implementation. The exporter is responsible for sending spans to the receiving system; the tracing backend stores them and provides trace search and visualization.
 
-## 4. Vòng đời Observation được ánh xạ sang Span
+## 4. The Observation Lifecycle Maps to a Span
 
-Tracing handler tham gia vào các lifecycle callback của Observation. Ở mức khái niệm, việc ánh xạ diễn ra như sau:
+The tracing handler participates in Observation lifecycle callbacks. Conceptually, the mapping works as follows:
 
-| Observation lifecycle | Vai trò của tracing handler | Kết quả trong trace |
+| Observation lifecycle | Role of the tracing handler | Result in trace |
 | --- | --- | --- |
-| Tạo observation | Nhận tên và context ban đầu | Chưa nhất thiết tạo span ngay. |
-| `start()` | Tạo và bắt đầu span phù hợp với context | Span có start timestamp và trace context. |
-| `openScope()` | Đặt span vào tracer context hiện tại | Code lồng nhau có thể tìm được span hiện tại. |
-| `scope.close()` | Khôi phục span/context trước đó | Không còn coi span vừa đóng scope là current trên thread. |
-| `error(Throwable)` | Ghi lỗi vào context và chuyển thông tin cho handler | Span có thể được đánh dấu lỗi hoặc gắn exception event/tag theo bridge. |
-| `stop()` | Kết thúc span | Span có end timestamp và được exporter xử lý. |
+| Create observation | Receives initial name and context | Does not necessarily create a span immediately. |
+| `start()` | Creates and starts a span matching the context | The span has a start timestamp and trace context. |
+| `openScope()` | Places the span into the current tracer context | Nested code can look up the current span. |
+| `scope.close()` | Restores the previous span/context | The closed scope's span is no longer considered current on the thread. |
+| `error(Throwable)` | Records the error in context and passes it to handlers | The span can be marked as errored or have an exception event/tag attached per the bridge. |
+| `stop()` | Ends the span | The span has an end timestamp and is processed by the exporter. |
 
-Đây là cách diễn giải lifecycle ở tầng tích hợp. Chi tiết attribute, status và event được ghi lên span phụ thuộc tracing handler, bridge và quy ước của backend.
+This is how the lifecycle is interpreted at the integration layer. Exact details of attributes, status, and events recorded on the span depend on the tracing handler, bridge, and backend conventions.
 
-### 4.1. start tạo span
+### 4.1. start Creates the Span
 
-Khi observation được start, tracing handler có thể gọi tracer để tạo span mới. Span nhận tên dựa trên observation name hoặc contextual name theo convention. Tracer cũng xác định quan hệ parent dựa trên trace context hiện tại nếu có.
+When an observation is started, the tracing handler can call the tracer to create a new span. The span receives a name based on the observation name or contextual name according to the convention. The tracer also determines the parent relationship based on the current trace context, if one exists.
 
-Nếu observation bị `ObservationPredicate` từ chối, registry dùng no-op observation và tracing handler không tạo span cho thao tác đó.
+If the observation is rejected by an `ObservationPredicate`, the registry uses a no-op observation and the tracing handler does not create a span for that operation.
 
-### 4.2. Scope làm span trở thành current
+### 4.2. Scope Makes the Span Current
 
-Span tồn tại không có nghĩa nó tự động là span hiện tại của thread. Khi code mở `Observation.Scope`, tracing handler đưa span tương ứng vào tracer context. Những thao tác được instrument bên trong scope có thể tìm thấy current span và tạo span con.
+A span existing does not mean it is automatically the current span on the thread. When code opens an `Observation.Scope`, the tracing handler places the corresponding span into the tracer context. Operations instrumented inside the scope can find the current span and create child spans.
 
-Khi scope đóng, context trước đó được khôi phục. Vì vậy, scope phải được đóng đúng thread và đúng thứ tự lồng nhau.
+When the scope closes, the previous context is restored. Therefore, scopes must be closed on the right thread and in proper nesting order.
 
-### 4.3. error ghi nhận thất bại
+### 4.3. error Records Failure
 
-Khi code gọi `observation.error(exception)`, exception được lưu trong context để handler xử lý. Tracing handler có thể chuyển lỗi thành span status hoặc exception event theo convention của bridge. `error()` không tự kết thúc span; vẫn cần `stop()`.
+When code calls `observation.error(exception)`, the exception is stored in the context for handlers to process. The tracing handler can translate the error into a span status or exception event according to the bridge's convention. `error()` does not end the span by itself; `stop()` is still required.
 
-### 4.4. stop kết thúc span
+### 4.4. stop Ends the Span
 
-Khi observation dừng, tracing handler kết thúc span. Span có thời điểm kết thúc và có thể được chuyển đến exporter. Nếu quên stop, span có thể không được hoàn tất đúng cách; nếu stop quá sớm, trace chỉ phản ánh một phần thao tác.
+When the observation stops, the tracing handler ends the span. The span receives an end timestamp and can be forwarded to the exporter. Forgetting to call stop can leave the span incomplete; stopping too early causes the trace to reflect only part of the operation.
 
-## 5. Trace, Span và TraceContext
+## 5. Trace, Span, and TraceContext
 
-Một trace mô tả toàn bộ hành trình của một request hoặc một hoạt động phân tán qua nhiều thành phần. Trace gồm nhiều span có quan hệ cha-con hoặc liên kết theo mô hình tracing.
+A trace describes the entire journey of a request or distributed activity across multiple components. A trace consists of multiple spans with parent-child relationships or links according to the tracing model.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Trace ID | Định danh trace xuyên suốt nhiều service. |
-| Span ID | Định danh một đơn vị công việc trong trace. |
-| Parent Span ID | Liên kết span hiện tại với span cha. |
-| TraceContext | Mang thông tin cần thiết để nối các span, bao gồm trace ID, span ID và flags liên quan. |
-| Baggage | Thuộc tính context có thể được truyền qua ranh giới process theo propagation policy. |
+| Trace ID | Identifier of a trace across multiple services. |
+| Span ID | Identifier of a unit of work within a trace. |
+| Parent Span ID | Links the current span to its parent span. |
+| TraceContext | Carries the information needed to connect spans, including trace ID, span ID, and relevant flags. |
+| Baggage | Context attributes that can be propagated across process boundaries according to a propagation policy. |
 
-Một request đi qua gateway, order-service, inventory-service và payment-service có thể tạo một trace chung. Mỗi service tạo span cho phần xử lý của mình; các HTTP client/server instrumentation truyền và trích xuất trace context để liên kết span xuyên service.
+A request passing through a gateway, order-service, inventory-service, and payment-service can share a single trace. Each service creates spans for its own processing; HTTP client/server instrumentation propagates and extracts the trace context to link spans across services.
 
-## 6. Observation lồng nhau tạo quan hệ span cha-con
+## 6. Nested Observations Create Parent-Child Span Relationships
 
-Khi một observation cha đang mở scope, observation con được tạo trong cùng context có thể nhận span cha tương ứng. Không cần tự truyền trace ID hoặc span ID qua từng method.
+When a parent observation has an open scope, a child observation created in the same context can receive the corresponding parent span. There is no need to pass trace IDs or span IDs manually through every method.
 
 ```java
 public OrderResult process(Order order) {
@@ -169,18 +169,18 @@ public OrderResult process(Order order) {
 }
 ```
 
-Observation cha mở scope trước khi tạo observation con. Vì span cha là current span, tracing handler có thể tạo span con với parent context phù hợp. Scope con đóng trước scope cha và span con dừng trước span cha.
+The parent observation opens its scope before creating the child observation. Because the parent span is the current span, the tracing handler can create the child span with the appropriate parent context. The child scope closes before the parent scope, and the child span stops before the parent span.
 
-Trong code production, có thể dùng `Observation.observe(...)` để giảm boilerplate lifecycle. Điều quan trọng là duy trì đúng phạm vi thao tác và không để scope của child vượt khỏi scope của parent.
+In production code, `Observation.observe(...)` can be used to reduce lifecycle boilerplate. What matters is maintaining accurate operation boundaries and not letting a child's scope outlive its parent's scope.
 
-## 7. Tên observation và tên span
+## 7. Observation Name and Span Name
 
-Observation có thể có tên kỹ thuật và contextual name:
+An observation can have a technical name and a contextual name:
 
-- `name`: định danh ổn định của loại observation, thường quan trọng với metrics convention.
-- `contextualName`: tên dễ đọc hơn trong trace, thường mô tả thao tác cụ thể bằng ngôn ngữ vận hành.
+- `name`: a stable identifier of the observation type, typically important for metrics conventions.
+- `contextualName`: a more readable name in traces, usually describing the specific operation in operational terms.
 
-Ví dụ:
+Example:
 
 ```java
 Observation.createNotStarted("shop.payment.authorize", observationRegistry)
@@ -188,18 +188,18 @@ Observation.createNotStarted("shop.payment.authorize", observationRegistry)
         .observe(() -> paymentGateway.authorize(command));
 ```
 
-Tên metric và span có thể được convention xử lý khác nhau. Hãy giữ observation name ổn định và ít cardinality; không thêm order ID, customer ID hoặc URL đầy đủ vào tên. Nếu cần thông tin cụ thể để điều tra, hãy cân nhắc span attribute hoặc baggage theo chính sách bảo mật và cardinality phù hợp.
+Metric and span names can be handled differently by conventions. Keep the observation name stable and low-cardinality; do not put order IDs, customer IDs, or full URLs into the name. If specific information is needed for investigation, consider span attributes or baggage in accordance with appropriate security and cardinality policies.
 
-## 8. Low-cardinality và high-cardinality key-value
+## 8. Low-Cardinality and High-Cardinality Key-Values
 
-Observation hỗ trợ hai nhóm key-value:
+Observation supports two groups of key-values:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| Low-cardinality | Có thể được dùng cho metrics và tracing | `operation=reserve`, `result=success`, `region=apac` |
-| High-cardinality | Dữ liệu chi tiết dành cho tracing, không nên trở thành metric label | `order.id=...`, `request.id=...` nếu policy cho phép |
+| Low-cardinality | Can be used for both metrics and tracing | `operation=reserve`, `result=success`, `region=apac` |
+| High-cardinality | Detailed data intended for tracing; should not become a metric label | `order.id=...`, `request.id=...` if policy permits |
 
-Ví dụ:
+Example:
 
 ```java
 Observation.createNotStarted("shop.order.process", observationRegistry)
@@ -209,47 +209,47 @@ Observation.createNotStarted("shop.order.process", observationRegistry)
         .observe(() -> doProcess(order));
 ```
 
-Low-cardinality value có thể được dùng để tạo metric dimensions, vì vậy phải giới hạn số giá trị. High-cardinality value phù hợp hơn cho trace detail, nhưng vẫn có thể làm tăng kích thước telemetry và có nguy cơ chứa dữ liệu nhạy cảm. Không đưa token, email hoặc thông tin cá nhân vào span attribute/baggage chỉ vì chúng không phải metric tag.
+Low-cardinality values can be used to create metric dimensions, so their value set must be bounded. High-cardinality values are better suited for trace details, but they can still increase telemetry size and risk exposing sensitive data. Do not put tokens, emails, or personal information into span attributes/baggage simply because they are not metric tags.
 
-## 9. Propagation qua HTTP giữa các service
+## 9. Propagation Over HTTP Between Services
 
-Khi service A gọi service B qua HTTP, tracing instrumentation có thể inject trace context vào request header. Service B trích xuất context từ header và dùng nó làm parent cho span server.
+When service A calls service B over HTTP, tracing instrumentation can inject the trace context into request headers. Service B extracts the context from the headers and uses it as the parent for the server span.
 
-Các định dạng propagation thường gặp:
+Common propagation formats:
 
-- **W3C Trace Context**: dùng header như `traceparent` và tùy chọn `tracestate`.
-- **B3**: định dạng header được dùng trong hệ sinh thái Brave/Zipkin.
+- **W3C Trace Context**: uses headers such as `traceparent` and optionally `tracestate`.
+- **B3**: header format used in the Brave/Zipkin ecosystem.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Service A có span hiện tại.
-2. HTTP client instrumentation lấy trace context từ tracer.
-3. Propagator inject context vào HTTP request headers.
-4. Service B nhận request và propagator extract context.
-5. HTTP server instrumentation tạo span server liên kết với context đã extract.
+1. Service A has a current span.
+2. HTTP client instrumentation retrieves the trace context from the tracer.
+3. The propagator injects the context into HTTP request headers.
+4. Service B receives the request and the propagator extracts the context.
+5. HTTP server instrumentation creates a server span linked to the extracted context.
 
-Khi cả hai phía được cấu hình tương thích, trace backend hiển thị các span trong cùng một trace. Không tự tạo `traceparent` bằng cách nối chuỗi nếu HTTP instrumentation và propagator đã đảm nhận việc này.
+When both sides are configured compatibly, the trace backend displays the spans within the same trace. Do not manually construct `traceparent` by string concatenation if HTTP instrumentation and the propagator already handle it.
 
-## 10. Propagation qua thread và executor
+## 10. Propagation Across Threads and Executors
 
-Trace context hiện tại thường gắn với execution context của thread. Mở `Observation.Scope` trên thread submit không tự động làm span đó trở thành current trên worker thread.
+The current trace context is typically bound to the thread's execution context. Opening an `Observation.Scope` on the submitting thread does not automatically make that span current on a worker thread.
 
-Với tác vụ bất đồng bộ, cần cơ chế context propagation phù hợp:
+For asynchronous tasks, an appropriate context propagation mechanism is required:
 
-- Dùng executor được instrument hoặc cấu hình `TaskDecorator`/context propagation theo Spring Boot và phiên bản Micrometer.
-- Capture context tại thời điểm submit và restore context khi task chạy.
-- Đóng scope trên worker thread trước khi trả thread về pool.
-- Không giữ `SpanInScope` hoặc `Observation.Scope` mở qua nhiều thread.
+- Use an instrumented executor or configure a `TaskDecorator`/context propagation matching the Spring Boot and Micrometer versions.
+- Capture context at submission time and restore it when the task runs.
+- Close the scope on the worker thread before returning the thread to the pool.
+- Do not keep a `SpanInScope` or `Observation.Scope` open across multiple threads.
 
-Nếu context không được truyền, span trong worker có thể trở thành root span mới hoặc không liên kết với trace cha. Điều này làm trace bị tách rời dù tác vụ vẫn thực thi đúng.
+If context is not propagated, spans inside a worker may become new root spans or fail to link to the parent trace. This fragments the trace even though the task executes properly.
 
-Khi dùng `CompletableFuture`, Reactor hoặc message listener, hãy ưu tiên integration/context propagation do framework cung cấp. Kiểm thử trace parent-child xuyên qua ranh giới bất đồng bộ thay vì chỉ kiểm tra code đồng bộ.
+When using `CompletableFuture`, Reactor, or message listeners, prefer the integration/context propagation provided by the framework. Test parent-child trace continuity across asynchronous boundaries rather than testing only synchronous code.
 
-## 11. Cấu hình Micrometer Tracing trong Spring Boot
+## 11. Configuring Micrometer Tracing in Spring Boot
 
-Spring Boot có thể tự cấu hình ObservationRegistry, tracing handler, tracer bridge và exporter khi các dependency tương ứng có mặt. Hai lựa chọn bridge phổ biến là Brave và OpenTelemetry.
+Spring Boot can auto-configure `ObservationRegistry`, tracing handlers, tracer bridges, and exporters when the corresponding dependencies are present. The two common bridge options are Brave and OpenTelemetry.
 
-Ví dụ dependency Maven khi dùng OpenTelemetry bridge và OTLP exporter:
+Example Maven dependencies when using the OpenTelemetry bridge and OTLP exporter:
 
 ```xml
 <dependency>
@@ -266,9 +266,9 @@ Ví dụ dependency Maven khi dùng OpenTelemetry bridge và OTLP exporter:
 </dependency>
 ```
 
-Nếu dùng Brave và Zipkin, thay bridge và exporter bằng các dependency tương ứng, chẳng hạn `micrometer-tracing-bridge-brave` cùng Zipkin reporter được hỗ trợ.
+If using Brave and Zipkin, replace the bridge and exporter with the corresponding dependencies, such as `micrometer-tracing-bridge-brave` with a supported Zipkin reporter.
 
-Ví dụ cấu hình sampling:
+Example sampling configuration:
 
 ```yaml
 spring:
@@ -281,15 +281,15 @@ management:
       probability: 0.1
 ```
 
-`probability` điều khiển tỷ lệ trace được sample theo cấu hình hỗ trợ của phiên bản. Giá trị 0.1 tương đương mục tiêu lấy mẫu khoảng 10% trace đầu vào trong mô hình probability sampling. Môi trường phát triển có thể dùng tỷ lệ cao hơn; production cần chọn theo lưu lượng, chi phí và yêu cầu điều tra.
+`probability` controls the proportion of sampled traces according to the version's supported configuration. A value of 0.1 corresponds to targeting roughly 10% of incoming traces in a probability sampling model. Development environments may use a higher rate; production needs a choice based on traffic volume, cost, and investigation requirements.
 
-Endpoint exporter và các property cấu hình tracing thay đổi theo dòng Spring Boot và exporter được chọn. Hãy dùng dependency management của Spring Boot và tài liệu đúng phiên bản để cấu hình OTLP/Zipkin endpoint, TLS, authentication và batch. Không giả định property của một phiên bản Boot có thể dùng nguyên xi ở phiên bản khác.
+Exporter endpoints and tracing configuration properties vary across Spring Boot releases and chosen exporters. Use Spring Boot dependency management and version-accurate documentation to configure OTLP/Zipkin endpoints, TLS, authentication, and batching. Do not assume a property from one Boot version applies verbatim in another.
 
-## 12. Dùng Tracer trực tiếp khi cần tạo span chuyên biệt
+## 12. Using Tracer Directly When Specialized Spans Are Needed
 
-Trong phần lớn code nghiệp vụ, nên dùng Observation để cùng một lifecycle có thể phục vụ metrics và tracing. Có trường hợp cần API tracing trực tiếp, chẳng hạn tạo span cho một đoạn code đặc biệt hoặc tích hợp với thư viện không có Observation instrumentation.
+In most business code, use Observation so the same lifecycle can serve both metrics and tracing. There are cases where the direct tracing API is needed, such as creating a span for a specialized code block or integrating with a library without Observation instrumentation.
 
-Ví dụ với Micrometer `Tracer`:
+Example with Micrometer `Tracer`:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -323,73 +323,73 @@ public final class LegacyOperation {
 }
 ```
 
-`tracer.nextSpan()` tạo span dựa trên context hiện tại nếu có. `withSpan(...)` đặt span làm current trong phạm vi scope; `span.end()` kết thúc span. API này tạo span trực tiếp và không tự động tạo cùng bộ metrics mà Observation handler có thể tạo. Nếu cần metrics và tracing cùng phản ánh một thao tác, hãy ưu tiên Observation API.
+`tracer.nextSpan()` creates a span based on the current context if one exists. `withSpan(...)` sets the span as current within the scope; `span.end()` finishes the span. This API creates a span directly and does not automatically generate the metrics that an Observation handler can produce. If both metrics and tracing should reflect an operation, prefer the Observation API.
 
-## 13. Sampling và việc span không xuất hiện
+## 13. Sampling and Why Spans Might Not Appear
 
-Không phải mọi observation được chấp nhận đều nhất thiết xuất hiện trong tracing backend. Tracing sampler có thể quyết định không ghi hoặc không export một số span theo sampling policy. Đây là cơ chế khác với `ObservationPredicate`:
+Not every accepted observation necessarily appears in the tracing backend. A tracing sampler can decide not to record or export certain spans according to a sampling policy. This mechanism is distinct from `ObservationPredicate`:
 
-| Cơ chế | Tầng quyết định | Tác động |
+| Mechanism | Decision layer | Impact |
 | --- | --- | --- |
-| `ObservationPredicate` | Observation creation | Từ chối observation cho các handler; có thể ảnh hưởng cả metrics và tracing. |
-| Tracing sampler | Tracing implementation | Quyết định span/trace có được ghi hoặc export theo sampling policy. |
-| Exporter/Collector filtering | Tầng vận chuyển | Có thể loại hoặc biến đổi dữ liệu sau khi span được tạo. |
+| `ObservationPredicate` | Observation creation | Rejects the observation for handlers; can affect both metrics and tracing. |
+| Tracing sampler | Tracing implementation | Decides whether a span/trace is recorded or exported under the sampling policy. |
+| Exporter/Collector filtering | Transport layer | Can drop or transform data after spans are created. |
 
-Nếu không thấy span, hãy kiểm tra observation có được tạo không, predicate có cho phép không, tracing handler có hỗ trợ context không, sampler có chọn trace không và exporter có gửi thành công không.
+If spans are missing, check whether the observation is created, whether any predicate permits it, whether the tracing handler supports the context, whether the sampler selects the trace, and whether the exporter sends it successfully.
 
-## 14. Kiểm thử liên kết Observation với Tracer
+## 14. Testing the Observation-to-Tracer Connection
 
-Kiểm thử nên xác minh cả lifecycle và quan hệ trace:
+Tests should verify both the lifecycle and trace relationships:
 
-1. Observation được start và stop.
-2. Tracing handler tạo span cho observation được chấp nhận.
-3. Span có tên và attribute phù hợp với convention.
-4. Observation lồng nhau tạo quan hệ parent-child.
-5. Scope đóng đúng thứ tự và khôi phục current span trước đó.
-6. Exception được phản ánh trên span theo quy ước.
-7. Context được propagation qua HTTP hoặc executor nếu ứng dụng dùng các ranh giới đó.
+1. The observation is started and stopped.
+2. The tracing handler creates a span for accepted observations.
+3. The span has a name and attributes matching the convention.
+4. Nested observations produce parent-child relationships.
+5. Scopes close in the right order and restore the previous current span.
+6. Exceptions are reflected on the span according to conventions.
+7. Context is propagated over HTTP or executors if the application uses those boundaries.
 
-Với bridge OpenTelemetry, có thể dùng in-memory exporter hoặc test span processor để thu các span thay vì gửi đến backend thật. Với Brave, dùng test span handler hoặc reporter phù hợp. API test cụ thể tùy bridge và phiên bản.
+With the OpenTelemetry bridge, an in-memory exporter or test span processor can collect spans instead of sending them to a real backend. With Brave, use an appropriate test span handler or reporter. Specific test APIs depend on the bridge and version.
 
-Ví dụ kiểm tra thủ công bằng cách quan sát `Tracer.currentSpan()` trong scope:
+Example of manual verification by inspecting `Tracer.currentSpan()` within a scope:
 
 ```java
 Span current = tracer.currentSpan();
 assertThat(current).isNotNull();
 ```
 
-Sau khi scope đóng, current span phải trở về span trước đó hoặc `null` nếu không có parent context. Với test integration, hãy kiểm tra cả trace ID và parent span ID của span con thay vì chỉ đếm số span.
+After the scope closes, the current span must revert to the previous span or `null` if there was no parent context. For integration tests, verify both the trace ID and the child span's parent span ID rather than only counting spans.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Chỉ thêm tracing bridge nhưng thiếu exporter:** span có thể được tạo nhưng không đến backend.
-- **Tạo span trực tiếp ở mọi service:** bỏ qua Observation pipeline và làm metrics/tracing bị phân tán.
-- **Quên mở scope:** span tồn tại nhưng không trở thành current cho instrumentation lồng nhau.
-- **Quên đóng scope:** current span có thể rò rỉ sang công việc tiếp theo trên cùng thread.
-- **Quên stop/end:** span không có thời điểm kết thúc hoặc không được export đầy đủ.
-- **Nhầm `Observation.Scope.close()` với `Observation.stop()`:** một thao tác khôi phục context, thao tác kia kết thúc observation.
-- **Không ghi error trước stop:** span có thể thiếu thông tin lỗi theo handler/convention.
-- **Không propagation qua executor:** trace bị đứt tại ranh giới thread.
-- **Tự tạo trace header:** có thể sai định dạng hoặc ghi đè context do propagator quản lý.
-- **Dùng high-cardinality value làm metric tag:** gây bùng nổ series dù tracing vẫn có thể cần chi tiết đó.
-- **Hiểu sampling là predicate:** sampling tracing không đồng nghĩa metrics observation bị loại bỏ.
-- **So sánh tên metric với span name:** hai lớp có convention và mục đích khác nhau.
+- **Adding only a tracing bridge without an exporter:** spans may be created but never reach the backend.
+- **Creating spans directly in every service:** bypasses the Observation pipeline and fragments metrics/tracing.
+- **Forgetting to open a scope:** the span exists but does not become current for nested instrumentation.
+- **Forgetting to close a scope:** the current span can leak to subsequent work on the same thread.
+- **Forgetting stop/end:** spans lack an end timestamp or are not exported properly.
+- **Confusing `Observation.Scope.close()` with `Observation.stop()`:** one restores context, the other ends the observation.
+- **Not recording error before stop:** spans may lack error details expected by the handler/convention.
+- **Not propagating across executors:** traces break at thread boundaries.
+- **Manually constructing trace headers:** can produce invalid formats or overwrite propagator-managed context.
+- **Using high-cardinality values as metric tags:** causes series explosion even if tracing still needs those details.
+- **Mistaking sampling for a predicate:** tracing sampling does not mean metrics observations are dropped.
+- **Comparing metric names directly with span names:** the two layers have different conventions and purposes.
 
-## 16. Checklist triển khai Micrometer Tracing
+## 16. Micrometer Tracing Implementation Checklist
 
-- [ ] Dùng `ObservationRegistry` làm điểm tạo observation trong ứng dụng.
-- [ ] Chọn một tracing bridge phù hợp: Brave hoặc OpenTelemetry.
-- [ ] Cấu hình exporter và endpoint nhận trace.
-- [ ] Xác minh tracing observation handler được đăng ký.
-- [ ] Dùng observation name ổn định và contextual name dễ đọc.
-- [ ] Dùng low-cardinality key-value cho metric dimensions.
-- [ ] Chỉ dùng high-cardinality key-value cho trace detail cần thiết và không nhạy cảm.
-- [ ] Đảm bảo `start`, scope, error và stop đúng lifecycle.
-- [ ] Kiểm thử span cha-con khi observation lồng nhau.
-- [ ] Cấu hình propagation phù hợp qua HTTP.
-- [ ] Cấu hình context propagation qua executor/reactive boundary.
-- [ ] Chọn sampling probability phù hợp với production traffic.
-- [ ] Kiểm thử span đến exporter hoặc in-memory test processor.
-- [ ] Theo dõi lỗi export và tình trạng Collector/backend.
+- [ ] Use `ObservationRegistry` as the point for creating observations in the application.
+- [ ] Choose one appropriate tracing bridge: Brave or OpenTelemetry.
+- [ ] Configure the exporter and trace-receiving endpoint.
+- [ ] Verify that the tracing observation handler is registered.
+- [ ] Use stable observation names and readable contextual names.
+- [ ] Use low-cardinality key-values for metric dimensions.
+- [ ] Use high-cardinality key-values only for necessary, non-sensitive trace details.
+- [ ] Ensure `start`, scope, error, and stop follow the proper lifecycle.
+- [ ] Test parent-child spans when observations are nested.
+- [ ] Configure appropriate propagation over HTTP.
+- [ ] Configure context propagation across executor/reactive boundaries.
+- [ ] Choose a sampling probability suitable for production traffic.
+- [ ] Test that spans reach the exporter or an in-memory test processor.
+- [ ] Monitor export errors and Collector/backend health.
 
-Micrometer Tracing kết nối vòng đời Observation với tracer thông qua tracing observation handler và bridge. Observation cung cấp điểm bắt đầu, scope, lỗi và kết thúc; handler chuyển các sự kiện đó thành span, đặt span vào context hiện tại và kết thúc span khi observation dừng. Khi cùng registry có metrics handler, một thao tác có thể đồng thời tạo timer và span. Giữ ranh giới Observation rõ ràng, chọn bridge/exporter phù hợp và propagation context đúng qua thread cùng HTTP sẽ giúp trace liên tục từ đầu đến cuối mà không buộc mã nghiệp vụ phụ thuộc vào một tracer cụ thể.
+Micrometer Tracing connects the Observation lifecycle to a tracer via a tracing observation handler and a bridge. Observation provides the start, scope, error, and end hooks; the handler translates those events into spans, sets the span into the current context, and ends the span when the observation stops. When the same registry has a metrics handler, one operation can simultaneously produce a timer and a span. Keeping Observation boundaries clear, selecting the right bridge/exporter, and propagating context properly across threads and HTTP keeps traces continuous end-to-end without coupling business code to a specific tracer.

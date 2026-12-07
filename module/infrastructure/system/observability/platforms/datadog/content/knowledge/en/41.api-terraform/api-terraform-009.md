@@ -1,52 +1,52 @@
-# Tách cấu hình môi trường và bảo vệ credentials, state
+# Separating Environment Configuration and Protecting Credentials and State
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Goal
 
-Khi dùng API và Terraform để quản lý Datadog, một thay đổi có thể nhắm sai môi trường dù code HCL hợp lệ. Nguyên nhân có thể là chọn nhầm file biến, dùng credential production trong job development hoặc khởi tạo backend trỏ tới state khác.
+When using APIs and Terraform to manage Datadog, a change can hit the wrong environment even when HCL code is valid. The cause may be picking the wrong variable file, using production credentials in a development job, or initializing a backend pointing to another state.
 
-Bài này hướng dẫn tách bốn phần: cấu hình môi trường, danh tính gọi Datadog, nơi lưu state và artifact của quá trình plan/apply. Mục tiêu là biết rõ **thay đổi sẽ đi đâu**, **ai đang thực hiện**, **state nào được đọc/ghi** và **dữ liệu nhạy cảm tồn tại ở đâu**.
+This lesson shows how to separate four pieces: environment configuration, the identity calling Datadog, state storage, and plan/apply artifacts. The goal is to know explicitly **where changes go**, **who is executing**, **which state is read/written**, and **where sensitive data resides**.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Phân biệt tag môi trường với ranh giới quyền.
-- Tổ chức root configuration, biến và backend theo phạm vi quản lý.
-- Cấp credential cho provider và backend mà không đưa secret vào source.
-- Hiểu giới hạn của `sensitive`, state, plan và ephemeral values.
-- Thiết kế locking, quyền đọc/ghi, lưu phiên bản và phục hồi state.
-- Lập bộ kiểm tra để phát hiện job đang nhắm sai môi trường.
+- Distinguish environment tags from permission boundaries.
+- Organize root configurations, variables, and backends by management scope.
+- Supply credentials to providers and backends without putting secrets in source.
+- Understand the limits of `sensitive`, state, plans, and ephemeral values.
+- Design locking, read/write access, versioning, and state recovery.
+- Build a checklist to catch a job targeting the wrong environment.
 
-Tên bucket, tài khoản, đường dẫn và ID trong bài là **ví dụ giả lập**. Thông tin tính năng được đối chiếu ngày 29/11/2026; cần kiểm tra Terraform, provider, backend và organization thực tế. Bài không tạo backend, credential hoặc tài nguyên thật.
+Bucket names, accounts, paths, and IDs in this lesson are **mock examples**. Feature details were cross-checked on 2026-11-29; always verify actual Terraform, provider, backend, and organization behavior. This lesson does not create real backends, credentials, or resources.
 
-## 2. Tách bốn mặt phẳng quản lý
+## 2. Separate Four Management Planes
 
-| Thành phần | Câu hỏi | Ví dụ giả lập |
+| Component | Question | Mock example |
 | --- | --- | --- |
-| Cấu hình mục tiêu | Muốn tạo hoặc sửa gì? | Monitor checkout cho env dev |
-| Datadog identity | Danh tính nào gọi API, được sửa phạm vi nào? | Service account của job dev |
-| State backend identity | Danh tính nào đọc/ghi state? | Vai trò lưu trữ state dev |
-| Artifact và tiến trình | Plan, log và workspace chạy ở đâu? | Job CI dành cho dev |
+| Target configuration | What do we want to create or edit? | Checkout monitor for env dev |
+| Datadog identity | Which identity calls the API, and what scope can it edit? | Dev job service account |
+| State backend identity | Which identity reads/writes state? | Dev state storage role |
+| Artifacts and execution | Where do plans, logs, and workspaces run? | CI job dedicated to dev |
 
-Hai credential khác nhau có thể cần cho cùng một lần chạy: một cho Datadog provider, một cho backend lưu state. Có quyền đọc state không đồng nghĩa có quyền sửa Datadog; có quyền sửa Datadog cũng không tự cấp quyền vào kho state.
+Two different credentials may be needed for a single run: one for the Datadog provider, one for the state backend. Having permission to read state does not mean having permission to modify Datadog; having permission to modify Datadog does not grant access to the state store either.
 
 ```mermaid
 flowchart LR
-    A["Root và biến của môi trường"] --> B["Terraform run"]
-    C["Danh tính gọi Datadog"] --> B
-    D["Danh tính truy cập backend"] --> B
-    B --> E["Datadog API và tài nguyên"]
-    B --> F["State đúng môi trường"]
-    B --> G["Plan, log và artifact"]
+    A["Environment root and variables"] --> B["Terraform run"]
+    C["Datadog calling identity"] --> B
+    D["Backend access identity"] --> B
+    B --> E["Datadog API and resources"]
+    B --> F["Right environment state"]
+    B --> G["Plan, logs, and artifacts"]
 ```
 
-Một tag như `env:dev` giúp nhận diện dữ liệu hoặc tài nguyên. Nó không tự ngăn credential có quyền rộng sửa tài nguyên production. Một key state có chữ `dev` cũng không tự giới hạn quyền nếu danh tính backend có thể đọc mọi key.
+A tag like `env:dev` helps identify data or resources. It does not stop a broadly privileged credential from editing production resources. A state key containing `dev` also does not restrict access if the backend identity can read every key.
 
-Vì vậy, hồ sơ môi trường phải có cả tên và quyền thực tế, không chỉ quy ước đặt tên.
+Therefore, an environment profile must record both names and actual permissions, not just naming conventions.
 
-## 3. Chọn đơn vị tách môi trường
+## 3. Choose the Unit of Environment Isolation
 
-Terraform CLI workspace cho phép nhiều state trong một cấu hình với backend hỗ trợ. HashiCorp lưu ý đây không phải lựa chọn phù hợp cho deployment cần credentials và access controls riêng. [Terraform Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces)
+Terraform CLI workspaces allow multiple states within a single configuration for supported backends. HashiCorp notes this is not the right choice for deployments needing separate credentials and access controls. [Terraform Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces)
 
-Một cấu trúc tự soạn cho hai môi trường:
+Self-authored structure for two environments:
 
 ```text
 observability/
@@ -67,20 +67,20 @@ observability/
       .terraform.lock.hcl
 ```
 
-Đây là cây thư mục minh họa, không mô tả các file đang tồn tại trong workspace người học. Module dùng chung chứa logic có thể tái sử dụng; mỗi root có đầu vào, state và cách cấp quyền được quyết định riêng.
+This is an illustrative directory tree, not a description of files existing in the learner's workspace. Shared modules hold reusable logic; each root has its inputs, state, and credential provisioning decided separately.
 
-| Cách tổ chức | Điều cần đánh giá |
+| Organization pattern | What to evaluate |
 | --- | --- |
-| Một root và nhiều file biến | Job phải ràng buộc đúng biến, backend và credential |
-| Root riêng theo môi trường | Cần giữ phần dùng chung trong module và tránh drift cấu trúc |
-| CLI workspaces | Có state riêng nhưng không tự tạo ranh giới credential |
-| HCP Terraform workspaces | Có mô hình quản lý run/state/variables riêng, cần cấu hình quyền theo hệ thống đó |
+| Single root with multiple var files | Jobs must bind the right variables, backend, and credentials |
+| Separate roots per environment | Keep shared logic in modules and avoid structural drift |
+| CLI workspaces | Separate states, but do not create credential boundaries automatically |
+| HCP Terraform workspaces | Separate run/state/variable management model; configure permissions per that platform |
 
-Không đồng nhất Terraform CLI workspace với mọi sản phẩm cũng dùng chữ “workspace”. Cần biết đơn vị nào đang giữ state, variables, runner và quyền.
+Do not equate Terraform CLI workspaces with every other product that uses the word "workspace". Know which unit holds state, variables, runners, and permissions.
 
-## 4. Tách cấu hình không bí mật khỏi credential
+## 4. Separate Non-Secret Config from Credentials
 
-Ví dụ phần cấu hình provider không chứa secret:
+Example non-secret provider configuration:
 
 ```hcl
 terraform {
@@ -103,7 +103,7 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment phải là dev hoặc prod."
+    error_message = "environment must be dev or prod."
   }
 }
 
@@ -119,92 +119,92 @@ locals {
 }
 ```
 
-Provider 4.31.0 là release đã được đối chiếu cho ví dụ; mỗi dự án cần chọn và kiểm chứng version phù hợp. Provider nhận `api_url` theo API host của Datadog site. [Datadog provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
+Provider 4.31.0 is the release cross-checked for the examples; every project should choose and verify an appropriate version. The provider takes `api_url` matching the Datadog site's API host. [Datadog provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
 
-Ví dụ `values.tfvars` không bí mật:
+Example non-secret `values.tfvars`:
 
 ```hcl
 environment     = "dev"
 datadog_api_url = "https://api.datadoghq.eu"
 ```
 
-API URL trong ví dụ là một site cụ thể để minh họa. Cùng URL không chứng minh cùng organization; danh tính và cấu hình thực tế vẫn cần được xác nhận.
+The API URL in the example illustrates one specific site. Sharing a URL does not prove sharing an organization; actual identity and configuration still require confirmation.
 
-Giá trị môi trường còn phải được đưa vào query, tên hoặc tham số resource theo thiết kế. Chỉ tạo local tag chưa làm mọi monitor tự lọc đúng env.
+The environment value must also be wired into queries, names, or resource parameters per design. Creating a local tag alone does not automatically filter every monitor by env.
 
-## 5. Chọn file biến tường minh và hiểu precedence
+## 5. Select Variable Files Explicitly and Understand Precedence
 
-Terraform tự nạp một số file như `terraform.tfvars` và `*.auto.tfvars`; các nguồn giá trị có thứ tự ưu tiên. Có thể chọn file bằng `-var-file`. [Input variables](https://developer.hashicorp.com/terraform/language/values/variables)
+Terraform auto-loads certain files such as `terraform.tfvars` and `*.auto.tfvars`; variable sources follow precedence rules. Files can be selected with `-var-file`. [Input variables](https://developer.hashicorp.com/terraform/language/values/variables)
 
-Nếu đặt cả `dev.auto.tfvars` và `prod.auto.tfvars` trong cùng root, Terraform có thể đọc cả hai theo quy tắc của nó. Không nên dùng cách đặt tên đó như một menu chọn môi trường.
+If both `dev.auto.tfvars` and `prod.auto.tfvars` sit in the same root, Terraform can read both per its loading rules. Do not use that naming pattern as an environment selection menu.
 
-Một lệnh plan minh họa trong root đã được chuẩn bị:
+Illustrative plan command in a prepared root:
 
 ```text
 terraform plan -var-file=values.tfvars -out=review.tfplan
 ```
 
-Trong pipeline, tránh để người chạy tự ghép các phần không liên quan:
+In pipelines, avoid letting operators mix unrelated pieces:
 
 ```text
-Lựa chọn "dev" phải trỏ tới cùng một bộ đã được kiểm soát:
-- root dev
-- variables dev
-- backend dev
-- danh tính Datadog dev
-- danh tính backend dev
-- nơi lưu artifact dev
+Selecting "dev" must point to one controlled bundle:
+- dev root
+- dev variables
+- dev backend
+- dev Datadog identity
+- dev backend identity
+- dev artifact storage location
 ```
 
-Kiểm tra các giá trị kế thừa từ runner, biến môi trường, file tự nạp và variable set của nền tảng CI. Không cần in giá trị secret; cần xác nhận nguồn nào đang cấp cấu hình.
+Check values inherited from runners, environment variables, auto-loaded files, and CI platform variable sets. There is no need to print secret values; confirm which source supplies each setting.
 
-Một phép validation cho `environment` chỉ kiểm tra giá trị nằm trong tập cho phép. Nó không chứng minh token đang thuộc organization mong muốn hoặc backend đang trỏ đúng key.
+Validation on `environment` only checks whether the value belongs to an allowed set. It does not prove the token belongs to the desired organization or that the backend points to the right key.
 
-## 6. Cấp credential theo danh tính công việc
+## 6. Supply Credentials by Task Identity
 
-Datadog provider hỗ trợ API/application key qua `DD_API_KEY`, `DD_APP_KEY`, cùng các cơ chế token hoặc federation tùy cấu hình và khả năng được hỗ trợ. Cần đọc precedence và điều kiện của provider version đang dùng. [Provider authentication](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
+The Datadog provider supports API/application keys via `DD_API_KEY` and `DD_APP_KEY`, plus token or federation mechanisms depending on configuration and support. Read precedence and requirements for the provider version in use. [Provider authentication](https://registry.terraform.io/providers/DataDog/datadog/latest/docs)
 
-Mẫu ràng buộc giả lập:
+Mock binding pattern:
 
-| Job | Danh tính Datadog | Danh tính backend |
+| Job | Datadog identity | Backend identity |
 | --- | --- | --- |
-| Dev plan/apply | Service account được giao cho dev | Chỉ state và lock liên quan dev |
-| Prod plan/apply | Service account được giao cho prod | Chỉ state và lock liên quan prod |
-| Kiểm tra code không cần API | Không cấp credential Datadog nếu không cần | Không cấp state nếu không cần |
+| Dev plan/apply | Service account assigned to dev | Only dev-related state and locks |
+| Prod plan/apply | Service account assigned to prod | Only prod-related state and locks |
+| Code checks needing no API | No Datadog credential if unneeded | No state access if unneeded |
 
-Runner nhận secret qua cơ chế được tổ chức quản lý. Không đưa giá trị thật vào HCL, file biến đã commit hoặc tham số lệnh được ghi lại.
+Runners receive secrets through organization-managed mechanisms. Never place real values in HCL, committed variable files, or logged command arguments.
 
-Một credential production có thể ghi vào cùng organization với dev nếu quyền thực tế cho phép. Tách tên secret thành `DEV_TOKEN` và `PROD_TOKEN` chỉ là tổ chức dữ liệu; còn phải xác nhận các danh tính có phạm vi quyền phù hợp.
+A production credential could still write to the same organization as dev if actual permissions allow it. Naming secrets `DEV_TOKEN` and `PROD_TOKEN` is only data organization; you must confirm the identities hold matching permission scopes.
 
-Nếu dùng federation hoặc credential ngắn hạn, vẫn cần quản lý mapping danh tính, scope, TTL và ai có thể chạy job. Giảm secret tĩnh không thay thế kiểm soát quyền của runner.
+Even with federation or short-lived credentials, manage identity mappings, scopes, TTLs, and who can trigger jobs. Reducing static secrets does not replace runner access controls.
 
-Khi chẩn đoán, ghi credential ID, loại danh tính và phạm vi, không ghi secret. Kiểm tra biến xác thực cũ còn sót trên runner vì nó có thể ảnh hưởng cơ chế xác thực được provider chọn.
+When diagnosing, record credential IDs, identity types, and scopes—not secrets. Check for leftover authentication variables on the runner, as they can affect which authentication method the provider selects.
 
-## 7. State là dữ liệu cần được bảo vệ
+## 7. State Is Data That Must Be Protected
 
-State giữ ánh xạ giữa resource address và đối tượng remote, cùng các thuộc tính phục vụ quản lý. Nó có thể chứa thông tin nhạy cảm. Local state được lưu dạng plaintext; việc chia sẻ cần xét người có quyền đọc và các bản sao. [Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
+State holds mappings between resource addresses and remote objects along with management attributes. It can contain sensitive information. Local state is stored in plaintext; sharing it requires evaluating who can read it and its copies. [Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
 
-Các đường tồn tại cần kiểm kê:
+Locations to inventory:
 
-| Nơi | Điều cần quản lý |
+| Location | What to manage |
 | --- | --- |
-| State hiện tại | Quyền đọc/ghi và tính toàn vẹn |
-| Backup hoặc version cũ | Có thể còn giá trị đã được thay |
-| Plan đã lưu | Có thể chứa input và thuộc tính nhạy cảm |
-| Thư mục làm việc | Backend metadata, cache và file tạm |
-| Log/debug/crash output | Có thể lộ nội dung cấu hình hoặc response |
-| Artifact CI | Người tải được, thời hạn và nơi sao chép |
-| Máy cá nhân | Quyền local, backup và cleanup theo quy trình |
+| Current state | Read/write permissions and integrity |
+| Backups or older versions | May still retain rotated values |
+| Saved plans | Can contain sensitive inputs and attributes |
+| Working directory | Backend metadata, caches, and temp files |
+| Log/debug/crash output | Can expose config or response contents |
+| CI artifacts | Who can download, retention, and copy locations |
+| Personal machines | Local permissions, backups, and cleanup procedures |
 
-Quyền ghi state có tác động khác quyền đọc. Người có thể làm sai ánh xạ hoặc thay state có thể gây ảnh hưởng lần chạy tiếp theo. Thiết kế cần bảo vệ cả tính bí mật lẫn tính toàn vẹn.
+Write access to state has a different impact than read access. Anyone able to corrupt mappings or replace state can affect subsequent runs. Design must protect both confidentiality and integrity.
 
-Đừng gửi state vào ticket để minh họa một lỗi nhỏ. Trích phần metadata tối thiểu được phép hoặc dùng cơ chế chia sẻ có kiểm soát.
+Never paste state into a ticket to illustrate a small error. Extract minimal permitted metadata or use a controlled sharing mechanism.
 
-## 8. Sensitive và ephemeral giải quyết hai việc khác nhau
+## 8. Sensitive and Ephemeral Solve Two Different Problems
 
-`sensitive = true` làm Terraform che giá trị ở các đầu ra giao diện phù hợp; nó không loại bỏ giá trị khỏi state hoặc plan. `ephemeral` dùng để không lưu giá trị vào state/plan trong các context được hỗ trợ; variables có khả năng này từ Terraform 1.10. [Sensitive và ephemeral values](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
+`sensitive = true` makes Terraform mask values in applicable UI outputs; it does not remove values from state or plans. `ephemeral` prevents storing values in state/plans in supported contexts; input variables gained this capability in Terraform 1.10. [Sensitive and ephemeral values](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
 
-Ví dụ một input credential tạm cho provider, dùng khi dự án chọn truyền qua variable:
+Example temporary credential input for a provider, used when a project chooses variable injection:
 
 ```hcl
 variable "datadog_run_token" {
@@ -219,27 +219,27 @@ provider "datadog" {
 }
 ```
 
-Đây là **phương án thay thế** cho cách provider lấy credential từ môi trường, không cần cấu hình chồng nhiều nguồn. Cần provider version hỗ trợ token và Terraform đáp ứng yêu cầu.
+This is an **alternative** to having the provider read credentials from environment variables, without configuring overlapping sources. It requires a provider version supporting tokens and a compliant Terraform version.
 
-Ephemeral values chỉ được tham chiếu ở các context cho phép, gồm provider configuration. Không thể đưa giá trị ephemeral vào mọi resource argument tùy ý. Write-only argument còn phụ thuộc resource/provider cụ thể. [Ephemeral contexts](https://developer.hashicorp.com/terraform/language/manage-sensitive-data#omit-values-from-state-and-plan-files)
+Ephemeral values can only be referenced in permitted contexts, including provider configuration. An ephemeral value cannot be passed arbitrarily into every resource argument. Write-only arguments also depend on specific resources and providers. [Ephemeral contexts](https://developer.hashicorp.com/terraform/language/manage-sensitive-data#omit-values-from-state-and-plan-files)
 
-So sánh mục tiêu:
+Comparing goals:
 
-| Mục tiêu | Cơ chế cần đánh giá |
+| Goal | Mechanism to evaluate |
 | --- | --- |
-| Không hiện secret trong output thông thường | Sensitive và kiểm soát logging |
-| Không lưu input tạm vào state/plan | Ephemeral ở context hợp lệ |
-| Không commit secret | Cách cấp secret, review và quản lý repository |
-| Không cho người ngoài xem state | Backend access control và quản lý bản sao |
-| Credential hết hiệu lực | Thu hồi hoặc TTL tại hệ thống phát hành |
+| Keep secrets out of normal output | `sensitive` and logging controls |
+| Keep temporary inputs out of state/plans | `ephemeral` in valid contexts |
+| Keep secrets out of commits | Secret provisioning, reviews, and repo controls |
+| Keep outsiders from viewing state | Backend access control and copy management |
+| Expire credentials | Revocation or TTL at issuing system |
 
-Cách lấy secret không bảo đảm mọi dữ liệu liên quan trong cấu hình đều được xử lý giống nhau. Nếu token bị chèn vào message, output hoặc thuộc tính resource thông thường, phải đánh giá đường đó riêng.
+How a secret is fetched does not guarantee all related data in the config is treated identically. If a token is interpolated into a message, output, or ordinary resource attribute, evaluate that path separately.
 
-## 9. Backend configuration không giống input variables
+## 9. Backend Configuration Differs from Input Variables
 
-Backend được chọn trong `terraform` block. Backend block không tham chiếu trực tiếp input variables, locals hoặc data source attributes. Backend cũng có cơ chế cấp credential riêng theo loại. [Backend configuration](https://developer.hashicorp.com/terraform/language/backend)
+Backends are selected in the `terraform` block. A backend block cannot directly reference input variables, locals, or data source attributes. Backends also have their own credential mechanisms per type. [Backend configuration](https://developer.hashicorp.com/terraform/language/backend)
 
-Ví dụ khai báo partial backend:
+Partial backend declaration example:
 
 ```hcl
 terraform {
@@ -247,30 +247,30 @@ terraform {
 }
 ```
 
-Thông tin không bí mật của từng môi trường có thể được quản lý riêng trong file cấu hình backend phù hợp. Không nhét access key hoặc secret key vào file đó.
+Non-secret environment details can be managed separately in an appropriate backend config file. Never place access keys or secret keys inside that file.
 
-Một lần khởi tạo minh họa:
+Illustrative initialization:
 
 ```text
 terraform init -backend-config=backend.hcl
 ```
 
-Lệnh này có thể truy cập hoặc cấu hình state backend. Chỉ dùng trong root và môi trường đã được chuẩn bị; bài không thực thi lệnh.
+This command can access or configure the state backend. Run only in a prepared root and environment; this lesson does not execute commands.
 
-HashiCorp cảnh báo credential đặt trong backend configuration hoặc `-backend-config` có thể được lưu vào thư mục `.terraform` và plan. Nên dùng cơ chế credential được backend hỗ trợ như môi trường hoặc danh tính của runner. [Backend credentials](https://developer.hashicorp.com/terraform/language/backend/s3#credentials-and-shared-configuration)
+HashiCorp warns that credentials placed in backend configuration or `-backend-config` can be saved inside `.terraform` and plans. Use backend-supported credential mechanisms such as environment variables or runner identities instead. [Backend credentials](https://developer.hashicorp.com/terraform/language/backend/s3#credentials-and-shared-configuration)
 
-Khi đổi backend, cần phân biệt:
+When changing backends, distinguish:
 
-- Chọn lại cấu hình backend cho root.
-- Di chuyển state hiện có sang nơi khác.
-- Tạo một state mới.
-- Khôi phục state từ bản sao.
+- Re-selecting backend config for the root.
+- Migrating existing state to a new location.
+- Creating a brand-new state.
+- Restoring state from a copy.
 
-Các việc đó có tác động khác nhau. Không sửa key rồi chạy tiếp mà chưa xác định state cũ phải được giữ hoặc di chuyển thế nào.
+Each has different consequences. Never change a key and keep running without deciding how old state must be preserved or migrated.
 
-## 10. Ví dụ S3: key riêng, quyền riêng, lock và phiên bản
+## 10. S3 Example: Separate Keys, Separate Permissions, Locks, and Versioning
 
-Ví dụ file `backend.hcl` giả lập:
+Mock `backend.hcl` example:
 
 ```hcl
 bucket       = "example-observability-state"
@@ -280,36 +280,36 @@ encrypt      = true
 use_lockfile = true
 ```
 
-Tên bucket chỉ để minh họa. Backend không tự tạo toàn bộ hạ tầng lưu trữ và quyền cần thiết; phải chuẩn bị theo môi trường thực tế.
+The bucket name is illustrative only. The backend does not automatically create underlying storage infrastructure or IAM permissions; prepare those in the real environment.
 
-S3 backend hỗ trợ lockfile qua `use_lockfile`. HashiCorp khuyến nghị bật bucket versioning để hỗ trợ phục hồi khi xóa nhầm hoặc có lỗi vận hành. Quyền state và lockfile cần được cấp theo backend documentation. [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3)
+The S3 backend supports lockfiles via `use_lockfile`. HashiCorp recommends enabling bucket versioning to support recovery from accidental deletions or operational errors. State and lockfile permissions must be granted per backend documentation. [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3)
 
-Bảng thiết kế:
+Design table:
 
-| Lớp | Điều cần chốt |
+| Layer | What to lock down |
 | --- | --- |
-| Địa chỉ | Bucket/key đúng môi trường |
-| Truy cập | Danh tính dev chỉ có phần state được giao |
-| Mã hóa | Cơ chế at rest và quyền với khóa nếu áp dụng |
-| Truyền tải | Kênh bảo vệ theo backend |
-| Lock | Cấu hình và quyền thao tác lock |
-| Version/backup | Chính sách giữ và phục hồi |
-| Audit | Ai đọc, ghi hoặc thay cấu hình |
-| Bản sao cũ | Ai còn truy cập và thời hạn giữ |
+| Address | Environment-specific bucket/key |
+| Access | Dev identity sees only assigned state |
+| Encryption | At-rest encryption and key permissions where applicable |
+| Transit | Protected transport per backend |
+| Locking | Lock config and lock-operation permissions |
+| Versioning/backup | Retention and recovery policy |
+| Audit | Who read, wrote, or changed configuration |
+| Old copies | Who still has access and retention period |
 
-Key `datadog/dev/...` và `datadog/prod/...` trong cùng bucket không tạo ranh giới nếu IAM vẫn cho đọc/ghi cả bucket. Muốn tách quyền, policy và danh tính phải thực thi phạm vi đó.
+Keys `datadog/dev/...` and `datadog/prod/...` inside the same bucket create no boundary if IAM still permits reading/writing the entire bucket. To isolate permissions, policies and identities must enforce that scope.
 
-Versioning giúp phục hồi nhưng cũng giữ bản cũ có thể chứa dữ liệu nhạy cảm. Khi xử lý một secret đã lộ, xem cả version và backup theo quy trình tổ chức.
+Versioning aids recovery while also retaining older versions that could contain sensitive data. When handling an exposed secret, inspect old versions and backups per organizational procedure.
 
-Terraform locking phụ thuộc backend hỗ trợ. Không dùng `-lock=false` để vượt một lock đang có; force unlock chỉ phù hợp khi xác định lock của chính công việc đã bị bỏ lại, tránh tạo nhiều writer. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking)
+Terraform locking depends on backend support. Never use `-lock=false` to bypass an active lock; force-unlocking is only appropriate after confirming an abandoned lock from that specific run, avoiding multiple concurrent writers. [State Locking](https://developer.hashicorp.com/terraform/language/state/locking)
 
-Lock ngăn ghi đồng thời theo cơ chế backend; nó không kiểm tra một job đang nhắm đúng dev hay prod.
+Locks prevent concurrent writes per backend mechanics; they do not verify whether a job is targeting dev or prod.
 
-## 11. Plan và artifact cần cùng ranh giới với môi trường
+## 11. Plans and Artifacts Need the Same Environment Boundaries
 
-Saved plan chứa cấu hình, input và giá trị liên quan tới thay đổi; thông tin nhạy cảm có thể tồn tại trong file dù terminal đã che. HashiCorp yêu cầu coi saved plan là artifact có thể nhạy cảm. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
+A saved plan holds configuration, inputs, and change-related values; sensitive data may exist inside the file even if terminal output masked it. HashiCorp advises treating saved plans as potentially sensitive artifacts. [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 
-Một pipeline nên gắn plan với:
+A pipeline should bind plans to:
 
 ```text
 Commit:
@@ -317,33 +317,33 @@ Root:
 Environment:
 Backend identity/location:
 Datadog organization/site:
-Danh tính provider:
-Provider lock và toolchain:
+Provider identity:
+Provider lock and toolchain:
 Plan artifact ID/digest:
-Thời điểm và người review:
+Timestamp and reviewer:
 ```
 
-Không lấy một plan tạo cho dev rồi apply trong job được cấp quyền prod. Tên file `review.tfplan` không mô tả đủ mục tiêu.
+Never take a plan generated for dev and apply it in a job holding prod permissions. A filename like `review.tfplan` does not describe the target sufficiently.
 
-Quy tắc thiết kế artifact:
+Artifact design rules:
 
-| Nội dung | Cần quản lý |
+| Aspect | What to manage |
 | --- | --- |
-| Quyền tải | Chỉ người và job có nhiệm vụ |
-| Lưu giữ | Theo thời gian cần review hoặc điều tra |
-| Chuyển giai đoạn | Dùng đúng artifact đã được xác định |
-| Tính toàn vẹn | Biết artifact có bị thay không |
-| Log hiển thị | Không xuất toàn bộ plan/state nhạy cảm |
-| Job từ nguồn không tin cậy | Không tự cấp secrets hoặc quyền state |
-| Runner | Tránh dùng lại môi trường có credential còn sót |
+| Download access | Only authorized people and jobs |
+| Retention | Duration needed for review or investigation |
+| Stage promotion | Use the exact identified artifact |
+| Integrity | Know whether the artifact was altered |
+| Display logs | Do not dump sensitive full plans/states |
+| Untrusted-source jobs | Never automatically grant secrets or state access |
+| Runners | Avoid reusing environments with leftover credentials |
 
-Mask secret trong giao diện CI là một lớp bảo vệ hiển thị. Nó không tự xử lý mọi file artifact, lệnh debug, dump môi trường hoặc bản sao được job tạo ra.
+Secret masking in CI UIs is a display protection layer. It does not automatically scrub every artifact file, debug command, environment dump, or copy written by a job.
 
-Một plan có thể hết phù hợp nếu cấu hình hoặc remote state đã thay đổi theo cách cần đánh giá lại. Hãy có quy tắc tạo lại và review thay vì giữ plan vô hạn như một lệnh chung cho mọi lần chạy.
+A plan can become stale if configuration or remote state changed in a way requiring re-evaluation. Have rules to regenerate and review rather than keeping a plan indefinitely as a blanket command across runs.
 
-## 12. Repository và chia sẻ output
+## 12. Repository Hygiene and Sharing Outputs
 
-Ví dụ các mẫu ignore cần cân nhắc cho dự án:
+Example ignore patterns to evaluate for a project:
 
 ```gitignore
 .terraform/
@@ -358,21 +358,21 @@ crash.*.log
 .env
 ```
 
-Đây là mẫu thảo luận, cần ghép với quy ước dự án. Đừng dùng một pattern quá rộng làm mất file cấu hình không bí mật cần review.
+These are discussion patterns to adapt to project conventions. Avoid overly broad patterns that exclude non-secret configs needing review.
 
-File `.terraform.lock.hcl` ghi lựa chọn provider và checksum; nên được quản lý trong version control để các lần chạy dùng lựa chọn đã được review theo workflow. Nó khác thư mục `.terraform/` và khác state. [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
+`.terraform.lock.hcl` records provider selections and checksums; it should be tracked in version control so runs use reviewed selections per workflow. It is distinct from `.terraform/` and from state. [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
 
-Các file biến không bí mật như `values.tfvars` có thể cần commit để review mục tiêu. File chứa secret phải đi theo cơ chế riêng; thêm vào ignore sau khi đã commit không xóa secret khỏi lịch sử hoặc bản sao.
+Non-secret var files like `values.tfvars` may need committing to review targets. Secret files must follow a separate path; adding a file to ignore after committing it does not remove the secret from history or clones.
 
-Khi chia sẻ một giá trị giữa cấu hình, tránh cấp quyền state rộng chỉ vì bên nhận cần một output nhỏ. `terraform_remote_state` hiển thị outputs nhưng người dùng cơ chế đó cần quyền vào state snapshot đầy đủ. HashiCorp khuyến nghị cân nhắc công bố dữ liệu cần chia sẻ ra nơi riêng có quyền phù hợp. [Remote state data](https://developer.hashicorp.com/terraform/language/state/remote-state-data)
+When sharing a value across configurations, avoid granting broad state access just because a consumer needs one small output. `terraform_remote_state` exposes outputs, yet consumers of that mechanism need access to the entire state snapshot. HashiCorp recommends considering publishing shared data to a dedicated store with appropriate permissions. [Remote state data](https://developer.hashicorp.com/terraform/language/state/remote-state-data)
 
-Ví dụ, một job báo cáo chỉ cần ID dashboard không nhất thiết cần được đọc toàn bộ state quản lý credential hoặc connection. Chọn cách chia sẻ tối thiểu phù hợp với hệ thống đang dùng.
+For instance, a reporting job needing only a dashboard ID does not need read access to an entire state managing credentials or connections. Pick a minimal sharing pattern suited to the system.
 
-## 13. Ràng buộc môi trường trong pipeline
+## 13. Binding Environments in Pipelines
 
-Thay vì nhận nhiều tham số độc lập, pipeline có thể ánh xạ một môi trường được chọn sang một bộ cấu hình đã được quản lý.
+Instead of accepting independent parameters, pipelines can map a chosen environment to one managed configuration bundle.
 
-Mẫu ánh xạ tự soạn:
+Self-authored mapping template:
 
 ```text
 dev:
@@ -392,203 +392,203 @@ prod:
   artifact_scope: prod-review
 ```
 
-Các tên là nhãn quản lý trong ví dụ, không phải syntax của một nền tảng CI cụ thể.
+Names are illustrative management labels, not syntax for a specific CI platform.
 
-Trước plan, job cần xác nhận:
+Before planning, the job should confirm:
 
-| Kiểm tra | Bằng chứng cần |
+| Check | Required evidence |
 | --- | --- |
-| Root | Đúng thư mục từ mapping đã chọn |
-| Biến | File và nguồn override được xác định |
-| Backend | Đúng backend type/location và danh tính |
-| Datadog | Đúng site, organization và danh tính |
-| Credential | Chỉ có nguồn xác thực đã chọn |
-| Provider/toolchain | Theo version và lock đã review |
-| Phạm vi tài nguyên | Module/query/tag phù hợp yêu cầu |
-| Artifact | Có nơi lưu đúng quyền của môi trường |
+| Root | Exact directory from chosen mapping |
+| Variables | File and override sources identified |
+| Backend | Right backend type/location and identity |
+| Datadog | Right site, organization, and identity |
+| Credentials | Only the selected auth source present |
+| Provider/toolchain | Matches reviewed versions and lock |
+| Resource scope | Modules/queries/tags match requirements |
+| Artifacts | Storage location has right environment permissions |
 
-Không in toàn bộ environment để chẩn đoán. Có thể ghi các giá trị không bí mật như root, tên môi trường, API host, định danh job và credential ID nếu được phép.
+Do not print the full environment to diagnose. You may log non-secret values like root, environment name, API host, job ID, and credential ID if permitted.
 
-Với production, cơ chế giới hạn ai chạy job và ai thay mapping là một phần của ranh giới quyền. Nếu một người có thể sửa workflow để lấy secret prod trong job tùy ý, việc tách tên file chưa đủ.
+For production, controls over who can trigger jobs and who can modify mappings are part of the permission boundary. If anyone can edit the workflow to fetch prod secrets in an arbitrary job, separating filenames is not enough.
 
-Mỗi lần chạy nên dùng môi trường làm việc riêng để tránh metadata backend và credential còn sót từ lần trước. Khi dùng runner tái sử dụng, có quy trình dọn dữ liệu và xác nhận nguồn cấu hình.
+Each run should use a clean working environment to avoid leftover backend metadata and credentials from earlier runs. When reusing runners, enforce cleanup procedures and verify configuration sources.
 
-## 14. Tình huống giả lập: backend dev nhưng credential prod
+## 14. Mock Scenario: Dev Backend with Prod Credentials
 
-Giả sử hai organization dùng cùng Datadog site. Job được chọn là dev nhưng một secret binding bị sai:
+Suppose two organizations share the same Datadog site. A job selects dev, yet a secret binding is misconfigured:
 
-| Thành phần | Mong muốn | Thực tế giả lập |
+| Component | Expected | Mock actual |
 | --- | --- | --- |
 | Root | Dev | Dev |
-| File biến | Dev | Dev |
+| Variable file | Dev | Dev |
 | State key | Dev | Dev |
-| Datadog credential | Danh tính dev | Danh tính prod có quyền tạo |
-| API URL | Site của tổ chức | Cùng site, không phát hiện sai org chỉ từ URL |
+| Datadog credential | Dev identity | Prod identity with create permission |
+| API URL | Organization's site | Same site; wrong org undetectable from URL alone |
 | Artifact | Dev review | Dev review |
 
-Nếu không có kiểm tra và quyền ngăn chặn phù hợp, job có thể gọi API bằng danh tính prod và ghi ánh xạ vào state dev. HCL hợp lệ và tag có chữ dev không giải quyết được sự ghép sai này.
+Without proper checks and preventive permissions, the job can call the API using the prod identity and record mappings into dev state. Valid HCL and tags containing `dev` do not stop this misbinding.
 
-Cần làm rõ trước khi tiếp tục:
+Clarify before continuing:
 
 ```text
-- Danh tính nào thực sự gọi API?
-- Organization remote nào đã nhận request?
-- Có tài nguyên nào được tạo hoặc thay đổi chưa?
-- State dev đang ghi ID nào?
-- Plan hoặc artifact nào được tạo với binding sai?
-- Job nào khác có thể dùng cùng binding?
+- Which identity actually called the API?
+- Which remote organization received the request?
+- Were any resources created or modified?
+- Which IDs are currently recorded in dev state?
+- Which plans or artifacts were created with the bad binding?
+- Could any other jobs share the same binding?
 ```
 
-Không xóa state dev để làm mất lỗi rồi chạy lại. Nếu đã có thay đổi remote, cần đối chiếu tài nguyên và ánh xạ với người quản lý; xóa state không tự hoàn tác tài nguyên.
+Never delete dev state to hide the error and rerun. If remote changes happened, reconcile resources and mappings with the owner; deleting state does not undo remote resources.
 
-Biến thể thứ hai: credential dev nhưng backend trỏ state prod. Job có thể đọc ánh xạ không thuộc nhiệm vụ và tạo plan không mong đợi. Đây vừa là vấn đề truy cập state vừa là vấn đề tính đúng đắn.
+Second variant: dev credentials with backend pointing to prod state. The job can read unrelated mappings and produce unexpected plans. This is both a state access issue and a correctness issue.
 
-Biến thể thứ ba: mọi cấu hình đúng nhưng plan prod được tải ra một kênh rộng quyền. Tách môi trường không chỉ ở lúc gọi API; còn ở vòng đời artifact.
+Third variant: all configuration is right, yet a prod plan is uploaded to a broadly readable channel. Environment isolation applies not just at API call time, but across the entire artifact lifecycle.
 
-Đầu ra xử lý tình huống cần ghi rõ thay đổi đã xảy ra, artifact bị ảnh hưởng, state nào cần đối chiếu và bằng chứng đã sửa binding.
+Incident output should specify changes that occurred, affected artifacts, states needing reconciliation, and evidence the binding was fixed.
 
-## 15. Thay credential, đổi backend và phục hồi state
+## 15. Rotating Credentials, Changing Backends, and Restoring State
 
-Ba công việc có mục tiêu khác nhau:
+Three tasks with distinct goals:
 
-| Công việc | Điều thay đổi | Điều phải giữ hoặc xác nhận |
+| Task | What changes | What must be preserved or verified |
 | --- | --- | --- |
-| Thay credential | Danh tính hoặc secret dùng để truy cập | Công việc hợp lệ và quyền đích |
-| Đổi backend | Nơi hoặc cơ chế lưu state | Ánh xạ state, quyền, lock và bản sao |
-| Phục hồi state | Một phiên bản state dùng lại | Mức khớp với tài nguyên remote hiện tại |
+| Rotate credentials | Identity or secret used for access | Valid tasks and target permissions |
+| Change backend | Where or how state is stored | State mappings, permissions, locks, and backups |
+| Restore state | Earlier state version reused | Alignment with live remote resources |
 
-### Thay credential
+### Rotating Credentials
 
-Liệt kê consumer, xác nhận quyền mới, chuyển job theo phạm vi nhỏ, kiểm tra hành vi rồi thu hồi credential cũ theo kế hoạch. Nếu credential bị lộ hoặc phải chấm dứt truy cập khẩn cấp, ưu tiên quy trình ứng cứu phù hợp.
+List consumers, verify new permissions, cut over jobs in narrow scopes, verify behavior, then revoke old credentials per plan. If a credential is exposed or access must end urgently, prioritize incident response procedures.
 
-Không cần thay state chỉ vì token xác thực thay đổi. Tuy nhiên, nếu token đã bị ghi vào resource, plan, log hoặc bản sao, phần dữ liệu đó cần được xử lý riêng.
+State does not need to change merely because an auth token rotated. However, if a token was ever stored in a resource, plan, log, or backup, handle that data separately.
 
-### Đổi backend
+### Changing Backends
 
-Chuẩn bị một kế hoạch có:
+Prepare a plan containing:
 
 ```text
-Backend hiện tại:
-Backend đích:
-State và root liên quan:
-Danh tính đọc/ghi hai phía:
-Cơ chế locking:
-Bản sao có kiểm soát:
-Cách xác nhận ánh xạ sau chuyển:
-Người theo dõi và điều kiện dừng:
+Current backend:
+Target backend:
+Involved state and root:
+Read/write identities on both sides:
+Locking mechanism:
+Controlled backups:
+How mappings are verified post-move:
+Monitor/owner and stop conditions:
 ```
 
-Terraform có quy trình khởi tạo lại và migration backend; cần đọc đúng hướng dẫn cho phiên bản và backend. Việc thay cấu hình backend phải được review theo kế hoạch chuyển state, không chỉ là chỉnh một chuỗi key. [Backend initialization](https://developer.hashicorp.com/terraform/language/backend)
+Terraform has re-initialization and backend migration flows; read guidance for your exact version and backend. Changing backend configuration must be reviewed as a state migration plan, not just editing a key string. [Backend initialization](https://developer.hashicorp.com/terraform/language/backend)
 
-### Phục hồi state
+### Restoring State
 
-Một bản backup hợp lệ về file vẫn có thể không khớp trạng thái remote mới nhất. Trước khôi phục, xác định các lần apply đã xảy ra, writer còn hoạt động và tài nguyên remote liên quan.
+A file-valid backup may still lag behind the latest remote state. Before restoring, identify applies that happened since, active writers, and involved remote resources.
 
-Không khôi phục state cũ rồi chạy apply mà chưa đọc plan. Tài nguyên đã được tạo sau bản backup có thể cần đối chiếu, và dữ liệu cũ có thể chứa credential đã hết nhu cầu.
+Never restore old state and run apply without inspecting a plan. Resources created after the backup may need reconciliation, and old state may contain credentials no longer needed.
 
-Giữ bằng chứng phục hồi theo quyền phù hợp, không phát tán toàn bộ state như một báo cáo công khai.
+Store recovery evidence under appropriate permissions rather than broadcasting full state as a public report.
 
-## 16. Bộ kiểm tra thiết kế
+## 16. Design Test Suite
 
-Các ca dưới đây dùng danh tính và tài nguyên giả hoặc môi trường thực hành được phép. Đây là expected của bài, chưa phải kết quả đã chạy.
+The cases below use mock identities and resources or an authorized practice environment. These are lesson expectations, not executed results.
 
-| Ca | Điều cần chứng minh |
+| Case | What must be demonstrated |
 | --- | --- |
-| Job dev với bộ cấu hình dev | Plan nhắm đúng root, state và organization |
-| Job dev cố đọc state prod | Bị giới hạn theo quyền backend |
-| Job dev có biến môi trường prod còn sót | Guard hoặc kiểm tra phát hiện trước thay đổi |
-| Hai writer cùng state | Lock hoạt động theo backend |
-| File auto.tfvars ngoài dự kiến | Nguồn giá trị được phát hiện |
-| Secret được đánh dấu sensitive | Hiểu rõ phần che và nơi vẫn có thể lưu |
-| Ephemeral input hợp lệ | Không lưu input theo cơ chế được hỗ trợ |
-| Plan bị đưa sai artifact scope | Chính sách pipeline ngăn hoặc phát hiện |
-| Backup/phiên bản state | Có quy trình đọc và phục hồi được kiểm chứng |
-| Reader chỉ cần một output | Không vô tình nhận toàn bộ state ngoài nhu cầu |
-| Credential cũ bị thu hồi | Job đích dùng credential mới và secret cũ hết hiệu lực |
-| Đổi backend | State đích khớp, không mất ánh xạ hoặc tạo writer song song |
+| Dev job with dev config bundle | Plan targets exact root, state, and organization |
+| Dev job attempts to read prod state | Denied by backend permissions |
+| Dev job has leftover prod env var | Guard or check detects it before changes |
+| Two writers on same state | Locking works per backend |
+| Unexpected `auto.tfvars` file | Value source is detected |
+| Secret marked `sensitive` | Clear understanding of what is masked and where it remains stored |
+| Valid `ephemeral` input | Input omitted per supported mechanism |
+| Plan sent to wrong artifact scope | Pipeline policy blocks or flags it |
+| State backups/versions | Verified read and restore procedure exists |
+| Reader needing only one output | Does not accidentally receive full unrelated state |
+| Old credential revoked | Target job uses new credential and old secret fails |
+| Backend migration | Target state matches, no lost mappings or parallel writers |
 
-Không thử khả năng đọc prod bằng cách phát tán credential thật vào máy người học. Người có trách nhiệm có thể thực hiện kiểm tra quyền trong môi trường và quy trình đã được cho phép.
+Never test prod read access by distributing real credentials to learner machines. Authorized owners can run permission tests within approved environments and procedures.
 
-Các bất biến cần giữ:
+Invariants to maintain:
 
 ```text
-- Môi trường được chọn xác định cùng một bộ cấu hình.
-- Danh tính backend và provider được kiểm tra độc lập.
-- Không đưa secret vào source hoặc log.
-- Không coi sensitive là mã hóa state.
-- Không bỏ locking để né lỗi vận hành.
-- Không apply plan không gắn được với môi trường và artifact.
-- Không chia sẻ state rộng hơn nhu cầu.
-- Không báo migration/rotation hoàn tất chỉ từ một lệnh thành công.
+- Selected environment uniquely determines one config bundle.
+- Backend and provider identities are verified independently.
+- Never put secrets into source or logs.
+- Never treat `sensitive` as state encryption.
+- Never drop locking to work around operational errors.
+- Never apply a plan unlinked from its environment and artifact.
+- Never share state more broadly than needed.
+- Never mark migration/rotation done from a single passing command alone.
 ```
 
-Kết quả kiểm tra phải có thời điểm, người xác minh và phạm vi. Một lần thử thành công với dev chưa chứng minh prod có cùng cấu hình quyền.
+Test records must include timestamp, verifier, and scope. A passing dev check does not prove prod has matching permission controls.
 
-## 17. Bài thực hành và hồ sơ bàn giao
+## 17. Exercises and Handover Record
 
-### Bài tập A: Tách bộ cấu hình
+### Exercise A: Separate Configuration Bundles
 
-Thiết kế hai môi trường dev và prod cho monitor checkout. Với mỗi môi trường, ghi root, variables, backend, Datadog identity, backend identity và nơi lưu plan. Giải thích phần nào chỉ là tên và phần nào thực thi quyền.
+Design two environments, dev and prod, for the checkout monitor. For each environment, record root, variables, backend, Datadog identity, backend identity, and plan storage. Explain which pieces are merely names and which enforce permissions.
 
-### Bài tập B: Tìm dữ liệu nhạy cảm còn tồn tại
+### Exercise B: Hunt Remaining Sensitive Data
 
-Một token được bỏ khỏi `values.tfvars`, nhưng từng có trong plan và state backup. Lập danh sách nơi cần xem, cách thu hồi credential và cách xử lý bản sao theo quy trình. Giải thích vì sao thêm file vào ignore chưa đủ.
+A token was removed from `values.tfvars`, yet previously existed in a plan and state backup. List every place to inspect, how to revoke the credential, and how to handle copies per policy. Explain why adding the file to ignore is not enough.
 
-### Bài tập C: Sensitive và ephemeral
+### Exercise C: Sensitive and Ephemeral
 
-Viết hai input mẫu: một giá trị cần che trên giao diện và một credential tạm chỉ dùng trong provider. Chỉ rõ yêu cầu phiên bản và context. Không đưa credential giả thành giá trị mặc định rồi coi đó là mô hình quản lý secret thật.
+Write two sample inputs: a value to hide in UI output and a temporary credential used only in the provider. Specify version requirements and valid contexts. Do not make a mock credential a default value and treat that as a real secret model.
 
-### Bài tập D: Phân tích binding sai
+### Exercise D: Analyze Misbinding
 
-Dùng tình huống ở mục 14. Đề xuất bằng chứng để xác định state và organization bị ảnh hưởng, sau đó viết kế hoạch sửa binding cùng cách kiểm tra lại. Không đề xuất xóa state hoặc tạo lại tài nguyên khi chưa đối chiếu.
+Use the scenario in Section 14. Propose evidence to identify affected state and organization, then write a plan to fix the binding and re-verify. Do not propose deleting state or recreating resources before reconciling.
 
-### Mẫu bàn giao
+### Handover Template
 
 ```text
-MÔI TRƯỜNG
-Tên, root, variables và nguồn override
+ENVIRONMENT
+Name, root, variables, and override sources
 
 DATADOG
-Site, organization mong muốn, danh tính và phạm vi quyền
+Site, intended organization, identity, and permission scope
 
 BACKEND
-Loại, location, danh tính, quyền state/lock, mã hóa và versioning
+Type, location, identity, state/lock permissions, encryption, and versioning
 
-SECRET
-Loại credential, ID quản lý, nguồn cấp, thời hạn
-Không ghi secret
+SECRETS
+Credential type, managed ID, source, expiration
+Do not record secrets
 
 TOOLCHAIN
-Terraform, provider selection và lock
+Terraform, provider selection, and lock
 
 ARTIFACT
-Plan ID/digest, nguồn tạo, quyền và thời hạn
+Plan ID/digest, build source, access permissions, and retention
 
-KIỂM CHỨNG
-Expected, actual, danh tính thử, thời điểm và bằng chứng
+VERIFICATION
+Expected, actual, test identity, timestamp, and evidence
 
-THAY ĐỔI
-Rotation/migration/recovery nếu có, tài nguyên đã bị tác động
+CHANGES
+Rotation/migration/recovery if any, impacted resources
 
-CÒN LẠI
-Giới hạn, người phụ trách và bước tiếp theo
+REMAINING
+Limits, accountable owner, and next steps
 ```
 
-Một người tiếp nhận cần biết có thể tái tạo cấu hình ở đâu, credential nào cần được cấp và state nào là nguồn đúng, mà không cần nhận secret hoặc toàn bộ state qua chat.
+A recipient needs to know where configuration can be reproduced, which credential must be supplied, and which state is authoritative, without receiving secrets or full state over chat.
 
-## 18. Tài liệu đối chiếu
+## 18. Reference Documentation
 
-Nguồn chính thức để kiểm tra hành vi theo phiên bản:
+Official sources to verify version-specific behavior:
 
-- [Datadog Terraform provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs): authentication, API URL và schema provider.
-- [Input variables](https://developer.hashicorp.com/terraform/language/values/variables): file biến và thứ tự ưu tiên.
-- [Terraform Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces): phạm vi và giới hạn của CLI workspaces.
-- [Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data): state, plan, sensitive và ephemeral.
-- [Backend configuration](https://developer.hashicorp.com/terraform/language/backend): cấu hình và credential của backend.
-- [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3): lockfile, versioning và quyền liên quan.
-- [State Locking](https://developer.hashicorp.com/terraform/language/state/locking): locking và force unlock.
-- [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan): saved plan và dữ liệu nhạy cảm.
-- [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock): lựa chọn provider và checksum.
-- [Remote state data](https://developer.hashicorp.com/terraform/language/state/remote-state-data): giới hạn khi chia sẻ output từ state.
+- [Datadog Terraform provider](https://registry.terraform.io/providers/DataDog/datadog/latest/docs): authentication, API URL, and provider schema.
+- [Input variables](https://developer.hashicorp.com/terraform/language/values/variables): variable files and precedence order.
+- [Terraform Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces): scope and limitations of CLI workspaces.
+- [Manage sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data): state, plans, sensitive, and ephemeral.
+- [Backend configuration](https://developer.hashicorp.com/terraform/language/backend): backend configuration and credentials.
+- [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3): lockfile, versioning, and related permissions.
+- [State Locking](https://developer.hashicorp.com/terraform/language/state/locking): locking and force unlock.
+- [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan): saved plans and sensitive data.
+- [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock): provider selections and checksums.
+- [Remote state data](https://developer.hashicorp.com/terraform/language/state/remote-state-data): limits when sharing outputs from state.
 
-Lưu cùng nhau mapping môi trường, danh tính, backend và bằng chứng plan. Tách cấu hình chỉ đạt mục tiêu khi quyền thực tế, state và artifact đều đi theo đúng phạm vi đã chọn.
+Store environment mappings, identities, backends, and plan evidence together. Configuration isolation achieves its goal only when real permissions, state, and artifacts follow the exact scope chosen.

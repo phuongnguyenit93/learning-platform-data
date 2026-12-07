@@ -1,46 +1,46 @@
-# Phân biệt thời điểm tạo Mono hoặc Flux với thời điểm đăng ký và thực thi
+# Distinguishing Mono or Flux Assembly Time from Subscription and Execution Time
 
-Trong Reactor, một phương thức trả về **Mono** hoặc **Flux** thường chỉ tạo ra một mô tả cho chuỗi xử lý. Việc gọi phương thức và nhận publisher không có nghĩa dữ liệu đã được tải, truy vấn đã được gửi hoặc tác vụ đã chạy xong. Với phần lớn publisher dạng cold, công việc chỉ bắt đầu khi có Subscriber đăng ký. Sau đó các tín hiệu mới đi qua chuỗi operator và có thể tiếp tục bất đồng bộ trên những thread khác nhau.
+In Reactor, a method returning **Mono** or **Flux** typically only creates a description of a processing pipeline. Calling the method and receiving a publisher does not mean data has been loaded, queries have been sent, or tasks have finished running. With most cold publishers, work only begins when a Subscriber subscribes. Signals then flow through the operator chain and may continue asynchronously on different threads.
 
-Sự khác biệt giữa **assembly time** (thời điểm lắp ráp publisher), **subscription time** (thời điểm đăng ký) và **signal time** (thời điểm phát tín hiệu) ảnh hưởng trực tiếp đến logic nghiệp vụ, số lần gọi hệ thống bên ngoài và cách đo metrics. Nếu đặt Timer quanh lời gọi tạo Mono, ứng dụng có thể chỉ đo thời gian lắp ráp chuỗi rồi kết thúc trước khi công việc thực tế bắt đầu.
+The difference between **assembly time** (when the publisher is constructed), **subscription time** (when subscription occurs), and **signal time** (when signals are emitted) directly affects business logic, the number of external system calls, and how metrics are measured. Placing a Timer around a method that creates a Mono may measure only pipeline assembly time and stop before the actual work begins.
 
-## 1. Ba thời điểm trong vòng đời Reactor
+## 1. Three phases in the Reactor lifecycle
 
-Một chuỗi reactive thường trải qua ba giai đoạn:
+A reactive sequence typically goes through three phases:
 
-| Giai đoạn | Điều gì xảy ra? | Ví dụ |
+| Phase | What happens? | Example |
 |---|---|---|
-| Assembly time | Tạo publisher và nối các operator thành pipeline | Gọi Mono.defer, map, flatMap, timeout |
-| Subscription time | Subscriber đăng ký; subscription được truyền ngược về source | Gọi subscribe hoặc framework WebFlux đăng ký publisher |
-| Signal/execution time | Source phát onNext, onError hoặc onComplete; operator xử lý tín hiệu | Gửi HTTP request, đọc database, biến đổi dữ liệu |
+| Assembly time | Create the publisher and chain operators into a pipeline | Calling Mono.defer, map, flatMap, timeout |
+| Subscription time | Subscriber subscribes; subscription propagates upstream to the source | Calling subscribe or WebFlux framework subscribing to the publisher |
+| Signal/execution time | Source emits onNext, onError, or onComplete; operators process signals | Sending an HTTP request, reading a database, transforming data |
 
-Sơ đồ dưới đây minh họa thứ tự thường gặp với một cold publisher:
+The diagram below illustrates the typical order for a cold publisher:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Mã ứng dụng
+    participant App as Application code
     participant P as Mono/Flux
     participant S as Subscriber
     participant Src as Source / Operator
-    App->>P: Tạo publisher và nối operator
-    Note over P: Assembly time - chưa chạy pipeline cold
-    App-->>P: Trả publisher cho caller
+    App->>P: Create publisher and chain operators
+    Note over P: Assembly time - cold pipeline not yet running
+    App-->>P: Return publisher to caller
     S->>P: subscribe()
-    P->>Src: Truyền subscription ngược upstream
+    P->>Src: Propagate subscription upstream
     Note over S,Src: Subscription time
     Src-->>S: onSubscribe
-    Src->>Src: Thực thi công việc
+    Src->>Src: Execute work
     Src-->>S: onNext / onError / onComplete
     Note over S,Src: Signal time
 ~~~
 
-Trong ứng dụng WebFlux, framework thường là bên đăng ký publisher sau khi controller trả về Mono hoặc Flux. Do đó method controller có thể đã return trong khi HTTP response body vẫn đang được tạo và gửi.
+In a WebFlux application, the framework is usually the party that subscribes to the publisher after the controller returns a Mono or Flux. Thus, the controller method may have already returned while the HTTP response body is still being produced and sent.
 
-Không phải publisher nào cũng là cold hoặc đợi subscriber mới bắt đầu. Hot source, sink hoặc publisher đã được kết nối có thể phát dữ liệu độc lập với subscriber. Vì vậy, hãy xác định loại publisher và ranh giới công việc thực tế trước khi kết luận thời điểm thực thi.
+Not every publisher is cold or waits for a subscriber to start. Hot sources, sinks, or connected publishers can emit data independently of subscribers. Therefore, identify the publisher type and actual work boundary before drawing conclusions about execution timing.
 
-## 2. Assembly time: tạo pipeline chưa đồng nghĩa thực thi
+## 2. Assembly time: creating a pipeline does not mean executing it
 
-Các lời gọi như map, filter, flatMap, timeout và doOnNext thường tạo operator mới để mô tả cách xử lý tín hiệu. Lambda được truyền vào operator thường chưa chạy tại thời điểm lắp ráp.
+Calls like map, filter, flatMap, timeout, and doOnNext typically create a new operator describing how to process signals. Lambdas passed to operators usually do not run at assembly time.
 
 ~~~java
 AtomicInteger mapped = new AtomicInteger();
@@ -54,29 +54,29 @@ Mono<Integer> result = Mono.just(10)
 System.out.println(mapped.get()); // 0
 ~~~
 
-Khi tạo result, Reactor đã có pipeline gồm source Mono.just và operator map. Hàm bên trong map chỉ chạy khi có subscription và source phát dữ liệu.
+When `result` is created, Reactor has a pipeline consisting of the Mono.just source and the map operator. The function inside map runs only when there is a subscription and the source emits data.
 
-Tuy nhiên, biểu thức Java được truyền làm đối số vẫn được Java đánh giá ngay khi gọi phương thức. Đây là nguồn gốc của nhiều lỗi khi dùng Mono.just:
+However, Java expressions passed as arguments are still evaluated immediately by Java when the method is called. This is the source of many bugs when using Mono.just:
 
 ~~~java
 Mono<Customer> customer = Mono.just(customerClient.loadCustomer(id));
 ~~~
 
-Phương thức loadCustomer được gọi ngay trong lúc tạo publisher. Mono.just chỉ giữ lại kết quả đã có. Nếu loadCustomer thực hiện I/O đồng bộ, I/O đã xảy ra ở assembly time và có thể chặn thread đang tạo publisher.
+The `loadCustomer` method is called immediately while constructing the publisher. Mono.just merely holds the already-computed result. If `loadCustomer` performs synchronous I/O, the I/O occurs at assembly time and can block the thread creating the publisher.
 
-Điều này không có nghĩa Mono.just phát onNext trước khi có subscriber. Subscriber vẫn cần đăng ký để nhận tín hiệu; phần xảy ra sớm là việc Java đánh giá biểu thức đối số và Mono chụp lại giá trị đó.
+This does not mean Mono.just emits onNext before there is a subscriber. A subscriber still needs to subscribe to receive the signal; what happens early is that Java evaluates the argument expression and Mono captures that value.
 
-Tương tự, Flux.just nhận các giá trị đã được đánh giá trước khi gọi Flux.just:
+Similarly, Flux.just receives values already evaluated before Flux.just is called:
 
 ~~~java
 Flux<String> names = Flux.just(loadName(1), loadName(2), loadName(3));
 ~~~
 
-Ba lời gọi loadName chạy ngay khi biểu thức trên được thực thi. Flux chỉ phát lại các giá trị đã được tạo khi có subscriber.
+The three `loadName` calls execute immediately when the expression above runs. Flux merely replays the already-created values when a subscriber subscribes.
 
-## 3. Subscription time: khi nào công việc bắt đầu?
+## 3. Subscription time: when does the work start?
 
-Với cold publisher, mỗi subscriber mới kích hoạt một lần đăng ký vào source. Các factory như fromCallable, fromSupplier và defer cho phép trì hoãn việc tạo giá trị hoặc publisher đến subscription.
+With a cold publisher, each new subscriber triggers a fresh subscription to the source. Factories like fromCallable, fromSupplier, and defer allow deferring value or publisher creation until subscription.
 
 ~~~java
 Mono<Customer> customer = Mono.fromCallable(
@@ -84,9 +84,9 @@ Mono<Customer> customer = Mono.fromCallable(
 );
 ~~~
 
-Ở đây lambda chưa được gọi khi tạo Mono. Khi subscriber đăng ký, Reactor gọi Callable để tạo kết quả. Nếu không có subscriber, phương thức loadCustomer không chạy.
+Here the lambda is not invoked when creating the Mono. When a subscriber subscribes, Reactor calls the Callable to produce the result. If there is no subscriber, `loadCustomer` does not run.
 
-Dùng defer khi cần trì hoãn cả việc tạo publisher con:
+Use defer when you also need to defer creation of the inner publisher:
 
 ~~~java
 Mono<Customer> customer = Mono.defer(
@@ -94,17 +94,17 @@ Mono<Customer> customer = Mono.defer(
 );
 ~~~
 
-Supplier của defer được gọi cho mỗi subscriber. Publisher được trả về từ supplier sau đó được đăng ký để chạy chuỗi xử lý thực tế.
+The defer supplier is called for each subscriber. The publisher returned from the supplier is then subscribed to run the actual processing chain.
 
-Có thể so sánh ba cách:
+We can compare the three approaches:
 
-| Cách tạo | Khi biểu thức nguồn chạy | Mỗi subscriber có chạy lại không? |
+| Creation method | When source expression runs | Re-runs for each subscriber? |
 |---|---|---|
-| Mono.just(load()) | Ngay lúc assembly | Không; mọi subscriber nhận giá trị đã chụp |
-| Mono.fromCallable(() -> load()) | Khi source được subscribe | Có, với mỗi subscription độc lập |
-| Mono.defer(() -> createMono()) | Supplier tạo Mono chạy khi subscribe | Có, mỗi subscription nhận publisher được tạo mới |
+| Mono.just(load()) | Immediately at assembly | No; all subscribers receive the captured value |
+| Mono.fromCallable(() -> load()) | When source is subscribed | Yes, independently per subscription |
+| Mono.defer(() -> createMono()) | Mono-creating supplier runs on subscribe | Yes, each subscription receives a newly created publisher |
 
-Ví dụ đếm số lần gọi:
+Invocation counting example:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -116,13 +116,13 @@ Mono<Integer> deferred = Mono.defer(
 );
 ~~~
 
-Sau khi tạo ba biến trên, calls đã tăng một lần vì eager gọi increment ngay. Hai publisher còn lại chưa gọi increment. Mỗi lần subscribe vào lazy hoặc deferred sẽ làm bộ đếm tăng thêm một lần.
+After creating these three variables, `calls` has already incremented once because `eager` calls increment immediately. The remaining two publishers have not called increment yet. Each subscription to `lazy` or `deferred` increments the counter once more.
 
-## 4. fromCallable và defer không tự làm công việc trở thành bất đồng bộ
+## 4. fromCallable and defer do not automatically make work asynchronous
 
-Trì hoãn thực thi đến subscription không có nghĩa công việc tự chạy trên thread nền. Mono.fromCallable chạy Callable trên thread thực hiện subscription, trừ khi pipeline được chỉ định Scheduler phù hợp.
+Deferring execution until subscription does not mean the work automatically runs on a background thread. Mono.fromCallable runs the Callable on the thread performing the subscription unless the pipeline specifies an appropriate Scheduler.
 
-Nếu Callable gọi API blocking, có thể chuyển source sang boundedElastic:
+If the Callable invokes a blocking API, you can offload the source to boundedElastic:
 
 ~~~java
 Mono<Customer> customer = Mono.fromCallable(
@@ -131,9 +131,9 @@ Mono<Customer> customer = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-subscribeOn tác động đến quá trình subscription và source upstream. Nó không biến API blocking thành non-blocking; nó chỉ chuyển công việc blocking sang Scheduler phù hợp hơn để tránh chặn event-loop.
+subscribeOn affects the subscription process and the upstream source. It does not turn a blocking API into a non-blocking one; it merely moves blocking work onto a more suitable Scheduler to avoid blocking the event loop.
 
-publishOn có vai trò khác: nó chuyển việc xử lý các tín hiệu downstream kể từ vị trí operator đó sang Scheduler được chọn.
+publishOn has a different role: it switches processing of downstream signals from that operator position onward to the chosen Scheduler.
 
 ~~~java
 Mono<String> result = customer
@@ -141,46 +141,46 @@ Mono<String> result = customer
     .map(Customer::displayName);
 ~~~
 
-Không cần thêm subscribeOn hoặc publishOn chỉ để “kích hoạt” một publisher. Subscription mới là điều kích hoạt cold source; Scheduler chỉ quyết định nơi các phần của pipeline thực thi.
+You do not need to add subscribeOn or publishOn just to "trigger" a publisher. Subscription is what triggers a cold source; Schedulers only determine where parts of the pipeline execute.
 
-## 5. Signal time: dữ liệu đi qua pipeline như thế nào?
+## 5. Signal time: how does data flow through the pipeline?
 
-Sau khi subscription được thiết lập, source có thể phát một hoặc nhiều tín hiệu:
+Once a subscription is established, the source can emit one or more signals:
 
-- **onNext**: có phần tử dữ liệu mới.
-- **onError**: chuỗi kết thúc do lỗi.
-- **onComplete**: chuỗi kết thúc bình thường.
-- **cancel**: subscriber yêu cầu hủy subscription; đây là tín hiệu điều khiển đi ngược về upstream, không phải kết quả thành công.
+- **onNext**: a new data element is available.
+- **onError**: the sequence terminates due to an error.
+- **onComplete**: the sequence terminates normally.
+- **cancel**: the subscriber requests subscription cancellation; this is a control signal flowing upstream, not a successful result.
 
-Mono phát tối đa một phần tử rồi kết thúc, hoặc hoàn tất rỗng, hoặc phát lỗi. Flux có thể phát nhiều phần tử trước khi kết thúc. Với source bất đồng bộ như WebClient, tín hiệu có thể đến sau một khoảng thời gian và trên thread khác.
+Mono emits at most one element and terminates, or completes empty, or emits an error. Flux can emit multiple elements before terminating. With asynchronous sources like WebClient, signals may arrive after some time and on a different thread.
 
 ~~~java
 Flux<String> names = Flux.just("an", "binh", "chi")
-    .doOnSubscribe(subscription -> log.info("Đã đăng ký"))
+    .doOnSubscribe(subscription -> log.info("Subscribed"))
     .map(String::toUpperCase)
-    .doOnNext(name -> log.info("Nhận được {}", name))
-    .doOnComplete(() -> log.info("Hoàn tất"));
+    .doOnNext(name -> log.info("Received {}", name))
+    .doOnComplete(() -> log.info("Completed"));
 ~~~
 
-Các callback doOnSubscribe, doOnNext và doOnComplete chỉ được gọi khi có subscription và các tín hiệu tương ứng xảy ra. Tạo biến names không in ra log nào.
+The callbacks doOnSubscribe, doOnNext, and doOnComplete are invoked only when there is a subscription and the corresponding signals occur. Creating the `names` variable prints no logs.
 
-Backpressure cũng ảnh hưởng đến nhịp phát dữ liệu. Subscriber có thể yêu cầu một số phần tử nhất định; source tuân thủ demand sẽ phát theo số lượng được yêu cầu. Vì vậy, khoảng thời gian giữa subscription và tín hiệu đầu tiên có thể chứa thời gian chờ demand, lập lịch hoặc I/O.
+Backpressure also affects emission pacing. A subscriber can request a specific number of elements; a demand-respecting source emits according to the requested count. Thus, the interval between subscription and the first signal can include waiting for demand, scheduling, or I/O.
 
-## 6. Cold publisher và hot publisher
+## 6. Cold publishers and hot publishers
 
-Cold publisher thường tạo dữ liệu mới cho từng subscriber. Ví dụ:
+A cold publisher typically generates fresh data for each subscriber. Example:
 
 ~~~java
 Flux<Integer> numbers = Flux.range(1, 3)
-    .doOnNext(value -> log.info("Tạo {}", value));
+    .doOnNext(value -> log.info("Generated {}", value));
 
 numbers.subscribe(value -> log.info("Subscriber A: {}", value));
 numbers.subscribe(value -> log.info("Subscriber B: {}", value));
 ~~~
 
-Pipeline chạy hai lần. Mỗi subscriber nhận các phần tử 1, 2, 3 và doOnNext được gọi ba lần cho từng subscription.
+The pipeline runs twice. Each subscriber receives elements 1, 2, 3 and doOnNext is invoked three times per subscription.
 
-Hot publisher có thể phát dữ liệu mà không phụ thuộc số lượng subscriber. Subscriber đến muộn có thể chỉ nhận những phần tử được phát sau khi nó đăng ký.
+A hot publisher can emit data regardless of subscriber count. Late subscribers may receive only elements emitted after they subscribe.
 
 ~~~java
 Sinks.Many<String> sink =
@@ -195,24 +195,24 @@ events.subscribe(value -> log.info("B: {}", value));
 sink.tryEmitNext("updated").orThrow();
 ~~~
 
-Subscriber A nhận cả created và updated. Subscriber B chỉ nhận updated vì nó đăng ký sau khi sự kiện created đã được phát.
+Subscriber A receives both `created` and `updated`. Subscriber B receives only `updated` because it subscribed after `created` was emitted.
 
-Không nên giả định mọi Mono hoặc Flux đều là cold. Một số operator thay đổi hành vi chia sẻ:
+Do not assume every Mono or Flux is cold. Some operators change sharing behavior:
 
-| Operator hoặc nguồn | Hành vi quan trọng |
+| Operator or source | Key behavior |
 |---|---|
-| Mono.just / Flux.just | Chụp sẵn giá trị tại assembly rồi phát cho subscriber |
-| Mono.defer / Flux.defer | Tạo source con theo từng subscription |
-| share() | Chia sẻ một subscription upstream giữa các subscriber đồng thời sau khi kết nối |
-| cache() | Giữ và phát lại tín hiệu đã nhận cho subscriber sau |
-| replay() | Có thể phát lại một phần hoặc toàn bộ tín hiệu đã phát |
-| Sinks.Many | Cho phép đẩy tín hiệu vào publisher theo chính sách sink |
+| Mono.just / Flux.just | Captures values at assembly time and emits them to subscribers |
+| Mono.defer / Flux.defer | Creates an inner source per subscription |
+| share() | Shares one upstream subscription among concurrent subscribers after connecting |
+| cache() | Retains and replays received signals to subsequent subscribers |
+| replay() | Can replay part or all of emitted signals |
+| Sinks.Many | Allows pushing signals into a publisher according to sink policy |
 
-share và cache làm thay đổi số lần công việc upstream chạy. Một publisher đã được chia sẻ có thể chỉ gọi hệ thống bên ngoài một lần dù có nhiều subscriber.
+`share` and `cache` change how many times upstream work runs. A shared publisher may call an external system only once even with multiple subscribers.
 
-## 7. Nhiều subscriber có thể làm metrics tăng nhiều lần
+## 7. Multiple subscribers can multiply metric counts
 
-Với cold publisher, mỗi subscription thường là một lần thực thi mới. Nếu cùng một Mono được subscribe hai lần, lời gọi HTTP hoặc database bên trong có thể chạy hai lần.
+With a cold publisher, each subscription typically triggers a new execution. If the same Mono is subscribed twice, the HTTP or database call inside may run twice.
 
 ~~~java
 AtomicInteger requests = new AtomicInteger();
@@ -226,16 +226,16 @@ source.subscribe();
 source.subscribe();
 ~~~
 
-requests bằng 2 sau hai subscription. Nếu instrumentation đặt trong pipeline cold, metrics cũng thường được ghi hai lần.
+`requests` equals 2 after two subscriptions. If instrumentation is placed inside the cold pipeline, metrics are usually recorded twice as well.
 
-Với publisher đã cache, source có thể chỉ thực thi một lần nhưng nhiều subscriber vẫn nhận kết quả đã cache. Cần phân biệt hai câu hỏi:
+With a cached publisher, the source may execute only once while multiple subscribers receive the cached result. Distinguish two questions:
 
-- Muốn đo số lần công việc upstream thực sự chạy?
-- Muốn đo số subscriber đã nhận hoặc chờ kết quả?
+- Do you want to measure how many times the upstream work actually runs?
+- Do you want to measure how many subscribers received or waited for the result?
 
-Đặt instrumentation **trước share/cache** để đo vòng đời thực thi upstream. Đặt instrumentation **sau share/cache** để đo từng subscription downstream. Vị trí operator quyết định ý nghĩa của số liệu.
+Place instrumentation **before share/cache** to measure the upstream execution lifecycle. Place instrumentation **after share/cache** to measure each downstream subscription. Operator placement determines what the numbers mean.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Result> sharedWork = Mono.defer(() -> {
@@ -248,13 +248,13 @@ Mono<Result> sharedWork = Mono.defer(() -> {
 }).cache();
 ~~~
 
-Timer ở đây đo lần thực thi upstream mà cache chia sẻ. Subscriber đến sau và nhận kết quả đã lưu không tạo một lần đo mới cho remote work.
+The Timer here measures the upstream execution shared by the cache. Later subscribers receiving the stored result do not generate a new measurement for remote work.
 
-Nếu cần đo thời gian mỗi subscriber chờ kết quả, hãy bọc sharedWork ở phía downstream bằng một ranh giới đo riêng.
+If you need to measure how long each subscriber waits for the result, wrap `sharedWork` downstream with a separate measurement boundary.
 
-## 8. Vì sao Timer quanh method trả Mono có thể đo sai?
+## 8. Why can a Timer around a Mono-returning method measure the wrong thing?
 
-Xét một service method:
+Consider a service method:
 
 ~~~java
 public Mono<Order> findOrder(String id) {
@@ -267,17 +267,17 @@ public Mono<Order> findOrder(String id) {
 }
 ~~~
 
-Timer dừng ngay sau khi repository trả về publisher. Với cold reactive source, truy vấn database có thể chưa được đăng ký. Số liệu thu được chủ yếu phản ánh thời gian lắp ráp publisher, không phải thời gian truy vấn và nhận kết quả.
+The Timer stops right after the repository returns the publisher. With a cold reactive source, the database query may not have been subscribed yet. The recorded value primarily reflects publisher assembly time, not query execution and result retrieval time.
 
-Đây là vấn đề khi dùng cách đo imperative quanh method trả Mono hoặc Flux. AOP aspect bao quanh lời gọi method cũng có thể chỉ nhìn thấy method tạo publisher rồi return. Không giả định một Timer hoặc @Timed thông thường tự chờ reactive pipeline kết thúc.
+This is a problem when using imperative measurement around a method returning Mono or Flux. An AOP aspect wrapping the method call may also only see the method build a publisher and return. Do not assume a standard Timer or `@Timed` automatically waits for a reactive pipeline to finish.
 
-Tài liệu API của Micrometer mô tả rõ trường hợp @Timed chờ một method trả về CompletionStage hoàn tất. Mono và Flux triển khai Reactive Streams Publisher, không phải CompletionStage; vì vậy không suy rộng bảo đảm đó sang Reactor. Nếu muốn đo đến terminal signal hoặc cancellation của Mono/Flux, hãy gắn Timer hoặc Observation vào chính publisher như các ví dụ bên dưới, hoặc dùng instrumentation reactive do framework cung cấp.
+Micrometer's API documentation specifically describes `@Timed` waiting for a method returning CompletionStage to complete. Mono and Flux implement Reactive Streams Publisher, not CompletionStage; therefore, do not extrapolate that guarantee to Reactor. If you want to measure until the terminal signal or cancellation of Mono/Flux, attach a Timer or Observation to the publisher itself as shown in the examples below, or use reactive instrumentation provided by the framework.
 
-Spring WebFlux có thể tự tạo Observation cho vòng đời HTTP server request. Observation đó đo request ở tầng web, bao gồm thời gian xử lý reactive response theo tích hợp của framework. Nó không nhất thiết đại diện cho một thao tác nghiệp vụ cụ thể bên trong service. Nếu cần đo riêng thao tác nghiệp vụ, hãy gắn instrumentation vào publisher tại ranh giới phù hợp.
+Spring WebFlux can automatically create an Observation for the HTTP server request lifecycle. That Observation measures the request at the web layer, including reactive response processing time per framework integration. It does not necessarily represent a specific business operation inside a service. If you need to measure a business operation separately, attach instrumentation to the publisher at the appropriate boundary.
 
-## 9. Đo toàn bộ vòng đời một subscription bằng Timer
+## 9. Measuring the full subscription lifecycle with Timer
 
-Để đo thời gian từ lúc subscription bắt đầu đến khi publisher hoàn tất, đặt Timer.Sample bên trong defer và dừng bằng doFinally:
+To measure from subscription start until publisher completion, place Timer.Sample inside defer and stop it in doFinally:
 
 ~~~java
 public Mono<Customer> findCustomer(String id) {
@@ -304,13 +304,13 @@ public Mono<Customer> findCustomer(String id) {
 }
 ~~~
 
-Mono.defer tạo một sample riêng cho mỗi subscription. doFinally được gọi khi subscription kết thúc bình thường, bằng lỗi hoặc bị hủy. Nhờ đó Timer ghi nhận cả thời gian chờ I/O và xử lý trong pipeline.
+Mono.defer creates a separate sample for each subscription. doFinally is called when the subscription completes normally, with an error, or is cancelled. Thus the Timer records both I/O wait time and pipeline processing.
 
-Lớp Mono.defer bên trong cũng có chủ đích: nếu phương thức tạo publisher ném exception đồng bộ trước khi trả Mono, Reactor chuyển exception đó thành onError. doFinally bên ngoài vẫn nhận được tín hiệu lỗi và dừng sample. Cùng nguyên tắc này được dùng trong ví dụ Flux và Observation.
+The inner Mono.defer is also intentional: if the publisher-creating method throws an exception synchronously before returning a Mono, Reactor converts that exception into onError. The outer doFinally still receives the error signal and stops the sample. The same principle applies in the Flux and Observation examples.
 
-Các giá trị outcome có tập hữu hạn: complete, error, cancelled và other. Không đưa exception message, request ID hoặc customer ID vào tag.
+The outcome values form a finite set: complete, error, cancelled, and other. Do not put exception messages, request IDs, or customer IDs into tags.
 
-Với Flux, cách đo tương tự ghi một thời lượng cho toàn bộ subscription, không phải một thời lượng cho từng phần tử:
+With Flux, the same measurement records one duration for the entire subscription, not one duration per element:
 
 ~~~java
 public Flux<Event> streamEvents() {
@@ -330,38 +330,38 @@ public Flux<Event> streamEvents() {
 }
 ~~~
 
-Một Flux có thể phát hàng nghìn phần tử nhưng Timer vẫn chỉ ghi một lần khi subscription kết thúc. Nếu muốn đếm phần tử, dùng Counter trong doOnNext:
+A Flux may emit thousands of elements, yet the Timer still records only once when the subscription ends. If you want to count elements, use a Counter inside doOnNext:
 
 ~~~java
 return eventClient.stream()
     .doOnNext(event -> eventsReceived.increment());
 ~~~
 
-Không dùng doOnNext để dừng Timer toàn stream, vì như vậy chỉ đo đến phần tử đầu tiên hoặc mỗi phần tử lại tạo một lần đo không đúng mục tiêu.
+Do not use doOnNext to stop a stream-level Timer, as that would only measure until the first element or create an unintended measurement per element.
 
-## 10. Hủy subscription là một kết quả riêng
+## 10. Subscription cancellation is a distinct outcome
 
-doFinally nhận cả ba kiểu kết thúc chính: ON_COMPLETE, ON_ERROR và CANCEL. Hủy subscription không đồng nghĩa với thành công hoặc lỗi nghiệp vụ.
+doFinally receives all three main termination types: ON_COMPLETE, ON_ERROR, and CANCEL. Subscription cancellation is neither success nor business error.
 
-Ví dụ, client HTTP có thể ngừng chờ vì người dùng đóng kết nối. Flux bị cancel và source có thể dừng việc đọc dữ liệu. Nếu metrics chỉ có success/failure, việc gộp cancellation vào success sẽ làm sai cách diễn giải.
+For example, an HTTP client may stop waiting because the user closed the connection. The Flux is cancelled and the source can stop reading data. If metrics only have success/failure, lumping cancellation into success distorts interpretation.
 
-Nên phân loại rõ:
+Classify them clearly:
 
-| SignalType | Diễn giải | Ví dụ outcome |
+| SignalType | Interpretation | Example outcome |
 |---|---|---|
-| ON_COMPLETE | Publisher hoàn tất bình thường | complete |
-| ON_ERROR | Publisher kết thúc do lỗi | error |
-| CANCEL | Subscriber chủ động hủy | cancelled |
+| ON_COMPLETE | Publisher completed normally | complete |
+| ON_ERROR | Publisher terminated with an error | error |
+| CANCEL | Subscriber actively cancelled | cancelled |
 
-Nếu chỉ quan tâm thời gian các lần hoàn tất bình thường, có thể ghi Timer ở nhánh complete và ghi riêng Counter cho cancellation. Nếu cần thời gian mọi subscription, hãy ghi cả ba outcome như ví dụ trước.
+If you only care about the duration of normal completions, you can record the Timer on the complete branch and record a separate Counter for cancellation. If you need duration across all subscriptions, record all three outcomes as in the previous example.
 
-Lưu ý doFinally chạy sau khi terminal signal đã được chuyển xuống downstream. Trong test, callback có thể chạy ngay sau khi StepVerifier nhận tín hiệu cuối; nếu kiểm tra side effect của callback, cần đồng bộ hoặc chờ điều kiện thay vì giả định callback luôn chạy trước khi verifyComplete trả về.
+Note that doFinally runs after the terminal signal has been propagated downstream. In tests, the callback may execute right after StepVerifier receives the terminal signal; if asserting callback side effects, synchronize or await the condition instead of assuming the callback always finishes before verifyComplete returns.
 
-## 11. LongTaskTimer cho publisher chạy lâu hoặc không kết thúc
+## 11. LongTaskTimer for long-running or unbounded publishers
 
-Timer chỉ ghi thời lượng khi subscription kết thúc. Với Flux dài hạn hoặc stream có thể chạy vô thời hạn, dashboard không thấy thời lượng hiện tại nếu chỉ dùng Timer.
+Timer only records duration when a subscription ends. For long-lived Fluxes or potentially unbounded streams, dashboards show no current duration if using Timer alone.
 
-Có thể dùng LongTaskTimer để theo dõi các subscription đang active:
+You can use LongTaskTimer to track active subscriptions:
 
 ~~~java
 public Flux<Message> consumeMessages() {
@@ -374,15 +374,15 @@ public Flux<Message> consumeMessages() {
 }
 ~~~
 
-Mỗi subscription bắt đầu một sample LongTaskTimer. Trong lúc stream còn chạy, registry công bố activeTasks, duration và max. Khi stream hoàn tất, phát lỗi hoặc bị hủy, sample được dừng và không còn nằm trong tập active.
+Each subscription starts a LongTaskTimer sample. While the stream is running, the registry publishes activeTasks, duration, and max. When the stream completes, errors, or is cancelled, the sample is stopped and leaves the active set.
 
-LongTaskTimer không lưu lịch sử thời lượng đã hoàn tất. Nếu cần phân tích thời gian của các stream sau khi kết thúc, kết hợp với Timer riêng.
+LongTaskTimer does not retain history of completed durations. If you need duration analysis of streams after they finish, combine it with a separate Timer.
 
-## 12. Retry làm thay đổi ranh giới đo
+## 12. Retries change measurement boundaries
 
-retry tạo subscription mới vào upstream. Vì vậy vị trí đặt instrumentation quyết định đo từng attempt hay toàn bộ thao tác logic.
+`retry` creates a new subscription to upstream. Therefore, where you place instrumentation determines whether you measure each attempt or the entire logical operation.
 
-Đo từng attempt:
+Measuring each attempt:
 
 ~~~java
 Mono<Result> oneAttempt = Mono.defer(() -> {
@@ -397,9 +397,9 @@ Mono<Result> oneAttempt = Mono.defer(() -> {
 return oneAttempt.retry(2);
 ~~~
 
-Mỗi lần retry resubscribe vào oneAttempt, tạo sample mới. Timer ghi một lần cho từng attempt, kể cả attempt lỗi trước khi retry.
+Each retry resubscribes to `oneAttempt`, creating a new sample. The Timer records once per attempt, including failed attempts before a retry.
 
-Đo toàn bộ thao tác bao gồm retry:
+Measuring the entire operation including retries:
 
 ~~~java
 return Mono.defer(() -> {
@@ -413,18 +413,18 @@ return Mono.defer(() -> {
 });
 ~~~
 
-Ở đây doFinally nằm sau retry, nên chỉ ghi một lần cho toàn bộ subscription logic sau khi retry hoàn tất, thất bại hoặc bị cancel.
+Here doFinally is placed after retry, so it records once for the entire logical subscription after retries finish, fail, or are cancelled.
 
-Hai phép đo trả lời câu hỏi khác nhau:
+The two measurements answer different questions:
 
-- Attempt duration giúp biết từng lần gọi phụ thuộc bên ngoài chậm hay lỗi ra sao.
-- Operation duration giúp biết người dùng phải chờ bao lâu cho cả quy trình có retry.
+- Attempt duration shows how slow or error-prone each external dependency call is.
+- Operation duration shows how long the user waits for the entire process with retries.
 
-Có thể giữ cả hai nếu tên meter thể hiện rõ ý nghĩa và tag outcome được giới hạn.
+You can keep both if the meter names clearly express their meaning and outcome tags are bounded.
 
-## 13. Observation và Reactor Context
+## 13. Observation and Reactor Context
 
-Micrometer Observation cho phép ghi nhận vòng đời một thao tác để nhiều ObservationHandler có thể tạo metrics, tracing hoặc log. Với reactive pipeline, Observation cần bắt đầu khi subscription bắt đầu và dừng khi publisher kết thúc.
+Micrometer Observation lets you record the lifecycle of an operation so multiple ObservationHandlers can produce metrics, tracing, or logs. With a reactive pipeline, the Observation needs to start when subscription starts and stop when the publisher ends.
 
 ~~~java
 public Mono<Product> findProduct(String id) {
@@ -441,9 +441,9 @@ public Mono<Product> findProduct(String id) {
 }
 ~~~
 
-Observation được tạo bên trong defer, vì vậy mỗi subscription có một vòng đời riêng. doOnError ghi nhận lỗi; doFinally dừng Observation cho complete, error hoặc cancel. ObservationHandler đã đăng ký trong ObservationRegistry quyết định metrics hoặc tracing nào được tạo.
+Observation is created inside defer, so each subscription has its own lifecycle. doOnError records the error; doFinally stops the Observation on complete, error, or cancel. The ObservationHandlers registered in ObservationRegistry determine which metrics or tracing data are produced.
 
-Reactor Context là nơi phù hợp để gắn dữ liệu theo subscription như correlation ID hoặc Observation. Context không phải ThreadLocal toàn cục. Nó gắn với Subscriber và được truyền theo cơ chế subscription từ downstream ngược lên upstream.
+Reactor Context is the appropriate place to attach per-subscription data such as correlation IDs or Observations. Context is not a global ThreadLocal. It is tied to the Subscriber and propagates along the subscription mechanism from downstream upward to upstream.
 
 ~~~java
 Mono<String> result = Mono.deferContextual(context -> {
@@ -458,13 +458,13 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Không giả định ThreadLocal hoặc MDC tự động đi theo mọi lần đổi Scheduler. Nếu ứng dụng cần cầu nối từ Reactor Context sang ThreadLocal để tích hợp thư viện cũ, hãy dùng Micrometer Context Propagation và kiểm tra cấu hình theo phiên bản. Với Reactor 3.5.3 trở lên, có thể bật automatic context propagation bằng Hooks.enableAutomaticContextPropagation(); tính năng này cần các phiên bản Micrometer Context Propagation và Micrometer tương thích. Không bật hook chỉ vì đang dùng Mono hoặc Flux; hãy xác định nhu cầu truyền context và đánh giá chi phí.
+Do not assume ThreadLocal or MDC automatically follows across every Scheduler switch. If the application needs a bridge from Reactor Context to ThreadLocal to integrate legacy libraries, use Micrometer Context Propagation and check configuration per version. With Reactor 3.5.3 and later, automatic context propagation can be enabled with `Hooks.enableAutomaticContextPropagation()`; this feature requires compatible versions of Micrometer Context Propagation and Micrometer. Do not enable the hook merely because you use Mono or Flux; verify the need for context propagation and evaluate its overhead.
 
-Tài liệu Micrometer hiện nêu các mức tối thiểu cho hook này là Reactor 3.5.3, Micrometer Context Propagation 1.0.3, Micrometer 1.10.8 và Micrometer Tracing 1.0.7. Các dự án nên đồng bộ phiên bản qua BOM tương thích và kiểm tra lại hướng dẫn khi nâng cấp.
+Micrometer documentation currently lists minimum versions for this hook as Reactor 3.5.3, Micrometer Context Propagation 1.0.3, Micrometer 1.10.8, and Micrometer Tracing 1.0.7. Projects should align versions through a compatible BOM and recheck guidance when upgrading.
 
-## 14. Không tự subscribe trong service
+## 14. Do not self-subscribe inside a service
 
-Một lỗi phổ biến là gọi subscribe bên trong service rồi trả về một publisher khác hoặc trả void:
+A common mistake is calling subscribe inside a service and returning another publisher or void:
 
 ~~~java
 public void refresh() {
@@ -474,9 +474,9 @@ public void refresh() {
 }
 ~~~
 
-Cách này tạo một subscription độc lập do service tự quản lý. Caller không còn kiểm soát trực tiếp cancellation, error handling, backpressure hoặc thời điểm hoàn tất của công việc đó. Trong WebFlux, nó cũng có thể làm mất liên kết với request lifecycle và Reactor Context.
+This creates an independent subscription managed by the service itself. The caller loses direct control over cancellation, error handling, backpressure, or completion timing of that work. In WebFlux, it can also lose association with the request lifecycle and Reactor Context.
 
-Thông thường nên trả publisher để framework hoặc tầng gọi quyết định subscribe:
+Usually you should return the publisher so the framework or calling layer decides when to subscribe:
 
 ~~~java
 public Mono<Void> refresh() {
@@ -486,11 +486,11 @@ public Mono<Void> refresh() {
 }
 ~~~
 
-Subscriber ở tầng trên có thể kết hợp timeout, retry, cancellation và Observation trên cùng một chuỗi. Trong test, StepVerifier hoặc block có kiểm soát có thể tạo subscription. Trong WebFlux handler, để framework đăng ký publisher thay vì tự subscribe.
+An upper-layer subscriber can compose timeout, retry, cancellation, and Observation on the same chain. In tests, StepVerifier or controlled blocking can trigger subscription. In WebFlux handlers, let the framework subscribe to the publisher instead of calling subscribe yourself.
 
-## 15. Kiểm thử assembly và subscription bằng StepVerifier
+## 15. Testing assembly and subscription with StepVerifier
 
-StepVerifier giúp kiểm tra publisher mà không cần tự quản lý callback phức tạp. Một kiểm thử quan trọng là xác nhận publisher cold chưa thực thi khi được tạo:
+StepVerifier makes it easy to test publishers without manually managing complex callbacks. An important test is confirming a cold publisher does not execute when created:
 
 ~~~java
 @Test
@@ -516,7 +516,7 @@ void fromCallableRunsOnlyAfterSubscription() {
 }
 ~~~
 
-Kiểm thử cho Mono.just cho thấy giá trị được chụp ngay khi assembly:
+Testing Mono.just shows the value is captured immediately at assembly time:
 
 ~~~java
 @Test
@@ -539,7 +539,7 @@ void justCapturesValueAtAssemblyTime() {
 }
 ~~~
 
-Kiểm thử cho defer xác nhận publisher con được tạo cho từng subscription:
+Testing defer confirms the inner publisher is created for each subscription:
 
 ~~~java
 @Test
@@ -564,55 +564,55 @@ void deferCreatesSourceForEachSubscriber() {
 }
 ~~~
 
-Ngoài ra, nên kiểm tra cancellation và nhiều subscriber:
+In addition, test cancellation and multiple subscribers:
 
-- Publisher cold thực hiện source một lần cho mỗi subscription.
-- Publisher shared chỉ thực hiện upstream theo quy tắc kết nối và chia sẻ.
-- Cache phát lại kết quả đã lưu mà không gọi lại source.
-- Cancel kích hoạt doFinally với SignalType.CANCEL.
-- Retry tạo lại subscription upstream theo số lần thử.
-- Timer hoặc Observation bắt đầu ở subscription và dừng ở terminal/cancel.
-- Reactor Context vẫn đọc được sau khi pipeline chuyển Scheduler.
+- Cold publishers execute the source once per subscription.
+- Shared publishers execute upstream according to connection and sharing rules.
+- Cache replays stored results without re-invoking the source.
+- Cancel triggers doFinally with SignalType.CANCEL.
+- Retry recreates the upstream subscription according to attempt count.
+- Timer or Observation starts on subscription and stops on terminal/cancel.
+- Reactor Context remains readable after the pipeline switches Schedulers.
 
-Khi kiểm tra doFinally, nhớ callback chạy sau khi terminal signal được chuyển downstream. Dùng cơ chế đồng bộ phù hợp nếu assertion phụ thuộc vào side effect trong callback.
+When testing doFinally, remember the callback runs after the terminal signal has been delivered downstream. Use appropriate synchronization if assertions depend on side effects inside the callback.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gọi I/O trong đối số Mono.just | I/O chạy ngay ở assembly và có thể block thread | Dùng fromCallable, fromSupplier hoặc defer |
-| Nghĩ fromCallable tự chạy trên thread nền | Callable có thể chạy trên thread subscribe | Chọn Scheduler phù hợp bằng subscribeOn |
-| Nghĩ tạo Mono là đã thực thi | Công việc cold có thể chưa chạy vì không có subscriber | Xác định ai subscribe và thời điểm subscribe |
-| Đo Timer quanh method trả Mono | Chỉ đo thời gian tạo publisher | Đặt Timer.Sample trong defer và dừng ở doFinally |
-| Đo Flux bằng Timer cho từng phần tử | Đếm sai số lần thực thi và thời lượng | Timer một lần cho subscription; Counter cho từng onNext |
-| Không tính cancellation | Bỏ sót thời gian subscription bị hủy | Phân loại SignalType.CANCEL |
-| Gắn instrumentation sai phía share/cache | Đo subscriber thay vì upstream hoặc ngược lại | Chọn ranh giới trước/sau operator chia sẻ |
-| Đặt Timer trước retry nhưng tưởng đo toàn operation | Mỗi attempt tạo một phép đo riêng | Đặt instrumentation sau retry nếu muốn đo toàn operation |
-| Tự subscribe trong service | Mất quyền kiểm soát lifecycle ở caller | Trả Mono/Flux để tầng trên subscribe |
-| Dùng ThreadLocal như context toàn cục | Context có thể mất khi đổi Scheduler | Dùng Reactor Context và Micrometer Context Propagation |
-| Chỉ dùng Timer cho stream vô hạn | Không có số đo cho đến khi stream kết thúc hoặc cancel | Dùng LongTaskTimer cho trạng thái active |
+| Calling I/O in Mono.just arguments | I/O runs immediately at assembly and can block the thread | Use fromCallable, fromSupplier, or defer |
+| Thinking fromCallable automatically runs on a background thread | Callable may run on the subscribing thread | Choose an appropriate Scheduler with subscribeOn |
+| Thinking creating a Mono executes it | Cold work may never run because there is no subscriber | Identify who subscribes and when subscription occurs |
+| Wrapping a Mono-returning method with Timer | Measures only publisher creation time | Place Timer.Sample in defer and stop in doFinally |
+| Timing a Flux element-by-element with Timer | Miscounts executions and durations | One Timer for the subscription; Counter per onNext |
+| Ignoring cancellation | Misses duration of cancelled subscriptions | Classify SignalType.CANCEL |
+| Placing instrumentation on the wrong side of share/cache | Measures subscribers instead of upstream or vice versa | Choose boundaries before/after sharing operators |
+| Placing Timer before retry while expecting full operation timing | Each attempt creates a separate measurement | Place instrumentation after retry to measure the whole operation |
+| Self-subscribing inside a service | Caller loses lifecycle control | Return Mono/Flux so upper layers subscribe |
+| Using ThreadLocal as global context | Context can be lost across Scheduler switches | Use Reactor Context and Micrometer Context Propagation |
+| Using only Timer for infinite streams | No measurements until the stream ends or is cancelled | Use LongTaskTimer for active state |
 
-## 17. Checklist instrumentation reactive
+## 17. Reactive instrumentation checklist
 
-- [ ] Phân biệt rõ assembly time, subscription time và signal time.
-- [ ] Kiểm tra các biểu thức Java được đánh giá ngay khi tạo Mono/Flux.
-- [ ] Dùng fromCallable/fromSupplier/defer cho công việc cần trì hoãn.
-- [ ] Không giả định defer tự chuyển công việc sang thread nền.
-- [ ] Xác định publisher cold, hot, shared hoặc cached.
-- [ ] Quyết định đo một lần thực thi upstream hay từng subscriber.
-- [ ] Bắt đầu Timer.Sample bên trong defer nếu cần đo từng subscription.
-- [ ] Dừng phép đo ở complete, error và cancel theo ngữ nghĩa mong muốn.
-- [ ] Dùng Counter trong doOnNext nếu cần đếm phần tử.
-- [ ] Dùng LongTaskTimer cho stream hoặc subscription kéo dài.
-- [ ] Đặt instrumentation trước/sau share, cache và retry đúng ranh giới.
-- [ ] Trả publisher về caller; tránh tự subscribe trong service.
-- [ ] Dùng Reactor Context cho dữ liệu gắn với subscription.
-- [ ] Kiểm tra Context Propagation khi pipeline đổi Scheduler.
-- [ ] Kiểm thử assembly, nhiều subscription, cache/share, retry và cancel bằng StepVerifier.
+- [ ] Clearly distinguish assembly time, subscription time, and signal time.
+- [ ] Check Java expressions evaluated immediately when creating Mono/Flux.
+- [ ] Use fromCallable/fromSupplier/defer for work that should be deferred.
+- [ ] Do not assume defer automatically moves work to a background thread.
+- [ ] Identify whether publishers are cold, hot, shared, or cached.
+- [ ] Decide whether to measure a single upstream execution or each subscriber.
+- [ ] Start Timer.Sample inside defer when measuring per subscription.
+- [ ] Stop measurements on complete, error, and cancel per desired semantics.
+- [ ] Use Counter inside doOnNext if counting elements.
+- [ ] Use LongTaskTimer for long-running streams or subscriptions.
+- [ ] Place instrumentation before/after share, cache, and retry at the right boundary.
+- [ ] Return publishers to callers; avoid self-subscribing in services.
+- [ ] Use Reactor Context for subscription-scoped data.
+- [ ] Check Context Propagation when the pipeline switches Schedulers.
+- [ ] Test assembly, multiple subscriptions, cache/share, retry, and cancel with StepVerifier.
 
-Tạo Mono hoặc Flux thường chỉ lắp ráp pipeline; subscription kích hoạt cold source và các tín hiệu mới thể hiện công việc thực tế. Các factory như fromCallable và defer trì hoãn thao tác đến subscription, còn share/cache có thể thay đổi số lần upstream chạy. Đặt instrumentation theo đúng ranh giới cần đo: trong defer để tạo sample theo subscription, doFinally để kết thúc cả complete/error/cancel, và trước hoặc sau operator chia sẻ tùy muốn đo công việc upstream hay thời gian của từng subscriber.
+Creating a Mono or Flux usually only assembles a pipeline; subscription triggers cold sources, and signals represent the actual work. Factories like fromCallable and defer postpone operations until subscription, while share/cache change how many times upstream executes. Place instrumentation at the exact boundary you want to measure: inside defer to create per-subscription samples, doFinally to terminate on complete/error/cancel, and before or after sharing operators depending on whether you want upstream work or individual subscriber wait time.
 
-## Tài liệu tham khảo
+## References
 
 - [Project Reactor — Hot Versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html)
 - [Project Reactor — Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html)
@@ -621,4 +621,3 @@ Tạo Mono hoặc Flux thường chỉ lắp ráp pipeline; subscription kích h
 - [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html)
 - [Micrometer — Timers and @Timed](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer — Timed Annotation API](https://javadoc.io/doc/io.micrometer/micrometer-core/latest/io/micrometer/core/annotation/Timed.html)
-

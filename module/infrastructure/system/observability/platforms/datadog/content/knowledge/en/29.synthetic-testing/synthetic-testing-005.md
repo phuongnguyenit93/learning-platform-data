@@ -1,65 +1,65 @@
-# Quản lý biến, tài khoản thử nghiệm và thông tin bí mật
+# Managing variables, test accounts, and secrets
 
-Một bộ Synthetic tests dùng credential điền tay ở nhiều nơi sẽ khó xoay vòng và dễ tạo lỗi không phản ánh tình trạng ứng dụng. Khi nhiều lượt chạy dùng chung token hoặc tài nguyên thử, chúng còn có thể làm mất hiệu lực phiên của nhau, đọc nhầm dữ liệu hoặc để lại trạng thái sau thất bại.
+A Synthetic test suite using manually entered credentials across many places becomes hard to rotate and prone to failures that do not reflect application health. When multiple runs share tokens or test resources, they can also invalidate each other's sessions, read wrong data, or leave dirty state after failures.
 
-Bài học thuộc chương **Kiểm thử tổng hợp**, tập trung vào cách tổ chức variables, danh tính thử nghiệm và secrets cho Datadog Synthetic API, Multistep API và Browser tests. Mục tiêu là thu được bằng chứng vận hành có ích, quản lý quyền và vòng đời dữ liệu, đồng thời hạn chế bí mật xuất hiện trong cấu hình hoặc kết quả. Ví dụ dùng tên, tài khoản, endpoint và giá trị giả; bài viết không đọc secret thật, không tạo tài khoản, không đổi quyền hoặc cấu hình test bên ngoài.
+This lesson belongs to the **Synthetic Testing** chapter and focuses on organizing variables, test identities, and secrets for Datadog Synthetic API, Multistep API, and Browser tests. The goal is to capture useful operational evidence, manage permissions and data lifecycles, and limit secrets appearing in configurations or results. Examples use fabricated names, accounts, endpoints, and values; this article does not read real secrets, create accounts, or alter external permissions or test configs.
 
-## 1. Phân biệt cấu hình, danh tính và bí mật
+## 1. Distinguish configuration, identity, and secrets
 
-Không phải mọi variable đều là secret, và không phải mọi secret đều có cùng vòng đời. Bắt đầu bằng phân loại dữ liệu mà một test cần:
+Not every variable is a secret, and not every secret has the same lifecycle. Start by classifying the data a test needs:
 
-| Nhóm dữ liệu | Ví dụ tự dựng | Đặc điểm cần quản lý |
+| Data group | Fabricated example | Characteristics to manage |
 | --- | --- | --- |
-| Cấu hình đích | Base URL, path API, tenant lab | Phải đúng môi trường và origin được tin cậy |
-| Danh tính | Username thử, OAuth client ID | Cho biết ai đang gọi; có thể là thông tin nội bộ |
-| Credential dài hạn | Password, client secret, private key | Cần quyền sử dụng và xoay vòng riêng |
-| Credential ngắn hạn | Access token, session cookie, OTP | Có thời hạn và ngữ cảnh sử dụng |
-| Dữ liệu runtime | Resource ID, CSRF token, nonce | Phải lấy đúng lượt chạy và đúng bước |
-| Dữ liệu đối chiếu | SKU giả, trạng thái mong đợi | Ổn định theo hợp đồng kiểm thử |
+| Target config | Base URL, API path, lab tenant | Must match environment and trusted origin |
+| Identity | Test username, OAuth client ID | Shows who is calling; may be internal info |
+| Long-lived credential | Password, client secret, private key | Needs dedicated usage permissions and rotation |
+| Short-lived credential | Access token, session cookie, OTP | Has expiration and usage context |
+| Runtime data | Resource ID, CSRF token, nonce | Must come from the exact run and step |
+| Reference data | Synthetic SKU, expected state | Stable per test contract |
 
-Một ID tài nguyên có thể không phải credential nhưng vẫn nhạy cảm nếu nó chỉ ra khách hàng hoặc đối tượng thật. Tên biến và tag cũng có thể tiết lộ thông tin, dù giá trị biến đã được che.
+A resource ID may not be a credential yet still be sensitive if it identifies a real customer or object. Variable names and tags can also leak information, even when variable values are masked.
 
-Datadog khuyến nghị tài khoản riêng cho Synthetic tests và hỗ trợ lưu secret trong global variables có obfuscation. Xem [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/). Áp dụng cùng tư duy phân loại cho cả đầu vào và dữ liệu thu được từ response.
+Datadog recommends dedicated accounts for Synthetic tests and supports storing secrets in global variables with obfuscation. See [Synthetic Monitoring Data Security](https://docs.datadoghq.com/data_security/synthetics/). Apply the same classification mindset to both inputs and data captured from responses.
 
-## 2. Chọn phạm vi biến theo nhu cầu sử dụng
+## 2. Choose variable scope by usage need
 
-Local variables phục vụ phạm vi một test; global variables có thể dùng lại qua bộ test. Cả hai có tùy chọn che giá trị theo cấu hình hỗ trợ. Xem [Use Authentication in API and Multistep API Tests](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
+Local variables serve a single test; global variables can be reused across test suites. Both offer value-obfuscation options as supported. See [Use Authentication in API and Multistep API Tests](https://docs.datadoghq.com/synthetics/guide/authentication-protocols/).
 
-| Tình huống | Thiết kế thường phù hợp | Điều cần tránh |
+| Situation | Usually appropriate design | What to avoid |
 | --- | --- | --- |
-| Nhiều test cùng dùng base URL của lab | Cấu hình dùng chung có owner | Đổi URL làm cả bộ test gọi nhầm môi trường |
-| Một test có fixture riêng | Local variable | Tạo global chỉ vì mọi trường đều chấp nhận variable |
-| Nhiều test dùng cùng client secret đã được phép | Global secret có giới hạn truy cập | Nhân bản giá trị vào từng request |
-| Token do bước auth cấp cho một run | Extracted value của chuỗi | Chia sẻ một token thay đổi giữa các run |
-| ID vừa tạo trong một giao dịch thử | Output của bước tạo | Dùng ID còn sót của run trước |
-| Nhãn phân biệt lượt thực thi | Giá trị runtime có vòng đời rõ | Dùng cùng dữ liệu ghi cho mọi location |
+| Many tests share the lab base URL | Shared config with an owner | Changing URL causing whole suite to hit wrong env |
+| One test has a dedicated fixture | Local variable | Making it global just because every field accepts variables |
+| Many tests share an allowed client secret | Access-restricted global secret | Duplicating the value into each request |
+| Token issued by auth step for one run | Chain extracted value | Sharing one mutable token across runs |
+| ID just created in a test transaction | Output of create step | Using a leftover ID from a prior run |
+| Label distinguishing execution attempts | Runtime value with clear lifecycle | Using same write data for every location |
 
-Dùng chung cấu hình giúp thay đổi nhất quán, nhưng cũng mở rộng phạm vi ảnh hưởng của một lần sửa. Biến chỉ phục vụ một test không cần trở thành dependency của cả nhóm.
+Sharing configurations keeps changes consistent, but also widens the blast radius of a single edit. Variables serving only one test should not become a dependency for the entire team.
 
-Không khai báo hai nguồn trùng tên rồi kỳ vọng runner tự chọn theo ý người viết. Đặt tên phân biệt input cấu hình với output runtime, và kiểm chứng giá trị được sử dụng theo contract mà không in secret ra.
+Do not declare two colliding sources with the same name and expect the runner to pick what the author intended. Name config inputs distinctly from runtime outputs, and verify values are used per contract without printing secrets out.
 
-## 3. Nhìn vòng đời thay vì chỉ nơi lưu
+## 3. Look at the lifecycle rather than just storage
 
 ```mermaid
 flowchart LR
-    I[Cấp danh tính thử có owner] --> S[Lưu credential ở nơi được phép]
-    S --> V[Tham chiếu qua variable và quyền phù hợp]
-    V --> R[Thực thi test và lấy token hoặc ID runtime]
-    R --> E[Đánh giá kết quả đã hạn chế dữ liệu nhạy cảm]
-    E --> O[Theo dõi hết hạn và thay đổi]
-    O --> C[Xoay vòng hoặc thu hồi]
+    I[Provision test identity with owner] --> S[Store credential in approved place]
+    S --> V[Reference via variable and proper permissions]
+    V --> R[Execute test and capture runtime token or ID]
+    R --> E[Evaluate results with sensitive data restricted]
+    E --> O[Track expiration and changes]
+    O --> C[Rotate or revoke]
     C --> S
 ```
 
-Vòng đời này có nhiều hệ thống: ứng dụng cấp quyền cho account; Datadog quản lý test và variable; nơi chạy test thực thi request; kết quả cung cấp dữ liệu điều tra. Một control ở Datadog không tự thay đổi quyền của account trong ứng dụng.
+This lifecycle spans multiple systems: the application grants permissions to the account; Datadog manages tests and variables; execution locations run requests; results provide investigation data. A control in Datadog does not automatically alter account permissions inside the application.
 
-Ví dụ, che password trên giao diện chưa làm account hết quyền ghi đơn hàng. Xóa variable chưa chắc đã thu hồi token còn hiệu lực ở backend. Pause một test dừng việc tạo lượt chạy mới theo trạng thái áp dụng nhưng không tự xóa dữ liệu nghiệp vụ nó đã tạo.
+For instance, masking a password in the UI does not strip the account's permission to place orders. Deleting a variable does not necessarily revoke an active token on the backend. Pausing a test stops new runs per the applied state, but does not automatically delete business data it created.
 
-Vì vậy, ghi riêng chủ sở hữu account, secret, test, runtime data và quá trình thu hồi. Một nhóm có thể sở hữu nhiều vai trò, nhưng không để chúng trở thành trách nhiệm vô danh.
+Therefore, record separate owners for the account, secret, test, runtime data, and cleanup process. One team may hold multiple roles, but never leave them anonymous.
 
-## 4. Đặt tên và mô tả để sửa được mà không xem secret
+## 4. Name and describe variables so edits need no secret viewing
 
-Ví dụ một bộ tên cho catalog lab:
+Example naming set for the catalog lab:
 
 ```text
 LAB_CATALOG_BASE_URL
@@ -70,83 +70,83 @@ LAB_CATALOG_RUN_KEY
 LAB_CATALOG_RESOURCE_ID
 ```
 
-Tên uppercase và dấu gạch dưới phù hợp quy tắc global variable được Datadog mô tả trong [Synthetic Settings](https://docs.datadoghq.com/synthetics/platform/settings/). Đó là quy ước ví dụ cho bài học, không phải tên biến Datadog tạo tự động.
+Uppercase names with underscores follow the global variable rules Datadog describes in [Synthetic Settings](https://docs.datadoghq.com/synthetics/platform/settings/). These are example conventions for this lesson, not variables Datadog creates automatically.
 
-Mô tả nên cho biết mục đích, owner, môi trường, account tham chiếu, tập test sử dụng và quy trình thay thế. Không đưa giá trị secret, OTP seed, URL có token hoặc câu trả lời khôi phục account vào mô tả.
+Descriptions should state purpose, owner, environment, referenced account, consuming test suite, and replacement procedure. Never put secret values, OTP seeds, tokenized URLs, or account recovery answers in descriptions.
 
-Một inventory có ích có thể ghi:
+A useful inventory entry can read:
 
 ```text
-Tên biến: LAB_CATALOG_CLIENT_SECRET
-Mục đích: Cấp token cho Synthetic API đọc catalog lab
-Owner: Nhóm catalog
-Credential reference: synthetic-catalog-lab / phiên bản quản lý nội bộ
-Phạm vi: env lab; endpoint auth và API catalog được xác nhận
-Consumers: Danh sách test hoặc nhóm test được phép
-Rotation: Theo chính sách credential của tổ chức
-Bằng chứng mới nhất: Thời điểm run kiểm chứng và version đã áp dụng
+Variable name: LAB_CATALOG_CLIENT_SECRET
+Purpose: Issue tokens for Synthetic API reading lab catalog
+Owner: Catalog team
+Credential reference: synthetic-catalog-lab / internal management version
+Scope: lab env; confirmed auth endpoint and catalog API
+Consumers: Permitted test list or test group
+Rotation: Per organizational credential policy
+Latest evidence: Verification run timestamp and applied version
 ```
 
-“Credential reference” là metadata để tìm đúng bản ghi quản lý, không phải một phần secret. Người trực ca nên biết phải liên hệ ai và kiểm tra điều gì mà không cần copy credential vào chat.
+"Credential reference" is metadata for locating the right management record, not part of the secret. On-call engineers should know whom to contact and what to verify without copying credentials into chat.
 
-## 5. Ví dụ lab tách credential dùng chung và token runtime
+## 5. Lab example separating shared credentials from runtime tokens
 
-Giả sử API catalog lab cho phép danh tính máy `synthetic-catalog-lab` đọc một mặt hàng giả. Bộ test gồm một chuỗi lấy token rồi gọi endpoint đọc.
+Suppose the lab catalog API allows machine identity `synthetic-catalog-lab` to read a synthetic item. The test suite includes a chain that obtains a token and calls the read endpoint.
 
-Thiết kế dữ liệu:
+Data design:
 
-- Base URL và client ID là cấu hình của lab, có owner xác nhận.
-- Client secret được lưu bằng variable được bảo vệ, chỉ dùng ở endpoint auth tin cậy.
-- Access token được extract từ response auth để dùng trong chuỗi hiện tại.
-- ID hoặc SKU dữ liệu giả được quản lý riêng, không chứa khách hàng thật.
-- Run key để nối bằng chứng giữa các bước; vòng đời được định nghĩa trước khi dùng với retries.
+- Base URL and client ID are lab configs, confirmed by an owner.
+- Client secret is stored in a protected variable, used only at the trusted auth endpoint.
+- Access token is extracted from the auth response for use within the current chain.
+- Synthetic item ID or SKU is managed separately, containing no real customers.
+- Run key links evidence across steps; its lifecycle is defined before combining with retries.
 
-Không dùng cùng biến `LAB_CATALOG_ACCESS_TOKEN` làm cả token điền tay dài hạn lẫn output extraction. Nếu auth fail nhưng bước sau còn dùng token cũ, test có thể che một sự cố của đường xác thực.
+Do not use the same `LAB_CATALOG_ACCESS_TOKEN` variable as both a manually entered long-lived token and an extraction output. If auth fails while later steps still read an old token, the test can mask a failure in the authentication path.
 
-Nếu nhiều test cần cùng credential dài hạn, cân nhắc global variable theo phạm vi đã được phép. Nếu token chỉ cần trong một chuỗi, giữ nó ở phạm vi chuỗi thay vì tạo một giá trị dùng chung đang đổi liên tục.
+If multiple tests need the same long-lived credential, consider a global variable within allowed scope. If a token is only needed for one chain, keep it scoped to that chain instead of creating a shared value that mutates constantly.
 
-## 6. Tạo và tham chiếu global variable có chủ đích
+## 6. Intentionally create and reference global variables
 
-Trong Synthetic Settings, global variable có tên, thông tin mô tả và giá trị hoặc nguồn theo loại được hỗ trợ. Có thể chọn **Hide and obfuscate variable value** để che giá trị theo tính năng. Khi dùng trong test, nhập `{{` và chọn biến phù hợp. Xem [Global Variables](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
+In Synthetic Settings, a global variable has a name, description, and value or source per supported type. You can select **Hide and obfuscate variable value** to mask the value per feature behavior. When using it in a test, type `{{` and pick the appropriate variable. See [Global Variables](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
 
-Quy trình thiết kế cho secret lab:
+Design workflow for a lab secret:
 
-1. Xác định credential của account nào và được dùng ở endpoint nào.
-2. Chọn tên không chứa giá trị bí mật, mô tả owner và consumers.
-3. Nhập credential qua nơi quản lý được phép và bật obfuscation trước khi dùng.
-4. Giới hạn quyền truy cập biến và quyền chỉnh test liên quan.
-5. Dùng tham chiếu trong trường auth/header phù hợp, không copy giá trị vào mỗi step.
-6. Kiểm chứng trên ít lượt chạy lab, xem trạng thái auth và assertion đã định nghĩa.
+1. Identify which account owns the credential and which endpoints use it.
+2. Choose a name containing no secret value, describing owner and consumers.
+3. Enter the credential through an approved store and enable obfuscation before use.
+4. Restrict access to the variable and edit permissions on related tests.
+5. Reference it in the appropriate auth/header field instead of pasting values into every step.
+6. Verify across a few lab runs, checking auth status and defined assertions.
 
-Đây là hướng dẫn thao tác cho người học, không phải các thay đổi đã thực hiện. Khi vận hành, phối hợp với owner của credential và account để không đưa một giá trị chưa được cấp quyền vào luồng thật.
+This is a learner workflow guide, not changes already applied. In operations, coordinate with credential and account owners so an unauthorized value never enters live flows.
 
-Nếu có nhiều biến tên gần giống nhau, kiểm tra môi trường và mô tả trước khi chọn. Một chuỗi ký tự đúng định dạng nhưng thuộc tenant khác có thể tạo lỗi khó hiểu, thậm chí gọi đúng API bằng danh tính ngoài phạm vi mong muốn.
+If multiple variables have similar names, verify environment and description before selecting. A well-formed string belonging to another tenant can cause confusing errors, or even call the right API under an unintended identity.
 
-## 7. Local và extracted values cũng cần được bảo vệ
+## 7. Local and extracted values also require protection
 
-Một biến chỉ tồn tại trong một test vẫn có thể chứa secret. Access token, session cookie hoặc CSRF token lấy từ response cần được phân loại theo tác dụng và phạm vi của nó.
+A variable existing inside a single test can still hold a secret. Access tokens, session cookies, or CSRF tokens extracted from responses must be classified by their effect and scope.
 
-Datadog hỗ trợ trích response của bước trước vào các bước sau trong multistep; xem [Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/). API model có trường `secure` để obfuscate extracted values; xem [Create an API test](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
+Datadog supports extracting earlier step responses into later steps in multistep tests; see [Multistep API Testing](https://docs.datadoghq.com/synthetics/multistep/). The API model includes a `secure` field to obfuscate extracted values; see [Create an API test](https://docs.datadoghq.com/api/latest/synthetics/create-an-api-test/).
 
-Ví dụ logical mapping, không phải payload import vào Datadog:
+Logical mapping example, not a Datadog import payload:
 
 ```text
-Nguồn: Response JSON của bước auth lab
+Source: Lab auth step JSON response
 Parser: $.access_token
 Output: LAB_CATALOG_ACCESS_TOKEN
-Mức dữ liệu: Credential ngắn hạn
-Che giá trị: Bật theo cấu hình hỗ trợ
-Consumers: Các step gọi API catalog trong chuỗi hiện tại
-Khi extraction thất bại: Dừng step phụ thuộc, không fallback token cũ
+Data level: Short-lived credential
+Value masking: Enabled per supported config
+Consumers: Steps calling catalog API in current chain
+On extraction failure: Stop dependent steps, no fallback to old token
 ```
 
-Chỉ extract trường cần thiết thay vì toàn bộ auth response. Assertions nên xác nhận token có hình thức cần thiết và request có quyền thành công, không so sánh hoặc in toàn giá trị credential để chứng minh nó đã được trích.
+Extract only the needed field instead of the entire auth response. Assertions should verify the token has the required shape and authorized requests succeed, without comparing or printing the full credential value to prove extraction worked.
 
-Định danh tài nguyên runtime cần cùng sự chính xác về scope: resource ID của run này không được vô tình lấy từ biến tồn tại lâu hơn hoặc từ một danh sách dùng chung chưa lọc.
+Runtime resource identifiers require the same scoping precision: this run's resource ID must never accidentally come from a longer-lived variable or an unfiltered shared list.
 
-## 8. Chèn biến vào đúng trường và đúng đích
+## 8. Inject variables into the right fields and destinations
 
-Ví dụ request minh họa sau lấy token từ biến, không chứa credential thực:
+The illustrative request below pulls a token from a variable and contains no real credentials:
 
 ```http
 GET /synthetic/catalog/items/synthetic-item-001 HTTP/1.1
@@ -154,281 +154,281 @@ Authorization: Bearer {{ LAB_CATALOG_ACCESS_TOKEN }}
 Accept: application/json
 ```
 
-URL đầy đủ được tạo từ base URL lab đã xác nhận. Client secret chỉ dùng cho cơ chế cấp token cần nó; access token dùng ở resource API theo contract. Không truyền mọi credential có sẵn vào mọi request để thử tìm cách làm test xanh.
+The full URL is built from the confirmed lab base URL. Client secrets belong only in the token issuance mechanism requiring them; access tokens are used at resource APIs per contract. Do not pass every available credential into every request to guess what turns a test green.
 
-Kiểm tra dạng giá trị mà từng trường cần: header Bearer nhận token chứ không nhận toàn JSON response; password là giá trị secret chứ không phải tên biến viết như văn bản; URL/path/form/JSON có cách encode khác nhau.
+Check the format each field expects: a Bearer header expects the token, not the entire JSON response; a password field expects the secret value, not the literal variable name as text; URL/path/form/JSON each have distinct encoding rules.
 
-URL đích và redirect cũng là một phần kiểm soát. Nếu response trả một đường dẫn hoặc host mới, xác minh phạm vi tin cậy trước khi đưa token vào request tiếp. Không gửi auth header tới một endpoint do dữ liệu tùy ý quyết định.
+Target URLs and redirects are also part of control. If a response returns a new path or host, verify trust boundaries before sending tokens to the next request. Do not send auth headers to an endpoint determined by untrusted data.
 
-Secret không nên xuất hiện trong query string, tên test, tag, mô tả step hoặc assertion message. Những trường phục vụ tìm kiếm và bàn giao không phải nơi quản lý credential.
+Secrets should not appear in query strings, test names, tags, step descriptions, or assertion messages. Fields meant for search and handover are not credential stores.
 
-Trong lúc điều tra, dùng credential giả và endpoint lab để kiểm tra phép render biến. Không dựng một endpoint bên ngoài để thu secret thật nhằm xem runner đã thay placeholder chưa.
+During investigation, use dummy credentials and lab endpoints to inspect variable rendering. Do not set up an external endpoint to capture real secrets just to check whether the runner substituted placeholders.
 
-## 9. Ba lớp quyền phải được xét riêng
+## 9. Three permission layers must be evaluated separately
 
-| Lớp | Điều nó quyết định | Ví dụ câu hỏi |
+| Layer | What it decides | Example question |
 | --- | --- | --- |
-| Quyền trong ứng dụng được test | Account được đọc/ghi tài nguyên nào? | Có chỉ đọc catalog lab không? |
-| Quyền quản trị Synthetic trong Datadog | Ai xem/chỉnh test, variable và kết quả? | Ai được đổi consumer của global secret? |
-| Quyền của môi trường thực thi | Worker hoặc pipeline được chạy ở đâu, truy cập gì? | Nơi chạy có đường tới auth/API không? |
+| Permissions inside tested app | Which resources can the account read/write? | Can it only read the lab catalog? |
+| Synthetic admin rights in Datadog | Who views/edits tests, variables, and results? | Who can change consumers of a global secret? |
+| Execution environment rights | Where can workers/pipelines run and reach? | Does the runner have paths to auth/API? |
 
-Credential cấp quyền cho pipeline quản trị Datadog khác với credential ứng dụng mà test dùng để đăng nhập. Không điền thông tin quản trị nền tảng vào header `Authorization` của resource API nếu đó không phải contract của ứng dụng.
+Credentials granting permissions to Datadog admin pipelines differ from application credentials a test uses to log in. Do not place platform admin credentials in a resource API's `Authorization` header unless that is the app's contract.
 
-Tương tự, credential cấu hình private location phục vụ worker không phải password của tài khoản thử. Giữ nơi lưu, owner và rotation của các nhóm credential này riêng trong inventory.
+Similarly, credentials configuring a private location for workers are not test-account passwords. Keep storage locations, owners, and rotations for these credential groups separate in your inventory.
 
-Tính năng che giá trị của variable không tự giới hạn endpoint mà một người chỉnh test có thể gọi. Người có khả năng thay cách sử dụng credential cần nằm trong phạm vi tin cậy đã được xác định; review thay đổi URL, auth và script theo quy trình của nhóm.
+Variable obfuscation does not automatically restrict which endpoints a test editor can call. Anyone able to alter how a credential is used must fall within an approved trust scope; review URL, auth, and script edits per team process.
 
-Không trao quyền quản trị ứng dụng cho test chỉ để tránh thiếu scope. Nếu tài khoản thử không làm được hành động cần đo, xác định đúng quyền tối thiểu và dữ liệu lab trước khi bổ sung.
+Do not grant application admin rights to a test just to bypass missing scopes. If a test account cannot perform the action being measured, determine the exact minimum permissions and lab data before adding privileges.
 
-## 10. Tài khoản thử cần đại diện đúng hành trình
+## 10. Test accounts must represent the right journey
 
-Dùng account riêng giúp phân biệt Synthetic traffic, xử lý khóa/hết hạn và thu hồi mà không ảnh hưởng tài khoản cá nhân. Datadog cũng hướng dẫn dùng credential và biến riêng khi browser test cần đăng nhập; xem [Monitor an Application That Requires Authentication](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/).
+Dedicated accounts make it easier to distinguish Synthetic traffic, handle lockouts/expirations, and revoke access without impacting personal accounts. Datadog also advises dedicated credentials and variables when browser tests require login; see [Monitor an Application That Requires Authentication](https://docs.datadoghq.com/synthetics/browser_tests/app-that-requires-login/).
 
-Thiết kế account theo mục tiêu:
+Design the account around the goal:
 
 ```text
-Account minh họa: synthetic-catalog-lab
-Mục đích: Đọc dữ liệu catalog giả từ lab
-Quyền ứng dụng: Chỉ các endpoint và fixture cần thiết
-Owner: Nhóm catalog
-Không gian dữ liệu: Namespace lab dành riêng cho Synthetic
-Credential: Có owner cấp, rotation và thu hồi
-Trạng thái cần theo dõi: Hết hạn, khóa, thay đổi quyền, hạn mức
+Illustrative account: synthetic-catalog-lab
+Purpose: Read synthetic catalog data from lab
+App permissions: Only required endpoints and fixtures
+Owner: Catalog team
+Data space: Lab namespace dedicated to Synthetic
+Credentials: Provisioned, rotated, and revoked by owner
+States to monitor: Expiration, lockout, permission changes, quotas
 ```
 
-Đây là bản thiết kế tự dựng, không phải account tồn tại. Tránh dùng tài khoản nhân viên vì nghỉ việc, đổi password hay thay thiết bị xác thực có thể làm toàn bộ test ngừng hoạt động theo một vòng đời ngoài owner dịch vụ.
+This is a fabricated design, not an existing account. Avoid employee accounts because departures, password changes, or authenticator swaps can break all tests on a lifecycle outside the service owner's control.
 
-Một account có quyền cao hơn người dùng mục tiêu có thể bỏ sót lỗi phân quyền thực. Một token máy chỉ bảo vệ hành trình máy; không dùng kết quả đó để kết luận màn hình login và quyền của mọi người dùng đều đạt.
+An account with broader privileges than target users can miss real authorization bugs. A machine token only protects a machine journey; do not use its results to conclude the login screen and all user permissions work.
 
-Ngược lại, account có quá ít quyền sẽ tạo failure đúng theo chính sách nhưng không phục vụ câu hỏi mà test được giao. Viết rõ hành động được phép và expected status để phân biệt lỗi cấp quyền test với hồi quy ứng dụng.
+Conversely, an under-privileged account fails accurately per policy while failing to answer the test's assigned question. Document permitted actions and expected statuses to distinguish test provisioning errors from application regressions.
 
-## 11. Nhiều location không nên tranh cùng trạng thái
+## 11. Multiple locations must not contend over shared state
 
-Một account dùng chung có thể chịu quota, giới hạn phiên hoặc bị logout từ run khác tùy hệ thống. Một giỏ hàng fixture dùng chung có thể bị location thứ hai sửa hoặc xóa khi location thứ nhất đang đọc.
+A shared account may face quotas, session limits, or logouts triggered by concurrent runs depending on the system. A shared fixture cart can be modified or cleared by a second location while the first is reading it.
 
-Cân nhắc tách theo những ranh giới cần thiết:
+Consider isolating along necessary boundaries:
 
-- Credential hoặc account theo môi trường và nhóm hành trình.
-- Fixture theo tenant/namespace thử đã được phép.
-- Resource động theo run key và ID phát sinh trong run.
-- Cleanup theo đúng ID và nhãn sở hữu của lượt thử.
+- Credentials or accounts per environment and journey group.
+- Fixtures per authorized test tenant/namespace.
+- Dynamic resources per run key and in-run generated ID.
+- Cleanup targeting the exact ID and ownership label of the attempt.
 
-Không nhất thiết một account cho mọi test hoặc một account cho mọi location; chọn dựa vào trạng thái, hạn mức và mô hình phiên của ứng dụng. Ghi lý do chọn để có thể điều chỉnh khi số lượt chạy tăng.
+You do not necessarily need one account per test or per location; decide based on state, quotas, and the app's session model. Record the rationale so it can be adjusted as execution counts grow.
 
-Đối với dữ liệu ghi, có cơ chế thu hồi dự phòng khi test bị ngắt. Chỉ pause test không xóa resource còn lại. Chỉ đổi secret cũng không sửa fixture đang bị trộn giữa các run.
+For write data, have a fallback sweep when tests are interrupted. Pausing a test alone does not delete leftover resources. Rotating a secret alone does not fix fixtures colliding across runs.
 
-Khi kiểm tra va chạm trong lab, dùng ít lượt chạy và dữ liệu giả; đối chiếu resource ID và run key. Không phát tải lên account dùng chung để đoán giới hạn khóa tài khoản.
+When testing collisions in the lab, use small run counts and synthetic data; compare resource IDs and run keys. Do not hammer a shared account with load to guess account-lockout thresholds.
 
-## 12. MFA và passkeys là loại dữ liệu xác thực riêng
+## 12. MFA and passkeys are distinct authentication data types
 
-OTP hiển thị ngắn hạn khác với secret seed dùng để sinh OTP. Không lưu một mã OTP tĩnh rồi mong nó dùng được cho các lượt chạy về sau.
+A short-lived displayed OTP differs from the secret seed used to generate OTPs. Do not save a static OTP code and expect it to work on subsequent runs.
 
-Datadog hỗ trợ biến MFA cho TOTP trong browser tests; tài liệu hiện hành nêu thuật toán SHA-1 và cấu hình secret/QR phù hợp. Xem [TOTP for MFA in Browser Tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-totp/). Seed và QR của account thử phải được bảo vệ như credential dài hạn.
+Datadog supports MFA variables for TOTP in browser tests; current docs specify the SHA-1 algorithm and matching secret/QR configuration. See [TOTP for MFA in Browser Tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-totp/). Test account seeds and QR codes must be protected like long-lived credentials.
 
-Passkeys được quản lý qua Virtual Authenticator global variable, với phạm vi browser được hỗ trợ. Tài liệu hiện hành nêu Chrome và Edge. Xem [Use Passkeys in Browser Tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-passkeys/).
+Passkeys are managed via Virtual Authenticator global variables within supported browser scopes; current docs specify Chrome and Edge. See [Use Passkeys in Browser Tests](https://docs.datadoghq.com/synthetics/guide/browser-tests-passkeys/).
 
-Các khả năng này không có nghĩa mọi phương thức SSO, push MFA hoặc chính sách thiết bị đều được mô phỏng tự động. Chọn phương pháp test được chủ sở hữu danh tính chấp thuận và có hỗ trợ phù hợp.
+These capabilities do not imply every SSO method, push MFA, or device policy is automatically simulated. Pick a test method approved by the identity owner with proper support.
 
-Không vô hiệu hóa MFA của tài khoản người dùng thật để thuận tiện ghi test. Nếu mục tiêu chỉ là API machine-to-machine, dùng danh tính máy phù hợp và ghi giới hạn; nếu mục tiêu là login MFA, thiết kế browser journey tương ứng bằng account thử.
+Do not disable MFA on real user accounts for recording convenience. If the goal is solely machine-to-machine APIs, use an appropriate machine identity and note the scope limit; if the goal is MFA login, design a matching browser journey using a test account.
 
-## 13. Kết quả và artifacts là một đường dữ liệu khác
+## 13. Results and artifacts are a separate data path
 
-Obfuscation bảo vệ bề mặt được tính năng hỗ trợ; không coi nó là quy tắc xóa mọi dữ liệu nhạy cảm trong ứng dụng. Một response có thể chứa PII, một màn hình có thể hiện thông tin khách hàng và một assertion có thể đưa cả object vào message lỗi.
+Obfuscation protects surfaces supported by the feature; do not treat it as a rule scrubbing all sensitive data in the application. Responses can contain PII, screens can show customer details, and assertions can dump entire objects into failure messages.
 
-HTTP test có tùy chọn **Do not save response body**, đồng thời ảnh hưởng nội dung lỗi assertion JavaScript theo tài liệu. Xem [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/). Chọn assertion đủ mạnh nhưng tránh lưu toàn response chỉ để biết một trường bắt buộc có đúng hay không.
+HTTP tests have a **Do not save response body** option, which docs note also affects JavaScript assertion error details. See [HTTP Testing](https://docs.datadoghq.com/synthetics/api_tests/http_tests/). Write strong assertions while avoiding storing full responses just to verify one required field.
 
-Browser test có lựa chọn không chụp screenshots và tùy chọn capture HTTP payloads. Khi bật capture, tài liệu nêu chỉ các biến được đánh dấu secret được redacted; dữ liệu nhạy cảm khác có thể xuất hiện trong kết quả hoặc HAR export. Xem [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
+Browser tests offer options to skip screenshots and to capture HTTP payloads. When capture is enabled, docs note only variables marked as secrets are redacted; other sensitive data may appear in results or HAR exports. See [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
 
-Tắt screenshot không đồng nghĩa đã tắt network payload, URL, assertion message hoặc mọi dữ liệu khác. Kiểm tra các nguồn dữ liệu độc lập theo loại test và khả năng hỗ trợ của bước.
+Disabling screenshots does not disable network payloads, URLs, assertion messages, or other captured data. Inspect each data source independently per test type and step capabilities.
 
-Dùng dữ liệu giả ngay trong ứng dụng giúp giảm gánh nặng xử lý kết quả. Nếu lab cần màn hình đăng nhập, tránh dùng account có hộp thư, đơn hàng hoặc thông tin thanh toán của người thật.
+Using synthetic data right inside the app reduces the burden of scrubbing results. If the lab needs a login screen, avoid accounts containing real people's inboxes, orders, or payment info.
 
-Khi cần chia sẻ lỗi, ưu tiên link kết quả theo quyền truy cập và các trường đã giảm nhạy cảm. Không mặc định file HAR hay ảnh chụp kết quả có thể gửi ra kênh công khai chỉ vì secret variable được bật obfuscation.
+When sharing failures, prefer permission-controlled result links and redacted fields. Do not assume HAR files or result screenshots can be posted to public channels merely because secret variables have obfuscation enabled.
 
-## 14. Quyền variable và quyền test cần cùng phù hợp
+## 14. Variable permissions and test permissions must align
 
-Global variable có granular access control; tài liệu phân biệt quyền Viewer và Editor, trong đó Viewer không chỉ là quyền nhìn tên biến. Việc hạn chế variable cũng không xóa tên nó khỏi test đã tham chiếu. Xem [Global Variable access control](https://docs.datadoghq.com/synthetics/platform/settings/#restrict-access).
+Global variables have granular access control; docs distinguish Viewer and Editor roles, where Viewer is not merely permission to see the variable name. Restricting a variable also does not remove its name from tests already referencing it. See [Global Variable access control](https://docs.datadoghq.com/synthetics/platform/settings/#restrict-access).
 
-Đối chiếu quyền của người hoặc vai trò thực sự thực hiện các việc sau:
+Check permissions of the actual people or roles performing these tasks:
 
-| Hoạt động | Câu hỏi cần trả lời |
+| Activity | Question to answer |
 | --- | --- |
-| Tạo/sửa credential variable | Ai được thay giá trị và metadata? |
-| Dùng variable trong test | Ai được thêm nó vào consumer mới? |
-| Sửa request hoặc script | Ai có thể thay đích sử dụng credential? |
-| Xem kết quả/artifacts | Ai thấy response, screenshot hoặc HAR? |
-| Trigger run và chỉnh lịch | Ai có thể tăng số lần credential được dùng? |
-| Quản trị account ứng dụng | Ai đổi scope, khóa hoặc thu hồi credential? |
+| Create/edit credential variable | Who can change values and metadata? |
+| Reference variable in a test | Who can add it to a new consumer? |
+| Edit request or script | Who can change the destination receiving the credential? |
+| View results/artifacts | Who sees responses, screenshots, or HARs? |
+| Trigger runs and adjust schedule | Who can increase how often the credential is used? |
+| Administer app account | Who changes scopes, locks, or revokes credentials? |
 
-Đây là các câu hỏi thiết kế quyền, không phải khẳng định Datadog có một vai trò tùy chỉnh tách riêng hoàn toàn từng hàng. Kiểm tra khả năng thực của RBAC và granular access control đang dùng trước khi hứa một mô hình “chỉ dùng secret, không có quyền khác”.
+These are permission-design questions, not an assertion that Datadog provides a bespoke custom role isolating every single row. Verify the real capabilities of RBAC and granular access control in use before promising a "use secret only, zero other permissions" model.
 
-Obfuscation và access control giải quyết hai việc khác nhau. Không cấp quyền rộng chỉ vì giá trị nhìn có dấu che; cũng không bỏ obfuscation chỉ vì số người xem kết quả ít.
+Obfuscation and access control solve two different problems. Do not grant broad permissions just because values appear masked; nor disable obfuscation just because few people view results.
 
-Kiểm chứng quyền bằng tài khoản/role lab được chuẩn bị, không bằng cách xem một secret thật từ tài khoản không được phép. Khi thiếu quyền, điều chỉnh qua owner và quy trình quản lý quyền hiện có.
+Verify permissions using prepared lab accounts/roles, not by attempting to read a real secret from an unauthorized account. When permissions are insufficient, adjust through the owner and existing access-management processes.
 
-## 15. Xoay vòng credential theo một thay đổi có thể kiểm chứng
+## 15. Rotate credentials as a verifiable change
 
-Xoay vòng có hai phía: hệ thống cấp/kiểm tra credential và các consumer dùng nó. Chỉ sửa variable ở Datadog không tạo credential mới trong ứng dụng; chỉ đổi password ở ứng dụng sẽ làm consumer còn dùng giá trị cũ fail.
+Rotation has two sides: the system issuing/validating the credential and the consumers using it. Updating only the variable in Datadog does not create a new credential in the app; changing only the password in the app breaks consumers still using the old value.
 
-Một quy trình thiết kế cho lab:
+A designed workflow for the lab:
 
-1. **Lập dependency.** Xác định account, variable, test, location và pipeline còn dùng credential hiện tại.
-2. **Cấp bản thay thế.** Owner ứng dụng tạo credential mới với cùng phạm vi cần thiết. Nếu hỗ trợ hai credential đồng thời, xác định rõ cửa sổ chuyển tiếp.
-3. **Cập nhật nơi lưu và consumer có kiểm soát.** Giữ obfuscation cùng quyền phù hợp, ghi version quản lý thay vì ghi secret vào ticket.
-4. **Kiểm chứng run mới.** Xác nhận auth và assertions nghiệp vụ đạt từ những location/consumer quan trọng, không chỉ thấy thao tác Save thành công.
-5. **Thu hồi bản cũ.** Thực hiện ở hệ thống có thẩm quyền sau khi đáp ứng điều kiện chuyển tiếp; kiểm tra consumer bị bỏ sót.
-6. **Đóng thay đổi.** Cập nhật inventory, thời điểm kiểm chứng, owner và lần rotation tiếp theo theo chính sách.
+1. **Map dependencies.** Identify accounts, variables, tests, locations, and pipelines still using the current credential.
+2. **Issue replacement.** The app owner creates a new credential with the same required scope. If dual credentials are supported, define the transition window explicitly.
+3. **Update storage and consumers safely.** Maintain obfuscation and proper permissions, recording the management version rather than writing secrets into tickets.
+4. **Verify with a new run.** Confirm auth and business assertions pass from critical locations/consumers, not merely that Save succeeded.
+5. **Revoke the old version.** Execute in the authoritative system after transition criteria are met; check for missed consumers.
+6. **Close the change.** Update inventory, verification timestamp, owner, and next rotation date per policy.
 
-Đây là quy trình đề xuất, không phải cam kết chuyển đổi nguyên tử của Datadog. Worker, test đang chạy, token đã cấp và độ trễ cập nhật có thể tạo giai đoạn hai phiên bản cùng tồn tại. Dùng run bắt đầu sau thay đổi và bằng chứng của ứng dụng để xác nhận consumer đã dùng bản mới.
+This is a recommended workflow, not a guarantee of atomic switching by Datadog. Workers, in-flight tests, already issued tokens, and propagation delays can create an overlap where two versions exist. Use runs started after the change and application evidence to confirm consumers switched to the new version.
 
-Nếu hệ thống chỉ cho một password hoạt động, owner cần chuẩn bị thứ tự cập nhật và ảnh hưởng ngắn hạn. Không giả định có dual-secret overlap khi nhà cung cấp không hỗ trợ.
+If the system allows only one active password, owners must plan the update order and brief impact. Do not assume dual-secret overlap exists when the provider does not support it.
 
-Kế hoạch thu hồi không được bỏ qua credential cũ vì test đã xanh. Cũng không quay lại credential bị lộ chỉ để khôi phục trạng thái xanh; chọn phương án thay thế trong phạm vi được owner cho phép.
+Revocation plans must not skip retiring the old credential just because tests turned green. Nor should you revert to an exposed credential to restore green status; pick an alternative permitted by the owner.
 
-## 16. Token ngắn hạn và biến lấy từ test cần theo dõi độ mới
+## 16. Short-lived tokens and test-derived variables require freshness tracking
 
-Datadog cho phép tạo global variable từ kết quả test; giá trị được cập nhật khi test nguồn chạy. Xem [Create From Test trong Synthetic Settings](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
+Datadog allows creating global variables from test results; values update when the source test runs. See [Create From Test in Synthetic Settings](https://docs.datadoghq.com/synthetics/platform/settings/#global-variables).
 
-Nếu dùng cách này cho access token, toàn bộ consumer phụ thuộc vào lịch, khả năng auth và kết quả cập nhật của test nguồn. Đây là dependency vận hành, không chỉ một phép tránh copy/paste.
+If used for access tokens, every consumer depends on the source test's schedule, auth success, and update timing. This is an operational dependency, not merely a copy/paste shortcut.
 
-Cần xác định:
+You must specify:
 
-- Token được cấp cho danh tính, audience và scope nào.
-- Thời hạn token và khoảng thời gian consumer được phép sử dụng.
-- Khi test nguồn fail hoặc chưa chạy, consumer sẽ thấy trạng thái gì theo hành vi đã kiểm chứng.
-- Khi nhiều location/test nguồn cùng cập nhật, điều kiện nào giữ token nhất quán với session cần dùng.
-- Owner phát hiện và xử lý việc dữ liệu nguồn cũ hoặc thiếu ra sao.
+- Which identity, audience, and scopes the token is issued for.
+- Token lifetime and how long consumers may use it.
+- What state consumers see when the source test fails or has not run, per verified behavior.
+- When multiple locations/source tests update it, what keeps the token consistent with the needed session.
+- How owners detect and handle stale or missing source data.
 
-Không giả định một lần extraction fail luôn xóa giá trị cũ hoặc luôn giữ giá trị cũ; kiểm tra hành vi trong lab và thiết kế consumer không dựa vào token dự phòng thiếu kiểm chứng.
+Do not assume a failed extraction always clears the old value or always keeps the old value; verify behavior in the lab and design consumers not to rely on unverified fallback tokens.
 
-Với chuỗi cần token riêng cho một run, lấy và dùng ngay trong cùng chuỗi thường làm quan hệ rõ hơn. Việc đó vẫn tạo lưu lượng tới auth server; cân nhắc quota, lịch và nhu cầu độ phủ.
+For chains needing a dedicated per-run token, fetching and using it within the same chain usually keeps relationships clearer. This still generates traffic to the auth server; balance quotas, schedules, and coverage needs.
 
-Đối với session cookie hoặc CSRF token gắn phiên, một token mới không tự đi cùng mọi trạng thái liên quan. Trộn token của lượt A với cookie của lượt B có thể thất bại dù từng giá trị riêng vẫn hợp lệ trong ngữ cảnh của nó.
+For session-bound cookies or CSRF tokens, a new token does not automatically carry all related state. Mixing attempt A's token with attempt B's cookie can fail even when each value is individually valid in its own context.
 
-## 17. Đồng bộ secret và quản lý cấu hình bằng code
+## 17. Secret syncing and configuration as code
 
-Nếu tổ chức đã có secret manager và workflow đồng bộ, xác định đâu là nguồn chuẩn, ai được đồng bộ và bản nào đang được consumer dùng. Không mặc định mọi secret manager được Datadog Synthetic hỗ trợ trực tiếp hoặc dùng chung một cơ chế tích hợp.
+If the organization already uses a secret manager and sync workflows, clarify what the source of truth is, who can sync, and which version consumers use. Do not assume every secret manager is natively supported by Datadog Synthetic or shares one integration mechanism.
 
-Một workflow tùy tổ chức có thể cấp credential ngắn hạn hoặc cập nhật variable thông qua API được phép. Nó cần quyền quản trị riêng, handling lỗi, metadata version và khả năng kiểm chứng, đồng thời không in payload chứa secret vào log pipeline.
+An organization-specific workflow may mint short-lived credentials or update variables via permitted APIs. It needs dedicated admin rights, error handling, version metadata, and verification capability, without printing secret-bearing payloads to pipeline logs.
 
-Tách cấu hình có thể review như URL, tên variable, assertions và lịch khỏi giá trị credential khi có thể. Trong PR, reviewer cần hiểu quyền và nơi sử dụng, không cần thấy secret thực.
+Separate reviewable configuration—such as URLs, variable names, assertions, and schedules—from credential values where possible. In PRs, reviewers need to understand permissions and usage sites, not see real secrets.
 
-Nếu quản lý bằng Terraform, đánh dấu `sensitive` chủ yếu che hiển thị và không tự loại giá trị khỏi state/plan. Khả năng ephemeral hoặc write-only còn tùy Terraform và provider/resource hỗ trợ. Xem [Manage Sensitive Data của HashiCorp](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
+If managing with Terraform, marking `sensitive` primarily hides display output and does not automatically remove values from state/plan. Ephemeral or write-only capabilities depend on Terraform and provider/resource support. See [HashiCorp's Manage Sensitive Data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data).
 
-Do đó, bảo vệ cả state, plan, artifact CI, log và credential của pipeline. Không coi một giá trị bị che trong output CLI là bằng chứng không có secret trong các artifact khác.
+Therefore, protect state, plans, CI artifacts, logs, and pipeline credentials alike. Do not treat a masked value in CLI output as proof no secrets exist in other artifacts.
 
-Bài học không cung cấp script đồng bộ để chạy vào tổ chức thật. Trước khi tự động hóa, owner cần xác định consumer, quyền cập nhật và cách thu hồi của đúng credential đã được giao.
+This lesson does not supply sync scripts to run against real organizations. Before automating, owners must identify consumers, update permissions, and revocation steps for the exact assigned credential.
 
-## 18. Chẩn đoán lỗi mà không tiết lộ giá trị
+## 18. Diagnose errors without exposing values
 
-| Triệu chứng | Kiểm tra trước | Bằng chứng không cần secret |
+| Symptom | Check first | Evidence needing no secrets |
 | --- | --- | --- |
-| Variable không được chọn hoặc tham chiếu không resolve | Tên, phạm vi, quyền và nguồn cấu hình | Tên biến, loại, môi trường, lỗi của runner |
-| Auth fail sau rotation | Consumer còn dùng version cũ hoặc sai phương thức auth | Thời gian run, version quản lý và event ứng dụng |
-| 401/403 chỉ ở một nhóm test | Account, scope, audience và endpoint của nhóm đó | Contract quyền, status và error code đã giảm nhạy cảm |
-| Test nguồn auth fail nhưng consumer còn xanh | Có token cũ/fallback hoặc consumer không đo auth mới | Dependency và thời điểm cập nhật theo thiết kế |
-| Account bị khóa | Quota, retry, số location và policy ứng dụng | Lịch sử auth và số attempt theo account thử |
-| Chỉ private location fail | DNS, route, trust, worker/config thay vì chỉ secret | Location, worker version và lỗi kết nối |
-| Browser login fail còn API đạt | Hai hành trình có cơ chế auth khác nhau | Step đầu tiên fail và expected behavior của UI |
-| Resource không thuộc run hiện tại | ID/fixture bị chia sẻ hoặc extraction sai | Run key và resource ID đã được phép lưu |
+| Variable unselectable or reference unresolved | Name, scope, permissions, and config source | Variable name, type, env, runner error |
+| Auth fails after rotation | Consumer still using old version or wrong auth method | Run timestamp, management version, app event |
+| 401/403 in only one test group | Account, scope, audience, and endpoints of that group | Permission contract, redacted status and error code |
+| Auth source test fails yet consumer stays green | Old/fallback token or consumer not measuring new auth | Dependencies and update timestamps per design |
+| Account locked | Quotas, retries, location count, and app policy | Auth history and attempt counts per test account |
+| Only private location fails | DNS, route, trust, worker/config rather than only secret | Location, worker version, and connection errors |
+| Browser login fails while API passes | Two journeys use different auth mechanisms | First failing step and expected UI behavior |
+| Resource does not belong to current run | Shared ID/fixture or wrong extraction | Run key and storable resource ID |
 
-Với auth error, đọc status và contract của chính hệ thống. Không đổi expected thành chấp nhận 401, không cấp quyền admin và không tắt TLS validation chỉ để loại bỏ một failure đang cần hiểu.
+For auth errors, inspect the system's status and contract. Do not change expected status to accept 401, grant admin rights, or disable TLS validation just to clear a failure that needs understanding.
 
-Có thể xác nhận credential được sử dụng bằng kết quả auth, danh tính thử được backend ghi nhận, metadata version và một hành động hẹp. Không cần đưa password/token vào assertion để đối chiếu nguyên chuỗi.
+You can confirm which credential is used via auth outcomes, the test identity logged by the backend, version metadata, and a narrow action. There is no need to put passwords/tokens into assertions to match exact strings.
 
-Khi cần tái hiện lỗi format hoặc interpolation, thay bằng giá trị giả trong bản test lab riêng. Nếu dummy string chứa dấu nháy hoặc ký tự đặc biệt làm request hỏng, sửa cách serialize/encode trong phạm vi cấu hình hỗ trợ; không ghi secret thật vào log để tìm ký tự gây lỗi.
+When reproducing formatting or interpolation bugs, substitute dummy values in an isolated lab test. If a dummy string with quotes or special characters breaks the request, fix serialization/escaping within supported config options; never log real secrets to hunt for the offending character.
 
-## 19. Khi nghi secret đã xuất hiện trong kết quả
+## 19. When a secret is suspected of appearing in results
 
-Phân biệt một placeholder giả, tên biến và credential thật còn hiệu lực. Nếu có credential thật, xử lý theo quy trình sự cố credential của tổ chức và owner có thẩm quyền; không phát tán thêm giá trị trong quá trình báo cáo.
+Distinguish a dummy placeholder, a variable name, and a live valid credential. If a real credential appears, follow organizational credential incident procedures with authorized owners; do not spread the value further while reporting.
 
-Các việc cần điều phối gồm:
+Actions to coordinate include:
 
-1. Khoanh test, variable, account, thời điểm và bề mặt có thể chứa dữ liệu.
-2. Giảm việc sinh thêm kết quả nhạy cảm bằng thay đổi hoặc pause đúng consumer liên quan theo quyền quản lý.
-3. Thu hồi/xoay vòng credential ở hệ thống cấp quyền, xác định tác động lên các consumer.
-4. Xử lý quyền truy cập và artifact đã lưu/chia sẻ theo khả năng sản phẩm và chính sách dữ liệu.
-5. Sửa đường đưa dữ liệu vào URL, message, response hoặc capture trước khi chạy lại.
-6. Kiểm chứng bằng dữ liệu lab và ghi bằng chứng đã giảm nhạy cảm.
+1. Scope the affected tests, variables, accounts, timeframe, and surfaces that may hold data.
+2. Curb further sensitive result generation by updating or pausing relevant consumers per management rights.
+3. Revoke/rotate the credential at the issuing authority and assess impact on consumers.
+4. Handle access rights and stored/shared artifacts per product capabilities and data policy.
+5. Fix the path leaking data into URLs, messages, responses, or captures before re-running.
+6. Verify with lab data and record redacted evidence.
 
-Xóa một giá trị khỏi trường hiện tại không chứng minh nó đã biến mất khỏi lịch sử, export, artifact CI hoặc hệ thống nhận thông báo. Đối chiếu phạm vi lưu và chia sẻ thực tế; không hứa việc sửa cấu hình sẽ xóa toàn bộ bản sao cũ.
+Removing a value from a current field does not prove it vanished from history, exports, CI artifacts, or notification systems. Check actual storage and sharing scope; never promise a config edit erases all old copies.
 
-Đồng thời, credential bị nghi lộ không phải lý do cần xem lại thêm secret của những hệ thống không liên quan. Khoanh đúng account và consumers để xử lý có kiểm soát.
+At the same time, a suspected secret exposure is no reason to blindly touch unrelated systems' secrets. Isolate the exact account and consumers for controlled remediation.
 
-## 20. Theo dõi vận hành bằng metadata và chỉ số phù hợp
+## 20. Track operations with metadata and relevant metrics
 
-Inventory và tín hiệu vận hành nên giúp trả lời: credential nào sắp hết hạn, test nào phụ thuộc, ai chịu trách nhiệm, rotation gần nhất đã kiểm chứng ở đâu và account nào đang bị khóa hoặc chạm quota.
+Inventory and operational signals should answer: which credentials expire soon, which tests depend on them, who owns them, where the latest rotation was verified, and which accounts are locked or hitting quotas.
 
-Ví dụ metadata không chứa giá trị credential:
+Metadata example containing no credential values:
 
 ```text
 Account reference: synthetic-catalog-lab
 Owner: catalog
-Credential version quản lý: catalog-lab-v2
-Consumers: Nhóm test API catalog lab
-Last validated run: Liên kết nội bộ theo quyền truy cập
-Rotation state: Đã kiểm chứng consumer mới / đang chuyển tiếp / cần xử lý
-Expiry window: Theo lịch credential của ứng dụng
+Managed credential version: catalog-lab-v2
+Consumers: Lab catalog API test suite
+Last validated run: Internal link per access permissions
+Rotation state: Verified new consumer / transitioning / action needed
+Expiry window: Per application credential schedule
 ```
 
-Không dùng một phần secret làm “version dễ nhớ”. Tránh đưa token, username nhạy cảm hoặc ID từng run vào tag metrics có vòng đời dài. Dùng dimension ổn định như env, service, nhóm test và loại auth khi chúng cần cho phân tích.
+Do not use part of a secret as a "memorable version." Avoid placing tokens, sensitive usernames, or per-run IDs in long-lived metric tags. Use stable dimensions such as env, service, test group, and auth type when needed for analysis.
 
-Một test đăng nhập định kỳ có thể tạo lưu lượng đáng kể khi nhân với nhiều location, browser, device và retry. Dùng chung variable không làm giảm số lần auth; token được lấy ở đâu và tần suất chạy mới quyết định số request.
+A periodic login test can generate noticeable traffic when multiplied across locations, browsers, devices, and retries. Sharing a variable does not reduce auth calls; where tokens are acquired and run frequency determine request volume.
 
-Theo dõi số attempt, lỗi auth và quota cùng trạng thái ứng dụng để phân biệt sự cố từ thiết kế test với sự cố mà người dùng cũng chịu. Bổ sung owner cho fixture và credential thay vì chỉ owner của monitor.
+Track attempts, auth errors, and quotas alongside application state to separate test-design issues from issues impacting real users. Assign owners for fixtures and credentials rather than only monitor owners.
 
-Khi retire một test, kiểm tra nó có còn là nguồn cập nhật variable cho consumer khác không. Sau đó thu hồi account/credential không còn dùng và xử lý dữ liệu thử tồn dư theo dependency thực; không xóa mù một global variable đang phục vụ nhiều nhóm.
+When retiring a test, verify it is no longer the variable update source for other consumers. Afterward, revoke unused accounts/credentials and sweep leftover test data per actual dependencies; never blindly delete a global variable serving multiple teams.
 
-## 21. Thực hành lab bằng giá trị giả
+## 21. Lab practice using dummy values
 
-Bài thực hành để học viên tự làm trên lab đã được phép, không phải các thay đổi đã thực hiện trong bài. Không dùng credential của tài khoản cá nhân hoặc khách hàng.
+This practice exercise is for learners to run in an authorized lab, not changes already made in this article. Never use personal or customer account credentials.
 
-1. **Lập danh mục nhỏ.** Chọn một base URL lab, một fixture giả và một variable mô phỏng secret có giá trị `NOT_A_REAL_SECRET`. Ghi owner, phạm vi và consumers.
-2. **Tách local/global.** Đặt cấu hình dùng chung vào phạm vi phù hợp, giữ dữ liệu chỉ dành cho một test ở local. Không tạo token global thay đổi cho mỗi run nếu chuỗi không cần chia sẻ nó.
-3. **Bật obfuscation theo hỗ trợ.** Tham chiếu dummy variable vào trường của endpoint lab được chuẩn bị để kiểm tra hình thức. Xác nhận cách hiển thị mà không dùng secret thật.
-4. **Kiểm chứng extraction.** Cho endpoint lab trả một token giả, extract đúng trường vào output được bảo vệ. Khi nguồn không có dữ liệu, xác nhận step phụ thuộc không fallback giá trị cũ.
-5. **Kiểm tra dữ liệu kết quả.** Xem riêng URL, assertion message, response, screenshot và payload capture phù hợp với loại test. Dùng marker giả để nhận ra bề mặt có thể chứa dữ liệu; không bật capture trên ứng dụng thật chỉ để học.
-6. **Mô phỏng rotation.** Đổi giữa hai version dummy trong consumer lab, chạy ít lượt và ghi run bắt đầu sau thay đổi. Xác định nơi có thẩm quyền thu hồi nếu đây là credential thật.
-7. **Kiểm tra quyền bằng role lab.** Đối chiếu quyền variable, test và kết quả theo cấu hình được owner chuẩn bị. Ghi điều được phép và không được phép thay vì giả định tên role.
-8. **Thu hồi phép thử.** Pause consumer không giữ lại, gỡ dummy data và cập nhật inventory. Không xóa variable dùng chung khi chưa kiểm tra dependency.
+1. **Create a small catalog.** Pick a lab base URL, a synthetic fixture, and a simulated secret variable set to `NOT_A_REAL_SECRET`. Record owner, scope, and consumers.
+2. **Separate local/global.** Put shared configs in the right scope and keep single-test data local. Do not create a global token mutating on every run if chains do not need to share it.
+3. **Enable obfuscation as supported.** Reference the dummy variable in a prepared lab endpoint field to check formatting. Verify how display masking behaves without using real secrets.
+4. **Verify extraction.** Have a lab endpoint return a dummy token and extract the exact field into a protected output. When the source lacks data, verify dependent steps do not fall back to stale values.
+5. **Inspect result data.** Separately examine URLs, assertion messages, responses, screenshots, and payload captures applicable to the test type. Use dummy markers to spot surfaces that may store data; do not turn on captures on live real apps just to learn.
+6. **Simulate rotation.** Switch between two dummy versions in the lab consumer, run a few executions, and record the run starting after the change. Identify where authoritative revocation would occur if this were a real credential.
+7. **Check permissions with lab roles.** Verify variable, test, and result permissions per owner-prepared setups. Document what is permitted and denied rather than assuming role names.
+8. **Tear down the test.** Pause unused consumers, remove dummy data, and update inventory. Do not delete shared variables without checking dependencies.
 
-Nếu thực hành account đăng nhập thật trong lab, dùng account dành riêng với fixture giả và quyền hẹp được cấp trước. Phần TOTP/passkey chỉ thực hiện khi lab có phương thức được hỗ trợ và owner danh tính đã chuẩn bị; không nhập QR hoặc recovery code cá nhân.
+If practicing real login accounts in the lab, use dedicated accounts with synthetic fixtures and narrow pre-granted permissions. Only exercise TOTP/passkeys when the lab supports those methods and the identity owner prepared them; never enter personal QR codes or recovery codes.
 
-Bằng chứng đạt gồm phân loại đúng dữ liệu, chọn phạm vi biến hợp lý, hiển thị được bảo vệ ở các bề mặt đã kiểm tra và diễn giải đúng vòng đời rotation/thu hồi. Ghi rõ phần mới thiết kế và phần đã được chạy thực tế.
+Pass criteria include properly classifying data, choosing sensible variable scopes, verifying masked display across inspected surfaces, and accurately explaining rotation/revocation lifecycles. Clearly distinguish newly designed portions from actually executed portions.
 
-## 22. Mẫu bàn giao variable và account thử
+## 22. Handover template for variables and test accounts
 
 ```text
-Mục đích:
-  Service/env và hành trình được bảo vệ:
-  Test hoặc nhóm consumers:
+Purpose:
+  Service/env and protected journey:
+  Test or consumer group:
 
-Danh tính:
-  Account reference và owner ứng dụng:
-  Quyền, tenant/namespace và dữ liệu giả được phép:
-  Giới hạn phiên, quota, MFA hoặc phương thức auth:
+Identity:
+  Account reference and app owner:
+  Permissions, tenant/namespace, and allowed synthetic data:
+  Session limits, quotas, MFA, or auth method:
 
 Variable:
-  Tên, loại, local/global/extracted và nguồn:
-  Mức dữ liệu, obfuscation và quyền truy cập:
-  Origin/trường request được phép sử dụng:
-  Output runtime, TTL và hành vi khi nguồn thiếu:
+  Name, type, local/global/extracted, and source:
+  Data level, obfuscation, and access permissions:
+  Allowed target origins/request fields:
+  Runtime output, TTL, and behavior when source is missing:
 
-Vòng đời:
-  Nguồn chuẩn và owner credential:
-  Credential version quản lý, không có giá trị secret:
-  Rotation, bằng chứng run mới và thu hồi bản cũ:
-  Dependency khi pause, đổi hoặc retire test:
+Lifecycle:
+  Source of truth and credential owner:
+  Managed credential version, containing no secret value:
+  Rotation, new-run evidence, and old-version revocation:
+  Dependencies when pausing, editing, or retiring tests:
 
-Dữ liệu kết quả:
-  Response, screenshot, payload và artifact cần hạn chế:
-  Bề mặt đã kiểm chứng bằng dummy marker:
-  Quyền xem, export và chia sẻ kết quả:
+Result data:
+  Responses, screenshots, payloads, and artifacts to restrict:
+  Surfaces verified with dummy markers:
+  Permissions to view, export, and share results:
 
-Vận hành:
-  Lỗi auth cần theo dõi và hướng điều tra:
-  Owner xử lý khóa account, hết hạn và tồn dư fixture:
-  Phần đã thực hành và phần còn cần xác minh:
+Operations:
+  Auth errors to track and investigation direction:
+  Owner handling account lockouts, expirations, and leftover fixtures:
+  Practiced parts and parts still needing verification:
 ```
 
-Quản lý tốt biến và tài khoản giúp test giữ đúng danh tính, dữ liệu và mục tiêu quan sát qua các lần thay đổi. Người vận hành có thể sửa dependency hoặc xác minh rotation bằng metadata và kết quả có ý nghĩa, đồng thời giữ credential trong phạm vi sử dụng đã xác định. Khi mở rộng bộ test, xem lại vòng đời account, quyền và dữ liệu kết quả cùng với lịch chạy và độ phủ.
+Good variable and account management keeps tests faithful to the right identity, data, and observation goals across changes. Operators can fix dependencies or verify rotations using metadata and meaningful results while keeping credentials within defined usage boundaries. When expanding test suites, review account lifecycles, permissions, and result data alongside schedules and coverage.

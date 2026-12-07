@@ -1,153 +1,153 @@
-# Audit Trail và kiểm tra thay đổi cấu hình
+# Audit Trail and Inspecting Configuration Changes
 
-Một monitor của `checkout-api` ngừng cảnh báo dù tỷ lệ lỗi vẫn cao. Trước khi đổi ngưỡng, nhóm vận hành cần biết monitor có bị sửa không, giá trị nào đã đổi, danh tính nào thực hiện và thay đổi có trùng với thời điểm mất cảnh báo hay không. Audit Trail cung cấp bằng chứng về hoạt động trên Datadog để bắt đầu trả lời những câu hỏi đó.
+A monitor for `checkout-api` stops alerting even though error rates remain high. Before changing thresholds, the operations team needs to know whether the monitor was modified, which values changed, which identity performed the change, and whether the change aligns with when alerts stopped. Audit Trail provides evidence of Datadog activity to begin answering those questions.
 
-Bài học hướng dẫn kiểm tra thay đổi cấu hình bằng Audit Trail, từ chọn phạm vi tìm kiếm, đọc event và diff đến đối chiếu với metrics, logs, traces và lịch triển khai. Các ID, thời điểm và JSON bên dưới là ví dụ giả lập; chúng không mô tả sự cố hoặc tài khoản thực tế.
+This lesson guides inspecting configuration changes with Audit Trail, from scoping searches and reading events and diffs to cross-checking against metrics, logs, traces, and deployment history. IDs, timestamps, and JSON below are simulated examples; they do not describe real incidents or accounts.
 
-## 1. Audit Trail trả lời phần nào của cuộc điều tra?
+## 1. Which Part of the Investigation Does Audit Trail Answer?
 
-Datadog Audit Trail ghi nhận hoạt động sử dụng Datadog trong organization, gồm request events cho API và product-specific events. Nó giúp kiểm tra ai làm gì, khi nào và với tài nguyên nào trong phạm vi sự kiện được sản phẩm cung cấp. [Datadog Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/).
+Datadog Audit Trail records Datadog usage activity within an organization, including API request events and product-specific events. It helps check who did what, when, and to which resource within the scope of events provided by the product. [Datadog Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/).
 
-Audit event là một nguồn bằng chứng. Để kết luận thay đổi nào gây ra triệu chứng, cần kết hợp nó với trạng thái cấu hình, kết quả thực thi và tín hiệu vận hành.
+An audit event is one source of evidence. To conclude which change caused a symptom, combine it with resource configuration state, execution outcomes, and operational signals.
 
-| Nguồn bằng chứng | Câu hỏi điển hình |
+| Evidence Source | Typical Question |
 | --- | --- |
-| Audit Trail | Có hoạt động nào trên cấu hình Datadog trong thời gian cần điều tra? |
-| Diff và trạng thái tài nguyên | Thuộc tính nào đã đổi và giá trị hiện tại là gì? |
-| Metrics, logs, APM traces | Hệ thống và đường quan sát thay đổi ra sao? |
-| CI/CD, IaC hoặc hồ sơ thay đổi | Vì sao automation/người dùng dự định tạo thay đổi đó? |
-| Kiểm tra sau khắc phục | Hành vi thực tế đã trở lại kỳ vọng chưa? |
+| Audit Trail | Was there any activity on Datadog configs during the investigation window? |
+| Diff and resource state | Which attributes changed and what is the current value? |
+| Metrics, logs, APM traces | How did the system and observability path change? |
+| CI/CD, IaC, or change records | Why did automation/users intend to make that change? |
+| Post-remediation checks | Has actual behavior returned to expectations? |
 
-Một lần gọi API ghi không tự chứng minh cấu hình đích đã được cập nhật thành công. Một product event về chỉnh monitor cũng không tự chứng minh ứng dụng bắt đầu lỗi vì thay đổi đó. Giữ hai mối liên hệ này riêng để tránh kết luận dựa chỉ vào sự gần nhau về thời gian.
+A logged write API call does not by itself prove the target configuration updated successfully. A product event for editing a monitor also does not prove the application started failing because of that change. Keep these two relationships separate to avoid conclusions based solely on temporal proximity.
 
-### Không đồng nhất với mọi loại audit log
+### Do Not Equate with All Types of Audit Logs
 
-Audit Trail của Datadog không thay thế audit log của hệ điều hành, Kubernetes, cloud provider hoặc ứng dụng nghiệp vụ. Khi điều tra cấu hình AWS hoặc quyền trong cluster, cần các nguồn bằng chứng tương ứng; chỉ thấy hoạt động ở Datadog chưa mô tả mọi hành động bên ngoài nền tảng.
+Datadog Audit Trail does not replace OS, Kubernetes, cloud provider, or business application audit logs. When investigating AWS configurations or cluster permissions, you need those respective evidence sources; seeing Datadog activity alone does not capture actions outside the platform.
 
-Tương tự, việc một người mở dashboard không có cùng ý nghĩa với việc họ sửa dashboard. Query phải chọn đúng hành động, không chỉ chọn đúng tên tài nguyên.
+Similarly, someone opening a dashboard does not mean the same thing as editing a dashboard. Queries must select the right action, not merely the right resource name.
 
-## 2. Chuẩn bị phạm vi và quyền trước khi điều tra
+## 2. Prepare Scope and Permissions Before Investigating
 
-Một hồ sơ bắt đầu điều tra nên có organization/site, tài nguyên cần kiểm tra, khoảng thời gian và câu hỏi cần trả lời. Tìm trong sai organization hoặc khoảng thời gian quá ngắn dễ dẫn đến kết luận “không có thay đổi”.
+An investigation kickoff record should state organization/site, target resource, time range, and the question to answer. Searching in the wrong organization or too short a window easily leads to concluding "no changes occurred."
 
-### 2.1. Quyền xem khác với quyền thay cấu hình audit
+### 2.1. View Permissions Differ from Audit Configuration Permissions
 
-Datadog có các quyền `audit_logs_read` và `audit_logs_write` cho xem dữ liệu và cấu hình Audit Trail. Người điều tra cần quyền đọc phù hợp; việc bật/tắt hoặc thay cấu hình audit là một trách nhiệm quản lý riêng. [Recommended Secure Configuration](https://docs.datadoghq.com/account_management/guide/secure-configuration/).
+Datadog has `audit_logs_read` and `audit_logs_write` permissions for viewing data and configuring Audit Trail. Investigators need appropriate read access; enabling/disabling or altering audit settings is a separate governance responsibility. [Recommended Secure Configuration](https://docs.datadoghq.com/account_management/guide/secure-configuration/).
 
-Việc thiết lập Audit Trail nằm trong Organization Settings, phần Audit Trail Settings. Người triển khai cần xác nhận trạng thái đã bật cùng cấu hình retention/archiving thực tế. Tài liệu hiện liệt kê các lựa chọn retention 3, 7, 15, 30 hoặc 90 ngày khi bật; không suy từ một tài khoản khác rằng organization đang điều tra có cùng cửa sổ dữ liệu. [Audit Trail setup and configuration](https://docs.datadoghq.com/account_management/audit_trail/#configuration).
+Audit Trail setup lives in Organization Settings under Audit Trail Settings. Implementers must confirm enabled status along with actual retention/archiving config. Current documentation lists retention options of 3, 7, 15, 30, or 90 days when enabled; do not infer from another account that the investigated organization shares the same data window. [Audit Trail setup and configuration](https://docs.datadoghq.com/account_management/audit_trail/#configuration).
 
-Đây là thông tin thiết lập cho người có trách nhiệm, không phải yêu cầu thay retention trong một lần kiểm tra chỉ đọc. Khi cần xem một khoảng thời gian đã hết retention, ghi nhận giới hạn bằng chứng và kiểm tra nơi lưu được cấu hình trước đó.
+This is setup knowledge for responsible owners, not a request to change retention during a read-only check. When needing a window past retention, record the evidence limit and inspect previously configured storage locations.
 
-### 2.2. Chuẩn hóa thời gian và định danh
+### 2.2. Standardize Timestamps and Identifiers
 
-Ghi rõ múi giờ của triệu chứng, query audit và log triển khai. Ví dụ `2026-11-29T02:00:00Z` tương ứng 09:00 tại UTC+07:00. Một timeline không ghi múi giờ có thể làm hai sự kiện cùng lúc trông như cách nhau nhiều giờ.
+Clearly state timezones for symptoms, audit queries, and deployment logs. For example, `2026-11-29T02:00:00Z` equals 09:00 in UTC+07:00. A timeline missing timezones can make simultaneous events appear hours apart.
 
-Tài nguyên cần có ID ngoài tên hiển thị. Tên monitor có thể được đổi hoặc có hai monitor tên gần giống nhau. ID giúp kiểm tra đúng đối tượng trong event, URL và cấu hình hiện tại.
+Resources need IDs beyond display names. Monitor names can be edited, or two monitors can share near-identical names. IDs ensure you inspect the right object across events, URLs, and live configs.
 
-Mẫu phạm vi giả lập:
+Simulated scope template:
 
 ```text
-Câu hỏi: vì sao monitor kiểm tra tỷ lệ lỗi checkout không cảnh báo?
-Organization/site: đã xác nhận trong môi trường điều tra
-Tài nguyên: monitor ID 123456789, tên hiển thị đã ghi nhận
-Khoảng thời gian ban đầu: 01:30–02:30 UTC ngày 2026-11-29
-Triệu chứng: tỷ lệ lỗi cao từ 02:00 UTC, chưa thấy notification kỳ vọng
-Người phụ trách: nhóm vận hành checkout và nhóm quản lý Datadog
+Question: why did the checkout error-rate monitor stop alerting?
+Organization/site: confirmed in investigation environment
+Resource: monitor ID 123456789, display name recorded
+Initial time range: 01:30–02:30 UTC on 2026-11-29
+Symptom: high error rate from 02:00 UTC, expected notification missing
+Accountable owners: checkout ops team and Datadog admin team
 ```
 
-Mẫu này là hồ sơ điều tra, không phải schema một audit event và không phải query có thể dán nguyên vào API.
+This template is an investigation record, not an audit event schema and not a query to paste verbatim into an API.
 
-## 3. Đọc một audit event theo lớp bằng chứng
+## 3. Read an Audit Event by Evidence Layer
 
-Không phải event nào cũng có đủ mọi field. Mở event thật, xem attributes và đối chiếu với loại sự kiện trước khi xây bộ lọc chi tiết.
+Not every event contains every field. Open an actual event, inspect attributes, and match against the event type before writing detailed filters.
 
-Tài liệu dataset audit mô tả các attributes như `@usr.email`, `@http.method`, `@http.status_code`, `@metadata.api_key.id`, cùng các trường event/asset. HTTP response status thuộc request; `status` của event là thông tin trạng thái audit riêng. [Audit Trail dataset](https://docs.datadoghq.com/ddsql_reference/data_directory/dd/dd.audit.dataset/).
+Audit dataset documentation describes attributes such as `@usr.email`, `@http.method`, `@http.status_code`, `@metadata.api_key.id`, along with event/asset fields. HTTP response status belongs to the request; event `status` is separate audit status metadata. [Audit Trail dataset](https://docs.datadoghq.com/ddsql_reference/data_directory/dd/dd.audit.dataset/).
 
-| Lớp đọc | Nội dung cần lấy | Cách dùng trong hồ sơ |
+| Reading Layer | Content to Extract | Use in Record |
 | --- | --- | --- |
-| Thời gian | Timestamp của event và múi giờ | Đặt vào timeline chung |
-| Tài nguyên | Event name, asset type, ID/tên nếu có | Xác nhận đúng đối tượng |
-| Hành động | Created, modified, deleted hoặc hành động khác | Phân biệt thay đổi với truy cập |
-| Danh tính | User/actor, credential ID, thông tin delegation nếu có | Tìm người/automation chịu trách nhiệm |
-| Request | Method, path, response status nếu có | Phân biệt một request với kết quả của nó |
-| Cấu hình | Các giá trị trước/sau hoặc diff được hỗ trợ | Xác định thay đổi có ý nghĩa vận hành |
+| Time | Event timestamp and timezone | Place on shared timeline |
+| Resource | Event name, asset type, ID/name if present | Confirm right target object |
+| Action | Created, modified, deleted, or other action | Separate changes from accesses |
+| Identity | User/actor, credential ID, delegation info if present | Find accountable person/automation |
+| Request | Method, path, response status if present | Distinguish a request from its outcome |
+| Configuration | Before/after values or supported diff | Identify operationally meaningful changes |
 
-### 3.1. Danh tính xác thực chưa phải toàn bộ lời giải thích
+### 3.1. Authenticated Identity Is Not the Whole Explanation
 
-Nếu một automation dùng service account, event có thể dẫn tới danh tính đó. Cần nối tiếp với lần chạy CI/CD, cấu hình IaC, phiên bản code và hồ sơ thay đổi để biết vì sao automation tạo request.
+If an automation uses a service account, the event points to that identity. Connect further to the CI/CD run, IaC config, code version, and change records to learn why automation made the request.
 
-Một API key ID là định danh để đối chiếu, không phải giá trị secret cần thu thập. Không đưa khóa thật vào query, ảnh chụp hoặc báo cáo điều tra. Không kết luận một cá nhân trực tiếp thao tác chỉ vì credential thuộc phạm vi quản lý của họ.
+An API key ID is an identifier for cross-referencing, not a secret value to collect. Do not place real keys into queries, screenshots, or investigation reports. Do not conclude an individual manually acted merely because a credential sits under their management scope.
 
-### 3.2. Hoạt động có agent thực hiện thay người dùng
+### 3.2. Activity Performed by Agents on Behalf of Users
 
-Với những Datadog AI agents và loại hành động đã hỗ trợ attribution, `@usr.*` mô tả agent thực hiện, còn người ủy quyền nằm trong `@delegator.*`. Query chỉ theo user trực tiếp có thể bỏ sót hoạt động được ủy quyền. Độ bao phủ khác nhau theo agent/action; không xem việc thiếu field delegation là bằng chứng chắc chắn có người tự thao tác. [Track Agentic Usage in Your Organization](https://docs.datadoghq.com/account_management/audit_trail/guides/track_agentic_usage_in_your_organization/).
+For Datadog AI agents and action types supporting attribution, `@usr.*` describes the acting agent while the delegating user sits in `@delegator.*`. Querying solely by direct user can miss delegated activity. Coverage varies by agent/action; do not treat missing delegation fields as proof a human acted manually. [Track Agentic Usage in Your Organization](https://docs.datadoghq.com/account_management/audit_trail/guides/track_agentic_usage_in_your_organization/).
 
-Ví dụ query theo ID người dùng, thay placeholder bằng ID thực đã xác nhận:
+Example query by user ID, replacing placeholders with confirmed real IDs:
 
 ```text
 (@usr.id:<USER_ID> OR @delegator.id:<USER_ID>)
 ```
 
-Không mặc định mọi agent tự xây bên ngoài Datadog đều được phân loại theo cùng mô hình. Với các luồng không có attribution tương ứng, cần kiểm tra credential, client và hệ thống thực hiện ở nguồn.
+Do not assume every custom agent built outside Datadog is classified under the same model. For flows lacking such attribution, inspect credentials, clients, and executing systems at the source.
 
-## 4. Tìm từ loại hành động đến một tài nguyên cụ thể
+## 4. Narrow from Action Category to a Specific Resource
 
-Bắt đầu với query chọn đúng họ sự kiện trong cửa sổ thời gian liên quan, mở một event rồi dùng facets/attributes để thu hẹp. Đừng thêm ngay nhiều điều kiện phỏng đoán khiến query không trả kết quả.
+Start with a query selecting the right event family in the relevant time window, open one event, then use facets/attributes to narrow down. Do not immediately stack speculative conditions that return zero results.
 
-### 4.1. Kiểm tra thay đổi monitor
+### 4.1. Check Monitor Changes
 
 ```text
 @evt.name:Monitor @asset.type:monitor @action:modified
 ```
 
-Query trên chọn sự kiện sửa monitor. Trong Audit Explorer, dùng Asset ID hoặc Asset Name để chọn monitor đang điều tra, rồi kiểm tra chi tiết event. Tài liệu cũng có các hành động `created`, `deleted` và `resolved`; `resolved` không đồng nghĩa một cấu hình monitor vừa được sửa. [Track Monitor Access and Configuration Changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_monitor_access_and_configuration_changes/).
+This query selects monitor modification events. In Audit Explorer, use Asset ID or Asset Name to select the investigated monitor, then inspect event details. Documentation also includes `created`, `deleted`, and `resolved` actions; `resolved` does not mean a monitor configuration was edited. [Track Monitor Access and Configuration Changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_monitor_access_and_configuration_changes/).
 
-Nếu chưa có kết quả, bỏ bớt filter tài nguyên, mở rộng thời gian và xác nhận schema của event trước khi kết luận không có thay đổi. Lưu query cuối cùng cùng time range để người khác tái hiện đúng phép tìm.
+If no results appear, loosen resource filters, widen the time range, and confirm event schemas before concluding no change occurred. Save the final query and time range so others can reproduce the exact search.
 
-### 4.2. Phân biệt với việc đọc monitor
+### 4.2. Distinguish from Reading a Monitor
 
-Ví dụ tìm request GET thành công cho monitor ID giả lập:
+Example finding successful GET requests for a mock monitor ID:
 
 ```text
 @http.status_code:200 @http.method:GET @http.url_details.path:/api/v1/monitor/123456789
 ```
 
-Đây là truy cập đọc endpoint monitor, không phải query thay đổi cấu hình. Hướng dẫn monitor của Datadog dùng cách lọc theo path và HTTP status để xem usage. [View monitor usage in Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/guides/track_monitor_access_and_configuration_changes/#view-monitor-usage-in-audit-trail).
+This is a read access to a monitor endpoint, not a configuration change query. Datadog's monitor guide filters by path and HTTP status to examine usage. [View monitor usage in Audit Trail](https://docs.datadoghq.com/account_management/audit_trail/guides/track_monitor_access_and_configuration_changes/#view-monitor-usage-in-audit-trail).
 
-Một dashboard hoặc công cụ kiểm tra có thể đọc monitor nhiều lần. Số request đọc tăng không tự chứng minh có ai sửa ngưỡng. Ngược lại, khi đang tìm các lần thử request ghi bị lỗi, không dùng filter `@http.status_code:200` rồi coi phần bị loại là không tồn tại.
+A dashboard or check tool might read a monitor many times. Increasing read requests does not prove someone edited thresholds. Conversely, when hunting failed write attempts, do not filter by `@http.status_code:200` and treat excluded failures as nonexistent.
 
-### 4.3. Kiểm tra thay đổi dashboard
+### 4.3. Check Dashboard Changes
 
 ```text
 @evt.name:Dashboard @asset.type:dashboard @action:modified
 ```
 
-Chọn Asset ID/tên của dashboard cần điều tra. Mở event và dùng Inspect Changes (Diff) khi có để xem cấu hình đã đổi. Ví dụ, một biểu đồ mất dữ liệu có thể liên quan query hoặc template variable vừa sửa, trong khi đường thu thập vẫn hoạt động. [Track Dashboard Access and Configuration Changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_dashboard_access_and_configuration_changes/).
+Select the Asset ID/name of the investigated dashboard. Open the event and use Inspect Changes (Diff) when available to see what changed. For example, a chart losing data might tie to a recently edited query or template variable while collection itself keeps working. [Track Dashboard Access and Configuration Changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_dashboard_access_and_configuration_changes/).
 
-Đối chiếu bằng cách giữ cùng service/env và time range khi xem dữ liệu. Nếu vừa đổi query vừa đổi khoảng thời gian quan sát, rất khó biết yếu tố nào làm kết quả khác đi.
+Cross-check by keeping the same service/env and time range when viewing data. Changing both query and observation window at once makes it hard to tell which factor altered results.
 
-## 5. Đọc diff theo ý nghĩa vận hành
+## 5. Read Diffs for Operational Meaning
 
-Ở sự kiện hỗ trợ Inspect Changes (Diff), so sánh cấu hình trước/sau để xác định thay đổi cụ thể. Với dashboard và monitor, đừng dừng ở thông báo “modified”; cần đọc các thuộc tính liên quan đến triệu chứng. [Inspect dashboard changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_dashboard_access_and_configuration_changes/).
+On events supporting Inspect Changes (Diff), compare before/after configs to identify exact changes. For dashboards and monitors, do not stop at "modified"; inspect attributes tied to the symptom. [Inspect dashboard changes](https://docs.datadoghq.com/account_management/audit_trail/guides/track_dashboard_access_and_configuration_changes/).
 
-Các nhóm thuộc tính cần chú ý phụ thuộc tài nguyên:
+Attribute groups to check depend on resource type:
 
-| Nhóm thay đổi | Câu hỏi kiểm tra |
+| Change Group | Inspection Question |
 | --- | --- |
-| Query và bộ lọc | Có đổi metric, service/env, phép tổng hợp hoặc cửa sổ thời gian không? |
-| Ngưỡng | Giá trị có cùng đơn vị với tín hiệu đang xem không? |
-| Grouping | Cảnh báo được tính theo toàn bộ hệ thống hay từng nhóm? |
-| Xử lý thiếu dữ liệu | Hành vi khi không có dữ liệu có thay đổi không? |
-| Thông báo | Người nhận, routing hoặc renotify có đổi không? |
-| Quyền và chia sẻ | Danh tính nào còn xem/sửa tài nguyên được? |
+| Query and filters | Did metric, service/env, aggregation, or time window change? |
+| Thresholds | Are values in the same unit as the observed signal? |
+| Grouping | Is the alert evaluated system-wide or per group? |
+| Missing data handling | Did behavior on no-data change? |
+| Notifications | Did recipients, routing, or renotify change? |
+| Permissions and sharing | Which identities can still view/edit the resource? |
 
-Bảng là gợi ý đọc cấu hình, không khẳng định một loại audit event luôn chứa diff cho tất cả những trường trên. Nếu event không có dữ liệu trước/sau cần thiết, ghi thiếu bằng chứng và đối chiếu với nguồn cấu hình được quản lý.
+This table guides reading configurations; it does not assert an audit event always carries diffs for all these fields. When an event lacks needed before/after data, record missing evidence and check managed config sources.
 
-### 5.1. Ví dụ thay ngưỡng monitor
+### 5.1. Example Monitor Threshold Change
 
-Hai JSON dưới là trích đoạn cấu hình giả lập để giải thích cách đọc diff, không phải payload đầy đủ để tạo monitor. Trong ví dụ này, `checkout.error_rate` được định nghĩa có giá trị từ 0 đến 1; `0.05` là 5%.
+The two JSONs below are simulated config snippets explaining how to read diffs, not complete payloads to create monitors. In this example, `checkout.error_rate` is defined from 0 to 1; `0.05` equals 5%.
 
-Trước:
+Before:
 
 ```json
 {
@@ -159,7 +159,7 @@ Trước:
 }
 ```
 
-Sau:
+After:
 
 ```json
 {
@@ -171,126 +171,126 @@ Sau:
 }
 ```
 
-Có hai thay đổi cần phân tích riêng:
+Two changes need separate analysis:
 
-- Ngưỡng từ 5% lên 20%: cùng một tín hiệu 8% có thể vượt ngưỡng cũ nhưng chưa vượt ngưỡng mới.
-- `notify_no_data` chuyển sang `false`: liên quan tình huống thiếu dữ liệu; nó không giải thích trực tiếp một cửa sổ đang có đủ dữ liệu nhưng giá trị chưa vượt ngưỡng mới.
+- Threshold raised from 5% to 20%: the same 8% signal breaches the old threshold yet stays below the new threshold.
+- `notify_no_data` switched to `false`: relates to missing-data scenarios; it does not directly explain a window having sufficient data whose value sits below the new threshold.
 
-Để kết luận về ngưỡng, kiểm tra tín hiệu bằng cùng query, phép tổng hợp, cửa sổ và nhóm của monitor. Một điểm tức thời 8% trên dashboard không tự chứng minh giá trị trung bình năm phút của monitor cũng là 8%.
+To conclude on thresholds, verify the signal using the monitor's exact query, aggregation, window, and grouping. An instantaneous 8% point on a dashboard does not prove the monitor's five-minute average is also 8%.
 
-### 5.2. Diff không phải nút rollback an toàn cho mọi tình huống
+### 5.2. Diffs Are Not a Safe Rollback Button for Every Situation
 
-Không áp lại toàn bộ cấu hình cũ chỉ vì tìm thấy một diff gần thời điểm sự cố. Có thể có các thay đổi hợp lệ sau đó hoặc tài nguyên do automation quản lý sẽ ghi đè lần sửa tay.
+Do not blindly re-apply all old configs just because you found a diff near incident time. Valid subsequent edits may exist, or automation-managed resources will overwrite manual fixes.
 
-Trước khi sửa, xác nhận mục tiêu khắc phục, trạng thái hiện tại và nguồn cấu hình có thẩm quyền. Sau khi sửa, chạy phép xác minh hành vi, đọc lại cấu hình và kiểm tra automation không đưa giá trị sai trở lại. Một audit event mới chứng minh có thao tác, chưa đủ chứng minh sự cố đã kết thúc.
+Before fixing, confirm remediation target, current state, and authoritative config source. Afterward, run behavior verification, re-read config, and ensure automation does not re-introduce wrong values. A new audit event proves an action happened, not that the incident ended.
 
-## 6. Dựng timeline và kiểm tra giả thuyết
+## 6. Build a Timeline and Test Hypotheses
 
-Một timeline tốt đặt audit events cùng tín hiệu vận hành, nhưng vẫn ghi rõ loại bằng chứng. Ví dụ giả lập:
+A good timeline places audit events beside operational signals while noting each evidence type. Simulated example:
 
-| Thời điểm UTC | Bằng chứng | Ý nghĩa ban đầu |
+| Time UTC | Evidence | Initial Interpretation |
 | --- | --- | --- |
-| 01:50 | Bản cấu hình được quản lý ghi ngưỡng 0.05 | Một mốc tham chiếu cần đối chiếu |
-| 01:55 | Audit event sửa đúng monitor, diff ngưỡng lên 0.20 | Có thay đổi cấu hình trước triệu chứng |
-| 02:00–02:15 | Giá trị theo đúng query/cửa sổ monitor xấp xỉ 0.08 | Có tín hiệu vượt ngưỡng cũ nhưng chưa vượt ngưỡng mới |
-| 02:15 | Không thấy thông báo kỳ vọng trong kênh được kiểm tra | Cần đối chiếu cả trạng thái monitor và routing |
-| 02:20 | Job triển khai cấu hình được nối với danh tính audit | Có ứng viên giải thích nguồn thay đổi |
+| 01:50 | Managed config version records threshold 0.05 | A reference baseline to compare |
+| 01:55 | Audit event edits right monitor, diff threshold raised to 0.20 | Configuration change before symptom |
+| 02:00–02:15 | Value per exact monitor query/window ~0.08 | Signal exceeds old threshold yet not new threshold |
+| 02:15 | Expected notification absent in checked channel | Check both monitor state and routing |
+| 02:20 | Config deployment job linked to audit identity | Candidate explanation for change source |
 
-Giả thuyết hợp lý là thay ngưỡng làm điều kiện alert không còn được thỏa trong cửa sổ quan sát. Để tăng độ tin cậy, xác nhận monitor không có thay đổi khác, dữ liệu đúng đơn vị và không bị ảnh hưởng bởi grouping, lịch đánh giá hoặc tình trạng thiếu dữ liệu.
+A plausible hypothesis is that raising the threshold prevented the alert condition from triggering in the observation window. To raise confidence, verify no other monitor changes occurred, data units match, and grouping, evaluation schedules, or no-data states did not interfere.
 
-Nếu điều kiện alert đã thỏa mà không có notification, hướng điều tra chuyển sang trạng thái monitor, thời gian đánh giá, downtime/muting và routing. Audit Trail giúp tìm thay đổi liên quan; bằng chứng trạng thái và thông báo vẫn phải được kiểm tra riêng.
+If the alert condition was met yet no notification arrived, investigation shifts to monitor state, evaluation delay, downtime/muting, and routing. Audit Trail locates related changes; status and notification evidence must still be checked separately.
 
-### 6.1. Nối với automation và IaC
+### 6.1. Connect to Automation and IaC
 
-Giả sử actor là service account của một pipeline IaC. Kiểm tra lần chạy đúng thời điểm, commit và cấu hình đã render. Nếu sửa tay monitor trong UI rồi job kế tiếp áp lại giá trị 0.20, thay đổi chưa được giải quyết tại nguồn.
+Suppose the actor is an IaC pipeline's service account. Inspect the run at that timestamp, commit, and rendered config. If you manually fix the monitor in the UI and the next job re-applies `0.20`, the change was not fixed at the source.
 
-Hồ sơ nên nối được chuỗi:
+Records should connect the chain:
 
 ```mermaid
 flowchart LR
-    A["Thay đổi trong nguồn cấu hình"] --> B["Lần chạy automation"]
+    A["Change in config source"] --> B["Automation run"]
     B --> C["Request / product audit event"]
-    C --> D["Cấu hình hiệu lực"]
-    D --> E["Hành vi monitor / telemetry"]
+    C --> D["Effective configuration"]
+    D --> E["Monitor / telemetry behavior"]
 ```
 
-Đây là chuỗi cần xác minh, không phải giả định mọi hệ thống đều có đủ các liên kết. Nếu thiếu commit hoặc không truy được lần chạy, ghi rõ phần chưa xác nhận thay vì điền nguyên nhân từ tên service account.
+This is a chain to verify, not an assumption every system has all links. If commits are missing or runs unreachable, note unconfirmed parts instead of guessing root cause from a service account name.
 
-### 6.2. Phân biệt việc tạo lỗi ứng dụng và làm mất khả năng phát hiện
+### 6.2. Separate Creating App Errors from Losing Detection
 
-Trong ví dụ, thay monitor không được coi là nguyên nhân tạo lỗi thanh toán. Nó có thể giải thích vì sao lỗi không tạo alert như trước. Để tìm nguyên nhân tỷ lệ lỗi tăng, tiếp tục dùng APM traces, error logs, metrics và lịch deploy ứng dụng.
+In the example, changing the monitor is not treated as the cause of payment errors. It can explain why errors stopped firing alerts as before. To find why error rates rose, keep using APM traces, error logs, metrics, and app deploy history.
 
-Tương tự, thay exclusion filter của logs có thể làm người điều tra không tìm được log; việc đó không tự chứng minh ứng dụng đã ngừng tạo log. Tách trạng thái hệ thống khỏi trạng thái đường quan sát để chọn đúng hành động khắc phục.
+Similarly, altering a log exclusion filter can stop investigators from finding logs; that does not prove the app stopped emitting logs. Separate system state from observability-path state to choose the right fix.
 
-## 7. Ưu tiên những cấu hình có tác động lớn
+## 7. Prioritize High-Impact Configurations
 
-Một nhóm vận hành có thể bắt đầu bằng các tài nguyên gắn trực tiếp với cảnh báo, khả năng điều tra, quyền truy cập và khối lượng dữ liệu. Danh sách ưu tiên phải dựa trên cách organization sử dụng Datadog.
+An operations team can start with resources directly tied to alerting, investigation capability, access permissions, and data volume. Priority lists should reflect how the organization uses Datadog.
 
-Các query dưới theo catalog sự kiện của Datadog; cần chọn time range và đối chiếu với event thật trong organization. [Audit Trail Events](https://docs.datadoghq.com/account_management/audit_trail/events/).
+The queries below follow Datadog's event catalog; select time ranges and check against real events in your organization. [Audit Trail Events](https://docs.datadoghq.com/account_management/audit_trail/events/).
 
-| Phạm vi kiểm tra | Query khởi đầu |
+| Inspection Scope | Starting Query |
 | --- | --- |
-| Exclusion filters của Log Management | `@evt.name:"Log Management" @asset.type:exclusion_filter` |
-| Cấu hình log indexes | `@evt.name:"Log Management" @asset.type:index` |
-| Scanning groups của Sensitive Data Scanner | `@evt.name:"Sensitive Data Scanner" @asset.type:sensitive_data_scanner_scanning_group` |
-| Cấu hình Audit Trail | `@evt.name:"Organization Management" @asset.type:audit_logs_settings` |
+| Log Management exclusion filters | `@evt.name:"Log Management" @asset.type:exclusion_filter` |
+| Log indexes configuration | `@evt.name:"Log Management" @asset.type:index` |
+| Sensitive Data Scanner scanning groups | `@evt.name:"Sensitive Data Scanner" @asset.type:sensitive_data_scanner_scanning_group` |
+| Audit Trail settings | `@evt.name:"Organization Management" @asset.type:audit_logs_settings` |
 
-Những query này chọn nhóm sự kiện, không tự phân loại từng thay đổi là trái phép. Mở event để xem hành động, tài nguyên, actor và giá trị thay đổi khi có.
+These queries select event categories without automatically classifying any change as unauthorized. Open events to examine action, resource, actor, and changed values when available.
 
-### 7.1. Log index và exclusion filter
+### 7.1. Log Indexes and Exclusion Filters
 
-Khi số indexed logs hoặc chi phí thay đổi, kiểm tra filter, retention và những cấu hình liên quan có bị sửa không. Đặt audit event cạnh lượng ingest/index theo cùng khoảng thời gian và nguồn dữ liệu.
+When indexed log counts or costs shift, check whether filters, retention, or related settings changed. Place audit events alongside ingest/index volume across the same window and sources.
 
-Một thay đổi filter là ứng viên cần điều tra, không phải phép tính hóa đơn. Lưu lượng nguồn, dịch vụ mới hoặc cách ghi log cũng có thể làm khối lượng khác đi. Đối chiếu usage và cấu hình thực tế trước khi quy kết toàn bộ biến động cho một event.
+A filter edit is an investigation candidate, not a billing calculator. Source traffic, new services, or logging patterns can also shift volume. Compare actual usage and configs before blaming one event for all fluctuations.
 
-### 7.2. Quy tắc bảo vệ dữ liệu
+### 7.2. Data Protection Rules
 
-Nếu một scanning group bị tắt hoặc phạm vi đổi, cần xác định dữ liệu nào phát sinh sau thay đổi và đường dữ liệu còn lớp xử lý nào khác. Đừng chỉ khôi phục giao diện rồi bỏ qua khoảng thời gian cấu hình không đáp ứng yêu cầu.
+If a scanning group was disabled or its scope changed, determine what data occurred afterward and which other processing layers still cover the path. Do not simply toggle the UI back while ignoring the window where config failed requirements.
 
-Catalog cũng có sự kiện thay đổi scanning rules. Khi điều tra một rule cụ thể, chọn đúng asset type từ event/catalog hiện tại; không dùng query group rồi coi mọi thay đổi rule đã nằm trong kết quả.
+The catalog also tracks scanning rule edits. When investigating a specific rule, pick the exact asset type from current events/catalog; do not run a group query assuming all rule edits appear in results.
 
-### 7.3. Tự theo dõi cấu hình Audit Trail
+### 7.3. Monitor Audit Trail Settings Themselves
 
-Cấu hình audit là tài nguyên cần quản lý: người nào được thay, thay đổi có tác động tới cửa sổ bằng chứng ra sao và đích lưu nào vẫn nhận dữ liệu. Gắn việc kiểm tra này với người chịu trách nhiệm rõ ràng.
+Audit settings are managed assets: who can edit them, how edits affect evidence windows, and which destinations still receive data. Assign clear owners to monitor this.
 
-Không có event trong một query hẹp không chứng minh hệ thống audit luôn hoạt động. Kiểm tra trạng thái hiện tại, khoảng thời gian dữ liệu, quyền truy cập và nơi lưu ngoài Explorer theo thiết kế đã triển khai.
+Zero events in a narrow query does not prove the audit system is always working. Check current status, data range, access permissions, and storage outside Explorer per deployed design.
 
-## 8. Tạo cảnh báo thay đổi có thể xử lý được
+## 8. Create Actionable Change Alerts
 
-Audit Trail monitors đếm sự kiện khớp query trong một khoảng thời gian và so với ngưỡng cấu hình. Chúng dùng search syntax tương tự Log Explorer và được tạo tại Monitors > New Monitor > Audit Trail. [Audit Trail Monitor](https://docs.datadoghq.com/monitors/types/audit_trail/).
+Audit Trail monitors count events matching a query over a time window and compare against configured thresholds. They use search syntax similar to Log Explorer and are created at Monitors > New Monitor > Audit Trail. [Audit Trail Monitor](https://docs.datadoghq.com/monitors/types/audit_trail/).
 
-Ví dụ thiết kế: theo dõi việc xóa một nhóm monitor quan trọng. Bắt đầu từ query:
+Design example: watch deletions of a critical monitor group. Start with the query:
 
 ```text
 @evt.name:Monitor @asset.type:monitor @action:deleted
 ```
 
-Sau đó giới hạn đúng các tài nguyên cần theo dõi bằng attributes/facets thực tế. Không sao chép một tên môi trường từ telemetry vào audit query khi event audit không chứa trường đó.
+Then scope down to the exact monitored resources using real attributes/facets. Do not copy an environment tag from telemetry into an audit query when audit events lack that field.
 
-Một điều kiện minh họa là count lớn hơn 0 trong năm phút, nghĩa là có ít nhất một event khớp trong cửa sổ được đánh giá. Kiểm tra preview và cách grouping trước khi lưu. Đây là ví dụ ngưỡng, không phải cam kết notification tức thời sau mỗi request.
+An illustrative condition is count greater than 0 over five minutes, meaning at least one matching event within the evaluated window. Check previews and grouping before saving. This is an example threshold, not a guarantee of instant per-request notifications.
 
-Hồ sơ thiết kế cảnh báo:
+Alert design record:
 
 ```text
-Mục đích: phát hiện xóa monitor thuộc danh sách cần bảo vệ.
-Query: hành động deleted, asset type monitor, phạm vi tài nguyên đã xác minh.
-Điều kiện: ít nhất một event khớp trong cửa sổ được chọn.
-Grouping: lựa chọn theo nhu cầu xử lý, dựa trên field thực có.
-Owner nhận: nhóm quản lý Datadog và owner tài nguyên.
-Nội dung: tài nguyên, thời điểm, actor và liên kết điều tra.
-Runbook: xác minh thay đổi được lên kế hoạch hay bất thường,
-kiểm tra tác động và phối hợp khôi phục theo nguồn cấu hình có thẩm quyền.
+Goal: detect deletion of protected-list monitors.
+Query: action deleted, asset type monitor, verified resource scope.
+Condition: at least one matching event in chosen window.
+Grouping: chosen per response need, based on fields actually present.
+Receiving owner: Datadog admin team and resource owners.
+Content: resource, timestamp, actor, and investigation link.
+Runbook: verify planned vs. anomalous change,
+check impact, and coordinate recovery from authoritative config source.
 ```
 
-Đếm events không đồng nghĩa đếm các thay đổi nghiệp vụ độc lập. Một automation có thể tạo nhiều request, retries hoặc product events liên quan. Nếu mục tiêu là một thông báo theo tài nguyên/sự cố, kiểm tra grouping và hành vi thông báo trên dữ liệu thử.
+Counting events is not counting independent business changes. One automation might emit multiple requests, retries, or related product events. If wanting one alert per resource/incident, test grouping and notification behavior on test data.
 
-Không coi một audit monitor là cơ chế ngăn thay đổi xảy ra. Quyền truy cập, quản lý cấu hình và quy trình triển khai vẫn quyết định ai có thể sửa tài nguyên. Alert là bước phát hiện để bắt đầu đánh giá và xử lý.
+Do not treat an audit monitor as a mechanism preventing changes. Permissions, config governance, and deployment workflows still decide who can modify resources. Alerts are detection steps initiating review and response.
 
-## 9. Tìm kiếm qua API và kiểm tra độ đầy đủ của kết quả
+## 9. Search via API and Verify Result Completeness
 
-Khi cần tái hiện một cuộc điều tra hoặc thu thập kết quả theo quy trình, có thể dùng Audit API. Endpoint `POST /api/v2/audit/events/search` tìm audit events theo query và hỗ trợ pagination; quyền cần thiết là `audit_logs_read`. Chọn API host đúng site và dùng cơ chế xác thực mà client hiện tại hỗ trợ. [Search Audit Logs events](https://docs.datadoghq.com/api/latest/audit/search-audit-logs-events/).
+When needing to reproduce an investigation or gather results programmatically, you can use the Audit API. Endpoint `POST /api/v2/audit/events/search` searches audit events by query and supports pagination; required permission is `audit_logs_read`. Choose the API host for your site and use authentication supported by your client. [Search Audit Logs events](https://docs.datadoghq.com/api/latest/audit/search-audit-logs-events/).
 
-Body ví dụ cho một cửa sổ giả lập cố định:
+Example body for a fixed simulated window:
 
 ```json
 {
@@ -309,122 +309,122 @@ Body ví dụ cho một cửa sổ giả lập cố định:
 }
 ```
 
-JSON trên là ví dụ request body, không tự thực hiện request. Nó chọn các monitor được sửa trong cửa sổ, chưa thu hẹp tới monitor ID của tình huống. Khi dùng thật, chọn thêm điều kiện tài nguyên theo attributes đã xác minh ở event và giữ lại query đó trong hồ sơ.
+This JSON is an example request body, not a self-executing request. It selects monitors edited in the window without yet narrowing to the scenario's monitor ID. In real usage, add resource filters matching verified event attributes and keep that query in the record.
 
-### 9.1. Một trang không phải toàn bộ cuộc điều tra
+### 9.1. One Page Is Not the Entire Investigation
 
-Response có thể có cursor cho phần kết quả tiếp theo. Tài liệu API mô tả `meta.page.after` và trạng thái/warnings; warnings hoặc timeout có thể khiến kết quả chưa đầy đủ. Đừng báo “đã lấy mọi event” chỉ vì HTTP request thành công. [Get a list of Audit Logs events — response and pagination](https://docs.datadoghq.com/api/latest/audit/get-a-list-of-audit-logs-events/).
+Responses may include a cursor for subsequent results. API documentation describes `meta.page.after` along with statuses/warnings; warnings or timeouts can leave results incomplete. Do not report "fetched all events" merely because HTTP succeeded. [Get a list of Audit Logs events — response and pagination](https://docs.datadoghq.com/api/latest/audit/get-a-list-of-audit-logs-events/).
 
-Luồng xử lý khái niệm:
+Conceptual flow:
 
 ```text
-Cố định query, from, to và thứ tự sắp xếp.
-Gửi request trang đầu.
-Kiểm tra response, trạng thái và warnings.
-Ghi nhận các event và ID tương ứng.
-Nếu có cursor tiếp theo, dùng cursor với cùng phạm vi đã cố định.
-Lặp đến khi hết trang; nếu lỗi, ghi phần đã lấy và phần chưa xác minh.
-Đối chiếu số trang, thời gian và các tài nguyên có trong kết quả.
+Fix query, from, to, and sort order.
+Send first-page request.
+Check response, status, and warnings.
+Record events and corresponding IDs.
+If next cursor exists, pass cursor with identical fixed scope.
+Loop until pages exhaust; on error, record retrieved vs. unverified parts.
+Cross-check page counts, timestamps, and resources present in results.
 ```
 
-Không thay `to` thành `now` ở mỗi vòng khi mục tiêu là một tập bằng chứng ổn định cho cùng cửa sổ. Nếu cần chạy thêm để nhận event đến muộn, coi đó là một lượt thu thập bổ sung và ghi rõ thời điểm, rồi đối chiếu theo event ID.
+Do not update `to` to `now` on every loop iteration when targeting a stable evidence set for a fixed window. If needing an extra run for late-arriving events, treat it as a supplemental collection pass, record its timestamp, and deduplicate by event ID.
 
-Một query rất rộng có thể trả lượng kết quả lớn mà phần cần điều tra chỉ chiếm ít. Thu hẹp bằng loại event và tài nguyên đã biết, nhưng giữ lại bước tìm rộng ban đầu để tránh loại nhầm các sự kiện quan trọng.
+A very broad query can return huge volumes where relevant items are few. Narrow by known event types and resources, yet retain the initial broad search record to avoid accidentally filtering out critical events.
 
-### 9.2. Không để công cụ thu thập làm lộ thêm dữ liệu
+### 9.2. Do Not Let Collection Tools Expose Extra Data
 
-Công cụ chỉ cần quyền đọc audit tương ứng với công việc. Không cấp quyền sửa monitor hoặc quản trị organization cho một script xuất audit events chỉ để hết lỗi permission.
+Tools need only audit read permissions matching the job. Do not grant monitor edit or org admin permissions to an audit export script just to silence permission errors.
 
-Không log credential, toàn bộ request headers hoặc URL có thông tin xác thực. Event, query và diff có thể chứa thông tin nội bộ như email, IP, tên tài nguyên hoặc cấu hình; lưu kết quả trong vị trí có quyền truy cập phù hợp. Một thao tác chỉ đọc vẫn có thể tạo bản sao dữ liệu ở máy chạy công cụ.
+Do not log credentials, raw request headers, or URLs holding auth info. Events, queries, and diffs can carry internal details like emails, IPs, resource names, or configs; store outputs in appropriately access-controlled places. Even read-only actions create data copies on the machine running the tool.
 
-## 10. Lưu giữ bằng chứng và chuyển tới đích khác
+## 10. Retain Evidence and Forward to Other Destinations
 
-Cửa sổ audit có thể ngắn hơn thời gian nhóm phát hiện một vấn đề. Xác định từ trước thời gian cần điều tra, nơi lưu và cách đọc lại; không chờ sự cố xảy ra mới tìm xem organization có archive hay không.
+Audit windows can be shorter than the time it takes a team to notice an issue. Define needed retention windows, storage locations, and retrieval methods upfront; do not wait for an incident to discover whether the organization has archives.
 
-Với forwarding, Datadog hỗ trợ gửi audit events dạng JSON tới custom destinations và dùng query để chọn event cần chuyển. Cấu hình HTTP destination yêu cầu HTTPS; cần kiểm tra khả năng hỗ trợ trên site đang dùng. [Forwarding Audit Events to Custom Destinations](https://docs.datadoghq.com/account_management/audit_trail/forwarding_audit_events/).
+For forwarding, Datadog supports sending JSON audit events to custom destinations using queries to pick events. HTTP destinations require HTTPS; verify support on your active site. [Forwarding Audit Events to Custom Destinations](https://docs.datadoghq.com/account_management/audit_trail/forwarding_audit_events/).
 
-### 10.1. Đích được cấu hình chưa chứng minh đã nhận đầy đủ
+### 10.1. Configured Destination Does Not Prove Complete Delivery
 
-Sau khi triển khai đường lưu hoặc forwarding, kiểm tra một event thử có ID/thời điểm đã biết xuất hiện tại đích. Kiểm tra filter chuyển tiếp, quyền của bên nhận và cách xử lý lỗi của toàn bộ đường truyền. Một filter chỉ chọn login sẽ không tự cung cấp bằng chứng về sửa monitor.
+After deploying storage or forwarding, verify a test event with known ID/timestamp appears at the destination. Check forwarding filters, recipient permissions, and error handling across the whole pipeline. A filter selecting only logins will not yield evidence of monitor edits.
 
-Ghi rõ đường nào phục vụ tìm kiếm tại Datadog, đường nào phục vụ lưu ở nơi khác và ai chịu trách nhiệm từng đích. Retention hoặc quyền của một đích không tự áp dụng cho các bản sao khác.
+Specify which path serves Datadog search, which serves external storage, and who owns each destination. Retention or permissions at one destination do not automatically carry over to other copies.
 
-Nếu xuất CSV hoặc JSON để điều tra, lưu kèm phạm vi query, múi giờ và thời điểm xuất. Không coi một ảnh chụp vài hàng là bản sao đầy đủ của toàn bộ dữ liệu trong cửa sổ.
+When exporting CSV or JSON for investigation, save query scope, timezone, and export time alongside it. Do not treat a screenshot of a few rows as a full copy of all window data.
 
-### 10.2. Giữ dữ kiện và kết luận riêng trong báo cáo
+### 10.2. Keep Facts and Conclusions Separate in Reports
 
-Mẫu hồ sơ nội bộ, không phải schema audit của Datadog:
+Internal record template, not a Datadog audit schema:
 
 ```text
 Case: checkout-monitor-threshold-demo
-Phạm vi: organization/site, monitor ID, time range UTC đã xác nhận
-Query: query cuối cùng dùng để tìm event
-Bằng chứng: event ID, thời điểm, actor/credential ID phù hợp
-Thay đổi: thuộc tính trước/sau đã thấy trong diff hoặc nguồn cấu hình
-Đối chiếu: cùng query/cửa sổ monitor cho giá trị vận hành nào
-Nguồn thay đổi: lần chạy automation/commit đã xác minh, hoặc chưa xác minh
-Kết luận: giả thuyết được bằng chứng hỗ trợ tới mức nào
-Khắc phục: thay đổi được thực hiện tại đâu và người chịu trách nhiệm
-Xác minh sau khắc phục: cấu hình hiệu lực, hành vi và thông báo thực tế
-Giới hạn: phần dữ liệu, thời gian hoặc nguồn chưa kiểm chứng được
+Scope: confirmed organization/site, monitor ID, UTC time range
+Query: final query used to locate events
+Evidence: event IDs, timestamps, appropriate actor/credential IDs
+Changes: before/after attributes seen in diffs or config sources
+Cross-check: what operational value the exact monitor query/window showed
+Change source: verified automation run/commit, or unverified
+Conclusion: how far evidence supports the hypothesis
+Remediation: where changes were made and accountable owner
+Post-remediation verification: effective config, behavior, and real notifications
+Limitations: data, windows, or sources that could not be verified
 ```
 
-Một báo cáo có thể kết luận “event cho thấy ngưỡng đã đổi” trong khi vẫn để mở “chưa xác minh được ai khởi chạy pipeline”. Ghi điều chưa biết giúp người tiếp nhận tiếp tục đúng chỗ, thay vì hiểu một giả thuyết là kết luận cuối cùng.
+A report can conclude "events show threshold changed" while leaving open "who triggered the pipeline remains unverified." Documenting unknowns helps recipients pick up in the right spot instead of mistaking a hypothesis for final truth.
 
-## 11. Chẩn đoán khi không tìm được thay đổi
+## 11. Diagnose When Changes Cannot Be Found
 
-| Hiện tượng | Kiểm tra tiếp | Kết luận còn quá sớm |
+| Symptom | Check Next | Premature Conclusion |
 | --- | --- | --- |
-| Không có event trong query monitor | Organization/site, time range, Asset ID, action và quyền đọc | Monitor chưa từng bị sửa |
-| Có nhiều GET nhưng không thấy diff | Đang xem request đọc hay product change event? | Người truy cập đã thay cấu hình |
-| Có request ghi lỗi | HTTP response, event liên quan, cấu hình đích | Request đã áp dụng thành công |
-| Có event modified nhưng không có before/after cần tìm | Loại event có dữ liệu đó không, nguồn cấu hình còn lịch sử nào? | Có thể tự dựng lại diff bị thiếu |
-| Actor là service account | Lần chạy, commit, secret/credential inventory và owner automation | Không thể tìm nguồn thay đổi |
-| Thấy người dùng trong hồ sơ nhưng query user không đủ | Delegation và độ bao phủ attribution của agent/action | Hoạt động được ủy quyền không tồn tại |
-| API chỉ trả một phần kết quả | Pagination, cursor, warnings, timeout và phạm vi query | Không còn event nào khác |
-| Sửa tay xong cấu hình đổi lại | Automation, IaC, lần chạy sau đó và nguồn có thẩm quyền | Thay đổi thủ công đã giải quyết lâu dài |
-| Cấu hình đúng nhưng chưa có notification | Trạng thái monitor, cửa sổ, dữ liệu, downtime/muting và routing | Audit Trail bị lỗi |
+| No events in monitor query | Organization/site, time range, Asset ID, action, and read permissions | Monitor was never modified |
+| Many GETs yet no diff | Viewing read requests or product change events? | Visitors modified configuration |
+| Failed write request present | HTTP response, related events, target config | Request succeeded |
+| `modified` event lacks needed before/after | Does event type carry that data, does config source keep history? | Can fabricate missing diff |
+| Actor is a service account | Runs, commits, secret/credential inventory, automation owner | Cannot trace change source |
+| User seen in records yet user query insufficient | Delegation and agent/action attribution coverage | Delegated activity did not exist |
+| API returns partial results | Pagination, cursor, warnings, timeouts, and query scope | No more events exist |
+| Config reverts after manual edit | Automation, IaC, subsequent runs, authoritative source | Manual edit fixed it permanently |
+| Config right yet notifications missing | Monitor state, window, data, downtime/muting, routing | Audit Trail is broken |
 
-Không tìm thấy event có thể phản ánh giới hạn dữ liệu, thời gian, quyền hoặc query. Khi đã loại được những nguyên nhân đó mà vẫn thiếu bằng chứng, ghi rõ phạm vi chưa xác nhận và tìm nguồn hỗ trợ phù hợp; không biến kết quả rỗng thành bảo đảm không có hoạt động.
+Finding no events can reflect data, time, permission, or query limits. Once ruling those out while evidence remains missing, state unverified scope explicitly and seek appropriate support—do not turn empty results into guarantees of zero activity.
 
-### Không lấy IP hoặc email làm bằng chứng độc lập về người thực hiện
+### Do Not Treat IP or Email as Standalone Proof of Human Actor
 
-IP có thể thuộc NAT, proxy hoặc runner dùng chung. Email/user ID giúp nối với danh tính Datadog, nhưng một luồng automation hoặc delegation còn cần ngữ cảnh. Đối chiếu những thông tin này với cách xác thực và hệ thống tạo hành động.
+IPs may belong to NATs, proxies, or shared runners. Emails/user IDs link to Datadog identities, yet automation or delegation flows still need context. Cross-check these against auth methods and action-originating systems.
 
-Mục đích của việc kiểm tra là xác định chuỗi thay đổi để khôi phục vận hành và cải thiện kiểm soát. Tránh kết luận trách nhiệm cá nhân khi mới có một thuộc tính actor hoặc một mốc thời gian gần sự cố.
+The purpose of inspection is tracing change chains to restore operations and improve controls. Avoid blaming individuals based solely on a single actor attribute or proximity in time to an incident.
 
-## 12. Bài thực hành trong môi trường riêng
+## 12. Practice Exercise in an Isolated Environment
 
-Bài thực hành dùng một monitor thử không gửi thông báo tới kênh vận hành thật và một tài nguyên dashboard riêng. Người thực hành cần quyền phù hợp với từng thao tác; phần kiểm tra audit dùng quyền đọc. Không thử bằng cách xóa hoặc làm yếu monitor production.
+The exercise uses a test monitor that sends no alerts to real ops channels and a dedicated test dashboard. Practitioners need permissions suited to each action; audit checks use read permissions. Do not test by deleting or weakening production monitors.
 
-### Bước 1 — Ghi phạm vi và mốc tham chiếu
+### Step 1 — Record Scope and Baseline
 
-Ghi organization/site, ID của monitor thử, cấu hình cần theo dõi và thời điểm UTC. Chọn một thay đổi dễ quan sát, chẳng hạn ngưỡng trong monitor thử hoặc tiêu đề một dashboard thử.
+Record organization/site, test monitor ID, monitored config, and UTC timestamp. Pick an easily observable change, such as a test monitor threshold or a test dashboard title.
 
-Ghi kỳ vọng trước khi sửa: sẽ tìm loại event nào, tài nguyên nào và thuộc tính nào cần thấy khác trong diff. Việc này giúp tránh chỉ tìm những gì xác nhận giả thuyết sau khi đã xem kết quả.
+Write expectations before editing: which event type, resource, and attribute differences should appear in diffs. This avoids confirmation bias after seeing results.
 
-### Bước 2 — Thực hiện một thay đổi có kiểm soát
+### Step 2 — Perform a Controlled Change
 
-Thay một thuộc tính của tài nguyên thử, ghi thời điểm và danh tính sử dụng. Đọc lại cấu hình ở tài nguyên để xác nhận thay đổi được lưu.
+Change one attribute on the test resource, recording timestamp and identity used. Re-read the resource config to confirm the edit persisted.
 
-Không sửa nhiều yếu tố cùng lúc nếu mục tiêu là học cách đối chiếu. Với thử nghiệm về ngưỡng, giữ query, đơn vị và cửa sổ ổn định để giải thích kết quả rõ hơn.
+Do not change multiple variables at once when learning correlation. For threshold tests, keep query, units, and window stable to explain results clearly.
 
-### Bước 3 — Tìm và đọc audit event
+### Step 3 — Find and Read the Audit Event
 
-Dùng query đúng họ sự kiện, chọn time range rồi lọc tài nguyên bằng ID/facet. Mở event, ghi ID/thời gian/actor và xem diff khi có.
+Use a query for the right event family, set time range, then filter resource by ID/facet. Open the event, record ID/time/actor, and inspect diff if available.
 
-Tìm thêm một lần đọc tài nguyên nếu cần để phân biệt usage request với thay đổi. Giải thích vì sao query GET không thể thay query modified trong câu hỏi ban đầu.
+Also locate a resource read if needed to distinguish usage requests from edits. Explain why GET queries cannot replace `modified` queries for the initial question.
 
-### Bước 4 — Đối chiếu trạng thái và nguồn cấu hình
+### Step 4 — Cross-Check State and Config Source
 
-So sánh event với trạng thái tài nguyên sau thay đổi. Nếu tài nguyên do automation quản lý, xác định nguồn cấu hình và cách nó có thể cập nhật lại tài nguyên.
+Compare the event with post-change resource state. If automation manages the resource, identify the config source and how it could overwrite the resource.
 
-Khôi phục giá trị thử theo quy trình của môi trường thực hành rồi kiểm tra event và cấu hình hiệu lực lần nữa. Ghi đây là một thay đổi mới; không giả định khôi phục sẽ làm lịch sử thay đổi trước đó biến mất.
+Restore the test value per practice environment procedures, then re-check events and effective config. Note this as a new change; do not assume reverting erases earlier change history.
 
-### Bước 5 — Thiết kế cảnh báo và hồ sơ bàn giao
+### Step 5 — Design Alert and Handover Record
 
-Soạn query/điều kiện cho một thay đổi quan trọng trong phạm vi thử, xác minh query khớp đúng event và chọn người nhận thử phù hợp. Không cần gửi thông báo ra bên ngoài để hoàn tất phần thiết kế.
+Draft a query/condition for a critical change in test scope, confirm the query matches the right event, and pick an appropriate test recipient. There is no need to send external notifications to finish the design.
 
-Hồ sơ kết thúc phải cho người khác tái hiện được phép tìm, đọc được thuộc tính đã đổi và hiểu tác động nào đã được kiểm chứng. Phân biệt rõ bằng chứng cấu hình, bằng chứng runtime và phần còn cần điều tra.
+Final records must let others reproduce the search, read changed attributes, and understand which impacts were verified. Clearly separate configuration evidence, runtime evidence, and items still needing investigation.
 
-Với `checkout-api`, một cuộc kiểm tra đạt mục tiêu khi nhóm biết monitor nào đổi, đổi thuộc tính gì, danh tính/automation nào liên quan và hành vi cảnh báo sau khắc phục ra sao. Audit Trail cung cấp mốc truy vết; việc đối chiếu đúng tài nguyên, thời gian và tín hiệu vận hành làm những mốc đó trở thành bằng chứng hữu ích.
+For `checkout-api`, an inspection achieves its goal when the team knows which monitor changed, which attributes changed, which identity/automation was involved, and how alerting behaves after remediation. Audit Trail provides the traceability checkpoints; correlating exact resources, timestamps, and operational signals turns those checkpoints into actionable evidence.

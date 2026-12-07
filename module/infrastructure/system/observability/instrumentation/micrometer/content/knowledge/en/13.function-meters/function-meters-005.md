@@ -1,31 +1,31 @@
-# Phân biệt đọc số tích lũy có sẵn với gọi increment hoặc record trực tiếp
+# Distinguishing Between Reading Existing Cumulative Counts and Calling increment or record Directly
 
-Không phải ứng dụng nào cũng cần tự gọi `increment()` hoặc `record(...)` mỗi khi có sự kiện. Một số thư viện và thành phần đã duy trì số liệu tích lũy của chúng, chẳng hạn tổng số lần cache được truy cập hoặc tổng thời gian xử lý đã hoàn tất. Nếu có thể đọc các giá trị tích lũy đó, Micrometer cung cấp Function meter để lấy số liệu từ một hàm thay vì cập nhật meter bằng từng sự kiện.
+Not every application needs to call `increment()` or `record(...)` itself whenever an event occurs. Some libraries and components already maintain their own cumulative metrics, such as total cache accesses or total completed processing time. When those cumulative values can be read, Micrometer provides Function meters to retrieve metrics from a function instead of updating the meter on every event.
 
-`FunctionCounter` đọc một giá trị đếm tích lũy, còn `FunctionTimer` đọc số lần thực hiện và tổng thời gian tích lũy. Registry gọi các hàm này khi cần quan sát meter. Khác với `Counter` và `Timer` chủ động, mã instrumentation không gọi `increment()` hoặc `record(...)` cho từng sự kiện; nó cung cấp một nguồn dữ liệu đã được cập nhật ở nơi khác.
+`FunctionCounter` reads a cumulative count value, while `FunctionTimer` reads the execution count and cumulative total time. The registry invokes these functions when it needs to observe the meter. Unlike active `Counter` and `Timer` meters, instrumentation code does not call `increment()` or `record(...)` for each event; instead, it supplies a data source that is updated elsewhere.
 
-Điểm quyết định là giá trị nguồn phải có ngữ nghĩa tích lũy và đơn điệu. Nếu nguồn giảm về 0, thay đổi theo trạng thái hiện tại hoặc bị reset trong khi meter vẫn được xuất, backend có thể diễn giải sai tốc độ và tổng số.
+The deciding point is that the source value must have cumulative and monotonic semantics. If the source drops to 0, fluctuates with current state, or gets reset while the meter is still being exported, the backend may misinterpret rates and totals.
 
-## Hai cách ghi nhận số liệu
+## Two ways to record metrics
 
-Micrometer có thể nhận số đo theo hai cách:
+Micrometer can receive measurements in two ways:
 
-1. **Cập nhật trực tiếp:** ứng dụng gọi `Counter.increment()` hoặc `Timer.record(...)` đúng lúc sự kiện xảy ra. Meter tự tích lũy các lần cập nhật.
-2. **Đọc số tích lũy:** ứng dụng đăng ký `FunctionCounter` hoặc `FunctionTimer` với một đối tượng và hàm đọc giá trị mà đối tượng đó đã tích lũy. Registry lấy giá trị hiện tại khi quan sát meter.
+1. **Direct updates:** the application calls `Counter.increment()` or `Timer.record(...)` right when an event happens. The meter accumulates the updates itself.
+2. **Reading cumulative values:** the application registers a `FunctionCounter` or `FunctionTimer` with an object and functions that read values already accumulated by that object. The registry retrieves the current value when observing the meter.
 
-| Nhu cầu | Meter chủ động | Function meter |
+| Need | Active meter | Function meter |
 |---|---|---|
-| Đếm sự kiện | `Counter.increment()` | `FunctionCounter` đọc tổng số đã tích lũy |
-| Đo số lần và tổng thời gian | `Timer.record(...)` | `FunctionTimer` đọc count và total time đã tích lũy |
-| Ai cập nhật dữ liệu? | Mã instrumentation cập nhật meter | Thành phần sở hữu trạng thái cập nhật dữ liệu; Micrometer chỉ đọc |
-| Khi nào số liệu được lấy? | Khi sự kiện gọi API ghi nhận | Khi registry hoặc backend quan sát meter |
-| Có thể ghi nhận từng observation để tạo phân phối? | `Timer` hỗ trợ histogram/percentile theo cấu hình | FunctionTimer chỉ cung cấp count và total time, không tái tạo các observation riêng lẻ |
+| Count events | `Counter.increment()` | `FunctionCounter` reads the already-accumulated total |
+| Measure count and total time | `Timer.record(...)` | `FunctionTimer` reads the already-accumulated count and total time |
+| Who updates the data? | Instrumentation code updates the meter | The state-owning component updates the data; Micrometer only reads |
+| When is the metric retrieved? | When the event calls the recording API | When the registry or backend observes the meter |
+| Can record individual observations to build distributions? | `Timer` supports configurable histograms/percentiles | FunctionTimer only provides count and total time and cannot reconstruct individual observations |
 
-Hãy dùng meter chủ động khi ứng dụng kiểm soát điểm xảy ra sự kiện và cần ghi nhận từng lần. Function meter phù hợp khi một thư viện đã duy trì số tích lũy đáng tin cậy và cung cấp API đọc chúng.
+Use active meters when the application controls where events occur and needs to record each occurrence. Function meters are suitable when a library already maintains reliable cumulative values and exposes an API to read them.
 
-## FunctionCounter đọc một counter tích lũy
+## FunctionCounter reads a cumulative counter
 
-`FunctionCounter` lấy một hàm trả về số lượng tích lũy từ một đối tượng. Ví dụ, một bộ đếm cache nội bộ đã duy trì tổng số lần hit bằng `LongAdder`:
+`FunctionCounter` takes a function that returns a cumulative count from an object. For example, an internal cache counter already tracks total hits using `LongAdder`:
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -43,7 +43,7 @@ public class CacheStatistics {
 }
 ```
 
-Đăng ký nguồn tích lũy đó với Micrometer:
+Register that cumulative source with Micrometer:
 
 ```java
 import io.micrometer.core.instrument.FunctionCounter;
@@ -55,21 +55,21 @@ public class CacheMetrics {
                         "cache.hits",
                         statistics,
                         CacheStatistics::hitCount)
-                .description("Tổng số lần cache hit")
+                .description("Total number of cache hits")
                 .register(registry);
     }
 }
 ```
 
-Trong ví dụ, `CacheStatistics` là nơi duy nhất cập nhật số hit. `FunctionCounter` chỉ đọc `hitCount()` khi registry quan sát meter. Không gọi thêm `registry.counter("cache.hits").increment()` cho cùng các hit đó, vì như vậy sẽ tạo một nguồn đếm thứ hai và dễ dẫn đến số liệu không nhất quán hoặc đếm trùng.
+In this example, `CacheStatistics` is the only place updating the hit count. `FunctionCounter` merely reads `hitCount()` when the registry observes the meter. Do not also call `registry.counter("cache.hits").increment()` for those same hits, because doing so creates a second counting source and easily leads to inconsistent metrics or double counting.
 
-Giá trị trả về của hàm phải là tổng tích lũy không giảm trong vòng đời của meter. `LongAdder.sum()` phù hợp nếu chỉ tăng và không gọi `reset()`. Không dùng số lượng entry cache hiện tại, số request đang hoạt động hoặc độ dài hàng đợi làm FunctionCounter; các đại lượng có thể tăng và giảm đó phù hợp với `Gauge`.
+The function's return value must be a cumulative total that does not decrease over the meter's lifecycle. `LongAdder.sum()` is suitable if it only increments and `reset()` is never called. Do not use the current number of cache entries, active requests, or queue length as a FunctionCounter; those quantities can both increase and decrease and belong in a `Gauge`.
 
-Hàm đọc cần nhanh, không có side effect và an toàn khi được gọi đồng thời. Không thực hiện I/O, truy vấn database hoặc tăng bộ đếm bên trong hàm đọc. Registry có thể lấy số đo nhiều lần trong suốt vòng đời ứng dụng; getter chỉ nên trả về trạng thái tích lũy đã có.
+The reader function must be fast, free of side effects, and safe under concurrent calls. Do not perform I/O, query a database, or increment a counter inside the reader function. The registry may sample the measurement repeatedly throughout the application's lifetime; the getter should only return existing cumulative state.
 
-## FunctionTimer đọc count và total time có sẵn
+## FunctionTimer reads existing count and total time
 
-Một số thư viện đã lưu tổng số lần hoàn tất và tổng thời gian thực hiện. Nếu hai giá trị này được duy trì trong cùng một đối tượng, có thể đăng ký `FunctionTimer`:
+Some libraries already store the total number of completions and total execution time. If both values are maintained on the same object, a `FunctionTimer` can be registered:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -81,7 +81,7 @@ public class JobStatistics {
 
     public void recordCompletion(long elapsedNanos) {
         if (elapsedNanos < 0) {
-            throw new IllegalArgumentException("Thời lượng không được âm");
+            throw new IllegalArgumentException("Duration must not be negative");
         }
         completed.increment();
         totalNanos.add(elapsedNanos);
@@ -97,7 +97,7 @@ public class JobStatistics {
 }
 ```
 
-Đăng ký FunctionTimer với đơn vị của hàm tổng thời gian:
+Register the FunctionTimer with the unit of the total time function:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -113,32 +113,32 @@ public class JobMetrics {
                         JobStatistics::completedCount,
                         JobStatistics::totalTimeNanos,
                         TimeUnit.NANOSECONDS)
-                .description("Số lần hoàn tất và tổng thời gian thực thi job")
+                .description("Job completion count and total execution time")
                 .register(registry);
     }
 }
 ```
 
-`FunctionTimer` đọc hai đại lượng: số lần hoàn tất và tổng thời gian hoàn tất. `TimeUnit.NANOSECONDS` cho Micrometer biết giá trị do `totalTimeNanos()` trả về đang dùng đơn vị nanosecond để chuyển đổi phù hợp khi xuất dữ liệu. Hàm count phải trả về số lần tích lũy; hàm total time phải trả về tổng thời gian tích lũy theo đơn vị đã khai báo.
+`FunctionTimer` reads two quantities: completion count and total completion time. `TimeUnit.NANOSECONDS` tells Micrometer that the value returned by `totalTimeNanos()` is in nanoseconds so it can convert appropriately when exporting data. The count function must return the cumulative count; the total time function must return the cumulative total time in the declared unit.
 
-Hai giá trị này cần phản ánh cùng một tập sự kiện. Ví dụ chỉ tăng `completed` khi một job hoàn tất và cộng đúng thời lượng của chính lần hoàn tất đó vào `totalNanos`. Nếu count tính cả job thất bại nhưng total time chỉ tính job thành công, mean suy ra từ total/count sẽ không còn mô tả đúng một tập quan sát.
+Both values must reflect the same set of events. For instance, only increment `completed` when a job completes and add the exact duration of that same completion to `totalNanos`. If count includes failed jobs while total time only includes successful jobs, the mean derived from total/count will no longer describe a coherent set of observations.
 
-Khi nhiều luồng cập nhật đồng thời, hai hàm đọc có thể được gọi ở hai thời điểm rất gần nhau. Một lần scrape có thể nhìn thấy count vừa tăng nhưng total time chưa được cập nhật, hoặc ngược lại, tùy thứ tự cập nhật nguồn. Sai khác ngắn hạn này thường được chấp nhận với metric vận hành; nếu cần một snapshot nhất quán tuyệt đối, nguồn dữ liệu phải cung cấp cơ chế snapshot đồng bộ và việc đọc count cùng total phải dựa trên cùng snapshot đó.
+When multiple threads update concurrently, the two reader functions may be invoked at two very close instants. A scrape might see count just incremented while total time has not yet been updated, or vice versa, depending on the source update order. This brief discrepancy is usually acceptable for operational metrics; if an absolutely consistent snapshot is required, the data source must provide a synchronized snapshot mechanism and reading both count and total must use that same snapshot.
 
-## Backend suy ra tốc độ và thời gian trung bình
+## Backends derive rate and mean duration
 
-Function meter không phát một sự kiện mới mỗi khi hàm đọc được gọi. Nó cung cấp giá trị tích lũy hiện tại để backend lưu thành chuỗi thời gian. Từ các điểm lấy mẫu theo thời gian, backend có thể tính tốc độ tăng hoặc mức thay đổi trong một cửa sổ.
+A function meter does not emit a new event every time its reader function is called. It provides the current cumulative value for the backend to store as a time series. From sampled points over time, the backend can compute growth rate or change over a window.
 
-Với FunctionCounter, nếu tổng hit lần lượt là 1.000, 1.050 và 1.130 ở các lần scrape, backend có thể suy ra số hit mỗi giây trong các khoảng tương ứng. Khi ứng dụng khởi động lại và counter nguồn quay về 0, backend có thể xử lý reset nếu metric được biểu diễn đúng là counter.
+With FunctionCounter, if total hits are 1,000, 1,050, and 1,130 across consecutive scrapes, the backend can derive hits per second over the respective intervals. When the application restarts and the source counter returns to 0, the backend can handle the reset if the metric is properly represented as a counter.
 
-Với FunctionTimer, backend có thể lấy tốc độ tăng của count và total time. Thời gian trung bình trong một cửa sổ được suy ra bằng:
+With FunctionTimer, the backend can compute the rate of increase of count and total time. Mean duration over a window is derived as:
 
 \[
 \text{mean duration} =
 \frac{\text{rate of total time}}{\text{rate of count}}
 \]
 
-Ví dụ PromQL minh họa khi registry xuất timer theo quy ước Prometheus:
+Illustrative PromQL example when the registry exports the timer following Prometheus conventions:
 
 ```promql
 sum by (service) (
@@ -150,56 +150,56 @@ sum by (service) (
 )
 ```
 
-Tên metric cụ thể phụ thuộc tên meter và quy tắc chuẩn hóa của registry. Truy vấn chia tốc độ tăng tổng thời gian cho tốc độ tăng số lần hoàn tất trong cùng cửa sổ, tạo ra thời gian trung bình mỗi lần hoàn tất. Cần xử lý trường hợp count không tăng trong cửa sổ để tránh diễn giải phép chia không xác định.
+Exact metric names depend on the meter name and the registry's normalization rules. The query divides the rate of total time increase by the rate of completion count increase over the same window, yielding the average duration per completion. Handle the case where count does not increase within the window to avoid interpreting an undefined division.
 
-## Không dùng FunctionCounter cho giá trị tức thời
+## Do not use FunctionCounter for instantaneous values
 
-FunctionCounter mang ngữ nghĩa counter tích lũy, do đó giá trị nguồn không được giảm. Những số liệu dưới đây không phù hợp:
+FunctionCounter carries cumulative counter semantics, so the source value must not decrease. The following metric is unsuitable:
 
 ```java
-// Sai ngữ nghĩa cho FunctionCounter: số entry có thể tăng và giảm.
+// Wrong semantics for FunctionCounter: entry count can increase and decrease.
 FunctionCounter.builder("cache.entries", cache, c -> c.size())
         .register(registry);
 ```
 
-Số entry hiện tại là trạng thái tại thời điểm đọc. Dùng `Gauge` để biểu diễn:
+The current number of entries is state at the moment of reading. Use a `Gauge` to represent it:
 
 ```java
 Gauge.builder("cache.entries", cache, c -> c.size())
         .register(registry);
 ```
 
-Tương tự, số kết nối đang mở, số tác vụ đang chờ và dung lượng hàng đợi hiện tại là các đại lượng có thể tăng hoặc giảm, nên dùng `Gauge`. Số lần request đã nhận, số lần retry đã thực hiện hoặc tổng số message đã xử lý là các đại lượng tích lũy, có thể phù hợp với Counter hoặc FunctionCounter tùy nơi sở hữu dữ liệu.
+Similarly, currently open connections, pending tasks, and current queue capacity are quantities that can increase or decrease, so use `Gauge`. Requests received, retries performed, or total messages processed are cumulative quantities, which can fit Counter or FunctionCounter depending on who owns the data.
 
-## Không reset hoặc thay thế nguồn tích lũy tùy tiện
+## Do not arbitrarily reset or replace cumulative sources
 
-Nếu nguồn của FunctionCounter bị reset về 0 trong khi meter vẫn tồn tại, chuỗi thời gian giảm đột ngột. Backend có thể hiểu đó là counter reset do tiến trình khởi động lại, mặc dù thực tế ứng dụng chỉ reset thống kê. Nếu nguồn bị thay bằng đối tượng mới, meter có thể đọc một giá trị thấp hơn trước đó hoặc không còn phản ánh cùng vòng đời.
+If a FunctionCounter's source is reset to 0 while the meter still exists, the time series drops abruptly. The backend may interpret that as a counter reset caused by a process restart, even though the application merely reset statistics. If the source is replaced with a new object, the meter might read a lower value than before or no longer reflect the same lifecycle.
 
-Các quy tắc cần giữ:
+Rules to uphold:
 
-1. Không gọi `reset()` trên bộ đếm nguồn khi meter còn được xuất.
-2. Không tái sử dụng cùng meter name và tag cho nhiều nguồn có vòng đời tích lũy khác nhau.
-3. Nếu cần bắt đầu một chu kỳ mới, thể hiện chu kỳ đó bằng một định danh có vòng đời được kiểm soát hoặc tạo metric mới theo thiết kế rõ ràng; không đưa ID ngẫu nhiên vào tag.
-4. Nếu thư viện chỉ cung cấp giá trị tức thời hoặc bộ đếm có thể reset định kỳ, chọn `Gauge` hoặc chuyển đổi sang meter chủ động phù hợp với ngữ nghĩa.
-5. Khi ứng dụng khởi động lại, hiểu rằng bộ nhớ tích lũy trong JVM có thể bắt đầu lại; backend cần tính toán counter theo từng chuỗi và xử lý reset đúng cách.
+1. Do not call `reset()` on the source counter while the meter is still being exported.
+2. Do not reuse the same meter name and tags for multiple sources with different cumulative lifecycles.
+3. If a new cycle must begin, represent that cycle with a controlled-lifecycle identifier or create a new metric under an explicit design; do not put random IDs into tags.
+4. If a library only provides instantaneous values or counters that reset periodically, choose `Gauge` or switch to an active meter suited to the semantics.
+5. When the application restarts, understand that in-memory JVM accumulators may restart; the backend must compute counters per series and handle resets properly.
 
-Không cố làm cho FunctionCounter tăng bằng cách trả về `Math.max(previous, current)` hoặc giữ một biến phụ chỉ để che reset. Cách đó tạo ra số liệu giả và có thể che giấu lỗi trong nguồn dữ liệu. Hãy sửa vòng đời nguồn hoặc chọn đúng loại meter.
+Do not try to force a FunctionCounter to increase by returning `Math.max(previous, current)` or keeping an auxiliary variable just to mask resets. That produces fabricated data and can hide bugs in the data source. Fix the source lifecycle or choose the right meter type.
 
-## Chọn giữa Counter, Timer và Function meter
+## Choosing among Counter, Timer, and Function meters
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Ứng dụng tự kiểm soát sự kiện đơn hàng được tạo | `Counter` | Gọi `increment()` đúng tại điểm sự kiện xảy ra |
-| Thư viện cache đã có tổng hit đơn điệu | `FunctionCounter` | Đọc tổng có sẵn, tránh cập nhật song song hai bộ đếm |
-| Ứng dụng cần histogram và percentile của từng lần xử lý | `Timer` | Ghi nhận mỗi observation và cấu hình phân phối |
-| Thư viện đã có count và total duration tích lũy | `FunctionTimer` | Đọc hai giá trị có sẵn để backend suy ra mean và rate |
-| Số tác vụ đang chạy hoặc kích thước cache hiện tại | `Gauge` | Giá trị có thể tăng và giảm |
+| Application controls order-created events itself | `Counter` | Call `increment()` right at the point where the event occurs |
+| Cache library already tracks monotonic total hits | `FunctionCounter` | Reads the existing total, avoiding parallel updates to two counters |
+| Application needs histograms and percentiles of each execution | `Timer` | Records every observation and configures distributions |
+| Library already maintains cumulative count and total duration | `FunctionTimer` | Reads the two existing values so the backend can derive mean and rate |
+| Running tasks or current cache size | `Gauge` | Value can increase and decrease |
 
-FunctionTimer không có dữ liệu thời lượng riêng của từng observation. Vì vậy không thể suy ra p95, p99 hoặc histogram chính xác chỉ từ count và total time. Nếu cần phân phối hoặc percentile, phải ghi nhận từng lần bằng `Timer`, hoặc dùng histogram mà nguồn dữ liệu cung cấp.
+FunctionTimer has no individual duration data for each observation. Thus it cannot accurately derive p95, p99, or histograms from count and total time alone. If distributions or percentiles are needed, record each occurrence with `Timer`, or use a histogram exposed by the data source.
 
-## Kiểm thử Function meter
+## Testing Function meters
 
-Có thể dùng `SimpleMeterRegistry` và một nguồn tích lũy nhỏ để kiểm tra meter đọc đúng giá trị:
+You can use `SimpleMeterRegistry` and a small cumulative source to verify that the meter reads values accurately:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -233,32 +233,32 @@ class FunctionCounterTest {
 }
 ```
 
-Test không gọi `increment()` trên FunctionCounter. Nó cập nhật nguồn dữ liệu rồi đọc lại meter để xác nhận FunctionCounter phản ánh giá trị tích lũy hiện tại. Với FunctionTimer, kiểm tra count và total time cùng tăng theo một lần hoàn tất, đồng thời xác nhận đơn vị thời gian được khai báo đúng.
+The test does not call `increment()` on FunctionCounter. It updates the data source and then reads the meter back to confirm that FunctionCounter reflects the current cumulative value. For FunctionTimer, verify that count and total time both increase for a completion, and verify that the time unit is declared accurately.
 
-Ngoài unit test, hãy kiểm tra dữ liệu tại exporter/backend để xác nhận metric được biểu diễn với loại counter hoặc timer phù hợp. `SimpleMeterRegistry` xác minh hành vi đọc trong JVM nhưng không chứng minh backend đã scrape đúng, xử lý reset đúng hoặc áp dụng đúng đơn vị.
+Beyond unit tests, check the data at the exporter/backend to confirm the metric is represented as the appropriate counter or timer type. `SimpleMeterRegistry` verifies reading behavior inside the JVM, but does not prove the backend scrapes properly, handles resets properly, or applies the right unit.
 
-## Lỗi thường gặp
+## Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| FunctionCounter giảm về 0 | Nguồn bị reset hoặc thay bằng đối tượng mới | Giữ nguồn tích lũy đơn điệu trong vòng đời meter |
-| Counter bị đếm gấp đôi | Vừa cập nhật meter chủ động vừa đọc cùng nguồn qua FunctionCounter | Chọn một nguồn ghi nhận duy nhất |
-| FunctionCounter luôn bằng 0 | Hàm đọc sai đối tượng hoặc nguồn chưa được cập nhật | Kiểm tra hàm đọc và nơi cập nhật dữ liệu gốc |
-| Mean của FunctionTimer sai | Count và total time đại diện cho hai tập sự kiện khác nhau hoặc sai đơn vị | Đồng bộ điều kiện cập nhật và khai báo `TimeUnit` chính xác |
-| Không có p95 hoặc p99 | FunctionTimer chỉ cung cấp count và total time | Dùng Timer hoặc histogram có dữ liệu phân phối |
-| Dùng FunctionCounter cho queue size | Giá trị queue có thể giảm | Dùng Gauge cho trạng thái hiện tại |
+| FunctionCounter drops to 0 | Source was reset or replaced with a new object | Keep a monotonic cumulative source within the meter lifecycle |
+| Counter double-counted | Updating an active meter while also reading the same source via FunctionCounter | Choose a single recording source |
+| FunctionCounter always 0 | Function reads the wrong object or source is not updated | Check the reader function and where the underlying data is updated |
+| FunctionTimer mean is wrong | Count and total time represent two different event sets or wrong unit | Align update conditions and declare `TimeUnit` accurately |
+| No p95 or p99 | FunctionTimer only provides count and total time | Use Timer or a histogram with distribution data |
+| Using FunctionCounter for queue size | Queue value can decrease | Use Gauge for current state |
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Nguồn dữ liệu đã có sẵn số tích lũy và có API đọc nhanh, an toàn khi truy cập đồng thời.
-- [ ] FunctionCounter chỉ đọc giá trị đơn điệu không giảm.
-- [ ] FunctionTimer đọc count và total time của cùng tập lần thực hiện.
-- [ ] Đơn vị của hàm total time được khai báo chính xác.
-- [ ] Meter được đăng ký một lần và không bị cập nhật trùng bằng API chủ động.
-- [ ] Không reset nguồn khi meter còn được xuất.
-- [ ] Giá trị tức thời hoặc có thể giảm được biểu diễn bằng Gauge.
-- [ ] Dùng Timer hoặc histogram riêng nếu cần percentile và phân phối.
-- [ ] Unit test xác nhận meter đọc lại số liệu nguồn chính xác.
-- [ ] Integration test xác minh exporter và backend nhận đúng kiểu metric, đơn vị và hành vi reset.
+- [ ] The data source already has cumulative values and a fast, concurrency-safe reader API.
+- [ ] FunctionCounter only reads non-decreasing monotonic values.
+- [ ] FunctionTimer reads count and total time for the same set of executions.
+- [ ] The unit of the total time function is declared accurately.
+- [ ] The meter is registered once and is not updated redundantly via active APIs.
+- [ ] The source is not reset while the meter is still being exported.
+- [ ] Instantaneous or decreasing values are represented with Gauge.
+- [ ] Use a separate Timer or histogram if percentiles and distributions are needed.
+- [ ] Unit tests confirm the meter reads source metrics accurately.
+- [ ] Integration tests verify the exporter and backend receive the right metric type, unit, and reset behavior.
 
-Function meter là cầu nối giữa dữ liệu tích lũy mà thành phần khác đã sở hữu và hệ thống quan sát Micrometer. `FunctionCounter` đọc tổng số đơn điệu; `FunctionTimer` đọc số lần và tổng thời gian. Khi chọn đúng nguồn, đúng đơn vị và đúng vòng đời, ứng dụng có thể xuất số liệu có sẵn mà không phải ghi nhận lại từng sự kiện. Khi cần cập nhật trực tiếp hoặc phân tích từng observation, hãy dùng `Counter` và `Timer` chủ động.
+Function meters serve as a bridge between cumulative data already owned by another component and the Micrometer observability system. `FunctionCounter` reads a monotonic total; `FunctionTimer` reads count and total time. When choosing the right source, right unit, and right lifecycle, an application can export existing metrics without re-instrumenting individual events. When direct updates or per-observation analysis are needed, use active `Counter` and `Timer` meters.

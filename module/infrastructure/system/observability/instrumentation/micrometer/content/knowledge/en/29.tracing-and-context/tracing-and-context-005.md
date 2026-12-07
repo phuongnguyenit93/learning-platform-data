@@ -1,22 +1,22 @@
-# Liên kết trace_id hoặc span_id với nhật ký mà vẫn giữ tag metric có giới hạn
+# Correlating trace_id or span_id with Logs While Keeping Metric Tags Bounded
 
-Khi điều tra một request phân tán, log cần mang `trace_id` và `span_id` để người vận hành có thể tìm các dòng log thuộc cùng trace hoặc cùng span. Trong khi đó, metrics cần giữ số lượng tag value hữu hạn để backend không tạo hàng triệu time series. Vì vậy, trace ID và span ID nên được ghi vào log context, thường thông qua MDC, còn metric tags chỉ chứa các chiều tổng hợp như service, operation, route template, method và outcome.
+When investigating a distributed request, logs need to carry `trace_id` and `span_id` so operators can find log lines belonging to the same trace or span. Meanwhile, metrics need to keep the number of tag values bounded so the backend does not create millions of time series. Therefore, trace ID and span ID should be recorded into the logging context, usually via MDC, while metric tags only contain aggregate dimensions such as service, operation, route template, method, and outcome.
 
-Micrometer Tracing kết nối Observation với tracer; tracing integration có thể đặt trace ID và span ID của span hiện tại vào logging context trong thời gian span nằm trong scope. Spring Boot hỗ trợ log correlation khi có Micrometer Tracing được cấu hình. Mã nghiệp vụ không cần tự thêm trace ID vào từng `Counter` hoặc `Timer`.
+Micrometer Tracing connects Observation to the tracer; tracing integration can put the current span's trace ID and span ID into the logging context while the span is in scope. Spring Boot supports log correlation when Micrometer Tracing is configured. Business code does not need to manually add trace IDs to every `Counter` or `Timer`.
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, các Counter, Gauge, Timer, DistributionSummary và tag có kiểm soát cung cấp góc nhìn tổng hợp về hoạt động service. Trace context bổ sung khả năng tìm log và lần theo một request cụ thể qua nhiều service; hai loại dữ liệu phối hợp với nhau nhưng giữ cách định danh riêng.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, Counters, Gauges, Timers, DistributionSummaries, and controlled tags provide an aggregate view of service behavior. Trace context adds the ability to find logs and follow a specific request across multiple services; the two data types complement each other while keeping their identification schemes separate.
 
-## 1. Trace ID và Span ID giúp nối log với trace
+## 1. Trace ID and Span ID Connect Logs to Traces
 
-Một trace mô tả hành trình của request qua nhiều thành phần. Trace có một `trace_id` dùng chung xuyên suốt hành trình, trong khi mỗi span có một `span_id` riêng.
+A trace describes a request's journey across multiple components. A trace has one shared `trace_id` throughout the journey, while each span has its own `span_id`.
 
-| Trường | Phạm vi | Dùng để |
+| Field | Scope | Used for |
 | --- | --- | --- |
-| `trace_id` | Toàn bộ trace qua nhiều service | Tìm tất cả span và log thuộc cùng một request phân tán. |
-| `span_id` | Một operation cụ thể trong trace | Xác định log được phát ra trong phạm vi span nào. |
-| `parent_span_id` | Quan hệ giữa span con và span cha | Hiểu operation hiện tại được gọi từ đâu trong trace. |
+| `trace_id` | Entire trace across multiple services | Finding all spans and logs belonging to the same distributed request. |
+| `span_id` | A specific operation within a trace | Identifying which span emitted a log line. |
+| `parent_span_id` | Relationship between a child span and its parent span | Understanding where the current operation was called from in the trace. |
 
-Ví dụ, một request tạo đơn hàng có thể đi qua `api-gateway`, `order-service`, `inventory-service` và `payment-service`. Các service có thể ghi cùng `trace_id`, nhưng mỗi span có `span_id` riêng. Khi log chứa cả hai ID, người vận hành có thể tìm tất cả log của request rồi phân biệt log thuộc operation nào.
+For example, an order creation request might pass through `api-gateway`, `order-service`, `inventory-service`, and `payment-service`. The services can record the same `trace_id`, while each span has its own `span_id`. When logs contain both IDs, operators can search for all logs of a request and then distinguish which logs belong to which operation.
 
 ```mermaid
 flowchart TD
@@ -28,27 +28,27 @@ flowchart TD
     D --> E
 ```
 
-`trace_id` dùng để gom log xuyên service; `span_id` giúp thu hẹp log vào một đoạn xử lý. Không nên tự sinh ID mới trong logger. Hãy lấy ID từ span hiện tại do tracer quản lý.
+`trace_id` groups logs across services; `span_id` narrows logs down to a single processing segment. Do not generate new IDs inside the logger. Obtain IDs from the current span managed by the tracer.
 
-## 2. MDC là nơi phổ biến để đưa trace context vào log
+## 2. MDC Is the Standard Place to Put Trace Context into Logs
 
-MDC (Mapped Diagnostic Context) của SLF4J cho phép gắn các cặp key-value vào logging context hiện tại. Logging backend như Logback có thể đưa các giá trị này vào mỗi dòng log.
+SLF4J's MDC (Mapped Diagnostic Context) allows attaching key-value pairs to the current logging context. Logging backends such as Logback can output these values on every log line.
 
-Với Micrometer Tracing được tích hợp đúng, tracing bridge và scope decoration có thể đồng bộ `traceId` và `spanId` của span hiện tại vào MDC. Khi scope được mở, các giá trị tương ứng có mặt trong log; khi scope đóng, context trước đó được khôi phục.
+With Micrometer Tracing properly integrated, the tracing bridge and scope decoration can synchronize the current span's `traceId` and `spanId` into MDC. When a scope opens, the corresponding values are present in logs; when the scope closes, the previous context is restored.
 
-Luồng hoạt động:
+Execution flow:
 
-1. HTTP server instrumentation nhận hoặc tạo trace context.
-2. Tracing handler tạo span cho request và đưa span vào scope hiện tại.
-3. Tracing integration cập nhật MDC với trace ID và span ID của span đó.
-4. Các lệnh `logger.info(...)`, `logger.warn(...)` hoặc `logger.error(...)` phát log có thể đọc các giá trị MDC.
-5. Khi scope đóng, MDC được khôi phục để thread không mang nhầm ID sang request tiếp theo.
+1. HTTP server instrumentation receives or creates trace context.
+2. The tracing handler creates a span for the request and puts the span into the current scope.
+3. Tracing integration updates MDC with that span's trace ID and span ID.
+4. Calls to `logger.info(...)`, `logger.warn(...)`, or `logger.error(...)` emit logs that can read those MDC values.
+5. When the scope closes, MDC is restored so the thread does not carry stale IDs into the next request.
 
-Đây là lý do nên sử dụng Observation và tracing instrumentation tích hợp của Spring thay vì tự tạo ThreadLocal chứa ID riêng.
+This is why you should use Spring's built-in Observation and tracing instrumentation rather than building a custom ThreadLocal holding IDs.
 
-## 3. Cấu hình Micrometer Tracing trong Spring Boot
+## 3. Configuring Micrometer Tracing in Spring Boot
 
-Spring Boot có thể tự cấu hình ObservationRegistry, tracing handler, bridge và exporter khi dependency tương ứng có mặt. Ví dụ với OpenTelemetry bridge và OTLP exporter:
+Spring Boot can auto-configure ObservationRegistry, tracing handlers, bridges, and exporters when the corresponding dependencies are present. Example with the OpenTelemetry bridge and OTLP exporter:
 
 ```xml
 <dependency>
@@ -65,9 +65,9 @@ Spring Boot có thể tự cấu hình ObservationRegistry, tracing handler, bri
 </dependency>
 ```
 
-Nếu hệ thống dùng Brave, chọn `micrometer-tracing-bridge-brave` cùng reporter/exporter tương ứng. Chỉ cấu hình bridge phù hợp với tracer mà ứng dụng sử dụng; để Spring Boot dependency management quản lý phiên bản tương thích.
+If the system uses Brave, choose `micrometer-tracing-bridge-brave` with the corresponding reporter/exporter. Configure only the bridge matching the tracer the application uses; let Spring Boot dependency management manage compatible versions.
 
-Đặt tên service để log và trace có thể nhận diện nguồn phát:
+Set the service name so logs and traces can identify the emitting source:
 
 ```yaml
 spring:
@@ -80,13 +80,13 @@ management:
       probability: 0.1
 ```
 
-`probability` là tỷ lệ sampling mục tiêu cho trace theo cấu hình tracing của phiên bản đang dùng. Sampling quyết định trace nào được ghi/export; nó không thay đổi quy tắc cardinality của metric tags.
+`probability` is the target sampling rate for traces per the version's tracing configuration. Sampling determines which traces are recorded/exported; it does not change the cardinality rules for metric tags.
 
-Endpoint OTLP, TLS, authentication và batch exporter cần được cấu hình theo backend. Việc log correlation trong ứng dụng không chứng minh span đã export thành công; cần kiểm tra riêng pipeline tracing.
+OTLP endpoints, TLS, authentication, and batch exporter settings must be configured per backend. Log correlation working inside the application does not prove spans are exported successfully; verify the tracing pipeline separately.
 
-## 4. Đưa trace_id và span_id vào logging pattern
+## 4. Putting trace_id and span_id into the Logging Pattern
 
-Với Spring Boot và logging backend hỗ trợ MDC, có thể tùy chỉnh phần correlation trong pattern:
+With Spring Boot and a logging backend supporting MDC, you can customize the correlation part of the pattern:
 
 ```yaml
 logging:
@@ -94,31 +94,31 @@ logging:
     correlation: "[${spring.application.name:},%X{traceId:-},%X{spanId:-}] "
 ```
 
-Trong Logback pattern, `%X{traceId:-}` đọc MDC key `traceId`, còn `%X{spanId:-}` đọc MDC key `spanId`. Dấu `-` là giá trị thay thế khi key chưa tồn tại, ví dụ log được phát ngoài một trace đang hoạt động.
+In a Logback pattern, `%X{traceId:-}` reads the MDC key `traceId`, and `%X{spanId:-}` reads the MDC key `spanId`. The `-` is the fallback value when the key does not exist, such as for logs emitted outside an active trace.
 
-Tùy phiên bản Spring Boot và logging configuration, correlation pattern có thể được kết hợp vào console/file pattern mặc định hoặc được ghi đè bởi cấu hình `logging.pattern.console`/`logging.pattern.file`. Nếu không thấy ID trong log, hãy kiểm tra pattern cuối cùng và MDC key thực tế.
+Depending on the Spring Boot version and logging configuration, the correlation pattern may be included in the default console/file pattern or overridden by `logging.pattern.console`/`logging.pattern.file`. If IDs do not appear in logs, check the effective pattern and actual MDC keys.
 
-Một dòng log minh họa:
+An illustrative log line:
 
 ```text
 [order-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] INFO  OrderService - Order accepted
 ```
 
-Giá trị trên chỉ là ví dụ định dạng. Khi không có span hiện tại, placeholder có thể hiển thị dấu `-` thay cho ID.
+The values above are format examples only. When there is no current span, the placeholders can display `-` instead of IDs.
 
-## 5. Log correlation không yêu cầu gắn trace ID vào metric tags
+## 5. Log Correlation Does Not Require Attaching Trace IDs to Metric Tags
 
-Metrics và logs phục vụ hai mục đích khác nhau:
+Metrics and logs serve two different purposes:
 
-| Dữ liệu | Mục đích | Thuộc tính phù hợp |
+| Data | Purpose | Suitable attributes |
 | --- | --- | --- |
-| Metrics | Tổng hợp xu hướng, tỷ lệ và phân phối | `service`, `operation`, `method`, `route`, `status`, `outcome` |
-| Logs | Ghi lại sự kiện và chi tiết phục vụ điều tra | `trace_id`, `span_id`, `message`, `exception`, các trường nghiệp vụ an toàn |
-| Traces | Biểu diễn đường đi và quan hệ thời gian giữa operation | Trace ID, span ID, parent, span attributes và events |
+| Metrics | Aggregate trends, rates, and distributions | `service`, `operation`, `method`, `route`, `status`, `outcome` |
+| Logs | Record events and details for investigation | `trace_id`, `span_id`, `message`, `exception`, safe business fields |
+| Traces | Represent paths and timing relationships between operations | Trace ID, span ID, parent, span attributes, and events |
 
-Không thêm `trace_id` hoặc `span_id` làm tag cho Counter, Timer hay DistributionSummary. Mỗi request thường có trace ID riêng; nếu đưa ID đó vào metric label, mỗi request có thể tạo một time series mới. Số series sẽ tăng theo lưu lượng và thời gian chạy, làm tăng bộ nhớ, chi phí ingest và tải truy vấn.
+Do not add `trace_id` or `span_id` as tags on a Counter, Timer, or DistributionSummary. Each request normally has its own trace ID; putting that ID in a metric label can create a new time series for every request. The number of series will grow with traffic and uptime, increasing memory, ingestion cost, and query load.
 
-Ví dụ metric phù hợp:
+Appropriate metric example:
 
 ```java
 Timer.builder("shop.order.process")
@@ -127,20 +127,20 @@ Timer.builder("shop.order.process")
         .register(registry);
 ```
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```java
-// Không đưa trace ID động vào meter tags.
+// Do not put dynamic trace IDs into meter tags.
 Timer.builder("shop.order.process")
         .tag("trace_id", currentTraceId)
         .register(registry);
 ```
 
-Metric nên dùng tag value từ tập hữu hạn. Nếu cần nhảy từ metric sample đến một trace cụ thể, hãy dùng exemplar khi registry/backend hỗ trợ hoặc dùng log correlation; không biến trace ID thành metric label.
+Metrics should use tag values from a finite set. If you need to jump from a metric sample to a specific trace, use exemplars when supported by the registry/backend or use log correlation; do not turn trace IDs into metric labels.
 
-## 6. Dùng log fields có cấu trúc cho trace context
+## 6. Using Structured Log Fields for Trace Context
 
-Log dạng cấu trúc giúp hệ thống log index các trường riêng biệt thay vì phải phân tích chuỗi message. Một log event có thể chứa:
+Structured logs help logging systems index individual fields instead of parsing message strings. A log event might look like:
 
 ```json
 {
@@ -154,15 +154,15 @@ Log dạng cấu trúc giúp hệ thống log index các trường riêng biệt
 }
 ```
 
-Đây là ví dụ schema, không phải cấu hình encoder hoàn chỉnh. Với structured logging, ánh xạ MDC key `traceId` và `spanId` thành field `trace_id` và `span_id` theo convention của log backend. Nên thống nhất tên field giữa các service để truy vấn liên service không cần nhiều biến thể.
+This is a schema example, not a complete encoder configuration. With structured logging, map MDC keys `traceId` and `spanId` to fields `trace_id` and `span_id` per your log backend's conventions. Standardize field names across services so cross-service queries do not require multiple variants.
 
-Không đưa token, mật khẩu, email, thông tin thanh toán hoặc payload nhạy cảm vào log chỉ vì log có trace ID. Correlation ID giúp tìm đúng log; nó không làm cho dữ liệu nhạy cảm trở nên an toàn.
+Do not put tokens, passwords, emails, payment details, or sensitive payloads into logs just because logs have trace IDs. Correlation IDs help find the right logs; they do not make sensitive data safe.
 
-## 7. Lấy trace context hiện tại khi cần ghi log thủ công
+## 7. Reading Current Trace Context When Manual Logging Is Needed
 
-Trong phần lớn ứng dụng Spring Boot, nên để tracing integration tự cập nhật MDC theo span scope. Có một số trường hợp cần lấy trace context trực tiếp, ví dụ bổ sung trường vào log event hoặc truyền correlation metadata sang một API logging nội bộ.
+In most Spring Boot applications, let tracing integration update MDC automatically per span scope. There are cases where reading trace context directly is needed, such as adding fields to a log event or passing correlation metadata to an internal logging API.
 
-Có thể inject Micrometer `Tracer` và đọc span hiện tại:
+You can inject Micrometer `Tracer` and read the current span:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -199,15 +199,15 @@ public class OrderAuditLogger {
 }
 ```
 
-Ví dụ này đọc ID từ span hiện tại và đưa chúng vào message/structured arguments. Nó không tạo ID mới và không đăng ký metric. Trong hệ thống có MDC correlation tự động, thường không cần lặp lại ID trong message; chỉ làm vậy nếu log schema hoặc API đích yêu cầu trường tường minh.
+This example reads IDs from the current span and puts them into the message/structured arguments. It does not generate new IDs and does not register metrics. In systems with automatic MDC correlation, repeating IDs in the message is usually unnecessary; do so only if the target log schema or API requires explicit fields.
 
-Nếu `tracer.currentSpan()` trả về `null`, thao tác hiện tại không có span trong context. Không tự tạo một trace ID ngẫu nhiên để lấp chỗ trống; hãy kiểm tra propagation hoặc chấp nhận log không gắn trace.
+If `tracer.currentSpan()` returns `null`, the current operation has no span in context. Do not generate a random trace ID to fill the gap; check propagation or accept that the log has no attached trace.
 
-## 8. MDC thủ công phải khôi phục context
+## 8. Manual MDC Must Restore Context
 
-Nếu không thể dùng scope decoration tự động và phải thêm MDC thủ công, cần lưu giá trị cũ rồi khôi phục trong `finally`. MDC gắn với thread; thread pool tái sử dụng worker, vì vậy không xóa/khôi phục đúng cách có thể làm log của request sau mang trace ID của request trước.
+If automatic scope decoration cannot be used and MDC must be added manually, save the old values and restore them in `finally`. MDC is thread-bound; thread pools reuse workers, so failing to clear/restore properly can cause a subsequent request's logs to carry the previous request's trace ID.
 
-Ví dụ minh họa cho một phạm vi đồng bộ:
+Illustrative example for a synchronous scope:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -244,100 +244,100 @@ public final class ManualMdcLogging {
 }
 ```
 
-Chỉ dùng mẫu này khi integration tự động không thể đảm nhận việc cập nhật MDC. Nếu đã có tracing scope decorator, việc ghi đè và khôi phục MDC thủ công có thể gây xung đột hoặc che mất context do bridge quản lý.
+Use this pattern only when automatic integration cannot handle updating MDC. If a tracing scope decorator is already active, manually overwriting and restoring MDC can conflict with or mask bridge-managed context.
 
-Không mở MDC thủ công ở thread submit rồi kỳ vọng worker thread tự nhận được các giá trị đó. Cần context propagation qua executor hoặc mở scope tương ứng ở thread thực thi.
+Do not set MDC manually on the submitting thread and expect worker threads to pick up those values automatically. You need context propagation across the executor or to open the corresponding scope on the executing thread.
 
-## 9. Propagation trace context qua HTTP
+## 9. Propagating Trace Context Over HTTP
 
-Log correlation chỉ hữu ích xuyên service nếu các service cùng tham gia một trace. Với HTTP, tracing instrumentation dùng propagator để inject trace context vào request headers và extract ở phía nhận.
+Log correlation is only useful across services if services participate in the same trace. With HTTP, tracing instrumentation uses a propagator to inject trace context into request headers and extract it on the receiving side.
 
-W3C Trace Context thường dùng header `traceparent` và có thể có `tracestate`. Khi service A gọi service B:
+W3C Trace Context typically uses the `traceparent` header and optionally `tracestate`. When service A calls service B:
 
-1. Service A có current span.
-2. HTTP client instrumentation lấy trace context của span đó.
-3. Propagator inject context vào HTTP request.
-4. Service B extract context khi nhận request.
-5. Server instrumentation tạo span mới có quan hệ với context đã nhận.
-6. MDC của service B được cập nhật theo span hiện tại, nên log tiếp tục chứa cùng trace ID và span ID mới của service B.
+1. Service A has a current span.
+2. HTTP client instrumentation retrieves that span's trace context.
+3. The propagator injects the context into the HTTP request.
+4. Service B extracts the context upon receiving the request.
+5. Server instrumentation creates a new span linked to the received context.
+6. Service B's MDC is updated for its current span, so logs continue carrying the same trace ID and service B's new span ID.
 
-Không tự nối chuỗi `traceparent` hoặc truyền `trace_id` qua query parameter nếu tracing instrumentation đã quản lý propagation. Dùng HTTP client/server đã được instrument và cấu hình propagation format tương thích.
+Do not manually concatenate `traceparent` or pass `trace_id` via query parameters if tracing instrumentation already manages propagation. Use instrumented HTTP clients/servers and configure a compatible propagation format.
 
-## 10. Propagation qua Executor và tác vụ bất đồng bộ
+## 10. Propagating Across Executors and Asynchronous Tasks
 
-MDC và current span thường gắn với execution context của thread. Khi submit task vào executor, worker thread có thể khác thread đang xử lý request. Nếu không truyền context, log bên trong task có thể thiếu trace ID hoặc nhận context không đúng.
+MDC and the current span are typically bound to a thread's execution context. When submitting a task to an executor, the worker thread may differ from the request-handling thread. If context is not propagated, logs inside the task can lack trace IDs or see stale context.
 
-Các lựa chọn thường dùng:
+Common options:
 
-- Dùng context propagation được Spring Boot/Micrometer cấu hình cho executor.
-- Dùng `ContextPropagatingTaskDecorator` của Spring Framework khi phù hợp phiên bản để capture và restore context quanh task.
-- Với Micrometer Context Propagation, đăng ký accessor và snapshot phù hợp để truyền context qua ranh giới thực thi.
-- Với Reactor, dùng context propagation tương thích reactive pipeline thay vì giả định MDC ThreadLocal luôn có mặt trên mọi operator.
+- Use context propagation configured by Spring Boot/Micrometer for the executor.
+- Use Spring Framework's `ContextPropagatingTaskDecorator` when applicable for your version to capture and restore context around tasks.
+- With Micrometer Context Propagation, register appropriate accessors and snapshots to carry context across execution boundaries.
+- With Reactor, use reactive-pipeline-compatible context propagation instead of assuming MDC ThreadLocals are always present across every operator.
 
-Task decorator cần khôi phục context sau khi task hoàn tất. Không để trace ID trong MDC tồn tại trên worker thread sau khi task trả về pool.
+A task decorator must restore context after the task completes. Do not leave trace IDs in MDC on a worker thread after the task returns to the pool.
 
-Khi kiểm thử async logging, hãy kiểm tra cả hai trường hợp: task có trace context được truyền đúng và task chạy ngoài trace không vô tình kế thừa ID của request trước.
+When testing async logging, test both cases: a task with trace context propagated accurately, and a task running without a trace not accidentally inheriting the previous request's ID.
 
-## 11. Giữ metric tags có cardinality thấp
+## 11. Keeping Metric Tags Low-Cardinality
 
-Một metric time series thường được định danh bởi metric name và tổ hợp tag/label. Nếu thêm `trace_id` hoặc `span_id`, mỗi request hoặc mỗi operation có thể tạo một series mới. Hãy dùng các chiều phân loại ổn định:
+A metric time series is typically identified by metric name and a combination of tags/labels. Adding `trace_id` or `span_id` can create a new series per request or operation. Use stable classification dimensions:
 
-| Tag phù hợp | Tập giá trị ví dụ | Vì sao phù hợp |
+| Suitable tag | Example value set | Why suitable |
 | --- | --- | --- |
-| `service` | `order-service`, `payment-service` | Số service hữu hạn trong hệ thống. |
-| `operation` | `create-order`, `authorize-payment` | Tên operation ổn định. |
-| `method` | `GET`, `POST`, `PUT` | Tập HTTP method nhỏ. |
-| `route` | `/orders`, `/orders/{id}` | Dùng URI template thay vì URL có ID. |
-| `outcome` | `success`, `error`, `rejected` | Tập kết quả được quy ước. |
-| `status` | Nhóm hoặc mã status có giới hạn | Không dùng response message tự do. |
+| `service` | `order-service`, `payment-service` | Finite number of services in the system. |
+| `operation` | `create-order`, `authorize-payment` | Stable operation names. |
+| `method` | `GET`, `POST`, `PUT` | Small set of HTTP methods. |
+| `route` | `/orders`, `/orders/{id}` | Use URI templates rather than URLs containing IDs. |
+| `outcome` | `success`, `error`, `rejected` | Standardized finite set of outcomes. |
+| `status` | Bounded status codes or classes | Do not use free-form response messages. |
 
-Tránh các tag sau:
+Avoid the following tags:
 
 - `trace_id`, `span_id`, `request_id`;
 - `user_id`, `customer_id`, `order_id`;
-- URL đầy đủ có path variable hoặc query string;
-- email, exception message hoặc dữ liệu tự do.
+- full URLs with path variables or query strings;
+- emails, exception messages, or free-form data.
 
-Nếu cần biết trace nào gây ra spike latency, hãy mở log hoặc trace liên quan. Metrics cho biết nhóm operation có vấn đề; trace cho biết một lần thực thi cụ thể.
+If you need to know which trace caused a latency spike, open the related logs or traces. Metrics tell you which operation group has a problem; traces tell you about a specific execution.
 
-## 12. Dùng exemplars khi metrics backend hỗ trợ
+## 12. Using Exemplars When Supported by the Metrics Backend
 
-Một số metrics backend hỗ trợ exemplar: sample metrics có thể mang một tham chiếu đến trace context mà không biến trace ID thành metric label. Khi có hỗ trợ end-to-end từ registry, exporter và backend, exemplar tạo liên kết từ một điểm trên histogram/counter đến trace tương ứng.
+Some metrics backends support exemplars: metric samples can carry a reference to a trace context without turning trace IDs into metric labels. With end-to-end support across the registry, exporter, and backend, exemplars create a link from a point on a histogram/counter to its corresponding trace.
 
-Exemplar là tùy chọn và phụ thuộc registry/backend, cấu hình sampling cũng như cách trace context được cung cấp. Không giả định mọi Micrometer registry đều export exemplar hoặc mọi dashboard đều có nút mở trace. Nếu stack chưa hỗ trợ, log correlation với `trace_id` và `span_id` vẫn là cách liên kết hữu ích.
+Exemplars are optional and depend on the registry/backend, sampling configuration, and how trace context is supplied. Do not assume every Micrometer registry exports exemplars or every dashboard has a button to open traces. If the stack does not yet support them, log correlation with `trace_id` and `span_id` remains an effective way to link signals.
 
-Không tự mô phỏng exemplar bằng cách thêm trace ID thành tag. Cách đó làm cardinality tăng và phá vỡ mục tiêu tổng hợp của metrics.
+Do not simulate exemplars by adding trace IDs as tags. That increases cardinality and defeats the aggregation purpose of metrics.
 
-## 13. Truy vấn log theo trace_id hoặc span_id
+## 13. Querying Logs by trace_id or span_id
 
-Khi log được lưu dưới dạng field có cấu trúc, truy vấn theo trace ID có thể lấy log xuyên service. Ví dụ cú pháp truy vấn phụ thuộc hệ thống log, nhưng ý tưởng là:
+When logs are stored with structured fields, querying by trace ID retrieves logs across services. Query syntax varies by logging system, but the idea is:
 
 ```text
 trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
 ```
 
-Để giới hạn vào một span:
+To narrow down to one span:
 
 ```text
 trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
 AND span_id = "00f067aa0ba902b7"
 ```
 
-Trong một số hệ thống, field có thể tên `traceId`/`spanId` thay vì `trace_id`/`span_id`. Hãy chuẩn hóa schema khi ingest để truy vấn không cần biết mỗi service dùng tên MDC nào.
+In some systems, fields may be named `traceId`/`spanId` instead of `trace_id`/`span_id`. Normalize the schema at ingestion so queries do not need to know which MDC names each service uses.
 
-Quy trình điều tra thường là:
+A typical investigation workflow is:
 
-1. Tìm metric có latency hoặc error rate bất thường theo `service`, `route` và `outcome`.
-2. Chọn một log mẫu trong khoảng thời gian đó.
-3. Lấy `trace_id` từ log và mở trace tương ứng.
-4. Dùng `span_id` để xác định operation phát log.
-5. So sánh duration và status giữa các span để tìm dependency chậm hoặc lỗi.
+1. Find a metric with anomalous latency or error rate by `service`, `route`, and `outcome`.
+2. Pick a sample log within that time window.
+3. Copy `trace_id` from the log and open the corresponding trace.
+4. Use `span_id` to identify which operation emitted the log.
+5. Compare durations and statuses across spans to locate a slow or failing dependency.
 
-## 14. Kiểm thử log correlation
+## 14. Testing Log Correlation
 
-Kiểm thử nên xác minh MDC được cập nhật khi span nằm trong scope và được khôi phục sau khi scope đóng. Với bridge cụ thể, cách tạo tracer và test exporter khác nhau; có thể dùng test span handler hoặc in-memory exporter.
+Tests should verify that MDC is updated while a span is in scope and restored after the scope closes. How tracers and test exporters are created depends on the specific bridge; a test span handler or in-memory exporter can be used.
 
-Một kiểm tra đơn giản trong code có span hiện tại:
+A simple check in code that has a current span:
 
 ```java
 Span span = tracer.currentSpan();
@@ -346,7 +346,7 @@ assertThat(span.context().traceId()).isNotBlank();
 assertThat(span.context().spanId()).isNotBlank();
 ```
 
-Để kiểm tra MDC, có thể xác minh key trong lúc scope đang mở:
+To test MDC, verify the keys while the scope is open:
 
 ```java
 try (Tracer.SpanInScope scope = tracer.withSpan(span)) {
@@ -355,37 +355,37 @@ try (Tracer.SpanInScope scope = tracer.withSpan(span)) {
 }
 ```
 
-Assertion trên chỉ đúng khi tracing bridge/configuration có MDC scope decoration. Nếu ứng dụng dùng cấu hình khác, hãy kiểm tra logging integration thực tế thay vì mặc định mọi tracer đều tự ghi MDC.
+The assertions above only hold when the tracing bridge/configuration includes MDC scope decoration. If the application uses a different configuration, test the actual logging integration rather than assuming every tracer populates MDC automatically.
 
-Sau khi đóng scope, xác minh MDC trở lại trạng thái trước đó. Với executor, gửi hai task lần lượt: task thứ nhất chạy trong trace A, task thứ hai không có trace; task thứ hai không được nhìn thấy trace ID của task thứ nhất.
+After closing the scope, verify MDC returns to its previous state. With an executor, submit two tasks sequentially: the first runs within trace A, the second has no trace; the second task must not see the first task's trace ID.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Đưa `trace_id` vào metric tag:** mỗi request có thể tạo series riêng và làm cardinality tăng mạnh.
-- **Tự sinh trace ID trong logger:** ID không liên kết với trace backend.
-- **Không có tracing bridge hoặc handler:** Observation không tạo span và MDC không có correlation ID.
-- **Có span nhưng thiếu exporter:** log có ID nhưng trace không xuất hiện trong backend.
-- **Logging pattern không đọc MDC:** trace ID có trong context nhưng không hiển thị trên dòng log.
-- **Tên MDC key không khớp:** pattern đọc `trace_id` trong khi bridge ghi `traceId`, hoặc ngược lại.
-- **MDC không được khôi phục:** thread pool tái sử dụng worker và log request sau mang ID cũ.
-- **Không propagation qua executor/reactive boundary:** log trong tác vụ async thiếu hoặc sai trace context.
-- **Tự truyền trace ID qua URL hoặc payload:** làm rò rỉ thông tin và tạo propagation không tương thích.
-- **Đưa dữ liệu nhạy cảm vào span/log fields:** correlation không thay thế chính sách bảo vệ dữ liệu.
-- **Kỳ vọng exemplar luôn có:** tính năng cần registry, exporter và backend hỗ trợ đồng bộ.
+- **Putting `trace_id` in metric tags:** each request can create a separate series and cause cardinality to surge.
+- **Generating trace IDs manually in the logger:** IDs do not link to the trace backend.
+- **Missing tracing bridge or handler:** Observations do not create spans and MDC lacks correlation IDs.
+- **Spans exist but exporter is missing:** logs have IDs, yet traces do not appear in the backend.
+- **Logging pattern does not read MDC:** trace IDs are in context but not printed on log lines.
+- **Mismatched MDC key names:** pattern reads `trace_id` while the bridge writes `traceId`, or vice versa.
+- **MDC not restored:** thread pool reuses a worker and the next request's logs carry old IDs.
+- **Not propagating across executor/reactive boundaries:** logs inside async tasks have missing or wrong trace context.
+- **Passing trace IDs manually in URLs or payloads:** leaks information and creates incompatible propagation.
+- **Putting sensitive data into span/log fields:** correlation does not replace data protection policies.
+- **Expecting exemplars to always exist:** the feature requires aligned support from the registry, exporter, and backend.
 
-## 16. Checklist triển khai log-trace correlation
+## 16. Log-Trace Correlation Implementation Checklist
 
-- [ ] Cấu hình Micrometer Tracing bridge và exporter phù hợp.
-- [ ] Xác nhận tracing handler và ObservationRegistry được Spring Boot cấu hình.
-- [ ] Dùng `spring.application.name` ổn định để nhận diện service.
-- [ ] Đưa `traceId` và `spanId` từ MDC vào logging pattern hoặc structured log fields.
-- [ ] Xác minh MDC key đúng với bridge và logging backend đang dùng.
-- [ ] Giữ `trace_id`/`span_id` trong log và trace context, không dùng làm metric tags.
-- [ ] Dùng metric tags có tập giá trị hữu hạn như service, operation, route template và outcome.
-- [ ] Để HTTP instrumentation inject/extract trace context qua header.
-- [ ] Cấu hình context propagation qua executor và reactive boundary.
-- [ ] Khôi phục MDC khi scope/task kết thúc.
-- [ ] Kiểm thử log trong span, sau khi đóng scope và trên worker thread tái sử dụng.
-- [ ] Dùng exemplar nếu toàn bộ metrics stack hỗ trợ; không mô phỏng bằng tag động.
+- [ ] Configure the appropriate Micrometer Tracing bridge and exporter.
+- [ ] Confirm the tracing handler and ObservationRegistry are configured by Spring Boot.
+- [ ] Use a stable `spring.application.name` to identify the service.
+- [ ] Include `traceId` and `spanId` from MDC in the logging pattern or structured log fields.
+- [ ] Verify MDC keys match the bridge and logging backend in use.
+- [ ] Keep `trace_id`/`span_id` in logs and trace context, not as metric tags.
+- [ ] Use metric tags with finite value sets such as service, operation, route template, and outcome.
+- [ ] Let HTTP instrumentation inject/extract trace context via headers.
+- [ ] Configure context propagation across executor and reactive boundaries.
+- [ ] Restore MDC when scopes/tasks finish.
+- [ ] Test logs inside spans, after closing scopes, and on reused worker threads.
+- [ ] Use exemplars if the entire metrics stack supports them; do not simulate them with dynamic tags.
 
-Log correlation và metrics cardinality cần được thiết kế ở hai lớp khác nhau. `trace_id` và `span_id` là định danh có giá trị riêng cho từng trace/span, phù hợp để tìm log và mở trace. Metric tags cần các giá trị ổn định để tổng hợp xu hướng. Hãy để Micrometer Tracing quản lý span context và MDC, cấu hình logging pattern hoặc structured fields để hiển thị ID, rồi dùng log/trace hoặc exemplar để đi từ một vấn đề tổng hợp đến lần thực thi cụ thể mà không làm metric series tăng theo từng request.
+Log correlation and metric cardinality must be designed at two separate layers. `trace_id` and `span_id` are identifiers with distinct values per trace/span, suited for finding logs and opening traces. Metric tags need stable values for aggregating trends. Let Micrometer Tracing manage span context and MDC, configure logging patterns or structured fields to surface the IDs, and use logs/traces or exemplars to move from an aggregate issue to a specific execution without increasing metric series per request.

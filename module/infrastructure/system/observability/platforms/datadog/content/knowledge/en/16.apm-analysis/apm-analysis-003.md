@@ -1,75 +1,75 @@
-# Đọc flame graph, waterfall và cây span
+# Reading Flame Graphs, Waterfalls, and Span Trees
 
-Khi mở một trace trong Datadog APM, bạn đang xem một lần thực hiện cụ thể của hệ thống. Các thanh thời gian và quan hệ span giúp trả lời request đã đi qua đâu, những bước nào chạy song song và phần nào cần điều tra tiếp.
+When you open a trace in Datadog APM, you are viewing a single concrete execution of the system. The timing bars and span relationships help answer where the request went, which steps ran in parallel, and what needs further investigation.
 
-Ba góc nhìn bổ sung cho nhau:
+Three complementary views:
 
-- **Flame graph của trace** giúp nhìn cấu trúc lồng nhau cùng thời gian.
-- **Waterfall** giúp so sánh thời điểm bắt đầu, kết thúc và mức chồng lấn.
-- **Cây span** giúp đọc quan hệ parent-child, không nhầm thứ tự hiển thị với quan hệ nhân quả.
+- **Trace flame graph** helps visualize nested structure alongside time.
+- **Waterfall** helps compare start times, end times, and overlaps.
+- **Span tree** helps read parent-child relationships without confusing display order for causality.
 
-Bài dùng một trace checkout giả định để thực hành. Các ID, duration, service và timeline bên dưới là dữ liệu minh họa, không phải trace đã thu thập từ Datadog.
+This lesson uses a hypothetical checkout trace for practice. The IDs, durations, services, and timeline below are illustrative data, not a trace collected from Datadog.
 
-## 1. Bắt đầu bằng phạm vi của trace
+## 1. Start with the trace's scope
 
-Trước khi tìm thanh rộng nhất, đọc thông tin bối cảnh:
+Before looking for the widest bar, read the contextual details:
 
 ```text
-Đây là môi trường nào?
-Service và resource của operation đầu vào là gì?
-Phiên bản ứng dụng nào?
-Trace bắt đầu lúc nào?
-Kết quả request ra sao?
-Đang có những dấu hiệu thiếu dữ liệu nào?
+What environment is this?
+What are the service and resource of the entry operation?
+Which application version is this?
+When did the trace start?
+What was the request outcome?
+What signs of missing data are present?
 ```
 
-Một trace là tập span mô tả các operation liên quan. Service định danh thành phần ứng dụng; resource thường đại diện endpoint, query hoặc job. [Tài liệu APM Terms and Concepts](https://docs.datadoghq.com/tracing/glossary/)
+A trace is a collection of spans describing related operations. A service identifies an application component; a resource typically represents an endpoint, query, or job. [APM Terms and Concepts documentation](https://docs.datadoghq.com/tracing/glossary/)
 
-Không coi mọi trace có tên service giống nhau là cùng một loại request. GET /health, POST /checkout và một background job có mục tiêu, tải và thời gian bình thường khác nhau.
+Do not treat every trace sharing the same service name as the same kind of request. `GET /health`, `POST /checkout`, and a background job have different targets, loads, and normal durations.
 
-### Một trace chưa đại diện toàn hệ thống
+### One trace does not represent the entire system
 
-Trace Explorer có các phạm vi tìm kiếm dữ liệu ingest và dữ liệu được index/retained. Chính sách thu thập và giữ dữ liệu ảnh hưởng tập trace có thể chọn để đọc. [Tài liệu Trace Explorer](https://docs.datadoghq.com/tracing/trace_explorer/)
+Trace Explorer has search scopes for ingested data and indexed/retained data. Collection and retention policies affect which traces are available to inspect. [Trace Explorer documentation](https://docs.datadoghq.com/tracing/trace_explorer/)
 
-Một trace rất chậm cho biết một trường hợp chậm có tồn tại trong dữ liệu quan sát. Để biết mức phổ biến, cần xem thêm trace, phân bố hoặc chỉ số tương ứng.
+A very slow trace shows that one slow case exists in the observed data. To know how common it is, check more traces, distributions, or corresponding metrics.
 
-Ngược lại, một trace nhanh không chứng minh dịch vụ không có lỗi.
+Conversely, a fast trace does not prove the service has no errors.
 
-## 2. Đọc một span như một operation có thời gian
+## 2. Read a span as a timed operation
 
-| Thành phần | Câu hỏi trả lời |
+| Field | Question answered |
 |---|---|
-| Trace ID | Span thuộc trace nào? |
-| Span ID | Operation cụ thể nào? |
-| Parent ID | Operation nào là parent trực tiếp? |
-| Service | Thành phần nào phát sinh span theo cấu hình? |
-| Operation name | Đang đo loại công việc gì? |
-| Resource | Endpoint, query hoặc tác vụ nào? |
-| Start time | Khi nào operation bắt đầu? |
-| Duration | Khoảng thời gian operation mở |
-| Error/status/tags | Kết quả và ngữ cảnh gì đã được ghi? |
+| Trace ID | Which trace does the span belong to? |
+| Span ID | Which specific operation? |
+| Parent ID | Which operation is the direct parent? |
+| Service | Which component emitted the span per configuration? |
+| Operation name | What kind of work is being measured? |
+| Resource | Which endpoint, query, or task? |
+| Start time | When did the operation start? |
+| Duration | How long the operation remained open |
+| Error/status/tags | What outcome and context were recorded? |
 
-Công thức:
+Formula:
 
 ```text
 End = Start + Duration
 ```
 
-Duration thường bao gồm cả thời gian chờ trong operation được instrument. Nó không mặc nhiên là CPU time, thời gian tính toán thuần hay thời gian xử lý ở một server ngoài.
+Duration typically includes wait time inside the instrumented operation. It is not by default CPU time, pure computation time, or processing time on an external server.
 
-Ví dụ, span HTTP client 300 ms có thể gồm thời gian kết nối, gửi, chờ và đọc phản hồi theo cách thư viện được instrument. Cần đọc loại span và integration trước khi diễn giải.
+For example, a 300 ms HTTP client span can include connection, sending, waiting, and reading the response depending on how the library is instrumented. Check the span type and integration before interpreting.
 
-### Parent ID khác thứ tự dòng
+### Parent ID differs from row order
 
-Nếu span C hiển thị sau span B, điều đó chưa chứng minh B gọi C.
+If span C appears below span B, that does not prove B called C.
 
-Quan hệ parent-child phải dựa trên cấu trúc tracing. Timeline cho biết quan hệ thời gian; cây cho biết quan hệ parent đã được ghi. Hai loại thông tin cần đọc cùng nhau.
+Parent-child relationships must be based on tracing structure. The timeline shows temporal relationships; the tree shows recorded parent relationships. Both types of information must be read together.
 
-## 3. Trace mẫu có hai nhánh song song
+## 3. Sample trace with two parallel branches
 
-Giả định request đồng bộ bắt đầu tại mốc 0 ms và hoàn tất ở 500 ms.
+Assume a synchronous request starts at 0 ms and completes at 500 ms.
 
-Ứng dụng kiểm tra đầu vào, khởi chạy inventory và payment song song, chờ cả hai, serialize phản hồi rồi kết thúc request. Đây là hành vi đã biết của ví dụ, không phải điều tự suy ra chỉ từ vị trí thanh.
+The application validates input, launches inventory and payment in parallel, waits for both, serializes the response, and finishes the request. This is the known behavior of the example, not something inferred solely from bar positions.
 
 | ID | Parent | Service | Operation/resource | Start | End | Duration |
 |---|---|---|---|---:|---:|---:|
@@ -80,7 +80,7 @@ Giả định request đồng bộ bắt đầu tại mốc 0 ms và hoàn tất
 | E | D | payment | HTTP gateway call | 60 | 370 | 310 ms |
 | F | A | checkout-api | serialize_response | 390 | 450 | 60 ms |
 
-Cây span:
+Span tree:
 
 ```text
 A checkout-api: POST /checkout [0, 500]
@@ -91,96 +91,96 @@ A checkout-api: POST /checkout [0, 500]
 └── F checkout-api: serialize_response [390, 450]
 ```
 
-Các mốc đều tính bằng mili giây từ lúc A bắt đầu.
+All marks are in milliseconds from when A started.
 
-Những điều xác định được:
+What can be determined:
 
-- C và D cùng là con trực tiếp của A.
-- E là con của D.
-- C và D chồng lấn về thời gian.
-- F bắt đầu khi D kết thúc.
-- A bao phủ các span còn lại trong trace mẫu.
+- C and D are both direct children of A.
+- E is a child of D.
+- C and D overlap in time.
+- F starts when D finishes.
+- A encompasses the remaining spans in the sample trace.
 
-## 4. Đọc flame graph của trace
+## 4. Reading the trace flame graph
 
-Trong Trace View, flame graph đặt các span trên timeline, thể hiện quan hệ lồng nhau và màu theo cách nhóm đang chọn. [Tài liệu Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
+In Trace View, the flame graph places spans on a timeline, showing nesting relationships and colors according to the chosen grouping. [Trace View documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
 
-Cách đọc có trình tự:
+Sequential reading method:
 
-1. Nhìn trục thời gian và toàn khoảng đang xem.
-2. Xác định operation đầu vào.
-3. Theo các tầng để thấy parent và child.
-4. Tìm nhánh có thời gian dài hoặc nhiều span lặp.
-5. Chọn span để đọc chi tiết.
-6. Đối chiếu waterfall khi cần phân biệt chồng lấn.
+1. Look at the time axis and the full range being viewed.
+2. Identify the entry operation.
+3. Follow the layers to see parents and children.
+4. Find branches with long durations or many repeated spans.
+5. Select a span to read its details.
+6. Cross-check the waterfall when you need to distinguish overlaps.
 
-A rộng nhất vì bao trùm request. Việc nó rộng 500 ms không chỉ ra đoạn mã nào dùng 500 ms CPU.
+A is widest because it encompasses the request. Being 500 ms wide does not indicate which code used 500 ms of CPU.
 
-D và E gần như phủ cùng một phần thời gian. E không phải một khoảng 310 ms để cộng thêm lên 350 ms của D; nó nằm bên trong D.
+D and E cover nearly the same portion of time. E is not a separate 310 ms interval to add on top of D's 350 ms; it sits inside D.
 
-### Đọc màu theo legend
+### Read colors according to the legend
 
-Nếu đang tô màu theo service, hai span cùng màu có thể chỉ là cùng service. Màu khác cũng không tự thể hiện lỗi.
+If colored by service, two spans sharing a color may simply belong to the same service. A different color also does not automatically indicate an error.
 
-Khi cần tìm error, dùng trạng thái và chi tiết error, không chỉ nhìn màu thanh. Độ sâu cũng không xếp hạng mức nghiêm trọng: một nhánh sâu có thể do nhiều wrapper, còn một nhánh nông vẫn có thể chứa một lời gọi rất chậm.
+When looking for errors, use error status and details, not just bar color. Depth also does not rank severity: a deep branch can come from many wrappers, while a shallow branch can still contain a very slow call.
 
-### Phân biệt với CPU profile
+### Distinguish from CPU profiles
 
-Trong trace view, chiều ngang thể hiện timeline của span. CPU profiling có thể dùng flame graph để biểu diễn mẫu CPU theo call stack, với ý nghĩa khác. [Tài liệu Profile Visualizations](https://docs.datadoghq.com/profiler/profile_visualizations/)
+In trace view, the horizontal axis represents the span timeline. CPU profiling can use flame graphs to represent CPU samples by call stack, with a different meaning. [Profile Visualizations documentation](https://docs.datadoghq.com/profiler/profile_visualizations/)
 
-Trước khi đọc “thanh này rộng”, xác định đang xem trace hay profile và đại lượng của trục ngang.
+Before saying "this bar is wide", determine whether you are viewing a trace or a profile and what quantity the horizontal axis represents.
 
-## 5. Dùng waterfall để đọc thứ tự và chồng lấn
+## 5. Using the waterfall to read order and overlap
 
-Waterfall hiển thị mỗi span thành một dòng cùng khoảng thời gian và thông tin operation. Nó hữu ích khi cần tập trung vào một số span và so sánh thời điểm. [Tài liệu Trace View: Waterfall](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#trace-visualizations)
+The waterfall displays each span as a row with its time range and operation details. It is useful when focusing on specific spans and comparing timestamps. [Trace View: Waterfall documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/#trace-visualizations)
 
-Với trace mẫu:
+For the sample trace:
 
-| Giai đoạn | Span hiện diện | Cách đọc |
+| Phase | Present spans | Reading |
 |---|---|---|
-| 0–10 | A | Chưa có child span trong dữ liệu mẫu |
+| 0–10 | A | No child span in the sample data |
 | 10–40 | A, B | Validation |
-| 40–60 | A, C, D | Inventory và payment bắt đầu song song |
-| 60–240 | A, C, D, E | Inventory chồng lấn với gateway call |
-| 240–370 | A, D, E | Inventory đã xong, payment còn mở |
-| 370–390 | A, D | Payment hoàn tất phần còn lại |
-| 390–450 | A, F | Serialize phản hồi |
-| 450–500 | A | Phần cuối chưa có child span |
+| 40–60 | A, C, D | Inventory and payment start in parallel |
+| 60–240 | A, C, D, E | Inventory overlaps with gateway call |
+| 240–370 | A, D, E | Inventory finished, payment still open |
+| 370–390 | A, D | Payment completes remaining work |
+| 390–450 | A, F | Serialize response |
+| 450–500 | A | Final portion has no child span |
 
-Hai thanh chồng theo chiều ngang nghĩa là các khoảng span mở chồng lấn. Điều đó không chứng minh hai CPU core cùng thực thi liên tục trong khoảng đó. Một operation có thể đợi I/O trong khi operation khác hoạt động.
+Two horizontally overlapping bars mean the open span intervals overlap. That does not prove two CPU cores executed continuously during that interval. One operation may wait on I/O while the other is active.
 
-### Bắt đầu trước không có nghĩa kết thúc trước
+### Starting earlier does not mean finishing earlier
 
-C và D cùng bắt đầu ở 40 ms:
+C and D both start at 40 ms:
 
 ```text
-C kết thúc: 240 ms
-D kết thúc: 390 ms
+C finishes: 240 ms
+D finishes: 390 ms
 ```
 
-D có thể quyết định thời điểm join hoàn tất trong hành vi đã cho. Nếu chỉ đọc thứ tự bắt đầu, dễ bỏ qua khác biệt này.
+D can determine when the join completes in the given behavior. Reading only start order makes it easy to miss this difference.
 
-### Cùng duration nhưng khác tác động
+### Same duration, different impact
 
-Hai call tuần tự:
+Two sequential calls:
 
 ```text
 X: 0–200 ms
 Y: 200–400 ms
 ```
 
-khác hai call song song:
+differ from two parallel calls:
 
 ```text
 X: 0–200 ms
 Y: 0–200 ms
 ```
 
-Cả hai có tổng duration là 400 ms. Khoảng timeline được bao phủ là 400 ms ở trường hợp đầu và 200 ms ở trường hợp sau.
+Both have a total duration sum of 400 ms. The covered timeline span is 400 ms in the first case and 200 ms in the second.
 
-## 6. Không cộng mọi span thành độ trễ request
+## 6. Do not sum all spans into request latency
 
-Tổng duration trong ví dụ:
+Sum of durations in the example:
 
 ```text
 A + B + C + D + E + F
@@ -188,49 +188,49 @@ A + B + C + D + E + F
 = 1450 ms
 ```
 
-Request hoàn tất sau 500 ms.
+The request finished in 500 ms.
 
-Hai lý do tổng lớn hơn:
+Two reasons the sum is larger:
 
-1. Span cha bao gồm thời gian span con.
-2. Các nhánh song song chồng lấn.
+1. Parent spans include the time of child spans.
+2. Parallel branches overlap.
 
-Cả hai đều gây đếm trùng thời gian nếu cộng thẳng.
+Both cause double-counting if summed directly.
 
-### Client span và server span
+### Client spans and server spans
 
-Một lời gọi sang service khác có thể xuất hiện cả span client và span server. Chúng đo hai góc của một lần giao tiếp, không phải hai khoản latency độc lập.
+A call to another service may show both a client span and a server span. They measure two sides of a single interaction, not two independent latency additions.
 
-Hỏi:
+Ask:
 
 ```text
-Client đo từ đâu tới đâu?
-Server đo từ đâu tới đâu?
-Các mốc chồng lấn thế nào?
-Có phần kết nối, queue hoặc network chưa nằm trong server span không?
+From where to where does the client measure?
+From where to where does the server measure?
+How do the timestamps overlap?
+Is there connection, queue, or network time outside the server span?
 ```
 
-Không cộng client duration và server duration để gọi là tổng thời gian request.
+Do not add client duration and server duration together and call that total request time.
 
-### Root duration và end-to-end duration
+### Root duration vs. end-to-end duration
 
-Trong ví dụ đồng bộ, A bắt đầu sớm nhất và kết thúc muộn nhất, nên duration A bằng khoảng end-to-end của mẫu.
+In the synchronous example, A starts earliest and finishes latest, so A's duration equals the end-to-end interval of the sample.
 
-Không áp dụng mặc định cho mọi trace. Background operation có thể tiếp tục sau span khởi phát; dữ liệu quan sát cũng có thể thiếu một phần. Đối chiếu header, mốc thời gian và mô hình operation trước khi dùng một giá trị làm độ trễ người dùng.
+Do not apply this by default to all traces. Background operations can continue after the initiating span, and observed data can also be partially missing. Cross-check headers, timestamps, and the operation model before using one value as user-perceived latency.
 
-## 7. Hiểu phần không có child span
+## 7. Understanding parts without child spans
 
-Trong A:
+In A:
 
 ```text
 0–10 ms: 10 ms
 450–500 ms: 50 ms
-Tổng phần không được child trực tiếp bao phủ: 60 ms
+Total portion not covered by direct children: 60 ms
 ```
 
-Phép tính dùng **hợp các khoảng thời gian** của child.
+The calculation uses the **union of intervals** of the children.
 
-Các child trực tiếp:
+Direct children:
 
 ```text
 B: [10, 40]
@@ -239,349 +239,349 @@ D: [40, 390]
 F: [390, 450]
 ```
 
-Hợp là:
+The union is:
 
 ```text
 [10, 450] → 440 ms
 500 - 440 = 60 ms
 ```
 
-C nằm trong phần đã được D bao phủ về thời gian nên không cộng thêm 200 ms vào hợp.
+C lies within the portion already covered in time by D, so it does not add another 200 ms to the union.
 
-Cách tính sai:
+Wrong calculation:
 
 ```text
 500 - (30 + 200 + 350 + 60) = -140 ms
 ```
 
-Kết quả âm cho thấy đã trừ trùng phần chồng lấn.
+The negative result shows overlapping portions were subtracted twice.
 
-### Phần còn lại chưa phải CPU time
+### Remaining time is not yet CPU time
 
-60 ms có thể gồm công việc ứng dụng chưa có child span, chờ lock, scheduling, middleware, I/O chưa được instrument hoặc dữ liệu span thiếu.
+The 60 ms can include application work without child spans, lock waiting, scheduling, middleware, uninstrumented I/O, or missing span data.
 
-Cần log, runtime metric, profiling hoặc instrumentation phù hợp để phân biệt.
+Logs, runtime metrics, profiling, or suitable instrumentation are needed to tell them apart.
 
-### Exec Time của Datadog có quy tắc riêng
+### Datadog's Exec Time has its own rules
 
-Datadog mô tả execution time theo phần span được coi là active và phân bổ thời gian chồng lấn khi child đồng thời. Không mặc định cột Exec Time bằng phép “duration trừ tổng child” tự viết. [Datadog Glossary: execution time](https://docs.datadoghq.com/glossary/#execution-time)
+Datadog defines execution time by the portion of a span considered active and allocates overlapping time when children run concurrently. Do not assume the Exec Time column equals a hand-written "duration minus sum of children" formula. [Datadog Glossary: execution time](https://docs.datadoghq.com/glossary/#execution-time)
 
-Phép tính 60 ms chỉ giải thích khoảng timeline của A chưa được child trực tiếp bao phủ. Nó không thay thế định nghĩa hoặc phép phân bổ của mọi cột trong giao diện.
+The 60 ms calculation only explains the portion of A's timeline not covered by direct children. It does not replace the definitions or allocation rules of every UI column.
 
-## 8. Ưu tiên nhánh ảnh hưởng thời điểm hoàn tất
+## 8. Prioritize branches that affect completion time
 
-Trong ví dụ, ứng dụng đợi cả inventory và payment rồi mới serialize.
-
-```text
-Inventory kết thúc: 240 ms
-Payment kết thúc: 390 ms
-Join hoàn tất: 390 ms
-```
-
-Payment là nhánh cần xem trước nếu mục tiêu là giảm thời điểm kết thúc đoạn join.
-
-### Giảm inventory chưa chắc giảm request duration
-
-Giảm C từ 200 xuống 100 ms, start vẫn 40 ms:
+In the example, the application waits for both inventory and payment before serializing.
 
 ```text
-Inventory kết thúc mới: 140 ms
-Payment vẫn kết thúc: 390 ms
+Inventory finishes: 240 ms
+Payment finishes: 390 ms
+Join completes: 390 ms
 ```
 
-Join vẫn chờ payment. Trong giả định không có tương tác khác, request chưa nhanh hơn.
+Payment is the branch to inspect first if the goal is to reduce the completion time of the join segment.
 
-Inventory nhanh hơn có thể giảm tài nguyên hoặc cải thiện trường hợp khác, nhưng không tự tạo mức giảm latency cho request này.
+### Optimizing inventory may not reduce request duration
 
-### Giảm gateway call trong mô hình
-
-Nếu E giảm 100 ms và các phần khác giữ nguyên:
+Reducing C from 200 down to 100 ms, still starting at 40 ms:
 
 ```text
-D kết thúc ở 290 ms thay vì 390 ms
-C vẫn kết thúc ở 240 ms
-F bắt đầu ở 290 ms, kéo dài 60 ms
-Phần cuối A vẫn 50 ms
-A có thể kết thúc ở 400 ms
+New inventory finish: 140 ms
+Payment still finishes: 390 ms
 ```
 
-Mức giảm:
+The join still waits for payment. Assuming no other interactions, the request is not faster yet.
+
+Faster inventory may save resources or help other cases, but it does not automatically reduce latency for this request.
+
+### Reducing the gateway call in the model
+
+If E is reduced by 100 ms and other parts remain unchanged:
+
+```text
+D finishes at 290 ms instead of 390 ms
+C still finishes at 240 ms
+F starts at 290 ms and lasts 60 ms
+Final portion of A stays 50 ms
+A can finish at 400 ms
+```
+
+Reduction:
 
 ```text
 500 - 400 = 100 ms
 100 / 500 = 20%
 ```
 
-Đây là mô hình giả định, không phải cam kết tối ưu. Thay đổi có thể làm lộ điểm nghẽn khác hoặc ảnh hưởng concurrency.
+This is a hypothetical model, not an optimization guarantee. Changes can expose another bottleneck or affect concurrency.
 
-### Cây chưa thể hiện mọi điều kiện chờ
+### The tree does not show every wait condition
 
-Hai span cùng parent chưa chứng minh parent phải chờ cả hai. Cần hiểu code, framework hoặc log.
+Two spans sharing a parent do not prove the parent must wait for both. You must understand the code, framework, or logs.
 
-Một tác vụ có thể được kích hoạt nhưng không tham gia điều kiện hoàn tất request. Trước khi nói nhánh nào quyết định latency, xác nhận logic await, join và operation completion.
+A task can be triggered without participating in the request's completion condition. Before claiming which branch determines latency, verify the await, join, and operation completion logic.
 
-## 9. Theo cây để xác định phạm vi điều tra
+## 9. Follow the tree to define investigation scope
 
-Trong D:
+In D:
 
 ```text
 D payment authorize: 40–390 ms
 └── E HTTP gateway call: 60–370 ms
 ```
 
-Có 20 ms trước E và 20 ms sau E.
+There are 20 ms before E and 20 ms after E.
 
-Ghi nhận có cơ sở:
+Grounded note:
 
-> Phần lớn duration của authorize chồng với lời gọi gateway đã được instrument.
+> Most of authorize's duration overlaps with the instrumented gateway call.
 
-Kết luận chưa đủ bằng chứng:
+Unsupported conclusion:
 
-> Payment dùng CPU 350 ms.
+> Payment used 350 ms of CPU.
 
-Hoặc:
+Or:
 
-> Gateway server chắc chắn xử lý 310 ms.
+> The gateway server definitely processed for 310 ms.
 
-E là client span. Nó có thể gồm thời gian ngoài xử lý server; cần dữ liệu phía gateway hoặc chi tiết client để tách tiếp.
+E is a client span. It can include time outside server processing; gateway-side data or client details are needed to break it down further.
 
-### Đọc metadata đúng span
+### Read the right span's metadata
 
-Khi chọn E, xem:
+When selecting E, check:
 
 ```text
-Service và resource
-Loại operation
-Peer hoặc đích gọi nếu có
-HTTP status hoặc error
-Thông tin timeout
-Retry attempt nếu có
-Environment và version
+Service and resource
+Operation type
+Peer or call target if present
+HTTP status or error
+Timeout information
+Retry attempt if present
+Environment and version
 ```
 
-Không suy từ tên “gateway” rằng phía đó đã được instrument đầy đủ. Có thể bạn chỉ thấy dependency từ phía client.
+Do not infer from the name "gateway" that the other side is fully instrumented. You may only be seeing the dependency from the client side.
 
-Resource là nhãn theo quy ước, không nhất thiết chứa mọi tham số request hoặc toàn query.
+Resource is a convention-based label and does not necessarily contain all request parameters or the full query.
 
-## 10. Đọc error cùng kết quả request
+## 10. Read errors alongside request outcomes
 
-Error span cho biết một operation được ghi nhận lỗi. Nó không tự chứng minh request cuối cùng thất bại.
+An error span indicates an operation recorded an error. It does not prove the overall request ultimately failed.
 
-Ví dụ:
+Example:
 
 ```text
 checkout.process
 ├── payment attempt 1: timeout, error
-├── payment attempt 2: thành công
-└── serialize_response: thành công
+├── payment attempt 2: success
+└── serialize_response: success
 ```
 
-Root có thể thành công sau retry nhưng người dùng vẫn chịu latency tăng.
+The root may succeed after a retry while users still suffer increased latency.
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Operation nào lỗi? | Error và chi tiết span |
-| Lỗi có được xử lý không? | Span sau, status root, log và code |
-| Có retry không? | Attempt và thời gian |
-| Lỗi làm latency tăng ra sao? | Timeline và phụ thuộc |
-| Mẫu này phổ biến không? | Nhiều trace hoặc dữ liệu tổng hợp |
+| Which operation failed? | Span error and details |
+| Was the error handled? | Subsequent spans, root status, logs, and code |
+| Were there retries? | Attempts and timestamps |
+| How did the error increase latency? | Timeline and dependencies |
+| Is this pattern common? | Multiple traces or aggregated data |
 
-Không coi error đầu tiên trên màn hình là nguyên nhân đầu tiên về thời gian hoặc nhân quả.
+Do not treat the first error on screen as the first cause in time or causality.
 
-### Hình dạng có thể gợi ý timeout
+### Shape can suggest timeouts
 
-Nhiều client call lặp duration gần cùng ngưỡng có thể gợi ý timeout cấu hình. Đây là giả thuyết cần kiểm tra.
+Multiple repeated client calls with durations near the same threshold can suggest a configured timeout. This is a hypothesis to verify.
 
-Đối chiếu duration nhiều attempt, error type/message, cấu hình timeout, log và trạng thái dependency. Một trace 1000 ms chưa đủ chứng minh timeout đặt 1 giây.
+Cross-check durations across attempts, error types/messages, timeout configuration, logs, and dependency state. One 1,000 ms trace is not enough to prove a timeout is set to 1 second.
 
-## 11. Nhiều span ngắn cũng có thể gây chậm
+## 11. Many short spans can also cause slowness
 
-Ví dụ:
+Example:
 
 ```text
-20 database calls tuần tự
-Mỗi call 15 ms
-Tổng phần gọi tuần tự ≈ 300 ms
+20 sequential database calls
+15 ms per call
+Total sequential call portion ≈ 300 ms
 ```
 
-Nếu chỉ tìm span trên 100 ms, bạn sẽ bỏ qua mẫu này.
+If you only look for spans over 100 ms, you will miss this pattern.
 
-Kiểm tra:
+Check:
 
-- Call cùng resource hay khác nhau?
-- Tuần tự hay song song?
-- Số lượng tăng theo số item không?
-- Có lặp cùng dữ liệu không?
-- Có một call ban đầu rồi nhiều call phụ thuộc không?
+- Are the calls to the same resource or different ones?
+- Sequential or parallel?
+- Does the count scale with item count?
+- Are they repeating the same data?
+- Is there an initial call followed by many dependent calls?
 
-Query giống nhau chưa tự chứng minh N+1, nhưng là hướng điều tra hợp lý khi đối chiếu code và đầu vào.
+Identical queries do not automatically prove N+1, but they provide a reasonable investigation lead when checked against code and inputs.
 
-### Dùng Span List để chọn nhóm
+### Use Span List to select groups
 
-Span List giúp nhóm resource và đọc số lượng, duration cùng các giá trị thời gian. Nó hữu ích khi trace có quá nhiều span để đọc từng thanh. [Tài liệu Trace View](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
+Span List helps group resources and inspect counts, durations, and timing values. It is helpful when a trace has too many spans to read bar by bar. [Trace View documentation](https://docs.datadoghq.com/tracing/trace_explorer/trace_view/)
 
-Chọn nhóm đáng quan tâm rồi quay lại waterfall để hiểu thứ tự và chồng lấn.
+Select a group of interest, then return to the waterfall to understand ordering and overlap.
 
-Nhiều span nhất không đồng nghĩa ảnh hưởng latency lớn nhất. Một nhóm nhiều thao tác ngắn chạy song song khác một nhóm tuần tự.
+Most spans does not equal largest latency impact. A group of many short parallel operations differs from a sequential group.
 
-## 12. Khoảng trống và span thiếu
+## 12. Gaps and missing spans
 
-Trace không có database span chưa chứng minh ứng dụng không gọi database.
+A trace without a database span does not prove the application did not call the database.
 
-Các khả năng:
+Possibilities:
 
-| Khả năng | Hướng kiểm tra |
+| Possibility | Where to check |
 |---|---|
-| Thư viện hoặc version chưa instrument | Compatibility và integration |
-| SDK nạp sai thời điểm | Entrypoint và startup |
-| Context không qua task/queue | Propagation |
-| Thành phần không gửi hoặc không được giữ | Lỗi gửi và chính sách dữ liệu |
-| Giao diện đang lọc | Query và trạng thái hiển thị |
-| Operation thuộc trace khác | Context hoặc span links |
+| Uninstrumented library or version | Compatibility and integration |
+| SDK loaded at the wrong time | Entrypoint and startup |
+| Context not crossing tasks/queues | Propagation |
+| Component failed to emit or data not retained | Sending errors and data policies |
+| UI filtering | Query and display state |
+| Operation belongs to another trace | Context or span links |
 
-Bắt đầu bằng việc xác nhận operation đã xảy ra qua code path hoặc log, rồi kiểm tra lớp instrumentation tương ứng.
+Start by confirming the operation occurred via code paths or logs, then inspect the corresponding instrumentation layer.
 
-### Quan hệ thời gian bất thường
+### Unusual time relationships
 
-Mốc không khớp kỳ vọng có thể liên quan tác vụ async, context sai, đồng hồ host, span start/finish sai hoặc dữ liệu thiếu.
+Timestamps that mismatch expectations can relate to async tasks, bad context, host clocks, incorrect span start/finish calls, or missing data.
 
-Không sửa duration bằng tay để cây trông hợp lý. Xác nhận instrumentation và mô hình thực thi trước.
+Do not manually edit durations to make the tree look sensible. Verify instrumentation and the execution model first.
 
-### Span links khác child thông thường
+### Span links differ from regular children
 
-Queue hoặc batch có thể dùng links cho quan hệ ngoài cây cha-con. Datadog hỗ trợ links trong cùng trace hoặc giữa các trace. [Tài liệu Span Links](https://docs.datadoghq.com/tracing/trace_collection/span_links/)
+Queues or batches may use links for relationships outside the parent-child tree. Datadog supports links within the same trace or across traces. [Span Links documentation](https://docs.datadoghq.com/tracing/trace_collection/span_links/)
 
-Nếu consumer ở trace khác theo thiết kế, xem link và ID liên quan thay vì kết luận consumer đã biến mất.
+If a consumer is in another trace by design, inspect links and related IDs rather than concluding the consumer vanished.
 
-## 13. So sánh trace phù hợp
+## 13. Compare appropriate traces
 
-Giữ hoặc ghi rõ:
+Hold steady or clearly note:
 
 ```text
-Service và endpoint
+Service and endpoint
 Environment
 Version
-Loại request và đặc điểm đầu vào
-Kết quả thành công/lỗi
-Region hoặc instance khi liên quan
-Giai đoạn tải
+Request type and input characteristics
+Success/error outcome
+Region or instance when relevant
+Load phase
 ```
 
-Bảng giả định độc lập để học cách so sánh:
+Standalone hypothetical table for practicing comparison:
 
-| Thành phần | Trace nền | Trace chậm | Câu hỏi |
+| Component | Baseline trace | Slow trace | Question |
 |---|---:|---:|---|
-| Root | 200 ms | 500 ms | Phần tăng nằm ở đâu? |
-| Số gateway call | 1 | 1 | Không tăng attempt trong mẫu |
-| Gateway client call | 80 ms | 310 ms | Vì sao call kéo dài? |
-| Số database call | 2 | 2 | Xem duration từng call |
-| Serialize | 50 ms | 60 ms | Có tăng nhưng chưa giải thích toàn bộ |
-| Error | Không | Không | Chậm không nhất thiết có error |
+| Root | 200 ms | 500 ms | Where is the increase? |
+| Gateway call count | 1 | 1 | No increase in attempts in sample |
+| Gateway client call | 80 ms | 310 ms | Why did the call lengthen? |
+| Database call count | 2 | 2 | Check duration of each call |
+| Serialize | 50 ms | 60 ms | Increased, but does not explain the whole gap |
+| Error | No | No | Slow does not necessarily mean error |
 
-Không yêu cầu các duration cộng thành root. Trace chậm cùng shape nhưng dependency rộng hơn gợi ý khác trace có thêm 50 query.
+Do not require durations to sum to the root. A slow trace with the same shape and wider dependency bars suggests a different mechanism than a trace with 50 extra queries.
 
-### Không cộng percentile của các span
+### Do not sum percentiles of spans
 
-p95 của database, payment và serialize có thể thuộc các request khác nhau. Cộng chúng không tạo p95 của tổng request.
+The p95 of database, payment, and serialize can belong to different requests. Summing them does not produce the p95 of the total request.
 
-Đọc trace để hiểu quan hệ thời gian; dùng tổng hợp phù hợp để đánh giá phân bố và mức phổ biến.
+Read traces to understand timing relationships; use proper aggregations to evaluate distributions and prevalence.
 
-Một hình flame graph giải thích một mẫu, không thay thế thống kê toàn service.
+One flame graph explains one sample, not service-wide statistics.
 
-## 14. Quy trình đọc một trace
+## 14. Process for reading a trace
 
-1. Xác nhận service, resource, env, version và thời gian.
-2. Đọc kết quả request và dấu hiệu thiếu dữ liệu.
-3. Nhìn shape tổng quan, nhánh dài và nhóm lặp.
-4. Chọn nhánh cần giải thích thay vì chỉ chọn root.
-5. Dùng waterfall đọc start/end, tuần tự và chồng lấn.
-6. Theo parent-child để xác nhận cấu trúc.
-7. Mở metadata và error của span liên quan.
-8. Đối chiếu logs và runtime trong phạm vi phù hợp.
-9. So với các trace khác.
-10. Viết giả thuyết và bước xác minh tiếp.
+1. Confirm service, resource, env, version, and time.
+2. Read the request outcome and signs of missing data.
+3. Look at the overall shape, long branches, and repeated groups.
+4. Select the branch needing explanation rather than just the root.
+5. Use the waterfall to read start/end, sequentiality, and overlap.
+6. Follow parent-child to verify structure.
+7. Open metadata and errors on relevant spans.
+8. Cross-reference logs and runtime within the appropriate scope.
+9. Compare against other traces.
+10. Write hypotheses and next verification steps.
 
-Ghi nhận cho trace mẫu:
+Note for the sample trace:
 
-> Request checkout hoàn tất trong 500 ms. Inventory và payment chồng lấn; ứng dụng chờ cả hai trước serialize. Payment kết thúc muộn hơn. Trong payment, gateway client span kéo dài 310 ms trên tổng 350 ms. Cần log và dữ liệu phía dependency để giải thích phần chờ.
+> The checkout request completed in 500 ms. Inventory and payment overlap; the application waits for both before serializing. Payment finishes later. Inside payment, the gateway client span lasts 310 ms out of 350 ms total. Logs and dependency-side data are needed to explain the wait portion.
 
-Nhận định này chọn hướng điều tra, không gán nguyên nhân cho hệ thống ngoài chỉ bằng tên thanh.
+This observation chooses an investigation direction without attributing cause to an external system solely from a bar label.
 
-Một nhận định thiếu căn cứ:
+An unsupported claim:
 
-> Payment tốn 350 ms CPU nên cần tăng CPU.
+> Payment consumed 350 ms of CPU so CPU needs to be increased.
 
-Trace mẫu chưa đo CPU. Cần dữ liệu tài nguyên và workload trước khi chọn giải pháp đó.
+The sample trace does not measure CPU. Resource and workload data are needed before choosing that action.
 
-## 15. Bài thực hành trên trace mẫu
+## 15. Practice exercises on the sample trace
 
-### A — Tổng duration
+### A — Total duration
 
-Tại sao tổng sáu span là 1450 ms nhưng request là 500 ms?
+Why is the sum of the six spans 1,450 ms while the request is 500 ms?
 
-Vì cha-con và các nhánh song song làm thời gian được đếm lại. Các duration không tạo thành những phần không chồng lấn.
+Because parent-child relationships and parallel branches cause time to be counted multiple times. Durations do not form non-overlapping segments.
 
-### B — Phần A chưa được child trực tiếp bao phủ
+### B — Portion of A not covered by direct children
 
 ```text
-Hợp child: [10, 450] = 440 ms
-Phần còn lại: 500 - 440 = 60 ms
+Union of children: [10, 450] = 440 ms
+Remaining portion: 500 - 440 = 60 ms
 ```
 
-Chưa được gán 60 ms cho CPU hay nguyên nhân cụ thể.
+We cannot yet attribute the 60 ms to CPU or a specific cause.
 
-### C — Tối ưu inventory
+### C — Optimizing inventory
 
-Giảm C 100 ms có tự làm request giảm 100 ms không?
+Does reducing C by 100 ms automatically reduce the request by 100 ms?
 
-Không theo hành vi đã cho: payment vẫn kết thúc ở 390 ms và join vẫn chờ nó.
+Not under the given behavior: payment still finishes at 390 ms and the join still waits for it.
 
 ### D — Gateway call
 
-E là client span 310 ms. Có thể nói gateway server xử lý đúng 310 ms không?
+E is a 310 ms client span. Can we say the gateway server processed for exactly 310 ms?
 
-Chưa. Client span có thể bao cả thời gian ngoài server processing.
+Not yet. A client span can include time outside server processing.
 
-### E — Error được xử lý
+### E — Handled error
 
-Attempt đầu lỗi, attempt sau thành công, root trả thành công. Cần xem gì?
+First attempt failed, second attempt succeeded, root returned success. What needs inspection?
 
-Nguyên nhân attempt lỗi, cách retry và tác động latency. Root thành công không làm error trước đó mất ý nghĩa.
+The cause of the failed attempt, retry behavior, and latency impact. A successful root does not erase the significance of the earlier error.
 
-### F — Nhiều call nhỏ
+### F — Many small calls
 
-Hai trace cùng có 30 call 10 ms; một trace tuần tự, một trace chồng lấn gần toàn bộ. Vì sao tác động khác?
+Two traces each have 30 calls of 10 ms; one is sequential, the other nearly completely overlapping. Why is the impact different?
 
-Thời gian tuần tự cộng dồn, còn song song chồng lấn. Cần mốc start/end và điều kiện chờ để xác định thời điểm hoàn tất.
+Sequential time adds up, while parallel time overlaps. Start/end timestamps and wait conditions are needed to determine completion time.
 
-## 16. Tự kiểm tra và bàn giao
+## 16. Self-check and handoff
 
-1. Trục ngang trace flame graph khác CPU profile ra sao?
-2. Màu span đang thể hiện service hay error?
-3. Parent ID cho biết gì mà thứ tự dòng không cho biết?
-4. Vì sao root rộng nhất chưa phải hướng tối ưu tốt nhất?
-5. Tại sao không cộng client và server duration?
-6. Khi child song song, cần dùng hợp khoảng thế nào?
-7. Exec Time khác phép trừ child đơn giản ra sao?
-8. Vì sao khoảng không có child chưa phải CPU time?
-9. Cần logic gì để nói nhánh nào quyết định latency?
-10. Khi nào error không đồng nghĩa request thất bại?
-11. Thiếu database span chứng minh được gì?
-12. Span links có thể nối workflow qua nhiều trace thế nào?
+1. How does the horizontal axis of a trace flame graph differ from a CPU profile?
+2. Does span color represent service or error?
+3. What does Parent ID tell you that row order does not?
+4. Why isn't the widest root the best optimization target?
+5. Why should you not sum client and server durations?
+6. When children run in parallel, how should interval union be used?
+7. How does Exec Time differ from simple child subtraction?
+8. Why isn't an unspanned interval automatically CPU time?
+9. What logic is needed to tell which branch determines latency?
+10. When does an error not equal a failed request?
+11. What does a missing database span prove?
+12. How can span links connect workflows across multiple traces?
 
-Hồ sơ điều tra nên có:
+An investigation record should include:
 
 ```text
-Trace ID hoặc permalink
+Trace ID or permalink
 Service, resource, env, version
-Thời điểm và khoảng thời gian
-Operation được xem
-Các start/end/duration quan trọng
-Quan hệ tuần tự, song song hoặc async
-Error và số lần lặp
-Giả thuyết
-Bằng chứng còn thiếu
-Bước xác minh tiếp
+Timestamp and time range
+Operations inspected
+Key start/end/duration values
+Sequential, parallel, or async relationships
+Errors and retry counts
+Hypotheses
+Missing evidence
+Next verification steps
 ```
 
-Bạn đã nắm được chủ đề khi có thể đọc trace theo cấu trúc và timeline, giải thích thời gian chồng lấn và chọn hướng điều tra mà không biến duration thành kết luận nguyên nhân thiếu bằng chứng.
+You have mastered this topic when you can read a trace by structure and timeline, explain overlapping time, and choose investigation paths without turning duration into an unsubstantiated causal conclusion.

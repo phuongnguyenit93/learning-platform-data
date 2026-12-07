@@ -1,68 +1,68 @@
-# Chuẩn hóa tên resource và tránh URL có cardinality cao
+# Normalizing Resource Names and Avoiding High-Cardinality URLs
 
-Một API đọc đơn hàng nhận các request `/orders/100001`, `/orders/100002` và `/orders/100003`. Nếu mỗi path trở thành một resource riêng, danh sách công việc trong APM sẽ tăng theo số đơn hàng. Người vận hành muốn biết thao tác đọc đơn chậm ở đâu, nhưng dữ liệu lại bị chia thành rất nhiều nhóm ít mẫu.
+An order-reading API receives requests for `/orders/100001`, `/orders/100002`, and `/orders/100003`. If every path becomes its own resource, the list of operations in APM grows with the number of orders. Operators want to know where order reads are slow, yet the data is fragmented into huge numbers of sparse groups.
 
-Chuẩn hóa resource giữ tên của **loại công việc** thay vì danh tính của từng lần thực hiện. Với HTTP server, route template cùng phương thức thường là một nguồn ngữ nghĩa phù hợp khi framework và tracer hỗ trợ. Ví dụ: `GET /orders/{order_id}`.
+Resource normalization preserves the name of the **type of work** rather than the identity of each execution. For HTTP servers, the route template paired with the method is usually an appropriate semantic source when supported by the framework and tracer. Example: `GET /orders/{order_id}`.
 
-Bài học tập trung vào cách chọn, triển khai và kiểm chứng quy tắc. Tên mặc định, khả năng lấy route cùng cơ chế ghi đè resource phụ thuộc ngôn ngữ, framework và phiên bản tracer Datadog; không có một biến cấu hình dùng chung cho mọi ứng dụng.
+This lesson focuses on how to choose, implement, and verify rules. Default names, route extraction capabilities, and resource override mechanisms depend on language, framework, and Datadog tracer version; there is no single configuration variable shared across all applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt resource name, raw URL, operation và trace ID.
-- Giải thích ảnh hưởng của ID cùng query string tới cardinality.
-- Chọn route template mà không gom mất những thao tác khác nghĩa.
-- Xử lý request chưa khớp route, 404 và những API có một endpoint chung.
-- Đặt quy tắc ở đúng nơi biết ngữ nghĩa route và kiểm tra thứ tự cập nhật span.
-- Đánh giá riêng resource của HTTP server cùng HTTP client.
-- Kiểm chứng số nhóm, số request, thuộc tính nhạy cảm và downstream sau thay đổi.
+- Distinguish resource name, raw URL, operation, and trace ID.
+- Explain the impact of IDs and query strings on cardinality.
+- Select route templates without collapsing semantically distinct operations.
+- Handle unmatched requests, 404s, and single-endpoint APIs.
+- Place rules where route semantics are known and check span update ordering.
+- Evaluate HTTP server and HTTP client resources separately.
+- Verify group counts, request counts, sensitive attributes, and downstream impact after changes.
 
-Bạn nên biết một service có nhiều resource và một request có nhiều span. Bài không yêu cầu thay resource trên một dịch vụ production.
+You should know that a service has many resources and a request has many spans. This lesson does not require changing resources on a production service.
 
-## 2. Resource mô tả công việc, không nhận diện request riêng
+## 2. Resource Describes the Work, Not the Individual Request
 
-Một span HTTP có thể được mô tả theo các chiều:
+An HTTP span can be described along these dimensions:
 
 ```text
 service:   order-api
-operation: thao tác HTTP server theo instrumentation
+operation: HTTP server operation per instrumentation
 resource:  GET /orders/{order_id}
 env:       production
 version:   2.4.0
 ```
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Service | Thành phần nào thực hiện? | `order-api` |
-| Operation | Loại span nào đang được đo? | HTTP server theo tên integration |
-| Resource | Công việc logic cụ thể nào? | `GET /orders/{order_id}` |
-| Trace ID | Lần thực thi nào? | ID của một trace |
-| Raw URL hoặc path | Địa chỉ request thực tế là gì? | `/orders/100001` cùng các thành phần liên quan |
+| Service | Which component executes? | `order-api` |
+| Operation | Which kind of span is being measured? | HTTP server per integration name |
+| Resource | Which specific logical unit of work? | `GET /orders/{order_id}` |
+| Trace ID | Which execution instance? | ID of a single trace |
+| Raw URL or path | What was the actual request address? | `/orders/100001` and related parts |
 
-Operation và resource có thể được instrumentation đặt theo quy ước riêng. Không cần ép mọi framework có cùng operation name để hiểu sự khác biệt này.
+Operation and resource may be set by instrumentation under their own conventions. You do not need to force every framework to emit identical operation names to understand this distinction.
 
-Resource không phải nơi chứa mã giao dịch hoặc trace ID để tìm từng request. Chi tiết riêng, nếu cần và được phép, nên nằm trong những thuộc tính logs hoặc traces phù hợp với chính sách dữ liệu.
+Resource is not a place to store transaction codes or trace IDs for finding individual requests. Specific details, when needed and permitted, belong in appropriate log or trace attributes per data policy.
 
-## 3. Cardinality tăng như thế nào khi dùng URL thực?
+## 3. How Cardinality Grows When Using Raw URLs
 
-Cardinality ở đây là số giá trị resource khác nhau trong một phạm vi, chẳng hạn một service, môi trường, operation và khoảng thời gian xác định.
+Cardinality here refers to the number of distinct resource values within a given scope, such as a specific service, environment, operation, and time window.
 
-Ví dụ giả định có 100.000 request:
+Assume 100,000 requests:
 
-| Nhóm công việc | Request | Resource nếu lấy path thực |
+| Work Group | Requests | Resources if Using Raw Path |
 | --- | --- | --- |
-| Đọc 80.000 đơn hàng khác nhau, mỗi đơn một lần | 80.000 | 80.000 tên khác nhau |
-| Tạo đơn tại `POST /orders` | 10.000 | 1 tên |
-| Đọc danh sách sản phẩm tại `GET /products` | 10.000 | 1 tên |
+| Reading 80,000 different orders, once each | 80,000 | 80,000 distinct names |
+| Creating orders at `POST /orders` | 10,000 | 1 name |
+| Reading product list at `GET /products` | 10,000 | 1 name |
 
-Theo các giả định đã cho, có 80.002 resource. Nếu chuẩn hóa đúng ba loại công việc, danh mục có thể còn ba tên ổn định.
+Under these assumptions, there are 80,002 resources. When properly normalized to the three work types, the catalog drops to three stable names.
 
-Số request vẫn là 100.000. Giảm số tên resource không đồng nghĩa giảm số lần nghiệp vụ đã xảy ra hoặc tự loại những spans đó.
+The request count remains 100,000. Reducing resource names does not mean fewer business executions occurred or automatically drop those spans.
 
-### Query string có thể làm số nhóm tăng thêm
+### Query strings can multiply group counts further
 
-Nếu resource chứa URL đầy đủ:
+If the resource includes the full URL:
 
 ```text
 GET /search?q=phone&page=1
@@ -70,92 +70,92 @@ GET /search?q=tablet&page=1
 GET /search?q=phone&page=2
 ```
 
-Danh mục có thể tăng theo từ tìm kiếm, trang và những tham số khác. Một request ID hoặc timestamp trong query có thể tạo giá trị mới gần như mỗi lần gọi.
+The catalog can grow with search terms, page numbers, and other parameters. A request ID or timestamp in the query can generate a fresh value on almost every call.
 
-Không nhân máy móc mọi số giá trị để gọi đó là cardinality thực tế. Cần đếm những tổ hợp đã xuất hiện và giữ rõ phạm vi đo.
+Do not mechanically multiply value counts and call it actual cardinality. Count the combinations that actually appeared and keep the measurement scope explicit.
 
-## 4. Tác động không chỉ là một danh sách dài
+## 4. Impact Goes Beyond a Long List
 
-Resource quá chi tiết có thể gây:
+Overly granular resources can cause:
 
-- Nhiều nhóm ít mẫu, khó đọc độ trễ hoặc tỷ lệ lỗi.
-- Khó chọn công việc quan trọng trong APM.
-- Query, dashboard và monitor phải xử lý nhiều giá trị động.
-- Dễ gắn nhầm mỗi entity nghiệp vụ thành một loại endpoint.
-- Nguy cơ dữ liệu nhạy cảm nằm trong tên được dùng rộng.
-- Tăng mức sử dụng khi các chiều đó tham gia những dữ liệu hoặc metrics tương ứng.
+- Many sparse groups, making latency or error rates hard to read.
+- Difficulty spotting key work in APM.
+- Queries, dashboards, and monitors having to process many dynamic values.
+- Mistaking each business entity for an endpoint type.
+- Risk of sensitive data appearing inside widely exposed names.
+- Higher product usage when those dimensions feed corresponding data or metrics.
 
-Không suy cardinality resource thành hóa đơn bằng một công thức chung. Tác động cụ thể phụ thuộc sản phẩm APM, các metrics được tạo, cấu hình và điều khoản sử dụng.
+Do not translate resource cardinality directly into billing using one universal formula. Specific impact depends on APM products, generated metrics, configuration, and usage terms.
 
-### Độ tin cậy của phân tích có thể giảm
+### Analytical reliability can drop
 
-Một resource có một request sẽ có tỷ lệ lỗi 0% hoặc 100% trong tập đó. Nếu người trực cần sức khỏe của thao tác đọc đơn hàng, hàng chục nghìn nhóm riêng không cung cấp góc nhìn mong muốn.
+A resource with one request has an error rate of 0% or 100% in that sample. If an on-call engineer needs the health of reading orders, tens of thousands of separate groups fail to provide that view.
 
-Chuẩn hóa tạo tập quan sát có ý nghĩa hơn, nhưng vẫn cần xem lưu lượng, thời gian và độ bao phủ. Một tên đẹp không tự bảo đảm dữ liệu đầy đủ.
+Normalization creates a more meaningful observation set, though you still need to examine traffic volume, time, and coverage. A tidy name alone does not guarantee complete data.
 
-## 5. Ưu tiên route template từ framework
+## 5. Prefer Framework Route Templates
 
-Framework routing thường biết một URL đã khớp mẫu nào. Đây thường là nguồn tốt hơn việc đoán ID từ chuỗi path.
+Framework routing usually knows which pattern a URL matched. That is normally a better source than guessing IDs from path strings.
 
-| Request thực | Route template logic | Resource minh họa |
+| Actual Request | Logical Route Template | Illustrative Resource |
 | --- | --- | --- |
 | `GET /orders/100001` | `/orders/{order_id}` | `GET /orders/{order_id}` |
-| `GET /orders/913002` | Cùng mẫu trên | Cùng resource |
+| `GET /orders/913002` | Same template above | Same resource |
 | `POST /orders` | `/orders` | `POST /orders` |
 | `GET /products/sku-blue-12` | `/products/{sku}` | `GET /products/{sku}` |
 | `GET /orders/100001/items/7` | `/orders/{order_id}/items/{item_id}` | `GET /orders/{order_id}/items/{item_id}` |
 
-Cú pháp `{...}` chỉ minh họa template. Framework có thể dùng `:id`, pattern hoặc biểu diễn khác; mục tiêu là tên ổn định cùng ngữ nghĩa.
+The `{...}` syntax merely illustrates templates. A framework may use `:id`, patterns, or other representations; the goal is a stable, semantic name.
 
-### Giữ phương thức nếu nó phân biệt công việc
+### Keep the method when it distinguishes work
 
-`GET /orders` và `POST /orders` có thể dùng cùng path nhưng thực hiện hai việc khác nhau. Nếu gom thành `/orders` mà bỏ mọi ngữ cảnh phương thức cần thiết, bạn có thể làm lẫn đọc và ghi.
+`GET /orders` and `POST /orders` may share a path yet perform two different operations. Collapsing both to `/orders` without necessary method context mixes reads and writes.
 
-Kiểm tra quy tắc mặc định cùng cách UI phân biệt method/resource của integration. Không thêm method hai lần nếu instrumentation đã biểu diễn đủ và hợp đồng không yêu cầu đổi.
+Check default rules and how the UI distinguishes method/resource for your integration. Do not duplicate the method if instrumentation already represents it adequately and the contract does not ask for a change.
 
-## 6. Route có thể chỉ được biết sau khi request bắt đầu
+## 6. Routes May Only Be Known After the Request Starts
 
-Ở thời điểm middleware đầu tiên nhận request, framework có thể chưa chọn handler. Tracer có thể bắt đầu span với tên tạm rồi cập nhật resource khi route đã được xác định theo integration.
+At the moment the earliest middleware receives a request, the framework may not have selected a handler yet. The tracer may start the span with a provisional name and update the resource once the route is resolved per integration.
 
-Mô hình:
+Pattern:
 
 ```text
-Nhận request
-→ tạo server span
-→ framework khớp route
-→ instrumentation biết template
-→ hoàn tất xử lý và kết thúc span.
+Receive request
+→ create server span
+→ framework matches route
+→ instrumentation learns template
+→ finish processing and end span.
 ```
 
-Nếu mã thủ công đặt resource quá sớm, nó có thể chỉ biết raw path. Nếu đặt ở một bước khác, instrumentation tự động có thể tiếp tục cập nhật theo quy tắc của nó.
+If manual code sets the resource too early, it may know only the raw path. If set at another point, automatic instrumentation may still update it according to its own rules.
 
-Cần xác nhận:
+Confirm:
 
-- Integration tự động đã hỗ trợ framework và phiên bản chưa?
-- Route template có thực sự sẵn trong request context không?
-- Bước nào chịu trách nhiệm resource cuối?
-- Cơ chế tùy chỉnh có được hỗ trợ và có hiệu lực đúng lúc không?
+- Does automatic instrumentation support your framework and version?
+- Is the route template actually available in the request context?
+- Which step owns the final resource?
+- Is the custom mechanism supported and applied at the right moment?
 
-Không dùng một quy tắc chung “bước cuối luôn thắng” cho mọi tracer. Kiểm tra output cuối trên trace và tài liệu cơ chế đang dùng khi triển khai thực tế.
+Do not apply a blanket "last write wins" assumption across all tracers. Check the final trace output and documentation for the exact mechanism in real deployments.
 
-## 7. Khi chưa có template: mapping có hợp đồng
+## 7. When Templates Are Missing: Contracted Mapping
 
-Một dịch vụ tùy chỉnh có thể chưa có route metadata tương thích. Khi đó, cần một bảng route hoặc quy tắc mapping theo cơ chế hỗ trợ.
+A custom service may lack compatible route metadata. In that case, use a route table or mapping rule via a supported mechanism.
 
-Ví dụ thiết kế logic, không phải cú pháp cấu hình tracer:
+Logical design example, not tracer configuration syntax:
 
 ```text
-GET  /orders/<một-segment-id>                 → GET /orders/{order_id}
-GET  /orders/<một-segment-id>/items           → GET /orders/{order_id}/items
-POST /orders                                 → POST /orders
-GET  /health                                 → GET /health
-Không khớp route được biết                    → nhóm chưa khớp theo chính sách
+GET  /orders/<single-segment-id>              → GET /orders/{order_id}
+GET  /orders/<single-segment-id>/items        → GET /orders/{order_id}/items
+POST /orders                                  → POST /orders
+GET  /health                                  → GET /health
+No known route matched                        → unmatched group per policy
 ```
 
-Mã giả thể hiện mục đích:
+Pseudocode illustrating intent:
 
 ```text
-# Mã giả; không phải API Datadog cụ thể.
+# Pseudocode; not a specific Datadog API.
 if frameworkMatchedRouteExists():
     resource = method + " " + trustedRouteTemplate()
 else if approvedRouteMappingMatches(method, path):
@@ -166,17 +166,17 @@ else:
 setResourceUsingSupportedMechanism(resource)
 ```
 
-Không tạo template từ một tham số do client tự khai rồi tin nó như metadata route chuẩn. Nguồn quy tắc cần do ứng dụng hoặc cấu hình tin cậy quản lý.
+Do not build templates from a client-supplied parameter and trust it as canonical route metadata. The rule source must be managed by the application or trusted configuration.
 
-### Cụ thể trước tổng quát khi mapping yêu cầu thứ tự
+### Specific before general when mapping is ordered
 
-Nếu cơ chế mapping có thứ tự, một pattern rộng có thể nuốt route đặc biệt. Thử cả giao giữa những mẫu, không chỉ mỗi mẫu riêng lẻ.
+If the mapping mechanism evaluates in order, a broad pattern can swallow a specialized route. Test overlaps between patterns, not only each pattern in isolation.
 
-Cách biểu diễn wildcard, regex và thứ tự phụ thuộc khả năng tracer. Không chép mã giả như một file cấu hình có thể nạp trực tiếp.
+Wildcard syntax, regex support, and ordering depend on tracer capabilities. Do not copy pseudocode as a loadable configuration file.
 
-## 8. Tránh chuẩn hóa quá rộng
+## 8. Avoid Overly Broad Normalization
 
-Một quy tắc “đổi mọi chuỗi số thành `{id}`” có thể gom sai:
+A rule to "replace all numeric strings with `{id}`" can merge incorrectly:
 
 ```text
 /v1/orders
@@ -185,227 +185,227 @@ Một quy tắc “đổi mọi chuỗi số thành `{id}`” có thể gom sai:
 /reports/2026
 ```
 
-Version API hoặc năm có thể là một chiều có ý nghĩa và có tập giá trị được quản lý, tùy thiết kế. Ngược lại, một ID có thể chứa chữ và dấu gạch, không bị quy tắc chỉ nhận số bắt được.
+API versions or years may be meaningful dimensions with managed value sets depending on design. Conversely, an ID containing letters and hyphens slips past a numeric-only rule.
 
-### Cần hiểu những đoạn path
+### Understand the path segments
 
-| Loại segment | Cách xem xét |
+| Segment Type | How to Evaluate |
 | --- | --- |
-| ID đối tượng | Thường đưa về placeholder theo route |
-| Phiên bản API | Giữ nếu phân biệt công việc cần quan sát |
-| Loại tài nguyên hữu hạn | Giữ hoặc phân loại theo hợp đồng |
-| Slug tùy người dùng | Có thể cần chuẩn hóa như ID |
-| Tên file hoặc object không giới hạn | Cần template cùng nhóm loại phù hợp |
+| Object ID | Usually replaced with placeholder per route |
+| API version | Keep if it distinguishes observed work |
+| Bounded resource type | Keep or classify per contract |
+| User-chosen slug | May need normalization like an ID |
+| Unbounded file or object name | Needs template with appropriate type grouping |
 
-Không chọn chỉ theo hình dạng ký tự. Route table và ý nghĩa của endpoint cung cấp cơ sở tốt hơn.
+Do not decide based solely on character shape. Route tables and endpoint semantics provide a sounder basis.
 
-### Không đổi hoa thường hoặc decode tùy ý
+### Do not alter casing or decode arbitrarily
 
-Path có thể có quy tắc phân biệt hoa thường, encoded character hoặc slash theo framework. Một bước chuẩn hóa chuỗi không theo routing có thể làm tên resource không còn tương ứng thao tác thật.
+Paths can have case sensitivity, encoded characters, or slash rules defined by the framework. String normalization out of sync with routing can detach the resource name from the real operation.
 
-Dùng biểu diễn route đã được framework xác nhận hoặc một mapping rõ ràng. Không tự decode nhiều lần rồi tạo template từ kết quả có nghĩa khác.
+Use framework-confirmed route representations or an explicit mapping. Do not decode repeatedly and build templates from results with altered meaning.
 
-## 9. Query string cần tách khỏi resource ổn định
+## 9. Query Strings Must Be Separated From Stable Resources
 
-Trong phần lớn bài toán sức khỏe endpoint, resource nên thể hiện công việc, còn tham số biến đổi cần được đánh giá riêng.
+For most endpoint health questions, the resource should represent the operation while varying parameters are evaluated separately.
 
-Ví dụ:
+Example:
 
 ```text
 Request:
 GET /search?q=phone&sort=price&page=2
 
-Resource logic:
+Logical resource:
 GET /search
 ```
 
-Nếu một tham số hữu hạn thực sự phân biệt hai loại công việc quan trọng, có thể giữ nó ở một thuộc tính đã được thiết kế hoặc một cơ chế phân loại phù hợp. Không đưa mọi query value vào resource theo thói quen.
+If a bounded parameter genuinely separates two important work types, it can live in a designed attribute or appropriate classification mechanism. Do not include all query values in the resource by habit.
 
-### Dữ liệu nhạy cảm có thể nằm trong URL
+### Sensitive data can live in URLs
 
-Query có thể chứa token, email, từ tìm kiếm hoặc thông tin nghiệp vụ. Path cũng có thể chứa những dữ liệu đó.
+Queries may carry tokens, emails, search terms, or business info. Paths can carry such data as well.
 
-Chuẩn hóa resource không tự xóa raw URL khỏi những span attributes, logs, proxy hoặc bản sao khác. Cần kiểm tra chính sách thu thập và xử lý riêng ở đúng nguồn.
+Normalizing the resource does not automatically strip the raw URL from other span attributes, logs, proxies, or copies. Check collection and scrubbing policies directly at the appropriate sources.
 
-Hash URL đầy đủ vẫn có thể tạo một giá trị riêng cho từng request và không tự giải quyết nhu cầu dữ liệu. Mục tiêu là nhóm theo công việc, không chỉ làm chuỗi khó đọc hơn.
+Hashing the full URL can still produce a distinct value per request and does not solve data needs on its own. The goal is grouping by work type rather than merely making strings unreadable.
 
-## 10. Route hợp lệ trả 404 khác request không khớp route
+## 10. Valid Route Returning 404 Differs From Unmatched Path
 
-Ví dụ:
+Examples:
 
 ```text
-GET /orders/100001 → route /orders/{order_id}, đối tượng không tồn tại.
-GET /random/path/xyz → không khớp route được ứng dụng công bố.
+GET /orders/100001 → route /orders/{order_id}, entity does not exist.
+GET /random/path/xyz → matches no published application route.
 ```
 
-Cả hai có thể trả HTTP 404 nhưng khác ngữ nghĩa.
+Both may return HTTP 404 yet carry different semantics.
 
-- Trường hợp đầu vẫn có route đọc đơn hàng; resource có thể giữ template đó.
-- Trường hợp sau cần nhóm chưa khớp có giới hạn theo chính sách, thay vì biến mọi path lạ thành resource mới.
+- The first still matched the order-reading route; the resource can preserve that template.
+- The second needs a bounded unmatched group per policy instead of turning every stray path into a new resource.
 
-Không xác định route chỉ từ status code. Một route hợp lệ cũng có thể trả lỗi 500; một ứng dụng có fallback lại có thể trả 200 cho path không mong muốn.
+Do not determine routes from status codes alone. A valid route can also return 500; an application with a fallback handler might return 200 for an unexpected path.
 
-### Giữ khả năng điều tra request lạ
+### Preserve ability to investigate stray requests
 
-Nhóm chưa khớp ổn định giúp kiểm soát danh mục, nhưng người vận hành có thể cần xem mẫu path qua logs hoặc span attributes được phép.
+A stable unmatched group controls catalog growth, while operators may still need to inspect path patterns via permitted logs or span attributes.
 
-Chọn dữ liệu cùng quyền phù hợp và tránh đưa mọi path lạ thành tag custom metric. Một đợt quét nhiều URL không nên làm danh mục resource tăng không giới hạn.
+Choose appropriate data and permissions, and avoid turning every stray path into a custom metric tag. A scan hitting thousands of URLs should not cause unbounded resource catalog growth.
 
-## 11. Những API có một endpoint chung
+## 11. Single-Endpoint APIs
 
 ### GraphQL
 
-Mọi request có thể tới `POST /graphql`. Resource HTTP như vậy ổn định nhưng có thể quá tổng quát cho câu hỏi về từng loại operation.
+All requests may hit `POST /graphql`. That HTTP resource is stable, yet too coarse for questions about individual operation types.
 
-Nếu instrumentation GraphQL được hỗ trợ, kiểm tra cách nó biểu diễn operation và resource. Tên operation có cần được giới hạn theo quy ước ứng dụng không? Query tùy ý hoặc variables có dữ liệu gì?
+If GraphQL instrumentation is supported, check how it represents operations and resources. Should operation names be constrained by application convention? What data do arbitrary queries or variables contain?
 
-Không dùng toàn bộ query text hoặc variables làm resource chỉ để phân biệt request. Nếu operation name do client tự đặt tùy ý, nó cũng có thể có cardinality cao; tên có vẻ “logic” chưa chắc có tập giá trị được quản lý.
+Do not use the full query text or variables as the resource just to distinguish requests. If operation names are freely supplied by clients, they too can have high cardinality; a seemingly "logical" name is not automatically bounded.
 
-### RPC hoặc action endpoint
+### RPC or action endpoints
 
-Một endpoint `/execute` có thể xử lý nhiều action. Nếu action là tập hữu hạn tin cậy, có thể cần một phân loại hoặc span tương ứng theo instrumentation. Nếu action lấy trực tiếp từ input không giới hạn, phải đánh giá trước khi dùng làm danh mục.
+An `/execute` endpoint may dispatch many actions. If actions come from a trusted finite set, classification or instrumentation spans may fit. If actions come directly from unbounded input, evaluate them before using them as catalog dimensions.
 
-Mục tiêu là đủ phân biệt thao tác có ý nghĩa mà không quay lại một tên cho từng request.
+The goal is distinguishing meaningful operations without reverting to one name per request.
 
-## 12. Resource HTTP client cần một quyết định riêng
+## 12. HTTP Client Resources Require a Separate Decision
 
-Server biết route table của chính nó. HTTP client gọi một dịch vụ khác có thể chỉ thấy URL thực và chưa biết template phía nhận.
+A server knows its own route table. An HTTP client calling another service may see only the concrete URL and not know the receiver's template.
 
-Không mặc định quy tắc server tự áp lên client span. Cần kiểm tra cách instrumentation client đặt resource, những thuộc tính đích và khả năng mapping của phiên bản.
+Do not assume server rules automatically apply to client spans. Check how client instrumentation sets resources, target attributes, and version mapping capabilities.
 
-Ví dụ một lời gọi:
+Example call:
 
 ```text
 https://payment.internal/charges/987654
 ```
 
-Một hợp đồng client có thể hướng tới loại thao tác được phép nhận diện, không chứa ID charge riêng. Những thông tin như hệ phụ thuộc hoặc method cần được giữ ở vị trí phù hợp để vẫn biết đang gọi ai.
+A client contract may aim for an identifiable operation type without individual charge IDs. Details such as dependency system or method must be preserved in appropriate fields so you still know who is being called.
 
-### Không mất danh tính phụ thuộc khi gom resource
+### Do not lose dependency identity when grouping resources
 
-Gom mọi lời gọi thành “HTTP” có thể tránh nhiều tên nhưng làm mất câu hỏi dịch vụ nào hoặc loại thao tác nào đang chậm.
+Collapsing all outbound calls into "HTTP" avoids many names yet loses which service or operation type is slow.
 
-Giữ đủ những chiều ổn định theo cơ chế hỗ trợ, chẳng hạn hệ phụ thuộc và loại công việc. Không tạo tên service mới cho từng URL hoặc hostname động mà chưa có hợp đồng.
+Keep sufficient stable dimensions via supported mechanisms, such as dependency system and work type. Do not create new service names for each URL or dynamic hostname without a contract.
 
-Propagation context và resource naming là hai nhiệm vụ khác nhau. Resource đẹp không tự nối client span với server span nếu context chưa được truyền đúng.
+Context propagation and resource naming are two distinct responsibilities. A clean resource name does not connect a client span to a server span if context is not propagated properly.
 
-## 13. Ngữ nghĩa đo phải giữ nguyên sau chuẩn hóa tên
+## 13. Measurement Semantics Must Remain Intact After Renaming
 
-Chuẩn hóa resource thường thay cách nhóm công việc, không được tùy tiện thay tập span đang đo.
+Resource normalization changes how work is grouped, and must not arbitrarily alter the set of spans being measured.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Đổi tên cùng một HTTP server span.
+Renaming the same HTTP server span.
 
-Thêm một span wrapper mới rồi dùng nó thay số request.
+Adding a new wrapper span and using it instead of request counts.
 
-Gom cả server, client và method spans thành một resource.
+Merging server, client, and method spans into one resource.
 ```
 
-Ba thay đổi có thể tạo số liệu khác nhau. Khi đo lưu lượng endpoint, chọn đúng loại span hoặc dữ liệu thống kê theo mô hình được hỗ trợ.
+Those three changes can produce different numbers. When measuring endpoint traffic, select the right span type or statistical dataset per the supported model.
 
-Một request có nhiều spans không có nghĩa có nhiều request đầu vào. Các span lồng nhau cũng không phải những duration độc lập để cộng thành thời gian người dùng chờ.
+A request having multiple spans does not mean multiple incoming requests occurred. Nested spans are also not independent durations to sum into user wait time.
 
-### Tỷ lệ lỗi cần cùng tập công việc
+### Error rates need the same work set
 
-Sau chuẩn hóa, kiểm tra tử số và mẫu số có vẫn thuộc cùng service, môi trường, operation và resource logic không.
+After normalization, verify whether numerator and denominator still belong to the same service, environment, operation, and logical resource.
 
-Không dùng số error logs của một nhóm chia cho tất cả HTTP spans rồi coi đó là tỷ lệ request lỗi nếu hai đại lượng không cùng định nghĩa.
+Do not divide one group's error log count by all HTTP spans and call it the request error rate if the two quantities do not share a definition.
 
-## 14. Kiểm thử bằng bảng request kỳ vọng
+## 14. Testing With an Expected-Request Table
 
-Một fixture có thể gồm:
+A fixture may include:
 
-| Request hoặc tình huống | Resource mong muốn theo chính sách ví dụ |
+| Request or Scenario | Expected Resource per Example Policy |
 | --- | --- |
 | `GET /orders/100001` | `GET /orders/{order_id}` |
-| `GET /orders/100002?include=items` | Cùng công việc đọc đơn theo hợp đồng |
+| `GET /orders/100002?include=items` | Same order-reading work per contract |
 | `POST /orders` | `POST /orders` |
-| `GET /orders/100001/items/7` | Template có order và item |
-| ID dạng UUID hoặc slug | Template tương ứng, không lọt qua vì không chỉ là số |
-| `GET /v1/orders` và `GET /v2/orders` | Giữ khác biệt nếu đó là hai phiên bản API cần quan sát |
-| Route đọc đơn trả 404 | Vẫn là route đọc đơn |
-| URL lạ không có route | Nhóm chưa khớp hữu hạn |
-| Query chứa token giả | Không xuất hiện trong resource, đồng thời thử các field phải che |
-| Hai request đồng thời | Không lẫn resource do state dùng chung |
+| `GET /orders/100001/items/7` | Template containing order and item |
+| UUID or slug ID | Matching template, not skipped for being non-numeric |
+| `GET /v1/orders` and `GET /v2/orders` | Kept distinct if two API versions need observation |
+| Order-read route returning 404 | Still the order-read route |
+| Unknown URL with no route | Bounded unmatched group |
+| Query with synthetic token | Absent from resource, while also checking scrubbed fields |
+| Two concurrent requests | Resources do not mix via shared state |
 
-Kỳ vọng phải theo ứng dụng thật. Bảng không áp đặt một tên duy nhất cho mọi framework.
+Expectations must match the real application. This table does not impose a single name for all frameworks.
 
-Dùng dữ liệu giả, số request nhỏ và những đường thử được phép. Không quét hàng nghìn URL production để xem danh mục có tăng hay không.
+Use synthetic data, small request counts, and authorized test paths. Do not scan thousands of production URLs just to see whether the catalog grows.
 
-## 15. Kiểm chứng trên trace cuối cùng
+## 15. Verifying on the Final Trace
 
-Một quy trình:
+A workflow:
 
-1. Ghi phiên bản tracer, framework và cấu hình có hiệu lực.
-2. Tạo một tập request lab có thời điểm rõ.
-3. Xác nhận request thực sự đi qua đúng handler.
-4. Tìm trace trong đúng site, organization, service, env và khoảng thời gian.
-5. Đọc resource cuối trên span phù hợp.
-6. Đối chiếu operation, method, status cùng những thuộc tính khác.
-7. So những ID khác nhau có cùng template.
-8. So các thao tác khác nghĩa còn được phân biệt.
-9. Kiểm tra raw URL cùng những bản sao có dữ liệu cần che.
+1. Record tracer version, framework, and effective configuration.
+2. Generate a lab request set with clear timestamps.
+3. Confirm requests actually executed through the intended handler.
+4. Locate traces in the right site, organization, service, env, and time window.
+5. Read the final resource on the target span.
+6. Cross-check operation, method, status, and other attributes.
+7. Compare different IDs collapsing onto the same template.
+8. Compare semantically distinct operations remaining separated.
+9. Inspect raw URL fields and copies holding data that requires scrubbing.
 
-Không chỉ kiểm tra biến resource trong mã trước khi tracer kết thúc span. Integration tự động hoặc bước khác có thể tiếp tục tác động theo cơ chế của nó.
+Do not inspect only a resource variable in code before the tracer finishes the span. Automatic integrations or later hooks may continue modifying it per their mechanisms.
 
-Nếu trace không được giữ do sampling hoặc đường export lỗi, cần giải quyết khả năng quan sát lab đó trước khi kết luận mapping không chạy.
+If traces are not retained due to sampling or export errors, resolve that lab visibility first before concluding mapping did not run.
 
-### Một lần đúng chưa đại diện mọi nguồn
+### One correct instance does not represent every source
 
-Một service có thể chạy nhiều version hoặc có replica chưa nhận cấu hình mới. Kiểm tra phạm vi rollout và không dùng một trace của bản mới để chứng minh mọi instance đã chuẩn hóa.
+A service may run multiple versions or replicas that have not yet received the new configuration. Verify rollout scope and do not use one trace from a new instance to prove every instance is normalized.
 
-## 16. Đánh giá cardinality trước và sau đúng phạm vi
+## 16. Evaluating Before-and-After Cardinality in the Right Scope
 
-Ghi:
+Record:
 
 ```text
-Metric hoặc tập tracing đang đánh giá.
-Service, môi trường và loại thao tác.
-Khoảng thời gian tương đương.
-Số request hoặc quan sát.
-Số resource khác nhau.
-Những resource nhận phần lớn lưu lượng.
-Những tên mới hoặc chưa chuẩn hóa còn xuất hiện.
+Metric or tracing dataset under evaluation.
+Service, environment, and operation type.
+Comparable time windows.
+Request or observation counts.
+Distinct resource counts.
+Resources receiving most traffic.
+Any new or unnormalized names still appearing.
 ```
 
-Nếu nguồn có ít request hơn sau thay đổi, số resource ít hơn chưa đủ chứng minh quy tắc đã hiệu quả. Hãy so những request có ID khác nhau mà cùng loại thao tác.
+If the source receives fewer requests after the change, fewer distinct resources alone does not prove the rule worked. Compare requests with differing IDs across the same operation type.
 
-### Kiểm tra cả chất lượng nhóm
+### Verify grouping quality as well
 
-Một quy tắc gom mọi request thành `request` có thể giảm cardinality mạnh nhưng làm dữ liệu ít giá trị. Tiêu chí phải gồm:
+A rule collapsing every request into `request` reduces cardinality sharply yet leaves data low in value. Criteria should include:
 
-- Không còn ID hoặc query động ngoài ý định trong resource.
-- Những thao tác cần phân biệt vẫn khác nhau.
-- Số request và lỗi còn đúng theo định nghĩa.
-- Duration cùng đơn vị không bị thay đổi bởi cách đo khác.
-- Có đường điều tra chi tiết phù hợp nếu cần.
+- No unintended dynamic IDs or query strings remain in resources.
+- Operations requiring distinction remain separated.
+- Request and error counts remain accurate per definition.
+- Duration and units are unchanged by an altered measurement method.
+- Appropriate detailed investigation paths remain available if needed.
 
-Giảm số tên là kết quả tốt khi câu hỏi vận hành vẫn được trả lời.
+Reducing name counts succeeds when operational questions are still answered.
 
-## 17. Ảnh hưởng tới metrics, dashboard và monitor
+## 17. Impact on Metrics, Dashboards, and Monitors
 
-Resource có thể tham gia bộ lọc, nhóm hoặc dữ liệu thống kê APM theo cách sử dụng. Khi đổi tên, những tài sản phụ thuộc có thể không còn nhận dữ liệu mới.
+Resources can participate in APM filters, groupings, or statistics depending on usage. When renamed, dependent assets may stop receiving new data.
 
-Kiểm kê:
+Inventory:
 
-- Query theo resource name cũ.
-- Dashboard lưu lượng, lỗi hoặc latency.
-- Monitor theo route hoặc nhóm công việc.
-- Saved view và tài liệu xử lý sự cố.
-- Metric tùy chỉnh hoặc được tạo từ thuộc tính tracing.
-- Báo cáo so sánh version hoặc lịch sử.
+- Queries filtering on old resource names.
+- Traffic, error, or latency dashboards.
+- Route-level or work-group monitors.
+- Saved views and incident runbooks.
+- Custom metrics or metrics generated from tracing attributes.
+- Version comparison or historical reports.
 
-Nếu có khả năng đổi tên chỉ ở lớp truy vấn hoặc giao diện, nó có thể giúp cách xem nhưng không được mặc định đã thay dữ liệu phát ra hay số chiều được xử lý ở các chặng trước.
+If UI or query-layer renaming options exist, they may help display views yet should not be assumed to alter emitted data or dimensions processed upstream.
 
-Muốn giảm danh mục tại nguồn, xác nhận vị trí chuẩn hóa có hiệu lực và dữ liệu đầu ra thực tế. Không chỉ bỏ group-by hoặc giới hạn top resource trên một biểu đồ.
+To reduce catalog growth at the source, confirm the effective normalization point and actual emitted data—not merely dropping a `group-by` or capping top resources on a chart.
 
-## 18. Lịch sử và giai đoạn chuyển tiếp
+## 18. History and Transition Periods
 
-Dữ liệu cũ thường vẫn phản ánh tên đã được gửi hoặc xử lý theo cơ chế tại thời điểm đó. Không mặc định đổi cấu hình tracer sẽ viết lại mọi resource trong lịch sử.
+Historical data typically reflects names sent or processed under the mechanism active at that time. Do not assume changing tracer configuration retroactively rewrites all past resources.
 
-Trong rollout từng phần, có thể cùng tồn tại:
+During a partial rollout, these may coexist:
 
 ```text
 GET /orders/100001
@@ -413,87 +413,87 @@ GET /orders/100002
 GET /orders/{order_id}
 ```
 
-Ghi mốc và những nguồn đã nhận cấu hình. Chuẩn bị cách truy vấn giai đoạn chuyển tiếp theo khả năng công cụ, tránh coi tổng giảm trên tên cũ là lưu lượng dịch vụ giảm.
+Record milestones and which sources received the update. Prepare transition-period queries per tool capabilities to avoid mistaking a drop on old names for declining service traffic.
 
-### So sánh trước và sau cần hợp đồng tương đương
+### Before-and-after comparisons require equivalent contracts
 
-Nếu bản mới vừa đổi template vừa thay loại span hoặc cách sampling, khác biệt số liệu không chỉ do tên. Tách những thay đổi và kiểm chứng từng phần khi có thể.
+If the new release both changed templates and altered span types or sampling, metric differences are not due to naming alone. Isolate changes and verify incrementally where possible.
 
-Một đường lịch sử liên tục không tự chứng minh hai giai đoạn có cùng tập quan sát.
+A continuous historical line does not automatically prove two periods share the same observation set.
 
-## 19. Bảng khoanh vùng lỗi
+## 19. Troubleshooting Table
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Mỗi ID vẫn có resource riêng | Framework route metadata, phiên bản hỗ trợ và nguồn mapping có hiệu lực |
-| Tên tùy chỉnh chỉ đúng ở một số request | Handler khác, route chưa khớp, exception sớm hoặc rollout chưa đủ |
-| Resource bị đổi lại sau khi đặt | Thời điểm cập nhật và cơ chế instrumentation tự động |
-| Mọi route bị gom thành một | Pattern quá rộng, fallback sai phạm vi hoặc mất method |
-| Chỉ numeric ID được chuẩn hóa | Mapping đoán hình dạng thay vì route semantics |
-| 404 tạo nhiều resource động | Chưa phân biệt matched route với unmatched path |
-| Query không còn trong resource nhưng token vẫn thấy | Raw URL hoặc bản sao khác chưa được xử lý |
-| Dashboard tên cũ mất lưu lượng | Resource mới hoặc thay schema, không tự là dịch vụ ngừng |
-| Client resource vẫn nhiều trong khi server ổn | Hai integration có cơ chế cùng metadata khác nhau |
+| Every ID still produces a distinct resource | Framework route metadata, supported version, and effective mapping source |
+| Custom name works only on some requests | Other handlers, unmatched routes, early exceptions, or partial rollout |
+| Resource reverts after being set | Update timing and automatic instrumentation hooks |
+| All routes collapse into one | Overly broad pattern, wrong fallback scope, or lost method |
+| Only numeric IDs normalized | Shape-guessing regex instead of route semantics |
+| 404s generate many dynamic resources | Failing to separate matched routes from unmatched paths |
+| Query absent from resource yet token still visible | Raw URL or other copies not yet handled |
+| Old-name dashboard loses traffic | New resource or schema change, not necessarily service outage |
+| Client resources stay high while server is clean | Two integrations with distinct metadata mechanisms |
 
-Không đổi API key để sửa mapping tên. Không hash toàn bộ URL như biện pháp thay cho chuẩn hóa loại công việc.
+Do not change API keys to fix name mapping. Do not hash full URLs as a substitute for normalizing by work type.
 
-## 20. Mẫu hợp đồng resource
+## 20. Resource Contract Template
 
 ```text
 Service / env / framework:
-Tracer và phiên bản:
-Loại span: server / client / nội bộ:
-Operation liên quan:
+Tracer and version:
+Span kind: server / client / internal:
+Related operation:
 
-Nguồn ngữ nghĩa route:
-Quy tắc method và template:
-Những segment cần giữ:
-Những ID hoặc query phải bỏ khỏi resource:
-Matched route lỗi và unmatched path:
-GraphQL hoặc endpoint chung nếu có:
+Source of route semantics:
+Method and template rules:
+Segments to preserve:
+IDs or queries to exclude from resource:
+Matched error routes vs unmatched paths:
+GraphQL or single endpoints if any:
 
-Cơ chế tùy chỉnh được hỗ trợ:
-Thời điểm cập nhật resource:
-Tương tác với instrumentation tự động:
-Dữ liệu chi tiết còn ở thuộc tính nào và có được phép không:
+Supported customization mechanism:
+Timing of resource update:
+Interaction with automatic instrumentation:
+Where detailed data remains and whether permitted:
 
-Fixture cùng tên mong đợi:
-Trace cuối đã kiểm tra:
-Số resource và số request trước/sau:
-Dashboard / monitor phụ thuộc:
-Mốc rollout và lịch sử:
-Giới hạn còn tồn tại:
+Fixtures and expected names:
+Final trace verified:
+Before/after resource and request counts:
+Dependent dashboards / monitors:
+Rollout milestone and history notes:
+Remaining limitations:
 ```
 
-Mẫu là ghi chú thiết kế, không phải schema cấu hình tracer. Không điền URL có secret hoặc dữ liệu người dùng thật vào fixture.
+This template is a design note, not a tracer configuration schema. Do not place URLs with secrets or real user data inside fixtures.
 
-## 21. Bài tập thực hành tư duy
+## 21. Thought Exercise
 
-Một API dùng full URL làm resource. Developer bỏ query string rồi thay mọi số bằng `{id}`. Resource giảm nhưng `/v1/orders` và `/v2/orders` bị gộp, UUID vẫn tạo tên riêng, các path lạ trả 404 tiếp tục làm danh mục tăng. Token giả không còn ở resource nhưng vẫn nằm trong URL attribute.
+An API uses full URLs as resources. A developer strips query strings and replaces all numbers with `{id}`. Resources drop, yet `/v1/orders` and `/v2/orders` merge, UUIDs still create separate names, and stray paths returning 404 keep growing the catalog. A synthetic token is gone from the resource yet remains inside a URL attribute.
 
-Hãy đề xuất:
+Propose answers to:
 
-1. Nguồn route metadata nào nên được ưu tiên?
-2. Vì sao quy tắc thay số vừa quá rộng vừa chưa đủ?
-3. Cần phân biệt matched route trả 404 với unmatched path ra sao?
-4. Token giả cần được kiểm tra ở những bản sao nào ngoài resource?
-5. Bảng fixture nào chứng minh đúng những ID khác nhau cùng route?
-6. Những thao tác nào cần giữ riêng dù có cùng path gần giống?
-7. Cần kiểm tra client span riêng như thế nào?
-8. Dashboard, monitor và dữ liệu lịch sử cần được ghi nhận ra sao sau thay đổi?
+1. Which route metadata source should take priority?
+2. Why is the number-replacement rule both too broad and insufficient?
+3. How should matched routes returning 404 be separated from unmatched paths?
+4. In which copies besides resource must the synthetic token be checked?
+5. Which fixture table proves different IDs share the same route?
+6. Which operations must remain distinct despite similar paths?
+7. How must client spans be verified separately?
+8. How should dashboards, monitors, and historical data be accounted for after the change?
 
-Bài làm đạt yêu cầu khi giảm giá trị động mà không mất loại công việc, không nhầm đổi tên với che toàn dữ liệu và kiểm chứng span cuối cùng.
+A strong answer reduces dynamic values without losing work types, does not confuse renaming with full data scrubbing, and verifies the final emitted spans.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. Resource name khác URL thực và trace ID ở mức định danh nào?
-2. Vì sao route template thường đáng tin hơn regex đoán ID từ path?
-3. Giữ hoặc bỏ method cần dựa trên câu hỏi ngữ nghĩa nào?
-4. Route metadata có thể chỉ sẵn sau bước xử lý nào?
-5. Những segment hữu hạn nào không nên bị thay tùy ý như ID?
-6. Query string cùng dữ liệu nhạy cảm cần được đánh giá ngoài resource ra sao?
-7. API một endpoint như GraphQL có những rủi ro phân loại nào?
-8. Giảm resource cardinality có tự giảm request hoặc bảo đảm chi phí theo một tỷ lệ không?
-9. Những bằng chứng nào xác nhận chuẩn hóa vẫn giữ đúng metrics cùng khả năng điều tra?
+1. At what level of identity does resource name differ from raw URL and trace ID?
+2. Why are route templates generally more reliable than regexes guessing IDs from paths?
+3. What semantic question determines whether to keep or omit the HTTP method?
+4. After which processing step might route metadata become available?
+5. Which bounded segments should not be arbitrarily replaced like IDs?
+6. How must query strings and sensitive data be evaluated outside resources?
+7. What categorization risks exist for single-endpoint APIs like GraphQL?
+8. Does lowering resource cardinality automatically reduce request counts or guarantee proportional cost savings?
+9. What evidence confirms normalization preserves metrics and investigative capability?
 
-Hãy trả lời bằng một request thực tế giả định, template mong muốn và một thao tác phải giữ khác biệt. Resource ổn định giúp Datadog nhóm đúng công việc qua nhiều request, replica và phiên bản mà vẫn giữ rõ những dữ liệu chi tiết cần được quản lý riêng.
+Answer using a hypothetical concrete request, expected template, and one operation that must stay distinct. Stable resources help Datadog group work accurately across requests, replicas, and releases while keeping detailed data managed separately.

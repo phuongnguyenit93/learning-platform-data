@@ -1,395 +1,395 @@
-# Quyền truy cập archive, historical view và dữ liệu được phục hồi
+# Access permissions for archives, historical views, and restored data
 
-Một người được xem logs hiện tại không nhất thiết được đọc toàn bộ archive cloud. Một danh tính hệ thống có thể đọc object để phục hồi dữ liệu nhưng không phải tài khoản dùng để người điều tra đăng nhập. Một historical view đã được tạo cũng cần phạm vi truy cập riêng theo cơ chế sản phẩm.
+Someone allowed to view current logs is not necessarily allowed to read the entire cloud archive. A system identity may read objects to restore data, yet it is not the account investigators log in with. A created historical view also requires its own access scope per product mechanisms.
 
-Thiết kế quyền phải tách những lớp đó. Nếu chỉ chia sẻ một link hoặc cấp quyền đọc cả bucket để giải quyết nhanh, phạm vi dữ liệu có thể rộng hơn nhu cầu điều tra ban đầu.
+Permission design must separate those layers. Simply sharing a link or granting read access to an entire bucket as a quick workaround can expose a broader data scope than the initial investigation needed.
 
-Bài học giải thích quyền trên archive, quyền thực hiện phục hồi và quyền dùng dữ liệu sau phục hồi. Các vai trò trong bài là mô hình trách nhiệm, không phải danh sách tên permission cố định của mọi phiên bản Datadog hoặc cloud provider.
+This lesson explains permissions on archives, permissions to run restorations, and permissions to use restored data. The roles in this lesson are responsibility models, not a fixed list of permission names across every Datadog or cloud provider version.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cloud archive, historical view và saved view.
-- Tách danh tính hệ thống khỏi người dùng đọc dữ liệu.
-- Mô tả các lớp quyền ghi, đọc, giải mã, phục hồi và truy vấn.
-- Giới hạn một yêu cầu phục hồi theo mục đích cùng tập dữ liệu.
-- Kiểm chứng quyền bằng vai trò và dữ liệu lab phù hợp.
-- Hiểu vì sao thu hồi ở một lớp không tự xóa mọi bản sao khác.
-- Ghi nhận hoạt động cùng thời gian giữ dữ liệu phục hồi.
+- Distinguish cloud archives, historical views, and saved views.
+- Separate system identities from human users reading data.
+- Describe permission layers for writing, reading, decrypting, restoring, and querying.
+- Scope a restoration request by purpose and dataset.
+- Verify permissions using appropriate lab roles and data.
+- Understand why revoking access at one layer does not automatically delete all other copies.
+- Record activity and retention duration of restored data.
 
-Bạn nên biết archive là một đường lưu riêng với index và việc đọc lại phụ thuộc cấu hình cùng khả năng sản phẩm. Không cần tạo tài khoản cloud hoặc thay quyền thật để làm bài tập.
+You should know that an archive is a separate storage path from indexes and that reading it back depends on configuration and product capabilities. You do not need to create cloud accounts or alter real permissions to complete the exercises.
 
-## 2. Ba loại tài sản dễ bị nhầm
+## 2. Three easily confused asset types
 
-| Tài sản | Nội dung hoặc chức năng | Câu hỏi quyền cần trả lời |
+| Asset | Content or function | Permission question to answer |
 | --- | --- | --- |
-| Archive cloud | Object chứa dữ liệu đã được lưu theo luồng archive | Danh tính nào được ghi, liệt kê, đọc, giải mã hoặc xóa? |
-| Historical view hoặc tập phục hồi | Dữ liệu cũ được đưa vào khả năng tìm theo cơ chế hỗ trợ | Ai được tạo, quản lý và đọc tập đó? |
-| Saved view | Cấu hình tìm kiếm hoặc trình bày được lưu | Ai được mở hoặc sửa cấu hình, và có quyền dữ liệu tương ứng không? |
+| Cloud archive | Objects holding data saved via the archive stream | Which identity can write, list, read, decrypt, or delete? |
+| Historical view or restored set | Older data brought into searchability via supported mechanisms | Who can create, manage, and read that set? |
+| Saved view | Saved search or presentation configuration | Who can open or edit the config, and do they have corresponding data permissions? |
 
-Saved view không tự tạo bản sao dữ liệu. Historical view không tự làm mọi object archive công khai. Archive có dữ liệu không bảo đảm bất kỳ người dùng Datadog nào cũng có thể phục hồi.
+A saved view does not create a data copy. A historical view does not make all archive objects public. An archive holding data does not guarantee any Datadog user can restore it.
 
-Khi dùng từ “có quyền xem”, hãy nói rõ tài sản cùng hành động nào.
+When using the phrase “has view permission,” specify which asset and which action.
 
-## 3. Bản đồ các lớp danh tính
+## 3. Map of identity layers
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu điều tra] --> D[Quyền và phạm vi trong Datadog]
-    D --> J[Tác vụ phục hồi được phép]
-    J --> S[Danh tính hệ thống đọc archive]
-    S --> C[Cloud object storage và khóa]
-    C --> H[Tập dữ liệu phục hồi]
-    R[Người đọc được cấp phạm vi phù hợp] --> H
+    U[Investigation requester] --> D[Datadog permissions and scope]
+    D --> J[Authorized restoration job]
+    J --> S[System identity reading archive]
+    S --> C[Cloud object storage and keys]
+    C --> H[Restored dataset]
+    R[Reader granted appropriate scope] --> H
 ```
 
-Sơ đồ là mô hình trách nhiệm. Cơ chế cụ thể phụ thuộc cloud integration và sản phẩm được tổ chức sử dụng.
+This diagram is a responsibility model. Exact mechanisms depend on the cloud integration and products used by the organization.
 
-### Người đọc không nhất thiết cần credential cloud
+### Readers do not necessarily need cloud credentials
 
-Nếu hệ thống được thiết kế để Datadog đọc archive bằng một danh tính tích hợp, người điều tra có thể chỉ cần quyền sử dụng chức năng phù hợp trong Datadog.
+If the system is designed for Datadog to read the archive using an integrated identity, investigators may only need permission to use the appropriate feature in Datadog.
 
-Không phát key cloud cho mọi người đọc historical view chỉ vì dữ liệu ban đầu nằm trên object storage.
+Do not hand out cloud keys to everyone reading a historical view simply because the data originally lives in object storage.
 
-### Quyền cloud có thể là một đường truy cập riêng
+### Cloud permissions can form a separate access path
 
-Một người có quyền đọc trực tiếp object archive có thể đọc dữ liệu qua công cụ cloud theo phạm vi đó, kể cả khi quyền tìm trong Datadog của họ hẹp hơn.
+Someone with direct read permission on archive objects can read data through cloud tools within that scope, even if their Datadog search permissions are narrower.
 
-Vì vậy, chỉ kiểm tra RBAC trong Datadog chưa mô tả toàn bộ quyền trên dữ liệu lưu. Cần quản lý cả hai lớp.
+Therefore, checking only Datadog RBAC does not describe all permissions on stored data. Both layers must be managed.
 
-## 4. Phân quyền theo hành động
+## 4. Separate permissions by action
 
-Những khả năng cần tách trong thiết kế:
+Capabilities to separate in design:
 
 ```text
-Xem metadata cấu hình archive.
-Tạo hoặc sửa cấu hình archive.
-Ghi dữ liệu vào đích.
-Đọc và giải mã dữ liệu đã lưu.
-Thực hiện một tác vụ phục hồi.
-Quản lý historical view hoặc tập phục hồi.
-Truy vấn dữ liệu trong tập phục hồi.
-Chia sẻ cấu hình tìm kiếm hoặc bằng chứng được phép.
-Đổi lifecycle hoặc xóa object.
+View archive configuration metadata.
+Create or modify archive configurations.
+Write data to the destination.
+Read and decrypt stored data.
+Execute a restoration job.
+Manage historical views or restored sets.
+Query data in the restored set.
+Share search configurations or authorized evidence.
+Change lifecycle or delete objects.
 ```
 
-Không cần mọi người có tất cả những khả năng này. Một người xử lý incident có thể cần đọc dữ liệu đã phục hồi nhưng không cần sửa đích archive hoặc xóa object.
+Not everyone needs all of these capabilities. An incident responder may need to read restored data without modifying archive destinations or deleting objects.
 
-Tên permission, cách ràng buộc archive, role hoặc query phải được kiểm tra theo sản phẩm thực tế. Không suy ra tên quyền chỉ bằng cách đổi một cụm tiếng Việt thành một key API.
+Exact permission names and how archives, roles, or queries are bound must be checked against the actual product. Do not guess permission names simply by translating a phrase into an API key.
 
-## 5. Ma trận trách nhiệm minh họa
+## 5. Illustrative responsibility matrix
 
-| Vai trò logic | Nhu cầu chính | Phạm vi cần kiểm soát |
+| Logical role | Primary need | Scope to control |
 | --- | --- | --- |
-| Người quản lý cấu hình archive | Quản lý đích, filter và cấu hình liên quan | Archive cụ thể, không mặc định mọi dữ liệu cloud |
-| Danh tính ghi archive | Ghi object theo đường tích hợp | Đích và prefix được cấp, cùng quyền phụ trợ thật sự cần |
-| Danh tính đọc phục hồi | Đọc, liệt kê hoặc giải mã theo cơ chế cần thiết | Archive và khóa phù hợp |
-| Người thực hiện phục hồi | Khởi tạo tác vụ cho mục đích được giao | Nguồn, thời gian, filter và mức sử dụng được phép |
-| Người đọc historical view | Tìm dữ liệu để điều tra | Tập phục hồi cùng giới hạn dữ liệu được áp dụng |
-| Người kiểm tra hoạt động | Xem bằng chứng thay đổi hoặc sử dụng | Những loại sự kiện được hệ thống audit ghi thực tế |
-| Người quản lý lifecycle cloud | Điều khiển thời gian giữ hoặc xóa | Tài nguyên cloud thuộc trách nhiệm |
+| Archive config manager | Manage destination, filter, and related config | Specific archive, not automatically all cloud data |
+| Archive write identity | Write objects via integration path | Granted destination and prefix, plus strictly required supporting rights |
+| Restoration read identity | Read, list, or decrypt per required mechanism | Appropriate archive and keys |
+| Restoration operator | Initiate jobs for assigned purposes | Permitted sources, timeframes, filters, and usage |
+| Historical view reader | Search data to investigate | Restored set plus applied data restrictions |
+| Activity reviewer | Review evidence of changes or usage | Event types actually recorded by audit systems |
+| Cloud lifecycle manager | Control retention duration or deletion | Cloud resources under responsibility |
 
-Đây là vai trò thiết kế, không phải những role bắt buộc phải tồn tại với đúng tên. Một tổ chức có thể gộp một số trách nhiệm, nhưng vẫn phải hiểu quyền nào đang được cấp.
+These are design roles, not mandatory roles that must exist verbatim by name. An organization may combine some responsibilities, yet must still understand which permissions are granted.
 
-## 6. Quyền cloud phải bao phủ đúng tài nguyên và thao tác
+## 6. Cloud permissions must cover the right resources and actions
 
-Tùy provider, cần kiểm tra những lớp như danh tính, policy tài nguyên, phạm vi đường dẫn và quyền dùng khóa.
+Depending on provider, check layers such as identity, resource policies, path scopes, and key usage rights.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Danh tính nào thực sự được luồng phục hồi sử dụng?
-- Có quyền liệt kê đúng phạm vi cần tìm object không?
-- Có đọc được object tương ứng không?
-- Có dùng được khóa để giải mã không?
-- Có điều kiện cross-account, vùng hoặc trạng thái lưu nào ảnh hưởng không?
-- Có quyền rộng hơn cần thiết trên những prefix khác không?
+- Which identity is actually used by the restoration stream?
+- Does it have list permission on the exact scope needed to find objects?
+- Can it read the corresponding objects?
+- Can it use keys for decryption?
+- Do cross-account, region, or storage-state conditions interfere?
+- Does it have overly broad permissions on other prefixes?
 
-Không dùng việc đăng nhập bằng tài khoản cá nhân có quyền rộng để chứng minh danh tính hệ thống đọc được.
+Do not use signing in with a broad personal account to prove the system identity can read.
 
-### List và read không cùng ý nghĩa
+### List and read do not have the same meaning
 
-Một quyền có thể cho thấy tên tài nguyên nhưng chưa cho đọc nội dung, hoặc cho đọc một phạm vi object theo cơ chế riêng. Xác nhận những thao tác mà integration thật sự cần.
+One permission may reveal resource names without allowing content reads, or allow reading an object scope via separate rules. Confirm the exact operations the integration requires.
 
-Tên object, prefix hoặc metadata cũng có thể lộ thông tin về nguồn. Không mặc định mọi metadata archive đều được phép chia sẻ rộng.
+Object names, prefixes, or metadata can also leak information about sources. Do not assume all archive metadata is safe to share widely.
 
-### Khóa mã hóa là một ranh giới nữa
+### Encryption keys are another boundary
 
-Object tồn tại và quyền đọc object đúng chưa đủ nếu danh tính không có quyền khóa tương ứng. Ngược lại, quyền dùng khóa không tự cấp quyền đọc mọi object.
+Object existence and correct object read permissions are insufficient if the identity lacks corresponding key permissions. Conversely, key permission does not automatically grant read access to every object.
 
-Kiểm tra bằng một dữ liệu lab qua chính đường sử dụng cần bảo đảm.
+Test with lab data through the exact usage path to be assured.
 
-## 7. Quyền Datadog cần được kiểm tra theo chức năng
+## 7. Datadog permissions must be checked per feature
 
-Người dùng có thể được xem logs trong một phạm vi hiện tại nhưng không có quyền dùng archive hoặc tạo tập phục hồi. Người quản lý archive cũng không nên được mặc định là người đọc mọi payload.
+A user may view logs in a current scope yet lack permission to use archives or create restored sets. An archive administrator should also not automatically be assumed to be a reader of every payload.
 
-Khi thiết kế, xác nhận:
-
-```text
-Ai được chọn archive nào?
-Ai được khởi tạo tác vụ?
-Có thể giới hạn tập dữ liệu hoặc query theo cơ chế nào?
-Ai được xem historical view được tạo?
-Ai được sửa, kết thúc hoặc xóa tài sản tương ứng?
-Những quyền dữ liệu hiện có áp dụng ra sao trên tập phục hồi?
-```
-
-Nếu dùng restriction query hoặc một chính sách tương đương, kiểm tra nó thực sự áp dụng tới historical dataset theo sản phẩm đang dùng. Không chỉ xác nhận nó hoạt động với một index thông thường rồi suy ra mọi tập dữ liệu có cùng ranh giới.
-
-### Filter tự chọn chưa phải phân quyền
-
-Một view đang mở với `service:checkout-api` không ngăn người có quyền dữ liệu rộng thay query để xem service khác.
-
-Nếu cần giới hạn bắt buộc, phải dùng cơ chế enforce phù hợp. Không gọi một query được lưu hoặc mô tả trong tài liệu là hàng rào truy cập.
-
-## 8. Khoanh phạm vi một yêu cầu phục hồi
-
-Một yêu cầu rõ có thể gồm:
+When designing, confirm:
 
 ```text
-Mục đích: điều tra timeout checkout đã xảy ra.
-Nguồn archive: phạm vi đã được xác nhận.
-Thời gian sự kiện: mốc tuyệt đối và múi giờ.
-Service / env / loại sự kiện cần tìm.
-Người cần đọc kết quả.
-Thời gian cần sử dụng tập phục hồi.
-Điều kiện dữ liệu và giới hạn mức sử dụng.
+Who can select which archive?
+Who can initiate jobs?
+How can datasets or queries be restricted?
+Who can view the created historical view?
+Who can edit, close, or delete the corresponding asset?
+How do existing data permissions apply to restored sets?
 ```
 
-Không chọn cả tháng hoặc cả bucket nếu câu hỏi chỉ cần một khoảng hẹp mà cơ chế hỗ trợ lọc được.
+If using a restriction query or equivalent policy, verify it actually applies to historical datasets in your product. Do not test only on a regular index and assume all datasets share the same boundary.
 
-Tuy nhiên, query hẹp trong yêu cầu chưa tự làm quyền của người thực hiện hẹp. Thiết kế vai trò cùng cơ chế tác vụ cần đáp ứng mức kiểm soát mà tổ chức yêu cầu.
+### Voluntary filters are not access control
 
-### Dữ liệu archive có thể rộng hơn mục đích
+A view opened with `service:checkout-api` does not prevent someone with broad data permissions from editing the query to inspect other services.
 
-Một archive chung có thể chứa checkout và hệ thống định danh. Người được giao điều tra checkout không tự có nhu cầu đọc toàn bộ dữ liệu định danh.
+If mandatory boundaries are required, use proper enforcement mechanisms. Do not call a saved query or a guideline in documentation an access barrier.
 
-Nếu kiến trúc hiện tại không enforce đủ phạm vi cần thiết, xem cách tách archive, đích, quyền hoặc quy trình sử dụng theo khả năng hỗ trợ. Đừng giải quyết bằng việc cấp cả bucket rồi dặn chỉ dùng một filter.
+## 8. Scope a restoration request
 
-## 9. Historical view cần một hợp đồng dữ liệu
+A clear request might contain:
 
-Khi một tập phục hồi được tạo, ghi:
+```text
+Purpose: investigate checkout timeouts that occurred.
+Archive source: confirmed scope.
+Event time: absolute timestamps and timezone.
+Service / env / event types to find.
+People who need to read results.
+Duration the restored set is needed.
+Data conditions and usage limits.
+```
 
-- Nó đến từ archive nào?
-- Khoảng thời gian cùng filter là gì?
-- Những nguồn nào có thể có trong tập?
-- Người hoặc nhóm nào được đọc?
-- Nó được giữ hoặc sẵn cho tìm kiếm trong bao lâu theo cấu hình?
-- Khi nào và bằng cơ chế nào kết thúc sử dụng?
+Do not select a whole month or whole bucket if the question needs only a narrow range that the tool supports filtering.
 
-Không mặc định quyền hoặc retention của index ban đầu tự được sao chép nguyên vẹn sang mọi tập phục hồi. Kiểm tra hành vi thực tế và những ràng buộc đang được áp dụng.
+However, a narrow query in a request does not narrow the executor's underlying permissions. Role design and job mechanics must enforce the level of control the organization requires.
 
-### Nội dung lịch sử khác schema hiện hành
+### Archive data can be broader than the goal
 
-Dữ liệu có thể mang service, field hoặc format cũ. Không giả định pipeline hiện tại đã tự khôi phục những field từng bị loại trước archive.
+A shared archive may store both checkout and identity systems. Someone tasked with investigating checkout does not automatically have a need to read all identity data.
 
-Xác nhận cơ chế phục hồi có xử lý lại những bước nào và record cuối trông ra sao. Dùng query phù hợp với hợp đồng dữ liệu thực tế của thời điểm đó.
+If the current architecture cannot enforce a sufficiently narrow scope, review splitting archives, destinations, permissions, or usage workflows per supported capabilities. Do not solve it by granting the whole bucket and telling people to use only one filter.
 
-## 10. Quyền đọc kết quả và quyền quản lý kết quả
+## 9. Historical views need a data contract
 
-Một người cần truy vấn record không nhất thiết cần sửa hoặc xóa historical view. Một người quản lý tác vụ cũng không tự cần xuất mọi dữ liệu ra ngoài.
+When a restored set is created, document:
 
-Chọn quyền theo hành động:
+- Which archive did it come from?
+- What are the time range and filter?
+- Which sources might be inside the set?
+- Which people or groups may read it?
+- How long is it retained or available for search per configuration?
+- When and by what mechanism is usage terminated?
 
-| Hành động | Câu hỏi kiểm soát |
+Do not assume permissions or retention from the original index automatically copy verbatim onto every restored set. Verify actual behavior and applied constraints.
+
+### Historical content differs from current schema
+
+Data may carry older services, fields, or formats. Do not assume current pipelines automatically recover fields previously scrubbed before archiving.
+
+Confirm which steps, if any, the restoration mechanism reprocesses and what final records look like. Use queries matching the actual data contract of that period.
+
+## 10. Result read permissions and result management permissions
+
+Someone needing to query records does not necessarily need to edit or delete the historical view. Someone managing jobs also does not automatically need to export all data externally.
+
+Select permissions by action:
+
+| Action | Control question |
 | --- | --- |
-| Mở tập phục hồi | Có đúng tập được giao không? |
-| Thay query | Có thể nhìn vượt phạm vi bắt buộc không? |
-| Xem đầy đủ record | Có những field nhạy cảm nào trong payload? |
-| Xuất hoặc sao chép | Có mục đích và nơi lưu được phép không? |
-| Chia sẻ link | Người nhận có quyền đúng phạm vi không? |
-| Quản lý tập dữ liệu | Có thể ảnh hưởng công việc của người khác không? |
+| Open restored set | Is it the assigned set? |
+| Edit query | Can they see beyond the mandatory scope? |
+| View full record | Which sensitive fields appear in the payload? |
+| Export or copy | Is there an authorized purpose and storage location? |
+| Share link | Does the recipient have permissions for the exact scope? |
+| Manage dataset | Can changes disrupt others' work? |
 
-Một link Datadog không tự cấp quyền. Ngược lại, một đường cloud có token truy cập tạm thời nếu được tạo theo cơ chế đó có thể mang khả năng truy cập; cần được quản lý như thông tin cấp quyền tương ứng.
+A Datadog link does not automatically grant permissions. Conversely, a cloud path with temporary access tokens, if generated via that mechanism, can carry access capability and must be managed as credential-bearing information.
 
-Không đưa token hoặc signed link không cần thiết vào ghi chú dùng chung.
+Do not place unnecessary tokens or signed links in shared notes.
 
-## 11. Thời gian giữ dữ liệu phục hồi là một quyết định riêng
+## 11. Restored data retention is a separate decision
 
-Archive có thể còn dữ liệu lâu hơn thời gian historical view được giữ để tìm. Kết thúc view cũng không mặc định xóa object archive.
+An archive may retain data longer than a historical view is kept searchable. Closing a view also does not delete archive objects by default.
 
-Ghi rõ thời gian cần dùng kết quả theo mục đích. Không kéo dài tự động chỉ vì người điều tra chưa đóng một tab.
+Specify how long results are needed by purpose. Do not extend automatically simply because an investigator left a tab open.
 
-Các lựa chọn retention hoặc thời gian sẵn phụ thuộc sản phẩm cùng cấu hình. Không dùng một con số mặc định nhớ từ tài liệu cũ làm chính sách hiện tại.
+Retention options or availability periods depend on the product and configuration. Do not treat a default number remembered from old documentation as current policy.
 
-### Thu hồi ở một lớp không đồng nghĩa xóa mọi nơi
+### Revoking at one layer does not delete everywhere
 
-| Thay đổi | Điều không nên mặc định |
+| Change | What must not be assumed |
 | --- | --- |
-| Thu hồi quyền cloud đọc archive | Mọi dữ liệu đã phục hồi cũng tự mất quyền hoặc bị xóa |
-| Thu hồi quyền đọc trong Datadog | Object cloud tự bị xóa |
-| Kết thúc hoặc xóa một view | Mọi archive và bản xuất đã biến mất |
-| Vô hiệu khóa archive | Những bản sao đã được phục hồi tự không còn truy vấn được |
-| Xóa object ở một đích | Mọi index, historical dataset hoặc bản sao khác tự đồng bộ xóa |
+| Revoke cloud archive read permission | All restored data also loses permissions or is deleted |
+| Revoke Datadog read permission | Cloud objects are automatically deleted |
+| Close or delete a view | All archives and exports have vanished |
+| Disable archive key | Already restored copies automatically become unqueryable |
+| Delete objects at one destination | Every index, historical dataset, or other copy sync-deletes |
 
-Kiểm tra phạm vi áp dụng và vòng đời của từng bản sao. Không dùng một thay đổi quyền như lời khẳng định toàn bộ dữ liệu đã được xóa.
+Verify the applied scope and lifecycle of each copy. Do not treat a permission change as a claim that all data was deleted.
 
-## 12. Tình huống minh họa: điều tra checkout cũ
+## 12. Illustrative scenario: investigating old checkout logs
 
-Một người trực cần xem timeout checkout trong khoảng 09:00–09:15 UTC của một ngày đã xác định. Archive production còn chứa cả logs của hệ thống định danh.
+An on-call engineer needs to inspect checkout timeouts during 09:00–09:15 UTC on a specific date. The production archive also holds identity-system logs.
 
-Một thiết kế cần làm rõ:
+A design must clarify:
 
-1. Ai được thực hiện phục hồi từ archive đó theo quyền đã cấp?
-2. Query và khoảng thời gian nào giới hạn dữ liệu được tạo?
-3. Cơ chế nào giới hạn người đọc vào tập checkout được phép?
-4. Danh tính hệ thống có đọc cùng giải mã đúng object không?
-5. Người nhận kết quả có cần quyền cloud trực tiếp không?
-6. Thời gian sử dụng và cách kết thúc tập phục hồi là gì?
-7. Có ghi nhận hoạt động cùng mức sử dụng không?
+1. Who is authorized to run restoration from that archive?
+2. Which query and time range bound the created data?
+3. Which mechanism restricts readers to the permitted checkout set?
+4. Can the system identity read and decrypt the right objects?
+5. Do result recipients need direct cloud permissions?
+6. What are the usage duration and close-out method for the restored set?
+7. Are activity and usage recorded?
 
-Nếu người trực chỉ cần đọc kết quả, không tự cấp quyền quản lý toàn archive để tiện mở link.
+If the responder only needs to read results, do not grant full archive management permissions just to make opening a link convenient.
 
-Nếu sản phẩm hoặc cấu trúc dữ liệu hiện tại không bảo đảm phạm vi checkout theo yêu cầu, cần giải quyết thiết kế đó trước khi coi việc chia sẻ một saved query là đủ kiểm soát.
+If the current product or data structure cannot guarantee the required checkout boundary, resolve that design gap before treating sharing a saved query as sufficient control.
 
-## 13. Kiểm chứng bằng dữ liệu và vai trò lab
+## 13. Verify with lab data and roles
 
-Dùng các tài khoản hoặc vai trò kiểm thử đã được cấp cho mục đích này cùng dữ liệu giả. Không thử vượt quyền trên payload thật của nhóm khác.
+Use test accounts or roles provisioned for this purpose alongside synthetic data. Do not test bypassing permissions on real payloads belonging to other teams.
 
-Một tập kiểm tra có thể gồm hai nguồn lab:
+A test set might use two lab sources:
 
 ```text
-checkout-lab: được phép cho vai trò người đọc checkout.
-identity-lab: dùng để kiểm tra ranh giới theo kế hoạch lab.
+checkout-lab: permitted for the checkout reader role.
+identity-lab: used to test boundaries per the lab plan.
 ```
 
-### Các trường hợp nên có
+### Cases to include
 
-| Phép thử | Kỳ vọng theo thiết kế |
+| Test | Expected by design |
 | --- | --- |
-| Danh tính ghi tạo archive ở prefix được cấp | Ghi thành công trong phạm vi |
-| Danh tính phục hồi đọc và giải mã object mẫu | Thành công theo quyền cần thiết |
-| Người thực hiện tạo tập đúng phạm vi | Đáp ứng chính sách chức năng |
-| Người đọc checkout mở dữ liệu được giao | Đọc đúng record cần thiết |
-| Vai trò lab không có phạm vi identity thử đường được kiểm tra | Bị giới hạn theo cơ chế đã thiết kế |
-| Người chỉ đọc dữ liệu thử sửa cấu hình quản lý | Không có khả năng ngoài vai trò theo kỳ vọng |
-| Link mở bởi người nhận phù hợp | Không thay ranh giới quyền đã đặt |
+| Write identity archives to granted prefix | Writes successfully within scope |
+| Restore identity reads and decrypts sample object | Succeeds with required permissions |
+| Operator creates appropriately scoped set | Satisfies functional policy |
+| Checkout reader opens assigned data | Reads target records properly |
+| Lab role without identity scope tests checked path | Restricted by designed mechanism |
+| Read-only user tries modifying management config | Lacks capabilities outside role as expected |
+| Link opened by appropriate recipient | Does not alter established permission boundaries |
 
-Mỗi kỳ vọng phải đối chiếu với permission thực tế. Đừng dùng một tài khoản admin cho mọi phép thử rồi kết luận ranh giới đã đúng.
+Each expectation must be checked against actual permissions. Do not use an admin account for every test and conclude boundaries are right.
 
-### Kiểm tra query có thể sửa
+### Test editable queries
 
-Nếu saved view có filter checkout, thử hành vi được phép trong lab khi query thay đổi. Mục tiêu là xác nhận ranh giới bắt buộc nằm ở quyền dữ liệu, không chỉ ở filter mặc định.
+If a saved view has a checkout filter, test authorized lab behavior when the query changes. The goal is confirming the mandatory boundary sits in data permissions, not only in a default filter.
 
-Ghi rõ những điểm không thể enforce bằng cơ chế hiện tại thay vì coi đó là đã đạt.
+Document items that cannot be enforced by current mechanisms rather than treating them as passed.
 
-## 14. Audit và bằng chứng hoạt động
+## 14. Audit and activity evidence
 
-Những hoạt động có thể cần được ghi nhận tùy hệ thống:
+Activities that may need logging depending on the system:
 
-- Tạo, sửa hoặc xóa cấu hình archive.
-- Thay đổi cloud policy, khóa hoặc lifecycle.
-- Khởi tạo tác vụ phục hồi và phạm vi của nó.
-- Cấp hoặc thu hồi quyền đọc kết quả.
-- Xuất dữ liệu hoặc những thao tác được cơ chế audit hỗ trợ.
-- Kết thúc tập phục hồi theo quy trình.
+- Creating, modifying, or deleting archive configurations.
+- Changing cloud policies, keys, or lifecycles.
+- Initiating restoration jobs and their scope.
+- Granting or revoking result read permissions.
+- Exporting data or actions supported by audit mechanisms.
+- Closing restored sets per workflow.
 
-Không mặc định mọi loại thao tác đọc hoặc mọi query đều được audit đầy đủ sẵn. Xác nhận những event hệ thống thật sự ghi, nơi lưu và thời gian còn có thể tra cứu.
+Do not assume every read or every query is fully audited out of the box. Confirm which events the system actually logs, where they are stored, and how long they remain searchable.
 
-Bằng chứng cần giúp trả lời ai làm gì, khi nào, trên phạm vi nào và kết quả ra sao. Không ghi secret hoặc bản sao payload không cần thiết vào audit note.
+Evidence should help answer who did what, when, on which scope, and with what outcome. Do not record secrets or unnecessary payload copies in audit notes.
 
-## 15. Chi phí là một phần của quyền thực thi tác vụ
+## 15. Cost is part of job execution permissions
 
-Một người chỉ đọc historical view có thể không cần khả năng tạo các tác vụ scan hoặc phục hồi phạm vi lớn. Những hành động đó có thể tạo mức sử dụng cloud và Datadog riêng.
+Someone who only reads a historical view may not need the ability to launch large-scope scans or restorations. Those actions can generate separate cloud and Datadog usage.
 
-Thiết kế quyền cùng phạm vi công việc đã được giao:
+Design permissions alongside assigned work scope:
 
 ```text
-Nguồn archive nào được dùng?
-Khoảng thời gian và dữ liệu tối đa theo chính sách?
-Ai chịu trách nhiệm mức sử dụng?
-Có giới hạn hoặc cơ chế theo dõi nào được hỗ trợ?
+Which archive source is used?
+Maximum time range and data volume per policy?
+Who is accountable for usage?
+What limits or monitoring mechanisms are supported?
 ```
 
-Không dùng quyền tạo tác vụ toàn archive như điều kiện mặc định để đọc một kết quả nhỏ.
+Do not treat permission to trigger archive-wide jobs as a default prerequisite for reading a small result.
 
-Mức giá và cách tính phụ thuộc sản phẩm, provider cùng cấu hình. Dùng dữ liệu sử dụng thực tế và điều khoản hiện hành khi lập kế hoạch; bài không cung cấp công thức hóa đơn.
+Pricing and billing depend on product, provider, and configuration. Use actual usage data and current terms when planning; this lesson does not supply a billing formula.
 
-## 16. Bảng khoanh vùng lỗi truy cập
+## 16. Access troubleshooting table
 
-| Hiện tượng | Lớp cần kiểm tra |
+| Symptom | Layer to inspect |
 | --- | --- |
-| Không thấy chức năng hoặc archive | Organization, site, khả năng sản phẩm và quyền chức năng |
-| Chọn được archive nhưng tác vụ không đọc được | Danh tính hệ thống, object scope, trạng thái lưu và khóa |
-| Đọc cloud bằng tài khoản cá nhân được, tác vụ vẫn lỗi | Hai đường dùng danh tính hoặc cơ chế khác nhau |
-| Tập phục hồi tạo xong nhưng người nhận không thấy | Quyền dữ liệu, phạm vi view, organization và state |
-| Người nhận thấy nhiều dữ liệu hơn dự kiến | Ranh giới bắt buộc, quyền rộng hoặc nhầm filter với phân quyền |
-| Link mở được nhưng query trống | Thời gian, field lịch sử, phạm vi dữ liệu và quyền |
-| Thu hồi cloud key nhưng dữ liệu phục hồi vẫn còn | Các bản sao có vòng đời cùng quyền riêng |
-| Không có bằng chứng audit mong muốn | Khả năng ghi event, cấu hình và retention audit |
+| Feature or archive not visible | Organization, site, product capabilities, and feature permissions |
+| Archive selectable but job fails to read | System identity, object scope, storage state, and keys |
+| Cloud read works with personal account, job fails | Two paths use different identities or mechanisms |
+| Restored set created but recipient cannot see it | Data permissions, view scope, organization, and state |
+| Recipient sees more data than expected | Mandatory boundaries, broad permissions, or mistaking filters for access control |
+| Link opens but query is empty | Time range, historical fields, data scope, and permissions |
+| Cloud key revoked but restored data remains | Copies have independent lifecycles and permissions |
+| Expected audit evidence missing | Event logging capability, config, and audit retention |
 
-Xác định lớp trước khi cấp thêm quyền. Một lỗi giải mã không được sửa bằng quyền chỉnh view; một query dùng tên service mới không được sửa bằng quyền đọc cả bucket.
+Identify the layer before granting additional permissions. A decryption error is not fixed by view-editing rights; a query using a new service name is not fixed by full-bucket read access.
 
-## 17. Quản lý thay đổi và kết thúc điều tra
+## 17. Change management and closing investigations
 
-Khi đổi role, integration hoặc khóa, kiểm tra lại những đường quan trọng bằng phạm vi nhỏ. Một cấu hình từng hoạt động không bảo đảm còn đúng sau thay đổi danh tính.
+When changing roles, integrations, or keys, re-test critical paths on a small scope. A configuration that once worked is not guaranteed to remain valid after identity changes.
 
-Khi kết thúc:
+Upon closing:
 
-- Xác nhận người dùng không còn cần những quyền tạm theo quy trình.
-- Kết thúc hoặc quản lý thời gian sẵn của tập phục hồi đúng kế hoạch.
-- Ghi kết quả cùng bằng chứng cần giữ.
-- Xử lý bản xuất theo chính sách dữ liệu.
-- Giữ archive hoặc xóa theo vòng đời đã được xác nhận, không theo việc đóng một incident.
+- Confirm users no longer retain temporary workflow permissions.
+- Close or manage availability duration of the restored set per plan.
+- Record results along with evidence to retain.
+- Handle exports per data policy.
+- Retain or delete archives per confirmed lifecycle, not simply upon closing an incident.
 
-Không xóa bucket hoặc archive dùng chung để dọn một historical view lab. Chỉ thao tác tài nguyên thuộc phạm vi được giao và có hiểu rõ tác động.
+Do not delete a shared bucket or archive to clean up a lab historical view. Touch only assigned resources with a clear understanding of impact.
 
-## 18. Mẫu ghi nhận quyền và phạm vi
+## 18. Permission and scope record template
 
 ```text
-Mục đích điều tra:
-Nguồn archive và đích cloud:
-Thời gian sự kiện / timezone:
-Service / env / query cần dùng:
+Investigation purpose:
+Archive source and cloud destination:
+Event time / timezone:
+Service / env / query needed:
 
-Người quản lý archive:
-Danh tính ghi:
-Danh tính đọc và giải mã:
-Người được thực hiện phục hồi:
-Người được đọc kết quả:
-Cơ chế enforce phạm vi:
-Quyền không cần cấp:
+Archive manager:
+Write identity:
+Read and decrypt identity:
+Authorized restoration operator:
+Authorized result readers:
+Scope enforcement mechanism:
+Permissions unnecessary to grant:
 
-Historical view hoặc tập phục hồi:
-Thời gian sử dụng và kết thúc:
-Downstream hoặc bản xuất nếu có:
-Bằng chứng audit được hỗ trợ:
+Historical view or restored set:
+Usage duration and close-out:
+Downstream or exports if any:
+Supported audit evidence:
 
-Kết quả phép thử được phép:
-Kết quả phép thử ranh giới trong lab:
-Giới hạn chưa được enforce:
-Mốc cần kiểm tra lại:
+Authorized test results:
+Lab boundary test results:
+Unenforced limits:
+Re-verification schedule:
 ```
 
-Mẫu không chứa credential hoặc token. Dùng tên vai trò cùng tham chiếu để người có quyền tìm cấu hình.
+The template must not contain credentials or tokens. Use role names and references so authorized personnel can locate configurations.
 
-## 19. Bài tập thực hành tư duy
+## 19. Thinking exercise
 
-Một nhóm chia sẻ saved view có filter checkout trên dữ liệu phục hồi từ archive chung. Người nhận có quyền đọc rộng và có thể thay query. Để tiện xử lý, họ còn được gửi key cloud đọc toàn bucket. Khi incident đóng, người tạo xóa saved view và tin rằng mọi quyền cùng dữ liệu đã được thu hồi.
+A team shares a saved view with a checkout filter on data restored from a shared archive. Recipients have broad read permissions and can edit queries. For convenience, they are also sent cloud keys reading the entire bucket. When the incident closes, the creator deletes the saved view and believes all permissions and data have been revoked.
 
-Hãy chỉ ra:
+Point out:
 
-1. Những loại tài sản cùng quyền đang bị trộn?
-2. Vì sao filter saved view không giới hạn dữ liệu bắt buộc?
-3. Người đọc có cần key cloud trong một mô hình dùng danh tính tích hợp không?
-4. Xóa saved view chưa chứng minh những dữ liệu hoặc quyền nào đã kết thúc?
-5. Cần tách phạm vi thực hiện phục hồi và phạm vi đọc như thế nào?
-6. Những phép thử vai trò lab nào xác nhận ranh giới?
-7. Cần ghi nhận hoạt động và vòng đời kết quả ra sao?
-8. Nếu kiến trúc không enforce đủ hẹp, cần báo rõ điều gì thay vì coi thao tác chia sẻ đã an toàn theo ý định?
+1. Which asset types and permissions are being conflated?
+2. Why does a saved-view filter not enforce mandatory data limits?
+3. Do readers need cloud keys in an integrated-identity model?
+4. Deleting the saved view fails to prove which data or permissions ended?
+5. How should restoration execution scope and read scope be separated?
+6. Which lab role tests confirm boundaries?
+7. How must activity and result lifecycles be documented?
+8. If architecture cannot enforce narrowly enough, what must be stated clearly instead of assuming sharing was safe as intended?
 
-Bài làm đạt yêu cầu khi phân biệt cloud identity, quyền Datadog, cấu hình view và dữ liệu đã được phục hồi.
+An answer is satisfactory when it distinguishes cloud identity, Datadog permissions, view configurations, and already restored data.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Archive, historical view và saved view khác nhau về dữ liệu cùng chức năng như thế nào?
-2. Vì sao người đọc kết quả không nhất thiết cần credential cloud?
-3. Quyền đọc trực tiếp cloud có thể tạo đường truy cập riêng nào?
-4. Filter query khác ranh giới phân quyền bắt buộc ở đâu?
-5. Quyền ghi archive chưa chứng minh khả năng đọc, giải mã và phục hồi ra sao?
-6. Vì sao retention và quyền của tập phục hồi phải được xác nhận riêng?
-7. Thu hồi một lớp quyền không tự xóa hoặc thu hồi mọi bản sao khác như thế nào?
-8. Audit cần được kiểm tra về khả năng thực tế thay vì giả định điều gì?
-9. Những bằng chứng nào xác nhận đúng người đọc đúng phạm vi dữ liệu lịch sử?
+1. How do archives, historical views, and saved views differ in data and function?
+2. Why do result readers not necessarily need cloud credentials?
+3. What separate access path can direct cloud read permissions create?
+4. How does a query filter differ from a mandatory authorization boundary?
+5. Why does archive write permission not prove read, decryption, and restoration capabilities?
+6. Why must retention and permissions of restored sets be verified separately?
+7. How does revoking one permission layer fail to delete or revoke all other copies?
+8. What must audit capabilities be checked for rather than assumed?
+9. What evidence confirms the right people read the right historical data scope?
 
-Hãy trả lời bằng danh tính, hành động, tài nguyên và thời gian sử dụng. Quyền archive có giá trị vận hành khi hỗ trợ điều tra cần thiết mà vẫn giữ ranh giới dữ liệu rõ qua cả quá trình lưu và phục hồi.
+Answer in terms of identities, actions, resources, and usage duration. Archive permissions carry operational value when they support necessary investigations while keeping data boundaries clear across both storage and restoration.

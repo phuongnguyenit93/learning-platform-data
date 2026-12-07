@@ -1,147 +1,147 @@
-# Kết hợp metrics, logs, traces và SLO trong cùng ngữ cảnh
+# Combining Metrics, Logs, Traces, and SLOs in the Same Context
 
-Một biểu đồ lỗi tăng chỉ ra có điều bất thường. Logs giúp đọc sự kiện chi tiết; traces cho biết đường thực thi và dependency; SLO giúp đặt sự cố vào mục tiêu dịch vụ. Giá trị của dashboard đến từ việc các tín hiệu cùng nói về đúng hệ thống, phạm vi và thời gian.
+A rising error chart shows something is abnormal. Logs help read detailed events; traces show execution paths and dependencies; SLOs place an incident against service targets. A dashboard's value comes from signals referring to the exact same system, scope, and time.
 
-Đặt bốn widgets cạnh nhau chưa tự tạo sự liên kết đó. Một widget có thể đang xem production, widget khác gồm cả staging; error count có thể là số log lines trong khi traffic là số requests; SLO có thể giữ cửa sổ 30 ngày còn biểu đồ đang zoom 15 phút.
+Placing four widgets side by side does not create that link automatically. One widget might look at production while another includes staging; error count might count log lines while traffic counts requests; an SLO might keep a 30-day window while charts are zoomed to 15 minutes.
 
-Bài này xây dựng cách thiết kế dashboard điều tra một luồng checkout lab, có đường đi từ tổng quan tới log/trace cụ thể và ghi lại bằng chứng trong Notebook.
+This lesson builds a design for an investigative dashboard on a lab checkout flow, with paths from overview to specific logs/traces and evidence recorded in a Notebook.
 
-## 1. Định nghĩa ngữ cảnh cần giữ xuyên suốt
+## 1. Define the Context to Preserve Throughout
 
-Ngữ cảnh gồm nhiều thành phần:
+Context consists of multiple components:
 
 ```text
-Ứng dụng/dịch vụ và owner
-Environment và phạm vi hành trình/endpoint
-Khoảng thời gian, timezone và cách đồng bộ widgets
-Version/region/host hoặc nhóm đang điều tra
-Định nghĩa traffic, lỗi, latency và SLO
-Nguồn dữ liệu, sampling, indexing và retention
-Đường drill-down từ số liệu tới sự kiện/request
+Application/service and owner
+Environment and journey/endpoint scope
+Timeframe, timezone, and widget synchronization
+Version/region/host or group under investigation
+Definitions of traffic, errors, latency, and SLO
+Data sources, sampling, indexing, and retention
+Drill-down path from numbers to events/requests
 ```
 
-Ví dụ contract dashboard lab:
+Example lab dashboard contract:
 
-| Thành phần | Quy ước minh họa |
+| Component | Illustrative convention |
 |---|---|
 | Service | `checkout-api` |
-| Environment mặc định | `lab` |
-| Hành trình | `journey:checkout` |
-| Câu hỏi chính | Luồng có lỗi hoặc chậm, phạm vi nào và tác động tới SLO ra sao? |
-| Cửa sổ điều tra ban đầu | Một giờ gần nhất, sau đó chọn khoảng cố định khi phân tích |
-| SLO | Availability theo eligible requests, cửa sổ dài hạn được ghi rõ |
-| Owner | Nhóm chịu trách nhiệm checkout |
+| Default environment | `lab` |
+| Journey | `journey:checkout` |
+| Primary question | Is the flow failing or slow, what is the scope, and what is the SLO impact? |
+| Initial investigation window | Last 1 hour, then switch to fixed range during analysis |
+| SLO | Availability by eligible requests, long-term window explicitly noted |
+| Owner | Team responsible for checkout |
 
-`journey` là tag tùy biến của ví dụ, cần được triển khai thật trên các nguồn liên quan. Không giả định Datadog tự gán nó từ tên dashboard.
+`journey` is a custom example tag that must actually be emitted on relevant sources. Do not assume Datadog attaches it automatically from the dashboard title.
 
-### Vai trò từng tín hiệu
+### Role of Each Signal
 
-| Tín hiệu | Câu hỏi phù hợp | Giới hạn |
+| Signal | Suitable question | Limitation |
 |---|---|---|
-| Metrics | Bao nhiêu, nhanh/chậm tới mức nào, nhóm nào khác thường? | Tổng hợp không chứa toàn bộ câu chuyện của từng request |
-| Logs | Sự kiện/lỗi cụ thể đã được ứng dụng ghi là gì? | Một request có thể tạo nhiều logs hoặc không được giữ log |
-| Traces | Request đi qua thành phần nào và thời gian/lỗi nằm ở đâu? | Khả năng tìm ví dụ phụ thuộc instrumentation và retention |
-| SLO | Dịch vụ đạt mục tiêu đã thống nhất ở cửa sổ nào? | Kết quả phụ thuộc định nghĩa good/total hoặc monitor được chọn |
+| Metrics | How many, how fast/slow, which group is anomalous? | Aggregations do not hold the full story of each request |
+| Logs | What specific events/errors did the app record? | One request may emit multiple logs or retain none |
+| Traces | Which components did the request traverse and where is time/error? | Finding examples depends on instrumentation and retention |
+| SLO | Within which window does the service meet agreed targets? | Results depend on good/total definitions or selected monitors |
 
-Dashboard cần giúp đi qua các câu hỏi này theo trình tự, không chỉ trình bày mọi nguồn hiện có. Datadog widgets hỗ trợ nhiều data sources và cách hiển thị theo mục đích. [Dashboard widgets](https://docs.datadoghq.com/dashboards/widgets/).
+Dashboards should guide viewers through these questions sequentially, not merely display every available source. Datadog widgets support multiple data sources and visualizations by purpose. [Dashboard widgets](https://docs.datadoghq.com/dashboards/widgets/).
 
-## 2. Chuẩn hóa tags và đối chiếu schema trước
+## 2. Standardize Tags and Reconcile Schemas First
 
-`env`, `service`, `version` theo Unified Service Tagging là nền tảng để nối metrics, logs và traces trong cùng phạm vi. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
+`env`, `service`, and `version` under Unified Service Tagging form the foundation for connecting metrics, logs, and traces in the same scope. [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/).
 
-Một bảng ánh xạ cần có:
+A mapping table is required:
 
-| Khái niệm | Metrics | Logs | Traces | SLO |
+| Concept | Metrics | Logs | Traces | SLO |
 |---|---|---|---|---|
-| Environment | Tag `env` | Reserved field/tag theo pipeline | Service/span tags | Scope trong SLI hoặc monitor nguồn |
-| Service | Tag `service` | `service` đúng tên ứng dụng | Service được instrument | Đúng dịch vụ trong định nghĩa |
-| Version | Tag nếu metric có dimension này | Release đã ghi/remap | Version của service/span | Chỉ lọc được khi dữ liệu/loại SLO hỗ trợ |
-| Journey/endpoint | Tag hữu hạn của metric | Attribute/tag phù hợp | Resource hoặc custom attribute tương ứng | Tập requests/nhóm monitor đúng contract |
-| Host/region | Tags thực có | Fields/tags được parse | Attributes có trong nguồn | Không suy rằng metadata SLO bằng telemetry scope |
+| Environment | Tag `env` | Reserved field/tag per pipeline | Service/span tags | Scope in SLI or source monitor |
+| Service | Tag `service` | `service` matching app name | Instrumented service | Matching service in definition |
+| Version | Tag if metric has this dimension | Logged/remapped release | Service/span version | Filterable only if data/SLO type supports it |
+| Journey/endpoint | Bounded metric tag | Appropriate attribute/tag | Resource or matching custom attribute | Request set/monitor group matching contract |
+| Host/region | Actual existing tags | Parsed fields/tags | Attributes present in source | Do not assume SLO metadata equals telemetry scope |
 
-Không phải mọi tag của raw spans đều có trên APM trace metrics. Không phải mọi log attribute đều dùng cùng cú pháp như metric tag. Khi schema khác nhau, cấu hình mapping/filter phù hợp và ghi rõ thay vì tạo một biến dùng cho tất cả nhưng chỉ hoạt động ở một số widgets.
+Not every tag on raw spans exists on APM trace metrics. Not every log attribute uses the same syntax as metric tags. When schemas differ, configure intentional mapping/filters and document them rather than creating one catch-all variable that only works on some widgets.
 
-### Cùng chữ nhưng khác nghĩa vẫn là sai ngữ cảnh
+### Same Word, Different Meaning Is Still Wrong Context
 
-`service=checkout` ở logs và `service=checkout-api` ở metrics có thể là naming drift. `env=prod` và `env=production` cũng có thể chia dữ liệu thành hai nhóm. Nếu đó là tên của hai hệ thống khác nhau thì không được gom chúng chỉ để widget có dữ liệu.
+`service=checkout` in logs and `service=checkout-api` in metrics can be naming drift. `env=prod` and `env=production` can split data into two groups. If they name two different systems, do not merge them just to make a widget show data.
 
-Chọn một request lab và đối chiếu identity ở metrics phù hợp, log đã parse và trace. Nếu cần đổi pipeline hoặc instrumentation, đó là công việc nguồn dữ liệu cần giải quyết; dashboard query không nên che việc thiếu chuẩn hóa bằng một bộ filter khó hiểu.
+Pick a lab request and compare its identity across relevant metrics, parsed logs, and traces. If pipeline or instrumentation changes are needed, address that at the data source; dashboard queries should not mask missing standardization with confusing filters.
 
-### Gắn request-level correlation khi cần
+### Add Request-Level Correlation When Needed
 
-Trace/span IDs do logging integration hoặc log injection ghi giúp đi từ log tới request trace. Cần bảo đảm fields được truyền, parse và nhận diện đúng theo SDK/pipeline, không chỉ xuất hiện như một chuỗi trong message. [Correlate logs and traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
+Trace/span IDs written by logging integrations or log injection connect logs to request traces. Ensure fields are propagated, parsed, and recognized properly by the SDK/pipeline rather than appearing only as a string inside a message. [Correlate logs and traces](https://docs.datadoghq.com/tracing/other_telemetry/connect_logs_and_traces/).
 
-Không dùng business user ID làm metric tag hoặc gán nó thay trace ID để tạo liên kết giả. Request IDs hỗ trợ tra cứu nhưng không tự tạo parent-child relationships của spans.
+Do not use business user IDs as metric tags or substitute them for trace IDs to fake correlation. Request IDs help lookups, but they do not automatically construct parent-child span relationships.
 
-## 3. Bố trí dashboard theo câu hỏi điều tra
+## 3. Arrange the Dashboard by Investigation Questions
 
-Một bố cục đề xuất:
+A suggested layout:
 
 ```text
-Header: owner, phạm vi, biến lọc và ghi chú định nghĩa
+Header: owner, scope, filter variables, and definition notes
 
-Hàng 1: SLO/cửa sổ dài hạn | Tổng traffic | Error ratio | Latency
-Hàng 2: Traffic và lỗi theo thời gian | Latency theo nhóm phù hợp
-Hàng 3: Logs liên quan | Traces lỗi/chậm và dependency
-Hàng 4: Deploy/events, runbook và liên kết Notebook
+Row 1: SLO/long window | Total traffic | Error ratio | Latency
+Row 2: Traffic and errors over time | Latency by appropriate group
+Row 3: Related logs | Slow/error traces and dependencies
+Row 4: Deploys/events, runbook, and Notebook links
 ```
 
-Đây là cấu trúc học tập, không phải dashboard Datadog tạo sẵn. Chọn widgets tương ứng với dữ liệu thực:
+This is a learning structure, not a built-in Datadog dashboard. Choose widgets corresponding to real data:
 
-| Mục | Widget/data source gợi ý |
+| Item | Suggested widget/data source |
 |---|---|
-| Traffic, errors, latency | Timeseries/Query Value dùng metrics đúng loại |
-| Error messages | List hoặc bảng logs trong phạm vi chọn |
-| Traces chậm/lỗi | Widget APM phù hợp và đường tới Trace Explorer |
-| SLO | SLO widget hoặc SLO List tùy mục đích |
-| Context và định nghĩa | Notes & Links |
-| Deploy và thay đổi | Events/overlay hoặc link điều tra tương ứng |
+| Traffic, errors, latency | Timeseries/Query Value using appropriate metric types |
+| Error messages | Log list or table within selected scope |
+| Slow/error traces | Suitable APM widget and path to Trace Explorer |
+| SLO | SLO widget or SLO List depending on purpose |
+| Context and definitions | Notes & Links |
+| Deploys and changes | Events/overlays or corresponding investigation links |
 
-Timeseries hỗ trợ metrics, log events và indexed spans; mỗi nguồn vẫn có query semantics và tập dữ liệu riêng. [Timeseries widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
+Timeseries supports metrics, log events, and indexed spans; each source retains its own query semantics and dataset. [Timeseries widget](https://docs.datadoghq.com/dashboards/widgets/timeseries/).
 
-Giữ traffic và error ratio cạnh nhau để người xem biết lỗi tăng vì volume tăng hay tỷ lệ xấu hơn. Giữ nhãn units và aggregation rõ; không để một biểu đồ latency không nói là average hay p95.
+Keep traffic and error ratio next to each other so viewers know whether errors rose because volume increased or because the failure rate worsened. Keep units and aggregations clearly labeled; never leave a latency chart unclear on whether it shows average or p95.
 
-Nếu nhiều tín hiệu có units rất khác, có thể dùng widgets đồng bộ thời gian thay vì chồng tất cả lên một trục khiến hình trông tương quan. Các đường tăng cùng lúc là đầu mối, chưa tự chứng minh nguyên nhân.
+If multiple signals have very different units, use time-synchronized widgets instead of stacking everything onto one axis that makes shapes look correlated. Lines rising together are a clue, not proof of causation.
 
-## 4. Template variables phải thực sự lọc đúng widgets
+## 4. Template Variables Must Actually Filter the Right Widgets
 
-Tạo biến theo tags/facets cần dùng, chẳng hạn:
+Create variables matching required tags/facets, for example:
 
-| Tên biến | Tag/attribute | Giá trị mặc định lab |
+| Variable name | Tag/attribute | Lab default |
 |---|---|---|
 | `env` | `env` | `lab` |
 | `service` | `service` | `checkout-api` |
-| `version` nếu cần | `version` | `*` |
-| `region` nếu có trên nguồn cần dùng | `region` | `*` |
+| `version` if needed | `version` | `*` |
+| `region` if present on target sources | `region` | `*` |
 
-Không thêm biến chỉ để header trông đủ. Mỗi biến cần được kiểm tra trên các widgets mà nó được kỳ vọng điều khiển.
+Do not add variables just to make the header look complete. Every variable must be verified against the widgets it is expected to control.
 
-Datadog phân biệt biến đầy đủ với phần value. Với biến `env` gắn tag `env` và chọn `lab`, `$env` đại diện `env:lab`, còn `$env.value` là `lab`. Chọn cú pháp theo nơi dùng, tránh tạo thành `env:env:lab`. [Template variable syntax](https://docs.datadoghq.com/dashboards/template_variables/).
+Datadog distinguishes the full variable from its value portion. For a variable `env` bound to tag `env` with `lab` selected, `$env` represents `env:lab`, while `$env.value` is `lab`. Choose syntax by context to avoid creating `env:env:lab`. [Template variable syntax](https://docs.datadoghq.com/dashboards/template_variables/).
 
-Trong query editor, dùng variable được đề xuất ở đúng filter/group field. Nếu cùng một biến không phù hợp schema của một nguồn, dùng mapping có chủ đích hoặc ghi rõ widget đó giữ phạm vi riêng.
+In the query editor, use the suggested variable in the right filter/group field. If the same variable does not fit a source's schema, use intentional mapping or document that the widget keeps its own scope.
 
-### Kiểm tra bằng một lựa chọn có kết quả khác
+### Verify Using a Choice with Different Results
 
-Đổi `env` từ lab sang một môi trường khác đã có dữ liệu, rồi mở query của từng widget. Xác nhận biến thực sự nằm trong filter và dữ liệu thay đổi đúng phạm vi. Đừng chỉ thấy dropdown đổi màu là coi toàn dashboard đã đồng bộ.
+Switch `env` from lab to another environment with data, then open each widget's query. Confirm the variable is actually in the filter and data changes to the right scope. Do not assume the entire dashboard is synchronized just because the dropdown text changed.
 
-Một widget không có dữ liệu sau filter có thể do nguồn thiếu tag, chưa ingest/index, retention, quyền hoặc phạm vi không có traffic. Không tự đổi kết quả trống thành 0 hay mở `*` toàn nguồn để che lỗi context.
+A widget showing no data after filtering may reflect a missing tag, uningested/unindexed data, retention, permissions, or no traffic in that scope. Do not turn empty results into 0 or widen to `*` across all sources just to hide a context bug.
 
-## 5. Thiết kế metrics và mẫu số cho cùng một tập requests
+## 5. Design Metrics and Denominators for the Same Request Set
 
-Các metric names dưới đây là custom metrics của lab, không phải metric mặc định Datadog:
+The metric names below are custom lab metrics, not Datadog defaults:
 
-| Metric lab | Contract |
+| Lab metric | Contract |
 |---|---|
-| `lab.checkout.requests` | Đếm eligible HTTP checkout responses |
-| `lab.checkout.bad` | Đếm responses 5xx trong đúng tập eligible |
-| `lab.checkout.good` | Đếm responses không phải 5xx trong cùng tập |
-| `lab.checkout.duration` | Distribution duration của tập đã định nghĩa, unit milliseconds |
+| `lab.checkout.requests` | Counts eligible HTTP checkout responses |
+| `lab.checkout.bad` | Counts 5xx responses within that exact eligible set |
+| `lab.checkout.good` | Counts non-5xx responses in the same set |
+| `lab.checkout.duration` | Duration distribution of the defined set, unit milliseconds |
 
-Mỗi eligible response thuộc good hoặc bad đúng một lần. SLO minh họa ở đây đo HTTP availability theo contract này, chưa phải tỷ lệ giao dịch nghiệp vụ thành công. Ví dụ 4xx có thể là good đối với contract HTTP này nhưng vẫn là checkout không hoàn tất ở góc nhìn sản phẩm.
+Each eligible response belongs to good or bad exactly once. The illustrative SLO here measures HTTP availability per this contract, not business transaction success rate. For example, 4xx may count as good under this HTTP contract while still representing an incomplete checkout from a product view.
 
-Cần ghi giới hạn nguồn: responses counters chưa tự bao phủ mọi failure trước khi có response. Nếu mục tiêu cần đo cả những trường hợp đó, chọn nguồn/định nghĩa phù hợp thay vì giả định bộ counters đã đại diện đầy đủ.
+Record source limitations: response counters do not automatically cover failures occurring before a response exists. If the goal requires measuring those cases too, pick an appropriate source/definition instead of assuming the counter set represents everything.
 
-### Ví dụ query khi chưa dùng biến
+### Example Queries Before Adding Variables
 
 ```text
 Total:
@@ -154,307 +154,307 @@ Good:
 sum:lab.checkout.good{env:lab,service:checkout-api,journey:checkout}.as_count()
 ```
 
-Các queries giả định metric type và tags phù hợp đã được gửi. Khi dùng biến `env` và `service` theo cấu hình ở trên, scope của ví dụ trở thành:
+These queries assume the matching metric types and tags have been submitted. When using `env` and `service` variables per the config above, the example scope becomes:
 
 ```text
 sum:lab.checkout.requests{$env,$service,journey:checkout}.as_count()
 ```
 
-Đọc expanded query để xác nhận filter thực, nhất là khi chọn nhiều values hoặc `*`. Không tự ghép prefix thêm lần nữa vào một variable đã chứa key:value.
+Read the expanded query to verify the actual filter, especially when selecting multiple values or `*`. Do not manually prepend a prefix again to a variable that already includes key:value.
 
-### Error ratio và total phải cùng cách tổng hợp
+### Error Ratio and Total Must Use the Same Aggregation
 
-Đặt query `a` là bad count, `b` là total count. Formula theo cùng buckets có thể là:
+Let query `a` be bad count and `b` be total count. A per-bucket formula can be:
 
 ```text
 100 * a / b
 ```
 
-Với Query Value cho toàn cửa sổ, cần tỷ lệ của tổng bad trên tổng total trong cửa sổ, không phải trung bình đơn giản của các tỷ lệ từng host hoặc từng phút. Một host ít traffic không nên có trọng số ngang host phục vụ hầu hết requests nếu câu hỏi là tỷ lệ lỗi của toàn luồng.
+For a window-wide Query Value, you need the ratio of total bad over total requests in the window, not a simple average of per-host or per-minute ratios. A low-traffic host should not carry equal weight with a host serving most requests when the question is the error rate of the whole flow.
 
-Khi total bằng 0 hoặc thiếu dữ liệu, ghi đúng trạng thái/giới hạn. Không tự ép missing thành 0% lỗi để widget luôn xanh; “chưa có phép đo” khác với “đã đo và không có lỗi”.
+When total is 0 or data is missing, report that state/limitation accurately. Do not force missing values to 0% errors just to keep widgets green; "no measurement yet" differs from "measured with zero errors."
 
-### Latency phải có ý nghĩa nhất quán
+### Latency Must Have Consistent Meaning
 
-Nếu `lab.checkout.duration` là distribution đã bật percentile aggregations phù hợp, p95 có thể được query theo scope tương ứng:
+If `lab.checkout.duration` is a distribution with appropriate percentile aggregations enabled, p95 can be queried in the matching scope:
 
 ```text
 p95:lab.checkout.duration{$env,$service,journey:checkout}
 ```
 
-Đặt title và unit rõ, chẳng hạn “Checkout HTTP duration p95 (ms)”. Không đổi unit hiển thị sang seconds trong khi người đọc vẫn tưởng giá trị gốc là ms; cũng không lấy trung bình các p95 của hosts để gọi là p95 toàn service.
+Set a clear title and unit, such as "Checkout HTTP duration p95 (ms)." Do not switch the display unit to seconds while readers still assume raw values are ms; nor average per-host p95 values to call it service-wide p95.
 
-Nếu metric nguồn là average hoặc không có percentile aggregation, phải chọn cách đo khác phù hợp. Thêm tiền tố p95 vào một metric bất kỳ không tạo ra phân phối mà dữ liệu chưa thu.
+If the source metric is an average or lacks percentile aggregation, choose another valid measurement. Prepending `p95` to an arbitrary metric does not create a distribution that the data never collected.
 
-## 6. Logs và traces cung cấp ví dụ, không tự là bộ đếm tương đương
+## 6. Logs and Traces Provide Examples, Not Equivalent Counters
 
-Tạo một logs widget theo phạm vi dịch vụ/hành trình và một APM widget để xem requests lỗi/chậm. Dùng query editor của nguồn tương ứng; xác nhận fields đã được parse/index và giữ filters theo context đã chọn.
+Create a logs widget scoped to the service/journey and an APM widget to inspect failed/slow requests. Use each source's query editor; confirm fields are parsed/indexed and keep filters aligned with the chosen context.
 
-Một search scope lab khi expand có thể là:
+An expanded lab search scope might be:
 
 ```text
 env:lab service:checkout-api journey:checkout
 ```
 
-Logs lỗi có thể thêm `status:error` nếu pipeline map log level đúng. Với APM, chọn điều kiện lỗi/latency theo fields mà nguồn thực tế hỗ trợ, thay vì chép một log query có custom attributes sang và mặc định sẽ có cùng kết quả.
+Error logs can add `status:error` if the pipeline maps log levels properly. For APM, choose error/latency conditions using fields actually supported by that source, rather than copying a log query with custom attributes and assuming identical results.
 
-### Error logs không bằng failed requests
+### Error Logs Do Not Equal Failed Requests
 
-Một request có thể ghi log khi retry, log lỗi dependency và log lỗi handler, tạo ba dòng error cho một thất bại. Có request không log hoặc log đã bị loại khỏi index.
+One request may log on retry, log a dependency error, and log a handler error, producing three error lines for a single failure. Other requests may not log or may be excluded from indexing.
 
-Vì vậy, không lấy số error log lines chia metric request count rồi gọi là request error rate, trừ khi đã có contract về ánh xạ và nguồn dữ liệu chứng minh cách tính đó đúng.
+Therefore, do not divide error log line counts by request metric counts and call it request error rate, unless a mapping contract and data source prove that calculation is valid.
 
-Traces cũng có nhiều spans cho một request. Một span dependency lỗi có thể được retry thành công; root request vẫn trả thành công. Đếm tất cả error spans sẽ trả lời câu hỏi khác với đếm requests thất bại.
+Traces also have multiple spans per request. An errored dependency span may be retried successfully so the root request still succeeds. Counting all error spans answers a different question than counting failed requests.
 
-### Hiểu trace metrics và indexed spans
+### Understand Trace Metrics vs. Indexed Spans
 
-Datadog APM trace metrics và tập spans được giữ để tìm kiếm có coverage khác nhau. Native trace metrics thường được tính từ traffic được instrument ở lớp metrics tương ứng; sampling phía SDK/OTel hoặc đường thu cụ thể có thể làm coverage khác. [Trace metrics and sampling](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
+Datadog APM trace metrics and the set of spans retained for search have different coverage. Native trace metrics are typically computed from instrumented traffic at the metrics layer; SDK/OTel sampling or specific ingestion paths can cause coverage differences. [Trace metrics and sampling](https://docs.datadoghq.com/tracing/metrics/metrics_namespace/).
 
-Một APM widget query indexed spans chịu retention/sampling của nguồn. Span-based custom metrics lại dựa trên dữ liệu ingested theo cấu hình của nó. Chọn nguồn phù hợp cho throughput/error ratio rồi dùng retained traces để đi sâu vào những ví dụ liên quan. [Metrics from ingested spans](https://docs.datadoghq.com/tracing/trace_pipeline/generate_metrics/).
+An APM widget querying indexed spans is subject to source retention/sampling. Span-based custom metrics rely on ingested data per their configuration. Pick the right source for throughput/error ratio, then use retained traces to drill into relevant examples. [Metrics from ingested spans](https://docs.datadoghq.com/tracing/trace_pipeline/generate_metrics/).
 
-Không thấy trace của một log có correlation không tự chứng minh ứng dụng tạo sai ID. Có thể trace không còn retained hoặc không thuộc tập có thể xem theo quyền/time range. Ghi rõ giới hạn trước khi sửa instrumentation.
+Not seeing a trace for a correlated log does not prove the application generated a bad ID. The trace may no longer be retained or may fall outside viewable permissions/time range. Document the limitation before modifying instrumentation.
 
-### Không biến đặt cạnh nhau thành một join ngầm
+### Do Not Turn Side-by-Side Placement into an Implicit Join
 
-Metrics, log aggregates và trace examples có thể cùng context nhưng chưa có quan hệ một-một. Nếu dùng tính năng joins của graph editor, cần xác định matching keys, độ duy nhất và cardinality của kết quả. Một join một-nhiều có thể nhân số dòng/giá trị và làm aggregate sai.
+Metrics, log aggregates, and trace examples can share context without having a one-to-one relationship. If using graph editor join features, verify matching keys, uniqueness, and result cardinality. A one-to-many join can multiply rows/values and skew aggregations.
 
-Dùng data preview để xem cấu trúc và matching fields trước khi dựa vào kết quả join. Không cần join mọi nguồn thành một bảng nếu mục tiêu đã được phục vụ bằng các widgets đồng bộ và context links. [Widget data preview and joins](https://docs.datadoghq.com/dashboards/widgets/configuration/#data-preview).
+Use data preview to inspect structure and matching fields before relying on join results. You do not need to join every source into one table if synchronized widgets and context links already serve the goal. [Widget data preview and joins](https://docs.datadoghq.com/dashboards/widgets/configuration/#data-preview).
 
-## 7. Đồng bộ thời gian và hiển thị phần ngoại lệ
+## 7. Synchronize Time and Surface Exceptions
 
-Các widgets phục vụ cùng một câu hỏi cần dùng cùng khoảng thời gian hoặc có ghi chú rõ vì sao khác. Global Time đồng bộ những widgets được cấu hình dùng nó; một widget giữ local time vẫn có thể xem phạm vi khác. [Dashboard time configuration](https://docs.datadoghq.com/dashboards/widgets/configuration/#global-time-selector).
+Widgets serving the same question should share the same timeframe or explain clearly why they differ. Global Time synchronizes widgets configured to use it; a widget keeping local time may still show a different range. [Dashboard time configuration](https://docs.datadoghq.com/dashboards/widgets/configuration/#global-time-selector).
 
-Khi điều tra incident, chuyển từ “Past 1 hour” sang khoảng cố định và ghi timezone. Nếu gửi link “Past 1 hour” cho người khác mở sau hai giờ, họ đang xem dữ liệu khác dù filters giống nhau.
+When investigating an incident, switch from "Past 1 hour" to a fixed range and record the timezone. Sending a "Past 1 hour" link for someone to open two hours later shows them different data despite identical filters.
 
-Ví dụ khoảng lab:
+Example lab range:
 
 ```text
-Bắt đầu: 2026-11-29 09:40 +07:00
-Kết thúc: 2026-11-29 10:10 +07:00
+Start: 2026-11-29 09:40 +07:00
+End:   2026-11-29 10:10 +07:00
 Scope: env:lab, service:checkout-api, journey:checkout
 ```
 
-Đây là mốc minh họa. Với dữ liệu thật, dùng thời gian của tình huống cần phân tích và đối chiếu UTC/local khi đọc logs hoặc events.
+These are illustrative timestamps. With real data, use the times of the scenario under analysis and cross-check UTC/local when reading logs or events.
 
-### Cùng cửa sổ vẫn có khác biệt về độ trễ và aggregation
+### Same Window Still Has Latency and Aggregation Differences
 
-Metrics có rollup, logs/traces có ingest/index latency, và bucket cuối có thể chưa hoàn tất. Một vài chênh lệch ở phần mới nhất chưa đủ để kết luận source nào sai.
+Metrics have rollups, logs/traces have ingest/index latency, and the final bucket may be incomplete. Minor discrepancies at the latest edge are not enough to conclude a source is broken.
 
-Kiểm tra timestamps sự kiện so với lúc ingest, clock synchronization và đơn vị. Nhãn widget nên cho biết total/rate/percentile; hai đồ thị cùng trục thời gian nhưng aggregation khác vẫn có thể trả lời hai câu hỏi khác nhau.
+Check event timestamps against ingest time, clock synchronization, and units. Widget labels should indicate total/rate/percentile; two graphs sharing a time axis but using different aggregations can still answer different questions.
 
-### SLO giữ cửa sổ mục tiêu riêng khi cần
+### SLOs Keep Their Own Target Window When Needed
 
-SLO 30 ngày và error ratio 15 phút là hai góc nhìn bổ sung. Không bắt buộc chúng có cùng cửa sổ mới gọi là cùng ngữ cảnh. Điều bắt buộc là người đọc biết phạm vi dịch vụ, loại SLI và cửa sổ nào đang được dùng.
+A 30-day SLO and a 15-minute error ratio are complementary perspectives. They do not need the same window to be in the same context. What is mandatory is that readers know the service scope, SLI type, and window in use.
 
-Sự cố ngắn có thể làm error ratio tăng mạnh trong khi SLO dài hạn vẫn gần target. Ngược lại, service vừa hồi phục không có nghĩa error budget dài hạn đã được khôi phục ngay.
+A short incident can spike error ratio while the long-term SLO remains near target. Conversely, a service just recovering does not mean the long-term error budget is immediately restored.
 
-## 8. Đặt SLO đúng định nghĩa và đúng scope
+## 8. Configure SLOs with Proper Definitions and Scope
 
-Với contract metric-based lab:
+With the lab metric-based contract:
 
 ```text
-Good events = tổng lab.checkout.good trong scope/cửa sổ SLO
-Total events = tổng lab.checkout.requests trong cùng scope/cửa sổ
-SLI availability = Good events / Total events
-Target minh họa = 99,9% trong 30 ngày
+Good events = sum of lab.checkout.good within SLO scope/window
+Total events = sum of lab.checkout.requests within same scope/window
+Availability SLI = Good events / Total events
+Illustrative target = 99.9% over 30 days
 ```
 
-Metric-based SLO dùng tỷ lệ good/total events. Nguồn và filters của numerator/denominator cần tương thích với định nghĩa dịch vụ, không lấy numerator từ logs còn denominator từ requests metrics chỉ vì chúng cùng hiển thị được trên dashboard. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
+Metric-based SLOs use a good/total event ratio. Numerator and denominator sources and filters must align with the service definition; do not pull numerator from logs and denominator from request metrics merely because both display on a dashboard. [Metric-based SLOs](https://docs.datadoghq.com/service_level_objectives/metric/).
 
-Tại một snapshot giả định có 100.000 eligible responses và 40 bad responses, SLI là 99,96%. So với target 99,9%, bad events đã dùng 40% budget tương ứng với denominator tại snapshot đó. Đây không phải quota cố định “luôn còn 60 requests lỗi”, vì cửa sổ rolling và traffic tiếp theo sẽ thay đổi dữ liệu.
+At a hypothetical snapshot with 100,000 eligible responses and 40 bad responses, SLI is 99.96%. Against a 99.9% target, bad events consumed 40% of the budget corresponding to that denominator at that snapshot. This is not a fixed quota of "always 60 error requests remaining," because rolling windows and future traffic will change the numbers.
 
-### Phân biệt ba cách lọc liên quan SLO
+### Distinguish Three SLO-Related Filtering Methods
 
-| Thao tác | Điều cần hiểu |
+| Action | What to understand |
 |---|---|
-| Lọc SLO List theo tags | Chọn các đối tượng SLO có metadata phù hợp |
-| Filter telemetry của SLO widget khi loại hỗ trợ | Tính phạm vi hiển thị từ SLI data tương ứng |
-| Đổi định nghĩa SLO gốc | Thay contract/queries/monitors mà SLO thật sử dụng |
+| Filter SLO List by tags | Selects SLO objects with matching metadata |
+| Filter SLO widget telemetry when supported | Computes display scope from corresponding SLI data |
+| Edit base SLO definition | Changes the actual contract/queries/monitors used by the SLO |
 
-SLO List chọn các SLO bằng tags, không tự viết lại numerator/denominator của chúng. [SLO List widget](https://docs.datadoghq.com/dashboards/widgets/slo_list/).
+SLO List selects SLOs by tags; it does not rewrite their numerators/denominators. [SLO List widget](https://docs.datadoghq.com/dashboards/widgets/slo_list/).
 
-SLO widget hiện hỗ trợ tag/template filters cho metric-based và Time Slice SLOs. Cần xem loại SLO và nguồn tags thực có; đừng áp cách lọc metric query cho monitor-based SLO một cách máy móc. [SLO widget filtering](https://docs.datadoghq.com/dashboards/widgets/slo/).
+The SLO widget currently supports tag/template filters for metric-based and Time Slice SLOs. Check the SLO type and actual available tags; do not mechanically apply metric-query filtering to monitor-based SLOs. [SLO widget filtering](https://docs.datadoghq.com/dashboards/widgets/slo/).
 
-Additional filters của một metric-based SLO widget dùng để scope visualization, không thay định nghĩa SLO gốc. Nếu dashboard zoom theo version/region, ghi rõ đang xem lát cắt, nhất là khi original SLO vẫn đo toàn service. [Scope metric-based SLO queries](https://docs.datadoghq.com/dashboards/guide/slo_graph_query/).
+Additional filters on a metric-based SLO widget scope the visualization without changing the underlying SLO definition. If a dashboard zooms into a version/region, note explicitly that you are viewing a slice, especially when the original SLO measures the whole service. [Scope metric-based SLO queries](https://docs.datadoghq.com/dashboards/guide/slo_graph_query/).
 
-Với monitor-based SLO, kiểm tra đúng monitors/groups nguồn và cách trạng thái của chúng được diễn giải. Chọn một tag trên dashboard chưa đủ chứng minh query/evaluation của monitor hoặc SLO đã đổi theo tag đó.
+For monitor-based SLOs, check the actual source monitors/groups and how their states are interpreted. Selecting a tag on a dashboard does not prove a monitor or SLO's query/evaluation changed to match that tag.
 
-## 9. Tạo đường drill-down giữ filters và thời gian
+## 9. Build Drill-Down Paths That Preserve Filters and Time
 
-Một dashboard hữu ích không dừng ở việc báo có spike. Người xem cần mở logs/traces đúng scope mà không nhập lại mọi tag và vô tình quay về “Past 15 minutes”.
+A useful dashboard does not stop at signaling a spike. Viewers need to open logs/traces in the exact scope without re-typing every tag and accidentally resetting to "Past 15 minutes."
 
-Context links mặc định có thể mang theo filters, template variables, nhóm series được click và time context khi nguồn/widget hỗ trợ. Với timeseries, default link có thể tập trung vào bucket của điểm dữ liệu được chọn; với widgets khác, phạm vi có thể là toàn cửa sổ widget. [Context links](https://docs.datadoghq.com/dashboards/guide/context-links/).
+Default context links can carry filters, template variables, clicked series groups, and time context when supported by the source/widget. For timeseries, default links may focus on the clicked point's bucket; for other widgets, scope may be the whole widget window. [Context links](https://docs.datadoghq.com/dashboards/guide/context-links/).
 
-Trước tiên dùng links mặc định tới Logs/APM nếu chúng đáp ứng nhu cầu. Nếu cần custom link, lấy URL đích từ giao diện cùng site/account rồi thay các phần biến bằng variable picker của widget.
+Use default links to Logs/APM first if they meet the need. If a custom link is required, take the target URL from the UI on the same site/account and replace variable parts using the widget's variable picker.
 
-### Ví dụ cấu hình logic cho link tới logs
+### Example Logical Setup for a Link to Logs
 
 ```text
-Đích: Log Explorer của Datadog site đang dùng
-Query mong muốn:
+Target: Log Explorer of the active Datadog site
+Intended query:
   {{$env}} {{$service}} journey:checkout
-Khoảng bắt đầu:
+Start range:
   {{timestamp_start}}
-Khoảng kết thúc:
+End range:
   {{timestamp_end}}
 ```
 
-Đây là bản kê các phần cần gắn vào URL/query parameters phù hợp, không phải một URL hoàn chỉnh. Dùng URL đích thật được copy từ giao diện và kiểm tra tên parameters/runtime rendering trong editor.
+This is a breakdown of parts to attach to the proper URL/query parameters, not a complete URL. Use a real target URL copied from the UI and verify parameter names/runtime rendering in the editor.
 
-| Biến của context link | Ý nghĩa |
+| Context link variable | Meaning |
 |---|---|
-| `{{$env}}` | Filter env đã gồm key:value |
-| `{{$env.value}}` | Chỉ giá trị env, khi URL đích cần raw value |
-| `{{timestamp_start}}`, `{{timestamp_end}}` | Mốc thời gian của widget theo cơ chế context link |
-| Query/group variable từ picker | Nhóm dữ liệu người dùng click, nếu widget query có group |
+| `{{$env}}` | Env filter already including key:value |
+| `{{$env.value}}` | Env value only, when the target URL expects a raw value |
+| `{{timestamp_start}}`, `{{timestamp_end}}` | Widget time bounds per context link mechanics |
+| Query/group variable from picker | Group clicked by user, if the widget query has grouping |
 
-Cú pháp context links khác cách dùng `$env` trực tiếp trong metric query. Không thay lẫn hai dạng rồi mặc định link sẽ render đúng. Datadog xử lý URL encoding cho context links; kiểm tra URL/query sau khi mở để tránh filter hoặc thời gian bị mất. [Context link variables and encoding](https://docs.datadoghq.com/dashboards/guide/context-links/#context-links-variables).
+Context link syntax differs from using `$env` directly in metric queries. Do not mix the two forms and expect the link to render properly. Datadog handles URL encoding for context links; inspect the resulting URL/query after opening to avoid losing filters or time. [Context link variables and encoding](https://docs.datadoghq.com/dashboards/guide/context-links/#context-links-variables).
 
-Nếu widget group theo `version` hoặc host, custom link chỉ dùng biến header có thể mất series cụ thể vừa click. Thêm group context phù hợp bằng helper và xác nhận query đích. Giữ một link tổng quan riêng nếu người dùng cần quay về toàn service.
+If a widget groups by `version` or host, a custom link using only header variables can drop the specific clicked series. Add appropriate group context via the helper and verify the target query. Keep a separate overview link if users need to return to the whole service.
 
-### Kiểm chứng link như một phần dashboard
+### Verify Links as Part of the Dashboard
 
-Thử link với environment khác, một group cụ thể và khoảng thời gian cố định. Ở trang đích, đọc expanded filters, start/end và timezone; xác nhận có dữ liệu thuộc nhóm mong đợi.
+Test links with a different environment, a specific group, and a fixed timeframe. On the target page, check expanded filters, start/end, and timezone; confirm data belongs to the expected group.
 
-Không coi “đã mở được Log Explorer” là đủ. Một link mở đúng trang nhưng bỏ `service`, hoặc đổi từ lab sang mọi environment, có thể làm người điều tra ghép nhầm sự kiện.
+Do not treat "Log Explorer opened" as sufficient. A link opening the right page while dropping `service`, or switching from lab to all environments, can cause investigators to correlate the wrong events.
 
-Với runbook/tài liệu, Notes & Links widget có thể trình bày phạm vi và links. Biến ở widget này có cú pháp và giới hạn riêng; dùng loại link phù hợp thay vì mong mọi widget hỗ trợ cùng behavior. [Notes and Links widget](https://docs.datadoghq.com/dashboards/widgets/note/).
+For runbooks/docs, the Notes & Links widget can present scope and links. Variables in this widget have their own syntax and limits; use the right link type instead of expecting identical behavior across all widgets. [Notes and Links widget](https://docs.datadoghq.com/dashboards/widgets/note/).
 
-## 10. Một lượt điều tra xuyên các nguồn
+## 10. A Cross-Source Investigation Walkthrough
 
-Tình huống giả định: error ratio checkout tăng ở khoảng 10:00 trong môi trường lab. Dashboard có traffic, latency, logs, traces và SLO đã cấu hình như trên.
+Hypothetical scenario: checkout error ratio rises around 10:00 in the lab environment. The dashboard has traffic, latency, logs, traces, and SLO configured as above.
 
-### Bước 1: chốt phạm vi của dấu hiệu
+### Step 1: Lock Down the Signal Scope
 
-Chọn khoảng cố định chứa thời điểm bắt đầu và phần trước/sau, giữ `env=lab`, `service=checkout-api`, `journey=checkout`. Kiểm tra widgets đang dùng phạm vi nào và phần bucket mới nhất đã đủ dữ liệu chưa.
+Pick a fixed range containing the onset and before/after context, keeping `env=lab`, `service=checkout-api`, `journey=checkout`. Check which scope widgets use and whether the latest bucket has complete data.
 
-So traffic với bad/total ratio. Nếu bad count tăng cùng traffic nhưng ratio gần như cũ, đó khác với một regression làm tỷ lệ xấu tăng mạnh. Xem thêm latency distribution để biết có phần request chậm trước khi lỗi không.
+Compare traffic against the bad/total ratio. If bad count rises with traffic while ratio stays roughly flat, that differs from a regression driving the bad ratio sharply up. Also inspect latency distribution to see whether requests slowed before failing.
 
-### Bước 2: xác định nhóm khác biệt
+### Step 2: Identify the Divergent Group
 
-Chia theo version/region/resource nếu metric và nguồn có dimensions đó. Đừng group theo host ở metrics rồi đối chiếu logs không có host/tag tương ứng và coi là cùng nhóm.
+Split by version/region/resource if metrics and sources carry those dimensions. Do not group by host in metrics and compare against logs lacking that host/tag while calling them the same group.
 
-Nếu version mới tập trung vào một region, cần kiểm tra hai yếu tố thay vì quy nguyên nhân cho version ngay. Nếu group có volume rất nhỏ, ghi giới hạn của mẫu.
+If a new version is concentrated in one region, investigate both factors rather than blaming the version immediately. If a group has very small volume, note the sample limitation.
 
-### Bước 3: mở logs và traces của cùng khoảng
+### Step 3: Open Logs and Traces for the Same Window
 
-Từ điểm lỗi hoặc widget liên quan, dùng context link. Đọc một error log có correlation và mở trace nếu dữ liệu được giữ và có quyền xem.
+From the error point or relevant widget, follow the context link. Read a correlated error log and open the trace if retained and permitted.
 
-Ví dụ giả định logs báo timeout khi gọi database, còn trace tương ứng cho thấy span database kéo dài. Đây là bằng chứng mạnh hơn việc hai đồ thị tăng cùng lúc. Tiếp theo xem dependency metrics và các requests khác để biết phạm vi.
+For example, suppose logs report a database connection timeout while the corresponding trace shows an elongated database span. That is stronger evidence than two charts rising together. Next inspect dependency metrics and other requests to gauge scope.
 
-Không dùng một stack trace bất kỳ gần timestamp làm nguyên nhân cho mọi failed requests. Request-level correlation và những điểm lặp lại trong nhiều ví dụ phù hợp mới giúp củng cố giả thuyết.
+Do not treat a single random stack trace near the timestamp as the cause of all failed requests. Request-level correlation and recurring patterns across multiple valid examples strengthen hypotheses.
 
-### Bước 4: đặt vào SLO và thay đổi hệ thống
+### Step 4: Place Within SLO and System Changes
 
-Đọc SLO đúng cửa sổ đã ghi và xem error budget. Một SLO vẫn đạt target không có nghĩa spike ngắn không cần xử lý; nó chỉ mô tả contract/cửa sổ đó.
+Read the SLO for its stated window and inspect the error budget. An SLO still meeting target does not mean a short spike needs no attention; it only describes that contract/window.
 
-Đối chiếu deployment/events để biết thay đổi nào xảy ra gần thời điểm bắt đầu. Tương quan thời gian là lý do để điều tra, chưa đủ gọi deploy là root cause. Ghi cần kiểm chứng gì, chẳng hạn chỉ version mới bị ảnh hưởng hay cùng lỗi xuất hiện ở version cũ.
+Cross-check deployments/events to see what changed near onset. Temporal correlation is a reason to investigate, not enough to call a deploy the root cause. Record what needs verification, such as whether only the new version is affected or old versions show the same error.
 
-### Bước 5: ghi điều đã biết và điều chưa rõ
+### Step 5: Record What Is Known and Unclear
 
-Một ghi chú tốt có dạng:
+A good note takes the form:
 
 ```text
-Đã quan sát: bad/total ratio tăng trong scope đã chốt.
-Bằng chứng: query metrics, log có request context, trace dependency liên quan.
-Phạm vi: các groups có dữ liệu phù hợp trong khoảng cố định.
-Giả thuyết: dependency timeout hoặc thay đổi liên quan release.
-Chưa xác nhận: mức ảnh hưởng ngoài nhóm đã kiểm tra và nguyên nhân gốc.
-Bước tiếp: đối chiếu dependency/config và kiểm chứng theo quy trình lab.
+Observed: bad/total ratio increased within locked scope.
+Evidence: metric queries, logs with request context, related dependency traces.
+Scope: groups with matching data in the fixed range.
+Hypothesis: dependency timeout or release-related change.
+Unconfirmed: impact outside checked groups and root cause.
+Next step: verify dependency/config and validate per lab workflow.
 ```
 
-Không để dashboard biến một giả thuyết thành kết luận chỉ vì các widgets đứng cạnh nhau.
+Do not let a dashboard turn a hypothesis into a conclusion merely because widgets sit next to one another.
 
-## 11. Chuyển ngữ cảnh sang Notebook
+## 11. Move Context into a Notebook
 
-Dashboard phù hợp để quan sát và điều hướng liên tục. Notebook phù hợp để lưu câu hỏi, query, bằng chứng, diễn biến và nhận định của một cuộc điều tra.
+Dashboards suit continuous observation and navigation. Notebooks suit storing questions, queries, evidence, timelines, and findings of an investigation.
 
-Có thể dùng thao tác lưu graph vào Notebook từ widget, rồi bổ sung phần giải thích. Kiểm tra lại scope và time của graph sau khi chuyển, không mặc định mọi filters đã được chuyển thành các controls dùng chung. [Widget sharing and Notebook export](https://docs.datadoghq.com/dashboards/widgets/configuration/).
+You can save a graph to a Notebook from a widget, then add explanatory prose. Recheck scope and time of the graph after moving it; do not assume all filters transferred into shared controls. [Widget sharing and Notebook export](https://docs.datadoghq.com/dashboards/widgets/configuration/).
 
-Khung Notebook đề xuất:
+Suggested Notebook outline:
 
 ```text
-1. Câu hỏi và tác động cần kiểm tra
-2. Scope: service/env/journey/groups và khoảng thời gian/timezone
-3. Metrics: queries, units, aggregation và nhận xét
-4. Logs/traces: examples có correlation, links và giới hạn retained data
-5. SLO: định nghĩa, cửa sổ và trạng thái/budget ở phạm vi đã chọn
-6. Deploy/events và các giả thuyết
-7. Bằng chứng xác nhận/bác bỏ
-8. Hành động, owner và phần còn mở
+1. Question and impact to check
+2. Scope: service/env/journey/groups and timeframe/timezone
+3. Metrics: queries, units, aggregations, and notes
+4. Logs/traces: correlated examples, links, and retained data limits
+5. SLO: definition, window, and status/budget in selected scope
+6. Deploys/events and hypotheses
+7. Supporting/refuting evidence
+8. Actions, owner, and open items
 ```
 
-Notebook có global time và graphs có thể dùng local time riêng. Các phần Analysis cũng có giới hạn template-variable support; đọc lại từng graph/cell khi cần cùng context. [Notebook time controls](https://docs.datadoghq.com/notebooks/), [Analysis time and publishing behavior](https://docs.datadoghq.com/notebooks/advanced_analysis/).
+Notebooks have global time while graphs can keep local time. Analysis cells also have template-variable support limits; review each graph/cell when shared context is required. [Notebook time controls](https://docs.datadoghq.com/notebooks/), [Analysis time and publishing behavior](https://docs.datadoghq.com/notebooks/advanced_analysis/).
 
-### Lưu thời gian cố định cho bằng chứng
+### Save Fixed Timeframes for Evidence
 
-Chọn fixed range khi cần người khác xem lại cùng sự kiện. Lưu query/filters và timezone trong văn bản để người đọc hiểu ngay cả khi graph không còn truy vấn được raw data.
+Use a fixed range when others need to inspect the exact same event later. Save queries/filters and timezone in text so readers understand even when graphs can no longer query raw data.
 
-Notebooks hỗ trợ snapshots cho graphs có fixed time ranges. Snapshot giúp giữ góc nhìn nhưng không giữ lại toàn bộ raw logs/traces để truy vấn lại; chỉnh graph có thể cập nhật snapshot theo behavior của Notebook. Không dùng ảnh thay cho bằng chứng correlation đã ghi. [Notebook graph snapshots](https://docs.datadoghq.com/notebooks/#graph-snapshots).
+Notebooks support snapshots for graphs with fixed time ranges. Snapshots preserve the view without retaining all underlying raw logs/traces for re-querying; editing graphs can update snapshots per Notebook behavior. Do not substitute images for documented correlation evidence. [Notebook graph snapshots](https://docs.datadoghq.com/notebooks/#graph-snapshots).
 
-Nếu dữ liệu đã vượt retention hoặc người đọc thiếu quyền, ghi rõ. Một Notebook có graph đẹp nhưng links tới log/trace không còn khả dụng cần phần mô tả bằng chứng và giới hạn tương ứng.
+If data has passed retention or readers lack permissions, note it explicitly. A Notebook with nice graphs whose log/trace links no longer work needs written evidence descriptions and corresponding limitations.
 
-## 12. Kiểm tra những chỗ context hay bị lệch
+## 12. Check Common Context Drift Points
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Đổi env nhưng một widget không đổi | Variable có thật trong query widget đó không? |
-| Error logs nhiều hơn failed requests | Một request có nhiều logs, retry hoặc indexed data khác phạm vi? |
-| Trace count nhỏ hơn throughput metric | Instrumentation, sampling, retention và đơn vị span/request? |
-| Latency hai widgets khác nhau | Average/p95, units, population, rollup và time range? |
-| SLO vẫn tốt khi lỗi ngắn tăng | Cửa sổ dài hạn, target và định nghĩa good/total? |
-| SLO List đổi nhưng status không phản ánh filter | Đang lọc metadata SLO hay telemetry query của loại SLO hỗ trợ? |
-| Link mở đúng trang nhưng dữ liệu lạ | Query, group, start/end, timezone và site/account ở đích? |
-| Notebook không giống dashboard | Graph time/filter khác, variables không được chuyển như kỳ vọng? |
-| Widget trống hoặc người khác không xem được | Có dữ liệu trong scope, tags/schema, quyền và retention? |
+| Changed env but one widget did not update | Is the variable actually in that widget's query? |
+| More error logs than failed requests | Multiple logs per request, retries, or different indexed scope? |
+| Trace count smaller than throughput metric | Instrumentation, sampling, retention, and span vs. request units? |
+| Latency differs across two widgets | Average vs. p95, units, population, rollup, and time range? |
+| SLO still healthy during short error spike | Long-term window, target, and good/total definitions? |
+| SLO List changed but status ignores filter | Filtering SLO metadata or telemetry query of supported SLO types? |
+| Link opens right page with weird data | Target query, group, start/end, timezone, and site/account? |
+| Notebook differs from dashboard | Different graph time/filters, or variables not carried over as expected? |
+| Empty widget or others cannot view it | Data in scope, tags/schema, permissions, and retention? |
 
-Khi sửa, giữ một ví dụ fixed scope/time để đối chiếu. Đừng mở toàn bộ filters hoặc fill 0 hàng loạt chỉ để mọi widget hiện số; điều đó có thể làm dashboard mất ý nghĩa điều tra.
+When fixing issues, keep a fixed-scope/time example for comparison. Do not strip filters or bulk-fill zeros just to make every widget show numbers; that can destroy the dashboard's investigative value.
 
-## 13. Thực hành tạo một dashboard có đường điều tra
+## 13. Exercise: Build a Dashboard with an Investigation Path
 
-Dùng service lab đã có dữ liệu được phép xem. Các metric names trong bài chỉ dùng khi lab đã tạo đúng contract; nếu dùng APM metrics thực, chọn operation và tags thật rồi cập nhật định nghĩa tương ứng.
+Use a lab service with data you are permitted to view. Metric names in this lesson apply only if the lab created that exact contract; if using real APM metrics, pick real operations and tags and update definitions accordingly.
 
-### A. Viết contract và chọn nguồn
+### A. Write the Contract and Pick Sources
 
-Ghi service/env/journey, eligible events, good/bad và latency unit/type. Xác định metrics cho tỷ lệ/throughput, logs để đọc chi tiết, APM để mở ví dụ requests và SLO thật phù hợp.
+Record service/env/journey, eligible events, good/bad, and latency unit/type. Identify metrics for ratios/throughput, logs for details, APM for sample requests, and a matching real SLO.
 
-Nếu một nguồn chưa có tags/correlation, ghi khoảng trống và xử lý ở nguồn trước hoặc giới hạn scope dashboard. Không thêm widget giả hoặc số mock vào dashboard vận hành để che dữ liệu chưa có.
+If a source lacks tags/correlation, note the gap and address it at the source first or limit dashboard scope. Do not add fake widgets or mock numbers to an operational dashboard to mask missing data.
 
-### B. Tạo bố cục tối thiểu
+### B. Build a Minimal Layout
 
-Thêm traffic, error ratio, latency, logs, APM và SLO widgets. Ghi owner, units, aggregation, SLO window và contract bằng Notes & Links. Cấu hình env/service variables; chỉ thêm version/region nếu chúng có ý nghĩa trên các widgets cần dùng.
+Add traffic, error ratio, latency, logs, APM, and SLO widgets. Document owner, units, aggregations, SLO window, and contract via Notes & Links. Configure env/service variables; add version/region only if meaningful on the target widgets.
 
-Chọn một khoảng có traffic và một khoảng/môi trường ít hoặc không có traffic để xem behavior dữ liệu trống. Phân biệt traffic bằng 0 với dữ liệu chưa được gửi/giữ.
+Pick one window with traffic and one window/environment with little or no traffic to observe empty-data behavior. Distinguish zero traffic from unsubmitted/unretained data.
 
-### C. Xác minh filters và thời gian
+### C. Verify Filters and Time
 
-Đổi từng variable và đọc expanded queries. Kiểm tra cả SLO: widget đang lọc telemetry hay chỉ chọn đối tượng, có cùng service/env theo contract không, và cửa sổ nào được trình bày.
+Change each variable and inspect expanded queries. Check the SLO too: is the widget filtering telemetry or just selecting objects, does it match the contract's service/env, and what window is presented?
 
-Đặt một fixed range, đối chiếu tất cả local/global time settings. Ghi các ngoại lệ có chủ đích, chẳng hạn SLO 30 ngày đứng cạnh graph 30 phút.
+Set a fixed range and compare all local/global time settings. Note intentional exceptions, such as a 30-day SLO sitting next to a 30-minute graph.
 
-### D. Thử đường đi tới log và trace
+### D. Test the Path to Logs and Traces
 
-Chọn một request lab có lỗi hoặc latency đã biết. Từ dashboard mở logs/traces qua link, kiểm tra context đích và thử correlation giữa log với trace nếu được hỗ trợ.
+Select a lab request with a known error or latency. From the dashboard, follow links to logs/traces, inspect target context, and test log-to-trace correlation if supported.
 
-Không cần gây lỗi trên production. Nếu lab không có request lỗi được bố trí, dùng ví dụ thành công để kiểm tra đường links và ghi phần failure chưa kiểm chứng.
+There is no need to cause errors in production. If the lab has no arranged error requests, use a successful example to verify link paths and record that failure paths remain unverified.
 
-### E. Lưu một Notebook điều tra
+### E. Save an Investigation Notebook
 
-Chuyển các graphs cần thiết vào Notebook, giữ fixed range và thêm narrative: điều quan sát, query, bằng chứng, giả thuyết và giới hạn. Mở lại bằng quyền của nhóm sẽ dùng để kiểm tra việc bàn giao.
+Transfer necessary graphs to a Notebook, preserve the fixed range, and add a narrative: observations, queries, evidence, hypotheses, and limitations. Reopen under the permissions of the group that will use it to verify handoff.
 
-Record cuối của bài thực hành nên có:
+Your final exercise record should contain:
 
 ```text
-Dashboard/Notebook và owner:
-Scope chuẩn và schema mapping:
-Variables cùng widgets đã kiểm chứng:
-Time ranges, timezone và các ngoại lệ:
+Dashboard/Notebook and owner:
+Standard scope and schema mapping:
+Variables and verified widgets:
+Time ranges, timezone, and exceptions:
 Metrics contract, units, numerator/denominator:
-Logs/traces coverage và correlation:
-SLO loại gì, definition/window và visualization scope:
-Context links đã thử:
-Bằng chứng fixed-range:
-Dữ liệu thiếu/quyền/retention cần lưu ý:
+Logs/traces coverage and correlation:
+SLO type, definition/window, and visualization scope:
+Tested context links:
+Fixed-range evidence:
+Missing data/permissions/retention notes:
 ```
 
-Bài thực hành đạt mục tiêu khi người học chọn một phạm vi, hiểu số liệu metrics/SLO và đi tới log/trace liên quan mà không đánh mất filters hoặc thời gian. Khi ngữ cảnh được giữ rõ như vậy, dashboard và Notebook giúp chuyển từ dấu hiệu tổng quan sang điều tra có bằng chứng và có thể bàn giao.
+The exercise succeeds when the learner picks a scope, understands the metrics/SLO numbers, and navigates to related logs/traces without losing filters or time. When context is preserved this clearly, dashboards and Notebooks turn high-level symptoms into evidence-backed, handoff-ready investigations.

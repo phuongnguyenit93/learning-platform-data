@@ -1,62 +1,62 @@
-# Dùng Session Replay để tái hiện vấn đề
+# Using Session Replay to Reproduce Issues
 
-Một báo cáo “bấm nút nhưng không có gì xảy ra” thường thiếu điều kiện tái hiện: người dùng ở trang nào, đã làm gì trước đó, phiên bản nào đang chạy và request nào xuất hiện cùng lúc. Session Replay bổ sung bối cảnh trực quan để chuyển báo cáo mơ hồ thành một chuỗi thao tác có thể kiểm chứng.
+A bug report reading "clicked the button and nothing happened" usually lacks reproduction details: which page the user was on, what they did beforehand, which build was running, and which network calls fired at the time. Session Replay supplies visual context that turns vague reports into a verifiable sequence of steps.
 
-Mục tiêu của bài không phải chỉ xem lại một bản ghi. Trong chương RUM và Session Replay của module Datadog, người học sẽ tìm đúng session, xác định đoạn bất thường, đối chiếu RUM events, lỗi và APM traces, rồi xây dựng cách tái hiện trong lab. Các tình huống, thời gian, dịch vụ và domain trong bài đều là ví dụ học tập.
+The goal of this lesson is not merely watching playback. In the RUM and Session Replay chapter of the Datadog module, you will locate the right session, pinpoint the anomalous interval, cross-reference RUM events, errors, and APM traces, and build a controlled lab reproduction. Scenarios, timestamps, services, and domains below are learning examples.
 
-## 1. Phân biệt xem lại và tái hiện
+## 1. Distinguish Playback from Reproduction
 
-### 1.1. Replay cho biết điều đã được ghi nhận
+### 1.1. Replay Shows What Was Recorded
 
-Browser Session Replay lấy snapshot và thay đổi DOM/CSS cùng các sự kiện được ghi, sau đó dựng lại trang theo dòng thời gian. Nó không phải video toàn bộ màn hình máy tính. [Datadog Session Replay](https://docs.datadoghq.com/session_replay/).
+Browser Session Replay captures DOM/CSS snapshots and mutations along with recorded events, then reconstructs the page along a timeline. It is not a full-screen video capture of the user's computer. [Datadog Session Replay](https://docs.datadoghq.com/session_replay/).
 
-Vì vậy, cần tách ba hoạt động:
+Separate three distinct activities:
 
-| Hoạt động | Mục tiêu | Kết quả |
-| --- | --- | --- |
-| Xem lại | Quan sát dữ liệu của một session đã ghi | Chuỗi hiện tượng và mốc thời gian |
-| Tái hiện | Thực hiện lại điều kiện trên một ứng dụng chạy thực | Kiểm chứng vấn đề có xảy ra với điều kiện đó |
-| Xác định nguyên nhân | Liên kết hiện tượng với cơ chế gây lỗi | Bằng chứng từ mã, request, trạng thái hoặc hệ thống liên quan |
+| Activity | Goal | Result |
+|---|---|---|
+| Playback | Observe recorded data from a captured session | Sequence of symptoms and timestamps |
+| Reproduction | Re-run those conditions on a live application | Confirmation that the issue triggers under those conditions |
+| Root-cause analysis | Link symptoms to the underlying mechanism | Proof from code, requests, state, or related systems |
 
-Một replay có thể giúp tìm nguyên nhân mà chưa cần người điều tra thao tác lại toàn bộ. Tuy nhiên, khi cần kiểm chứng sửa lỗi hoặc thêm test hồi quy, thường vẫn phải tạo điều kiện tái hiện có kiểm soát.
+Sometimes a replay pinpoints the bug before an engineer even re-runs the steps manually. Still, verifying a fix or adding a regression test generally requires building a controlled reproduction.
 
-Xem một nút bị bấm trong player không đồng nghĩa chạy lại giao dịch ở backend để xác nhận kết quả. Player phục dựng dữ liệu đã ghi; kết quả nghiệp vụ phải được đối chiếu bằng các nguồn phù hợp.
+Watching a button click in the player does not re-execute the backend transaction to verify business state. The player reconstructs recorded DOM data; business outcomes must be checked against authoritative sources.
 
-### 1.2. Một quy trình từ bằng chứng đến kiểm chứng
+### 1.2. A Workflow from Evidence to Verification
 
 ```mermaid
 flowchart LR
-    A[Báo cáo hoặc cảnh báo] --> B[Tìm session phù hợp]
-    B --> C[Xác định đoạn bất thường]
-    C --> D[Đối chiếu events, lỗi, resource, trace]
-    D --> E[Giả thuyết và điều kiện]
-    E --> F[Tái hiện trong lab]
-    F --> G[Sửa và test hồi quy]
-    G --> H[Xác nhận trên dữ liệu sau triển khai]
+    A[Report or alert] --> B[Locate matching session]
+    B --> C[Identify anomalous interval]
+    C --> D[Correlate events, errors, resources, traces]
+    D --> E[Hypothesis and conditions]
+    E --> F[Reproduce in lab]
+    F --> G[Fix and add regression test]
+    G --> H[Verify in post-deploy telemetry]
 ```
 
-Ở mỗi bước, ghi rõ điều đã quan sát và điều đang suy luận. Điều này tránh biến một hình ảnh bất thường trong replay thành kết luận chắc chắn về code hoặc hạ tầng.
+At every step, explicitly separate what was observed from what is inferred. This prevents turning a visual quirk in playback into an unfounded claim about code or infrastructure.
 
-## 2. Chuẩn bị dữ liệu có thể dùng khi cần
+## 2. Ensure Data Is Collected Before You Need It
 
-### 2.1. Replay phải được thu trước khi xem
+### 2.1. Replay Must Be Recorded Before Viewing
 
-Điều kiện thực tế gồm:
+Practical prerequisites include:
 
-- SDK đúng nền tảng được cài và khởi tạo.
-- Ứng dụng được phép thu theo cấu hình preference/consent.
-- Session nằm trong phạm vi RUM và Replay được chọn.
-- Recorder đã hoạt động ở đoạn cần điều tra.
-- Dữ liệu được gửi và còn khả dụng.
-- Người điều tra có quyền xem phạm vi liên quan.
+- Platform-appropriate SDK installed and initialized.
+- Application permitted to collect under preference/consent settings.
+- Session selected by both RUM and Replay sampling.
+- Recorder active during the window under investigation.
+- Data transmitted and still within retention.
+- Investigator holds permissions for the target scope.
 
-Browser Replay sample rate được áp dụng trong tập session RUM đã chọn. Nếu chỉ thu một phần session, không có cam kết mọi phản ánh của khách hàng đều có replay tương ứng. [Session Replay setup](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
+Browser Replay sampling applies within already-selected RUM sessions. If only a subset of sessions is captured, not every customer ticket will have a matching replay. [Session Replay Setup](https://docs.datadoghq.com/session_replay/setup_and_configuration/).
 
-Không thể bật recording sau incident rồi xem lại phần chưa được ghi. Nếu chỉ bắt đầu ghi khi người dùng vào checkout, đoạn trước đó có thể chỉ có RUM events hoặc không có dữ liệu phù hợp.
+You cannot turn on recording after an incident and watch unrecorded past actions. If recording starts only when entering checkout, earlier steps may have RUM events alone or lack visual playback.
 
-### 2.2. Mẫu cấu hình cho lab
+### 2.2. Lab Configuration Example
 
-Giả sử ứng dụng lab đã có Browser SDK được quản lý phiên bản:
+Assume the lab application already uses a version-pinned Browser SDK:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -87,40 +87,40 @@ export function applyObservabilityPreference(allowed) {
 }
 ```
 
-Đây là ví dụ phục vụ một bài thử nhỏ, không phải tỷ lệ cần dùng cho mọi production. Thay application/site/client token và nối preference với luồng thực tế của ứng dụng. SDK có thể bỏ lỡ các sự kiện xảy ra trước khi nó khởi tạo. [Browser client-side setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
+This example supports small lab verification, not production sampling defaults. Replace application, site, and client token, and wire preference updates to your app's real consent flow. The SDK may miss events occurring prior to initialization. [Browser Client-Side Setup](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/setup/client/).
 
-Từ Browser SDK v5, session được chọn Replay ghi tự động trừ khi dùng cấu hình manual; với phiên bản cũ cần kiểm tra hành vi riêng. Không thêm nhiều lần `init()` hoặc start recording chỉ để “chắc chắn có dữ liệu”.
+Starting in Browser SDK v5, Replay-sampled sessions start recording automatically unless configured for manual control; verify behavior separately on older versions. Never call `init()` repeatedly or spam recording start calls just to "make sure data arrives."
 
-### 2.3. Retention và Replay là hai lớp cần đối chiếu
+### 2.3. Retention and Replay Are Two Layers to Check
 
-Nếu dùng RUM without Limits, session chi tiết và Replay cần được giữ theo cơ chế tương ứng. Một session đã ingest chưa chắc xuất hiện lâu dài trong Explorer; ghi Replay không tự thay thế chính sách giữ dữ liệu. [Retention filters và Replay](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#how-retention-filters-work-with-replays).
+With RUM without Limits, detailed sessions and Replays must both be retained by matching policies. An ingested session does not stay searchable in Explorer indefinitely; recording Replay does not override retention rules. [Retention Filters and Replay](https://docs.datadoghq.com/real_user_monitoring/rum_without_limits/retention_filters/#how-retention-filters-work-with-replays).
 
-Khi không tìm được bản ghi, kiểm tra đường thu, tỷ lệ lấy mẫu và retention trước khi kết luận người dùng không thực hiện thao tác.
+When a recording cannot be found, verify collection, sampling, and retention before concluding the user never performed the action.
 
-## 3. Bắt đầu tìm session bằng bối cảnh tối thiểu
+## 3. Start Searching for Sessions with Minimal Context
 
-### 3.1. Thu hẹp vấn đề trước khi xem hàng loạt bản ghi
+### 3.1. Narrow the Scope Before Browsing Recordings
 
-Một thông tin đầu vào hữu ích:
+Useful intake details:
 
 ```text
-Ứng dụng: storefront-web
-Môi trường: production
-Khoảng thời gian: 09:10–09:20, múi giờ đã xác định
-Phiên bản: web-2026.11.29-build1042 nếu biết
-Trang/luồng: checkout
-Triệu chứng: đổi phương thức giao hàng nhưng báo phí sai
-Thiết bị/trình duyệt: nhóm được người dùng cung cấp
-Mã hỗ trợ: định danh mờ đã được tổ chức cho phép dùng
+Application: storefront-web
+Environment: production
+Time window: 09:10–09:20, explicitly stated time zone
+Version: web-2026.11.29-build1042 if known
+Page/flow: checkout
+Symptom: changed shipping method yet wrong fee displayed
+Device/browser: group reported by user
+Support reference: permitted opaque identifier approved by the org
 ```
 
-Không cần yêu cầu người báo cung cấp mật khẩu, token hoặc toàn bộ nội dung đơn hàng để bắt đầu tìm một session. Thời gian, luồng và định danh hỗ trợ phù hợp thường hữu ích hơn một ảnh chụp không có bối cảnh.
+You do not need passwords, tokens, or full order contents from the reporter to locate a session. Accurate timestamps, flow names, and approved support IDs beat contextless screenshots.
 
-Nếu chỉ biết giờ theo địa phương, ghi rõ múi giờ trước khi chuyển sang time range của Datadog. Sai một giờ có thể dẫn tới một session khác rất giống.
+If the time was reported in local time, note the time zone before converting to Datadog's time picker. Being off by one hour can lead straight into a deceptively similar but wrong session.
 
-### 3.2. Tìm từ session có Replay
+### 3.2. Search Starting from Sessions with Replay
 
-Trong RUM Explorer, chọn application và khoảng thời gian, rồi chọn loại Session. Ví dụ query:
+In RUM Explorer, pick the application and time window, then select Session as the event type. Example query:
 
 ```text
 service:storefront-web env:production
@@ -128,138 +128,138 @@ service:storefront-web env:production
 @session.has_replay:true
 ```
 
-Tài liệu RUM Explorer hướng dẫn lọc theo attribute và phân biệt session người dùng với nguồn khác. Hãy kiểm tra các field thực tế của application thay vì sao chép query mà không kiểm tra kết quả. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
+RUM Explorer documentation covers attribute filtering and separating user sessions from synthetic sources. Verify actual field names on your application rather than copying queries blindly without checking results. [Search RUM Events](https://docs.datadoghq.com/real_user_monitoring/explorer/search/).
 
-Nếu tìm từ một view, chọn View, lọc view liên quan rồi mở session tương ứng. Đừng giả định mọi thuộc tính của một view đều có thể tìm nguyên trạng trên một event session.
+If starting from a specific page, switch to View, filter for that view, and jump to its parent session. Do not assume every view attribute is searchable directly at session level.
 
-Ví dụ với view đã được đặt tên `Checkout`:
+Example for a view named `Checkout`:
 
 ```text
 service:storefront-web env:production
 @view.name:Checkout
 ```
 
-Giữ cùng time range khi chuyển sang session/replay. Nếu lọc theo version, xác nhận version của ứng dụng thật, không nhầm version SDK hoặc test.
+Keep the time range aligned when pivoting into the session and replay. When filtering by version, verify the app's release version rather than confusing it with the SDK version or test label.
 
-### 3.3. Có thể bắt đầu từ lỗi hoặc hành động bất thường
+### 3.3. Starting Points from Errors or Anomalous Actions
 
-Một số điểm vào:
+Common entry points:
 
-| Điểm bắt đầu | Đường điều tra |
+| Starting point | Investigation path |
 | --- | --- |
-| Error Tracking issue | Mở occurrence/session liên quan, xem replay khả dụng |
-| RUM error event | Xem view và action gần lỗi |
-| View có thời gian bất thường | Xem resource và hành vi trước/sau |
-| Tín hiệu click bất thường | Mở action/session để xem bối cảnh |
-| Báo cáo support | Tìm theo thời gian, luồng và định danh được phép |
+| Error Tracking issue | Open linked occurrence/session and inspect available replay |
+| RUM error event | Inspect view and interactions near the error |
+| View with abnormal duration | Inspect resources and pre/post behavior |
+| Frustration click signal | Open action/session for surrounding context |
+| Support ticket | Search by timestamp, flow, and approved identifier |
 
-Datadog có rage click, dead click và error click làm các tín hiệu tìm điểm ma sát. Chúng giúp ưu tiên session, nhưng không phải bằng chứng chắc chắn về cảm xúc hoặc nguyên nhân kỹ thuật của từng người. [Frustration Signals](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/frustration_signals/).
+Datadog surfaces rage clicks, dead clicks, and error clicks as friction signals. They help prioritize sessions to review, not prove a user's emotion or technical root cause on their own. [Frustration Signals](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/frustration_signals/).
 
-Nhiều click có thể do nút không phản hồi, phần tử chỉ có vẻ bấm được, mạng chậm hoặc chính hành vi hợp lệ. Cần xem đoạn trước và sau thay vì kết luận chỉ từ nhãn tín hiệu.
+Repeated clicks may stem from an unresponsive button, deceptive non-clickable styling, slow networks, or legitimate multi-click interactions. Watch what happened before and after rather than jumping to conclusions from a signal badge.
 
-## 4. Xem replay theo câu hỏi điều tra
+## 4. Watch Replay Around an Investigation Question
 
-### 4.1. Xác định phạm vi bản ghi
+### 4.1. Establish the Boundaries of the Recording
 
-Trước khi phát, kiểm tra:
+Before playing, verify:
 
-- Đúng session, application, env và version.
-- Đúng trình duyệt, hệ điều hành và kiểu thiết bị được ghi.
-- Những view nào có trong session.
-- Bản ghi bắt đầu trước hay sau triệu chứng.
-- Session còn đang hoạt động hay đã hoàn tất.
-- Có khoảng trống, masking hoặc thành phần không hiển thị không.
+- Correct session, application, env, and version.
+- Recorded browser, OS, and device class.
+- Which views appear inside the session.
+- Whether recording began before or after the symptom.
+- Whether the session is still active or completed.
+- Any gaps, masked elements, or non-rendered widgets.
 
-Đây là bước xác định độ đầy đủ của bằng chứng. Một replay bắt đầu khi spinner đã quay không cho biết chắc chắn thao tác nào trước đó tạo spinner.
+This establishes evidence completeness. A replay starting while a spinner is already turning cannot tell you for sure which earlier action triggered it.
 
-### 4.2. Xem một lần để hiểu hành trình, rồi tập trung đoạn ngắn
+### 4.2. Watch Once for Flow, Then Focus on a Tight Interval
 
-Một cách làm:
+Effective review workflow:
 
-1. Xem nhanh toàn bộ phần có liên quan để hiểu đường đi.
-2. Xác định mốc đầu tiên trạng thái khác kỳ vọng.
-3. Quay lại vài giây hoặc vài thao tác trước mốc đó.
-4. Tạm dừng ở những thay đổi quan trọng.
-5. Ghi thứ tự hành động và trạng thái UI.
-6. Đối chiếu cùng đoạn với telemetry kỹ thuật.
+1. Skim the relevant segment to grasp the overall path.
+2. Pinpoint the first moment UI state diverges from expectations.
+3. Rewind a few seconds or interactions prior to that moment.
+4. Pause at key state transitions.
+5. Record the exact sequence of actions and UI updates.
+6. Cross-check that exact slice against technical telemetry.
 
-Không chỉ tua thẳng tới error marker. Điều kiện gây lỗi có thể là đổi lựa chọn, mở tab, quay lại trang hoặc một hành động diễn ra trước error khá lâu.
+Do not scrub straight to an error marker. Triggering conditions—changing an option, switching tabs, navigating back—often occur well before the visible error.
 
-### 4.3. Ghi quan sát dưới dạng có thể kiểm chứng
+### 4.3. Write Observations in Verifiable Form
 
-Ví dụ tốt:
+Good note:
 
 ```text
-Ở mốc tương đối 00:18:
-Người dùng chọn Express.
+At relative time 00:18:
+User selects Express.
 
-Ở 00:19:
-UI hiển thị báo phí mới.
+At 00:19:
+UI displays updated shipping quote.
 
-Ở 00:20:
-Phần báo phí thay đổi lần nữa, nhưng lựa chọn vẫn là Express.
+At 00:20:
+Quote display changes again, yet selection remains Express.
 ```
 
-Ví dụ chưa đủ:
+Insufficient note:
 
 ```text
-Người dùng thao tác sai và hệ thống bị lag.
+User clicked wrong and the system lagged.
 ```
 
-Phát biểu thứ hai trộn phán đoán với hiện tượng. Chưa có bằng chứng rằng người dùng sai hoặc lag nằm ở đâu.
+The second statement mixes guesswork with observation without proving either user mistake or where any lag occurred.
 
-### 4.4. Tách điều nhìn thấy, suy luận và phần chưa biết
+### 4.4. Separate Observations, Hypotheses, and Unknowns
 
-| Nhóm | Ví dụ |
+| Category | Example |
 | --- | --- |
-| Quan sát | Hai lựa chọn được bấm liên tiếp; báo phí đổi sau đó |
-| Giả thuyết | Response của lựa chọn cũ về muộn và ghi đè |
-| Chưa biết | Dữ liệu response thực, logic gán state, có cache hay không |
-| Kiểm chứng cần làm | Xem waterfall, context và tái hiện với độ trễ khác nhau |
+| Observation | Two options clicked in quick succession; displayed quote flips afterward |
+| Hypothesis | Older response arrived late and overwrote newer state |
+| Unknowns | Exact response bodies, state assignment logic, caching behavior |
+| Verification needed | Inspect waterfall, context, and reproduce under varied delays |
 
-Bảng nhỏ này giúp người khác hiểu mức chắc chắn của báo cáo mà không cần xem lại toàn bộ điều tra.
+This compact table lets teammates judge confidence quickly without repeating the entire investigation.
 
-## 5. Mở Dev Tools để nối hình ảnh và dữ liệu
+## 5. Open Dev Tools to Pair Visuals with Telemetry
 
-Dev Tools trong Session Replay có các phần Performance, Console, Errors và Attributes. Nó có sẵn cho RUM sessions đã được giữ; dữ liệu hiển thị phụ thuộc những gì được thu và liên kết với session. [Session Replay Dev Tools](https://docs.datadoghq.com/session_replay/dev_tools/).
+Session Replay Dev Tools include Performance, Console, Errors, and Attributes tabs. They are available on retained RUM sessions; visible details depend on what was collected and linked to the session. [Session Replay Dev Tools](https://docs.datadoghq.com/session_replay/dev_tools/).
 
-### 5.1. Performance: kiểm tra sự kiện theo cùng dòng thời gian
+### 5.1. Performance: Inspect Events on the Same Timeline
 
-Waterfall có thể giúp đối chiếu actions, resources, errors và long tasks. Dùng đoạn thời gian chứa triệu chứng để tìm hoạt động liên quan.
+The waterfall aligns actions, resources, errors, and long tasks. Zoom into the window surrounding the symptom to inspect nearby activity.
 
-Các câu hỏi:
+Questions to ask:
 
-- Click có tạo request không?
-- Request bắt đầu và kết thúc trước/sau thay đổi UI?
-- Có nhiều request cho cùng một thao tác hoặc nhiều lựa chọn?
-- Main thread có công việc dài gần thời điểm đó?
-- Có lỗi được thu trong cùng view?
+- Did the click trigger a request?
+- Did the request start and finish before or after the UI changed?
+- Did multiple requests fire for a single action or option change?
+- Were long tasks blocking the main thread around that moment?
+- Were any errors captured in the same view?
 
-Một click không có request chưa chứng minh handler không chạy; ứng dụng có thể xử lý local hoặc dùng cache. Cần biết hành vi kỳ vọng.
+A click with zero network requests does not prove the handler failed to run; the app may compute locally or hit cache. Know the expected behavior.
 
-Một request chậm gần lỗi chưa chứng minh nó là nguyên nhân. Cần liên hệ đúng URL/operation và trạng thái mà nó có thể ảnh hưởng.
+A slow request near an error does not prove causation either. Verify its exact URL, operation, and the state it updates.
 
-### 5.2. Errors: kiểm tra lỗi thực sự trong session
+### 5.2. Errors: Inspect Captured Session Exceptions
 
-Nếu có exception:
+When an exception exists:
 
-1. Xem message, type, source và stack.
-2. Đối chiếu thời điểm lỗi với thao tác.
-3. Kiểm tra version của occurrence.
-4. Mở issue nếu cần so với các session khác.
-5. Đối chiếu source map khi stack minified.
+1. Read message, type, source, and stack.
+2. Compare error timestamp against user actions.
+3. Verify the occurrence's release version.
+4. Open the Error Tracking issue to check frequency across sessions.
+5. Verify source map unminification when stacks are minified.
 
-Source maps đúng artifact giúp giải mã vị trí stack về mã nguồn. Chúng không tự chứa giá trị mọi biến hoặc dữ liệu session chưa được thu. [Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
+Matching source maps resolve minified frames back to source code. They do not conjure variable values or uncaptured session state. [Upload JavaScript Source Maps](https://docs.datadoghq.com/real_user_monitoring/guide/upload-javascript-source-maps/).
 
-Không có exception không có nghĩa UI đúng. Lỗi tính trạng thái, cập nhật sai dữ liệu hoặc race condition có thể diễn ra với mọi HTTP request trả thành công.
+Absence of exceptions does not mean the UI worked properly. State bugs, stale data updates, and race conditions frequently occur while every HTTP request returns 200.
 
-### 5.3. Console: chỉ dùng dữ liệu đã được thu
+### 5.3. Console: Rely Only on Actually Collected Logs
 
-Phần Console có thể giúp xem logs và lỗi gắn với view. Không mặc định đây là toàn bộ console mà lập trình viên sẽ thấy khi mở DevTools trực tiếp trên máy người dùng.
+The Console tab shows logs and errors captured for the view. Never assume it mirrors everything a developer would see in local browser DevTools.
 
-Browser Logs SDK có đường cấu hình thu riêng và có thể hoạt động độc lập với RUM. Nếu muốn bối cảnh log cụ thể xuất hiện, cần instrument và kiểm tra theo cấu hình hỗ trợ. [Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
+The Browser Logs SDK runs its own collection configuration independently of RUM. If specific log context is needed, instrument and verify it per supported configuration. [Browser Log Collection](https://docs.datadoghq.com/logs/log_collection/javascript/).
 
-Một log hữu ích cho ví dụ có thể là:
+A helpful structured log for this example might be:
 
 ```text
 Operation: shipping_quote_displayed
@@ -268,131 +268,131 @@ Response method: standard
 Release: lab-replay-01
 ```
 
-Đây là dữ liệu nghiệp vụ đã chuẩn hóa, không cần toàn bộ địa chỉ hoặc thông tin đơn hàng.
+That uses normalized operational values without shipping customer addresses or full order records.
 
-### 5.4. Attributes: xác nhận điều kiện môi trường
+### 5.4. Attributes: Confirm Runtime Context
 
-Kiểm tra các thuộc tính sẵn có như application, service, env, version, browser, device và bối cảnh được ứng dụng gắn.
+Verify recorded attributes such as application, service, env, version, browser, device, and app-attached context.
 
-Một thuộc tính không tồn tại không nên được thay bằng suy đoán. Nếu chưa biết feature flag hoặc trạng thái tài khoản, ghi nó vào phần chưa biết và tìm nguồn phù hợp.
+Never fill in missing attributes with guesses. If a feature flag or account state was not captured, mark it unknown and check an authoritative source.
 
-## 6. Tình huống mẫu: response cũ ghi đè lựa chọn mới
+## 6. Worked Example: Stale Response Overwrites Newer Choice
 
-### 6.1. Báo cáo ban đầu
+### 6.1. Initial Report
 
-Người dùng báo:
+User report:
 
 ```text
-Tôi đổi sang giao nhanh nhưng phần phí/thời gian giao có vẻ quay về loại cũ.
+I switched to express shipping, but the fee and delivery estimate seemed to revert to standard.
 ```
 
-Ứng dụng lab có hai phương thức: `standard` và `express`. Dữ liệu báo phí là dữ liệu thử. Mục tiêu là tìm điều kiện tái hiện mà không cần dùng đơn hàng thật.
+The lab app supports two options: `standard` and `express`. Quote values are synthetic test data. The goal is finding minimal reproduction steps without real orders.
 
-### 6.2. Quan sát từ replay
+### 6.2. Observations from Replay
 
-Bảng thời gian giả định:
+Hypothetical timeline:
 
-| Mốc tương đối | Quan sát |
+| Relative time | Observation |
 | --- | --- |
-| 00:10,000 | Người dùng chọn Standard |
-| 00:10,200 | Người dùng chuyển sang Express |
-| 00:10,500 | Báo phí Express được hiển thị |
-| 00:12,000 | Báo phí đổi lần nữa dù lựa chọn vẫn Express |
-| 00:13,000 | Người dùng bấm lại hoặc rời luồng |
+| 00:10.000 | User selects Standard |
+| 00:10.200 | User switches to Express |
+| 00:10.500 | Express quote renders |
+| 00:12.000 | Quote changes again while radio button stays Express |
+| 00:13.000 | User clicks again or exits flow |
 
-Ở bước này, kết luận có cơ sở là trạng thái hiển thị thay đổi sau lựa chọn cuối. Chưa thể khẳng định dữ liệu backend sai hay frontend ghi đè.
+At this point, the grounded conclusion is that the displayed quote changed after the final selection. You cannot yet tell whether the backend returned bad data or the frontend overwrote state.
 
-Nếu nội dung báo phí bị mask, bạn có thể chỉ thấy cấu trúc UI đổi mà không đọc được giá trị. Khi đó phải dùng dữ liệu thử và context không nhạy cảm để kiểm chứng, thay vì nới privacy trên toàn bộ production.
+If quote amounts are masked, you may see DOM layout updates without reading exact digits. Validate using synthetic lab data and non-sensitive context rather than relaxing privacy across production.
 
-### 6.3. Đối chiếu resource timeline
+### 6.3. Correlate the Resource Timeline
 
-Giả sử waterfall cho thấy:
+Suppose the waterfall shows:
 
-| Request | Bắt đầu | Kết thúc | Status |
+| Request | Start | End | Status |
 | --- | ---: | ---: | ---: |
-| Báo phí Standard | 00:10,000 | 00:12,000 | 200 |
-| Báo phí Express | 00:10,200 | 00:10,500 | 200 |
+| Standard quote | 00:10.000 | 00:12.000 | 200 |
+| Express quote | 00:10.200 | 00:10.500 | 200 |
 
-Thứ tự hoàn tất ngược với thứ tự lựa chọn. Nó phù hợp với giả thuyết response cũ về muộn, nhưng cần xác minh code sử dụng response nào và có cơ chế loại bỏ kết quả cũ không.
+Completion order is inverted relative to selection order. This supports a stale-response race hypothesis, though you still must inspect the code to verify how responses update state and whether stale responses are discarded.
 
-Đừng tự gán nội dung body nếu công cụ chỉ có URL, timing và status. Chỉ dùng các field thực sự được thu. Trong lab, có thể chuẩn bị endpoint hoặc context cho biết phương thức bằng một giá trị hữu hạn không nhạy cảm.
+Never invent response bodies if telemetry only exposes URL, timing, and status. Stick strictly to captured fields. In the lab, endpoints or bounded context can safely report the quoted method via a non-sensitive enum.
 
-### 6.4. Giả thuyết có thể kiểm tra
+### 6.4. A Testable Hypothesis
 
 ```text
-Nếu người dùng đổi phương thức trước khi request đầu hoàn tất,
-và request đầu trả về sau request mới,
-thì kết quả cũ có thể cập nhật UI khi không còn là lựa chọn hiện tại.
+If the user switches shipping method before the first request finishes,
+and the first request resolves after the newer request,
+then the older response overwrites UI state even though it is no longer selected.
 ```
 
-Giả thuyết này có:
+This hypothesis specifies:
 
-- Một thứ tự thao tác.
-- Một điều kiện timing.
-- Một cơ chế nghi ngờ.
-- Một kết quả có thể quan sát.
+- An action sequence.
+- A timing condition.
+- A suspected mechanism.
+- An observable symptom.
 
-Nó tốt hơn “checkout thỉnh thoảng sai” vì có thể dựng fixture và test.
+This beats "checkout flakes out sometimes" because it translates directly into a fixture and test.
 
-### 6.5. Đối chiếu control case
+### 6.5. Verify Against a Control Case
 
-Thử hai kiểu trong lab:
+Run two cases in the lab:
 
-| Lượt | Thao tác | Kỳ vọng theo giả thuyết |
+| Run | Action | Expected under hypothesis |
 | --- | --- | --- |
-| Control | Chọn Standard, đợi xong rồi chọn Express | Không tạo race do hai request chồng nhau |
-| Reproduction | Chọn Standard chậm, chuyển Express trước khi Standard xong | Có thể lộ response cũ ghi đè |
+| Control | Select Standard, wait until finished, then select Express | No overlapping race occurs |
+| Reproduction | Select slow Standard, switch to Express before Standard resolves | Stale response overwrites UI |
 
-Nếu lỗi chỉ xuất hiện ở lượt thứ hai, bằng chứng mạnh hơn. Nếu cả hai đều sai, cần xem thêm logic tính phí, cache hoặc dữ liệu thay vì giữ nguyên giả thuyết bằng mọi giá.
+If the bug reproduces only in the second run, evidence strengthens. If both runs fail, inspect pricing logic, caching, or fixtures instead of forcing the race hypothesis to fit.
 
-## 7. Chuyển bằng chứng thành các bước tái hiện
+## 7. Turn Evidence into Reproduction Steps
 
-### 7.1. Ghi điều kiện đầu vào tối thiểu
+### 7.1. Record Minimal Input Conditions
 
-Một bản mô tả tái hiện cần có:
+A complete reproduction brief includes:
 
-| Thuộc tính | Ví dụ lab |
+| Attribute | Lab example |
 | --- | --- |
 | Build | `lab-replay-01` |
-| Luồng | Checkout, phần phương thức giao hàng |
-| Tài khoản | Tài khoản thử có trạng thái được chuẩn bị |
-| Dữ liệu | Giỏ mẫu hợp lệ |
-| Viewport | Kích thước đã chọn để so sánh |
-| Timing | Standard trả sau 2 giây; Express trả sau 0,3 giây |
-| Thao tác | Đổi từ Standard sang Express trong lúc request đầu chờ |
-| Kỳ vọng | UI phản ánh lựa chọn mới nhất |
-| Thực tế | Một phần UI quay về kết quả Standard |
-| Bằng chứng | Replay, action/resource và context liên quan |
+| Flow | Checkout, shipping method step |
+| Account | Prepared test account |
+| Data | Valid sample cart |
+| Viewport | Chosen dimensions for comparison |
+| Timing | Standard resolves in 2 s; Express resolves in 0.3 s |
+| Interaction | Switch from Standard to Express while first request is pending |
+| Expected | UI reflects the latest selection |
+| Actual | Quote panel reverts to Standard result |
+| Evidence | Replay, action/resource timeline, and relevant context |
 
-Không nhất thiết sao chép mọi chi tiết của session gốc. Mục tiêu là tìm tập điều kiện đủ để vấn đề xảy ra, rồi loại dần các yếu tố không liên quan.
+You do not need to replicate every detail from the original session. Find the minimal set of conditions sufficient to trigger the fault, pruning irrelevant variables.
 
-### 7.2. Mô tả thao tác bằng hành vi, không chỉ tọa độ
+### 7.2. Describe Actions Behaviorally, Not Just by Coordinates
 
-Nên viết:
+Prefer writing:
 
 ```text
-Mở phần giao hàng.
-Chọn Standard.
-Trong khi kết quả đang tải, chọn Express.
-Đợi cả hai request hoàn tất.
-Kiểm tra phương thức đang chọn và báo phí hiển thị.
+Open shipping section.
+Select Standard.
+While quote is loading, select Express.
+Wait for both requests to complete.
+Verify selected method and displayed quote.
 ```
 
-Không chỉ ghi “bấm tại x=430, y=620”. Tọa độ phụ thuộc viewport và bố cục; hành vi và trạng thái cần kiểm tra dễ lặp lại hơn.
+Avoid merely writing "click at x=430, y=620." Coordinates break across viewports and layouts; behavioral steps and state assertions remain repeatable.
 
-Với lỗi responsive, giữ cả kích thước viewport như một điều kiện bổ sung. Với lỗi chỉ xảy ra ở browser cụ thể, xác minh trên môi trường đó thay vì chỉ thay user-agent.
+For responsive layout bugs, keep viewport dimensions as an explicit condition. For browser-specific bugs, test on that actual environment rather than merely spoofing a user-agent string.
 
-### 7.3. Tách dữ liệu thật khỏi dữ liệu tái hiện
+### 7.3. Keep Real User Data Out of Reproduction Fixtures
 
-Một input bị mask trong replay không thể được khôi phục nguyên bản chỉ để đưa vào test. Hãy tạo dữ liệu thử cùng đặc điểm cần thiết: giỏ nhiều dòng, lựa chọn phương thức hoặc trạng thái hết hạn phù hợp.
+Inputs masked in Replay cannot be unmasked to build test cases. Author fresh synthetic inputs sharing the structural traits needed—multi-item carts, specific shipping options, or matching expiry states.
 
-Nếu không biết input nào là điều kiện quan trọng, đặt các giả thuyết có giới hạn và thử bằng dữ liệu lab. Không suy luận hoặc đoán nội dung nhạy cảm từ độ dài phần bị che.
+If you do not know which input value triggered a fault, test bounded hypotheses with synthetic lab data. Never try to guess masked personal text from mask character length.
 
-## 8. Dùng instrumentation nhỏ để kiểm chứng giả thuyết
+## 8. Use Small Instrumentation to Test Hypotheses
 
-Replay có thể cho thấy UI đổi; bối cảnh ứng dụng bổ sung giúp biết state nào bị dùng. Chỉ thêm dữ liệu cần thiết và thử trước ở lab.
+Replay shows the UI changing; light application context reveals which state landed. Add only needed attributes and test in the lab first.
 
-Ví dụ custom action cho dữ liệu thử:
+Example custom action for synthetic test data:
 
 ```javascript
 import { datadogRum } from '@datadog/browser-rum';
@@ -405,13 +405,13 @@ export function noteQuoteDisplayed(selectedMethod, quotedMethod) {
 }
 ```
 
-`selectedMethod` và `quotedMethod` trong lab chỉ có các giá trị chuẩn hóa như `standard`, `express`. Custom actions là khả năng Browser RUM hỗ trợ; tên action/context là quy ước của ví dụ. [Tracking User Actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/).
+In the lab, `selectedMethod` and `quotedMethod` take only normalized enums such as `standard` and `express`. Custom actions are natively supported by Browser RUM; action and context names follow this example's convention. [Tracking User Actions](https://docs.datadoghq.com/real_user_monitoring/application_monitoring/browser/tracking_user_actions/).
 
-Không tạo action cho mọi lần render chỉ vì có thể. Một luồng render dày có thể sinh nhiều dữ liệu mà ít giá trị. Đặt điểm ghi tại chuyển trạng thái có ý nghĩa.
+Do not emit actions on every render cycle merely because you can. Chatty render paths flood telemetry with low value; emit at meaningful state transitions.
 
-### 8.1. Ví dụ cơ chế ngăn response cũ
+### 8.1. Example Guard Preventing Stale Responses
 
-Sau khi đã kiểm chứng nguyên nhân, một giải pháp minh họa là đánh số request và chỉ cho request hiện hành cập nhật UI:
+Once root cause is confirmed, an illustrative fix numbers requests so only the latest request updates the UI:
 
 ```javascript
 let latestQuoteRequest = 0;
@@ -451,96 +451,96 @@ export async function chooseShippingMethod(method) {
 }
 ```
 
-Đây là mã minh họa phần bảo vệ kết quả bất đồng bộ; các hàm UI và lifecycle do ứng dụng thực cung cấp. Cần xử lý thêm unmount, cache, cancellation và reporting theo framework khi áp dụng.
+This illustrates guarding asynchronous results; UI helpers and component lifecycles belong to the real app. Production implementations must also handle unmounting, caching, request cancellation, and error reporting per framework conventions.
 
-Trong ví dụ, việc nhận status 200 không đủ để kết luận dữ liệu được áp vào đúng trạng thái. Replay giúp phát hiện mâu thuẫn UI; fixture timing và kiểm tra code giúp xác nhận cơ chế.
+Here, receiving HTTP 200 did not guarantee the right state rendered. Replay exposed the UI inconsistency; timing fixtures and code inspection verified the mechanism.
 
-Không triển khai đoạn code chỉ vì nó hợp với một replay. Phải kiểm tra giả thuyết và hành vi ứng dụng trước, rồi chọn cách sửa phù hợp.
+Never ship code solely because it matches one replay. Validate both the hypothesis and app behavior first, then select the cleanest fix.
 
-### 8.2. Một regression test cần kiểm tra thứ tự completion
+### 8.2. Regression Tests Must Verify Completion Order
 
-Test có ý nghĩa cho race này:
+A meaningful test for this race covers:
 
 ```text
-1. Cho request Standard ở trạng thái chờ.
-2. Người dùng đổi sang Express.
-3. Cho Express hoàn tất trước.
-4. Cho Standard hoàn tất sau.
-5. Xác nhận UI vẫn là kết quả Express.
+1. Hold the Standard request pending.
+2. User switches to Express.
+3. Resolve Express first.
+4. Resolve Standard second.
+5. Assert UI still shows the Express quote.
 ```
 
-Một test chỉ chọn Express một lần và đợi thành công không kiểm tra điều kiện đã gây lỗi. Test hồi quy nên giữ được đặc điểm quan trọng tìm ra từ quá trình tái hiện.
+A test that only selects Express once and awaits success never exercises the bug. Regression tests must preserve the core mechanism uncovered during reproduction.
 
-## 9. Phân biệt UI chậm, mạng chậm và lỗi logic
+## 9. Separate Slow UI, Slow Network, and Logic Bugs
 
-| Dấu hiệu quan sát | Giả thuyết cần kiểm chứng | Dữ liệu tiếp theo |
+| Observed symptom | Hypothesis to test | Next telemetry to inspect |
 | --- | --- | --- |
-| Click rồi request chờ lâu | Mạng hoặc server chậm | Resource timing, trace, metrics backend |
-| Click rồi có long task dài | Main thread bận | Long task và code frontend liên quan |
-| Không request, không đổi UI | Handler, overlay, local state hoặc hành vi dự kiến | DOM/trạng thái, action và code |
-| Response 200 nhưng UI sai | Nội dung hoặc logic áp dữ liệu | Context, dữ liệu thử và code |
-| Có JS error ngay sau click | Exception chặn luồng | Error stack và source map |
-| UI chỉ xấu trong replay | Giới hạn phục dựng/asset/privacy | Kiểm tra recorder/player và đối chiếu lab |
+| Click followed by long-running request | Slow network or server | Resource timing, traces, backend metrics |
+| Click followed by long task | Busy main thread | Long tasks and frontend code |
+| No request, no UI change | Broken handler, overlay, local state, or expected guard | DOM/state, actions, and code |
+| HTTP 200 yet wrong UI state | Payload or state-update bug | Context, test data, and code |
+| JS error immediately after click | Exception aborted flow | Error stack and source map |
+| UI looks broken only in replay | Reconstruction, asset, or privacy limit | Inspect recorder/player and test in lab |
 
-Một spinner kéo dài không chứng minh backend chậm. Có thể request đã xong nhưng UI quên hạ loading state. Ngược lại, một request chậm có thể tồn tại nhưng không nằm trên luồng mà người dùng đang chờ.
+A lingering spinner does not prove a slow backend—the request may have finished while the UI forgot to clear its loading flag. Conversely, a slow background request may not block the flow the user is actually waiting on.
 
-Sử dụng thời gian và quan hệ hoạt động để khoanh vùng, rồi kiểm chứng bằng nguồn kỹ thuật phù hợp. Tương quan thời gian là điểm bắt đầu, không tự là quan hệ nhân quả.
+Use timestamps and event associations to narrow scope, then confirm with code and technical signals. Temporal correlation is a starting clue, never automatic causation.
 
-## 10. Đi từ request trong phiên tới APM và logs
+## 10. Pivot from Session Requests to APM and Logs
 
-Datadog hỗ trợ liên kết resource request từ RUM tới backend trace khi frontend/backend được cấu hình tracing phù hợp và trace tương ứng còn khả dụng. Browser cần chọn đúng các URL first-party để truyền context. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
+Datadog links RUM resource requests to backend traces when frontend and backend tracing are configured and matching traces exist. The browser must target appropriate first-party URLs for propagation. [Connect RUM and Traces](https://docs.datadoghq.com/real_user_monitoring/correlate_with_other_telemetry/apm/).
 
-### 10.1. Khi nào mở trace?
+### 10.1. When Should You Open a Trace?
 
-Với request nghi ngờ:
+For a suspect request:
 
-1. Kiểm tra URL/operation và thời điểm.
-2. Xem trace liên quan nếu có.
-3. Xác định thời gian nằm ở service, database, API ngoài hay phần khác.
-4. Đối chiếu version và logs của các service liên quan.
-5. Quay lại UI để kiểm tra thời gian đó có giải thích triệu chứng không.
+1. Check URL/operation and timestamp.
+2. Open the linked trace if available.
+3. Identify where time went: service code, database, external API, or elsewhere.
+4. Check versions and logs across involved services.
+5. Return to the UI to confirm whether backend duration explains the user-visible delay.
 
-Nếu backend xử lý 50 ms nhưng người dùng chờ 4 giây, cần xem phần mạng, queue phía client hoặc công việc UI còn lại. Không quy mọi thời gian frontend cho span backend.
+If the backend took 50 ms while the user waited 4 seconds, investigate network transfer, client queueing, or UI work. Never blame backend spans for all frontend wait time.
 
-### 10.2. Thiếu trace không phủ định request
+### 10.2. Missing Traces Do Not Mean No Request Fired
 
-Các lý do có thể gồm:
+Possible reasons include:
 
-- Endpoint chưa được chọn tracing.
-- Backend chưa instrument.
-- Context không được truyền đúng.
-- Trace bị sampling hoặc không còn trong phạm vi giữ/tìm.
-- Scope hoặc time range khác.
-- Quyền truy cập không phù hợp.
+- Endpoint omitted from tracing allowlist.
+- Backend lacks instrumentation.
+- Propagation headers stripped or blocked by CORS/proxy.
+- Trace dropped by sampling or expired from retention.
+- Mismatched scope or time window.
+- Missing access permissions.
 
-Khi chưa có trace, tiếp tục dùng resource event và logs/metrics khả dụng. Ghi rõ giới hạn thay vì khẳng định request không tới server.
+When traces are absent, continue with RUM resource events and available logs/metrics. Document the gap rather than claiming the request never hit the server.
 
-### 10.3. Liên kết tag cần giữ đúng ý nghĩa
+### 10.3. Keep Correlation Tags Meaningful
 
-`service:storefront-web` là danh tính frontend; backend có thể là `checkout-api` hoặc `shipping-api`. Không đổi mọi service thành cùng một tên chỉ để tìm dễ hơn.
+`service:storefront-web` identifies the frontend; backends may be `checkout-api` or `shipping-api`. Never merge all services under one name merely to simplify searches.
 
-Giữ môi trường và release đúng từng lớp. Frontend build mới có thể gọi backend chưa đổi phiên bản; sự khác nhau đó là bối cảnh cần biết khi tái hiện.
+Keep environment and release versions accurate per tier. A newly deployed frontend build may call an unchanged backend; that mismatch is vital reproduction context.
 
-## 11. Tránh kết luận từ lỗi hiển thị của chính replay
+## 11. Avoid Misreading Replay Rendering Artifacts as App Bugs
 
-### 11.1. Asset ở thời điểm xem có thể khác lúc ghi
+### 11.1. Assets at Playback Time Can Differ from Recording Time
 
-Replay phụ thuộc một số tài nguyên trang như font và ảnh. Asset bị xóa sau deploy, cần xác thực, chỉ truy cập được trong mạng riêng hoặc bị CORS chặn có thể làm phần xem lại thiếu nội dung. [Session Replay troubleshooting](https://docs.datadoghq.com/session_replay/troubleshooting/).
+Replay depends on page assets such as fonts and images. Assets deleted after a deploy, gated by auth, reachable only on private networks, or blocked by CORS can appear broken during playback. [Session Replay Troubleshooting](https://docs.datadoghq.com/session_replay/troubleshooting/).
 
-Nếu thấy ảnh trống trong player:
+If an image appears blank in the player:
 
 ```text
-Có thể ảnh không tải ở phiên gốc.
-Cũng có thể ảnh chỉ không tải được ở thời điểm xem replay.
+The image may have failed to load during the original session.
+Or the image may simply be unreachable during playback.
 ```
 
-Đối chiếu resource events của phiên gốc và khả năng truy cập asset. Không báo “khách hàng thấy mất ảnh” chỉ từ player chưa được kiểm tra.
+Check the original session's resource events and asset accessibility. Never report "customers see broken images" solely from an unverified player artifact.
 
-### 11.2. Masking có thể làm bố cục khác cách bạn mong đợi
+### 11.2. Masking Changes Visual Appearance
 
-Text hoặc input bị thay bằng ký tự mask là hành vi bảo vệ dữ liệu, không phải bằng chứng ứng dụng hiển thị ký tự đó cho người dùng.
+Text or inputs replaced by mask characters reflect privacy protection, not what the application displayed to the user.
 
-Dữ liệu đã được mask ở SDK không thể mở lại nguyên bản về sau. Nếu cần tên nhãn tĩnh để hiểu thao tác, có thể thiết kế privacy hẹp cho phần không nhạy cảm trong lab, chẳng hạn:
+Data masked at the SDK cannot be recovered later. Where static labels are needed to orient investigators, narrow `allow` strictly to non-sensitive labels in the lab, such as:
 
 ```html
 <button type="button">
@@ -548,107 +548,107 @@ Dữ liệu đã được mask ở SDK không thể mở lại nguyên bản v�
 </button>
 
 <div data-dd-privacy="mask">
-  <!-- Noi dung nguoi dung hoac gia tri can che -->
+  <!-- User content or values requiring masking -->
 </div>
 ```
 
-Chỉ cho phép phần nhãn tĩnh đã xác nhận phù hợp; không đặt `allow` cho toàn vùng checkout chứa dữ liệu khách hàng. [Session Replay privacy options](https://docs.datadoghq.com/session_replay/privacy_options/).
+Allow only verified static labels; never apply `allow` across an entire checkout panel holding customer data. [Session Replay Privacy Options](https://docs.datadoghq.com/session_replay/privacy_options/).
 
-Mask Replay không tự xử lý mọi URL, log hoặc custom attribute. Dữ liệu bổ sung dùng tái hiện cũng phải được thiết kế theo cùng phạm vi nội dung.
+Replay masking does not sanitize URLs, logs, or custom attributes. Keep reproduction telemetry aligned with the same data minimization rules.
 
-### 11.3. Một số thành phần có giới hạn ghi/phục dựng
+### 11.3. Some Elements Have Capture/Reconstruction Limits
 
-Tài liệu Browser Replay hiện mô tả giới hạn với các nội dung như video/audio/canvas và iframe; iframe cần cách instrument riêng và không được hiểu như một phần luôn tái dựng đầy đủ trong trang cha. [Giới hạn Browser Replay](https://docs.datadoghq.com/session_replay/troubleshooting/#some-html-elements-are-not-visible-at-replay).
+Browser Replay documentation notes limitations for elements such as `<video>`, `<audio>`, `<canvas>`, and `<iframe>`; iframes require separate instrumentation and should not be assumed to reconstruct automatically inside the parent page. [Browser Replay Limitations](https://docs.datadoghq.com/session_replay/troubleshooting/#some-html-elements-are-not-visible-at-replay).
 
-Vì vậy, một vùng trống tại widget ngoài không tự chứng minh widget gốc đã hỏng. Kiểm tra khả năng hỗ trợ và nguồn dữ liệu khác.
+Thus a blank rectangle over a third-party widget does not prove the widget broke for the user. Check SDK support and independent signals.
 
-Nguyên tắc thực dụng: trước khi kết luận một lỗi chỉ thấy trong player, hãy tìm một bằng chứng độc lập từ session gốc hoặc tái hiện trong ứng dụng lab.
+Practical rule: before declaring an issue observed only in the player, find corroborating evidence from original session telemetry or reproduce it directly in a lab app.
 
-## 12. Chọn session đối chứng và đánh giá phạm vi ảnh hưởng
+## 12. Pick Control Sessions and Assess Impact Scope
 
-### 12.1. Một replay cho thấy một ví dụ, không cho toàn bộ tác động
+### 12.1. One Replay Is an Example, Not Total Impact
 
-Sau khi tìm một session lỗi, tìm thêm các session cùng điều kiện và một nhóm không lỗi để so sánh.
+After finding one failing session, locate sibling sessions under matching conditions plus a non-failing control group for comparison.
 
-Ví dụ:
+Example matrix:
 
-| Nhóm | Điều kiện cần so |
+| Comparison group | Question tested |
 | --- | --- |
-| Cùng version, cùng browser | Lỗi có lặp lại với các người dùng khác không? |
-| Version cũ | Hiện tượng có bắt đầu sau release không? |
-| Cùng version, browser khác | Có giới hạn theo browser không? |
-| Thao tác đổi chậm | Timing có phải điều kiện quan trọng không? |
-| Thao tác đổi nhanh | Có tăng khả năng xuất hiện race không? |
+| Same version, same browser | Does the fault repeat across other users? |
+| Earlier version | Did the symptom begin after a specific release? |
+| Same version, different browser | Is it browser-specific? |
+| Slow option switching | Is timing required to trigger it? |
+| Rapid option switching | Does fast switching increase race frequency? |
 
-Không thay đổi mọi yếu tố cùng lúc. Một control case giữ phần lớn điều kiện sẽ giúp phân biệt tác động của yếu tố đang thử.
+Avoid changing every variable simultaneously. A control case holding most variables fixed isolates the factor under test.
 
-### 12.2. Dùng metrics để định lượng, Replay để hiểu mẫu
+### 12.2. Quantify with Metrics, Understand Patterns with Replay
 
-Một tập replay được ưu tiên giữ lỗi không đại diện ngẫu nhiên cho mọi session. Không đếm 8 replay lỗi trong 10 replay đã chọn rồi báo 80% khách hàng bị ảnh hưởng.
+A collection of replays retained because of errors is not a random sample of all sessions. Never count 8 broken replays out of 10 retained replays and report 80% of customers failed.
 
-Hãy dùng chỉ số có phạm vi và mẫu số phù hợp để ước lượng tác động; dùng Replay để hiểu chuỗi hành vi và chọn điều kiện tái hiện. Nếu có sampling/retention, ghi rõ giới hạn của dữ liệu chi tiết.
+Use properly scoped metrics with matching denominators to quantify impact; use Replay to understand interaction patterns and extract reproduction steps. Note sampling and retention biases explicitly.
 
-Ngay cả khi một issue xuất hiện ít lần, nó vẫn có thể quan trọng nếu ảnh hưởng luồng giá trị cao. Quyết định ưu tiên cần cả mức độ nghiêm trọng và số lượng, không chỉ số replay.
+Even low-frequency bugs can demand priority if they block high-value flows. Prioritization weighs severity alongside volume, not replay counts alone.
 
-## 13. Ghi một báo cáo lỗi có thể sử dụng ngay
+## 13. Write a Directly Actionable Bug Report
 
-Mẫu báo cáo cho tình huống lab:
+Report template for the lab scenario:
 
 ```markdown
-Tiêu đề:
-Báo phí Standard ghi đè Express khi hai request hoàn tất ngược thứ tự
+Title:
+Standard shipping quote overwrites Express when responses complete out of order
 
-Phạm vi:
-- Ứng dụng: storefront-web
-- Môi trường: lab
+Scope:
+- Application: storefront-web
+- Environment: lab
 - Build: lab-replay-01
-- Browser/viewport: giá trị dùng để tái hiện
+- Browser/viewport: values used for reproduction
 
-Điều kiện:
-- Giỏ mẫu hợp lệ
-- Standard trả sau khoảng 2 giây
-- Express trả sau khoảng 0,3 giây
+Preconditions:
+- Valid sample cart
+- Standard resolves in ~2 seconds
+- Express resolves in ~0.3 seconds
 
-Các bước:
-1. Mở checkout.
-2. Chọn Standard.
-3. Trong khi đang tải, chuyển Express.
-4. Đợi cả hai request hoàn tất.
+Steps:
+1. Open checkout.
+2. Select Standard.
+3. While loading, switch to Express.
+4. Wait for both requests to complete.
 
-Kỳ vọng:
-Báo phí phản ánh lựa chọn hiện tại là Express.
+Expected:
+Displayed quote reflects the active Express selection.
 
-Thực tế:
-Báo phí đổi lại sau khi request Standard hoàn tất,
-trong khi lựa chọn vẫn là Express.
+Actual:
+Displayed quote reverts after Standard completes,
+while selection remains Express.
 
-Bằng chứng:
-- Session/replay link trong hệ thống được cấp quyền
-- Đoạn thời gian tương đối chứa triệu chứng
-- Resource timeline cho hai request
-- Context cho selected_method và quoted_method nếu có
+Evidence:
+- Authorized session/replay link
+- Relative time range containing symptom
+- Resource timeline for both requests
+- Context for selected_method and quoted_method if present
 
-Giả thuyết:
-Response cũ chưa bị loại khi lựa chọn đã đổi.
+Hypothesis:
+Stale response is not discarded when selection changes.
 
-Kết quả tái hiện:
-Ghi số lượt thành công, điều kiện và control case.
+Reproduction results:
+Record successful repro runs, conditions, and control run.
 
-Phần chưa xác nhận:
-Ghi rõ dữ liệu hoặc nhánh chưa có bằng chứng.
+Unverified items:
+Explicitly list missing data or untested branches.
 ```
 
-Không gửi toàn bộ payload hoặc thông tin tài khoản thật kèm báo cáo khi chỉ cần điều kiện cấu trúc. Người nhận cần đủ dữ liệu tái hiện, không cần mọi dữ liệu của session gốc.
+Never attach raw payloads or real customer credentials when structural preconditions suffice. Engineers need enough detail to reproduce—not an entire user record.
 
-### 13.1. Giữ đường dẫn và mốc thời gian có ý nghĩa
+### 13.1. Share Scoped Links and Relative Timestamps
 
-Một link không có phạm vi có thể buộc người khác xem lại phiên dài. Ghi đoạn tương đối, view và triệu chứng cần chú ý.
+An unscoped link forces teammates to scrub through long sessions. Note exact relative timestamps, view names, and symptoms to watch.
 
-Nếu chia sẻ, xác nhận người nhận có quyền xem application/replay liên quan. Ghi chú bằng lời vẫn nên đủ mô tả vấn đề nếu bản ghi hết hạn hoặc không còn asset cần thiết.
+Before sharing, verify recipients hold access to the target application and replay. Written notes should remain clear enough to describe the bug even after recordings expire or assets change.
 
-### 13.2. Tổ chức nhiều ví dụ theo mẫu hành vi
+### 13.2. Organize Examples by Behavior Pattern
 
-Datadog Playlists hỗ trợ gom các Replay có mẫu liên quan. Session đủ điều kiện thêm vào playlist phải đã hoàn tất; tài liệu có query:
+Datadog Playlists group related Replays. Sessions eligible for playlists must be completed; documentation lists this query:
 
 ```text
 @session.is_active:false
@@ -656,183 +656,183 @@ Datadog Playlists hỗ trợ gom các Replay có mẫu liên quan. Session đủ
 @session.has_replay:true
 ```
 
-Playlist có thể giúp nhóm các ví dụ race condition hoặc vấn đề luồng mới, nhưng cần kiểm tra quyền và hành vi retention khi lưu. [Session Replay Playlists](https://docs.datadoghq.com/session_replay/playlists/).
+Playlists help collect race condition examples or rollout issues, subject to permissions and retention behavior. [Session Replay Playlists](https://docs.datadoghq.com/session_replay/playlists/).
 
-Không coi việc lưu link hoặc playlist là giữ toàn bộ logs, traces và event liên quan vô thời hạn. Các loại dữ liệu có chính sách giữ riêng; lưu cả tóm tắt kỹ thuật cần thiết cho incident.
+Adding a session to a playlist or saving a link does not keep all linked logs, traces, and events forever. Each data type keeps its own retention policy; record concise technical summaries directly in incident notes.
 
-## 14. Xác minh sửa lỗi ở cả lab và vận hành
+## 14. Verify Fixes in Both Lab and Operations
 
-### 14.1. Chạy lại đúng điều kiện đã gây lỗi
+### 14.1. Re-Run Exact Failing Conditions
 
-Với ví dụ response cũ:
+For the stale-response bug:
 
-- Bản lỗi phải lộ vấn đề khi thứ tự hoàn tất bị đảo.
-- Bản sửa phải giữ kết quả của lựa chọn mới nhất.
-- Control case vẫn hoạt động.
-- Loading/error state không bị request cũ cập nhật sai.
-- Đường lỗi mạng được kiểm tra theo phạm vi ứng dụng.
+- Faulty build must break when completion order flips.
+- Fixed build must keep the latest selection's quote.
+- Control case must continue working.
+- Loading and error states must ignore stale responses.
+- Network failure paths must match app error handling.
 
-Nếu chỉ thao tác chậm ở bản sửa, bạn chưa kiểm chứng điều kiện race.
+Clicking slowly on the fixed build never proves the race condition is gone.
 
-### 14.2. Replay sau sửa là bằng chứng bổ sung
+### 14.2. Post-Fix Replay Serves as Supplemental Proof
 
-Tạo một session lab mới với đúng build sửa. Xem lại đoạn tương tự và đối chiếu custom action/resource để biết UI và trạng thái đã nhất quán.
+Run a fresh lab session against the fixed build. Watch the matching interval and verify custom actions and resources confirm consistent UI and state.
 
-Phân biệt:
+Keep evidence tiers distinct:
 
 ```text
-Build sửa chạy test đúng
-+ Replay mới không còn mâu thuẫn trong điều kiện thử
-→ bằng chứng hồi quy trong lab
+Fixed build passes regression test
++ fresh Replay shows no conflict under test timing
+→ lab regression verification
 
-Production có ít lỗi hơn ở đúng nhóm/version
-+ collection vẫn hoạt động
-→ bằng chứng vận hành bổ sung
+Production shows fewer errors in target cohort/version
++ telemetry collection remains healthy
+→ operational confirmation
 ```
 
-Không lấy một session mới bình thường để kết luận mọi người dùng đã hết vấn đề. Cần đủ dữ liệu theo phạm vi bị ảnh hưởng.
+Never use one clean session to conclude every user is fixed. Gather sufficient volume across the impacted cohort.
 
-### 14.3. Biến phát hiện thành test tổng hợp phù hợp
+### 14.3. Turn Findings into Appropriate Automated Tests
 
-Nếu hành trình quan trọng, có thể thêm browser test hoặc test ở tầng ứng dụng để kiểm tra trạng thái cuối và điều kiện timing đã xác định.
+For critical journeys, add browser tests or unit/integration tests checking final state and identified timing edge cases.
 
-Synthetic browser test chủ động chạy một kịch bản có assertions; nó bổ sung kiểm tra lặp lại sau khi đã hiểu lỗi từ dữ liệu người dùng. [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
+Synthetic browser tests proactively run scripted assertions, adding repeatable regression checks informed by real user findings. [Browser Testing](https://docs.datadoghq.com/synthetics/browser_tests/).
 
-Chọn tầng test phù hợp: race ở state có thể kiểm tra chính xác bằng fixture ở tầng ứng dụng; browser test xác nhận luồng người dùng và kết quả. Không cần dựa vào việc mạng tình cờ chậm để regression test thỉnh thoảng mới phát hiện.
+Choose the right test layer: state races are tested deterministically with mocked timing fixtures at the application layer, while browser tests verify end-to-end flows and outcomes. Do not rely on lucky network jitter for regression tests to catch races occasionally.
 
-## 15. Bài thực hành từng bước
+## 15. Step-by-Step Hands-On Lab
 
-### 15.1. Mục tiêu và phạm vi
+### 15.1. Goal and Scope
 
-Dùng ứng dụng checkout lab có hai lựa chọn vận chuyển và cơ chế trì hoãn response theo fixture. Không dùng đơn hàng hoặc thanh toán thật.
+Use a lab checkout app with two shipping choices and a fixture-controlled response delay. Never use real orders or payment systems.
 
-Sản phẩm cuối của bài:
+Lab deliverables:
 
 ```text
-Một session Replay có hiện tượng
-Một timeline dữ liệu liên quan
-Một giả thuyết có thể kiểm chứng
-Một bộ bước tái hiện
-Một control case
-Một cách xác minh sửa lỗi
+One Replay session showing the symptom
+One correlated telemetry timeline
+One testable hypothesis
+One set of reproduction steps
+One control case
+One fix verification plan
 ```
 
-### 15.2. Chuẩn bị quan sát
+### 15.2. Prepare Observability
 
-1. Xác nhận application, site và SDK của lab.
-2. Dùng service/env/version rõ.
-3. Bật RUM và Replay đủ cho số phiên thử nhỏ.
-4. Thiết lập privacy và preference phù hợp với dữ liệu thử.
-5. Bật resource/actions cần thiết.
-6. Kiểm tra session thử bình thường có dữ liệu.
-7. Nếu cần stack/traces, xác minh các đường đó trước.
+1. Confirm lab application, site, and SDK version.
+2. Set explicit service, env, and version.
+3. Enable RUM and Replay enough for a few test sessions.
+4. Configure privacy and consent appropriate for synthetic data.
+5. Enable needed resource and action tracking.
+6. Confirm a baseline session delivers data cleanly.
+7. Verify stack/trace paths beforehand if needed.
 
-Không tăng mọi telemetry production để phục vụ một lab. Mẫu cấu hình của bài chỉ dùng trong phạm vi thực hành đã chọn.
+Never crank up production telemetry just to run a lab. Keep example settings strictly within the lab scope.
 
-### 15.3. Tạo phiên có triệu chứng
+### 15.3. Generate a Session with the Symptom
 
-Với fixture:
+Configure fixture delays:
 
 ```text
-Standard response: 2.000 ms
+Standard response: 2,000 ms
 Express response:    300 ms
 ```
 
-Thực hiện:
+Execute:
 
-1. Mở checkout với giỏ mẫu.
-2. Chọn Standard.
-3. Chuyển Express trước khi Standard hoàn tất.
-4. Chờ cả hai kết quả.
-5. Ghi nhận trạng thái chọn và báo phí.
-6. Kết thúc phiên thử theo cơ chế lab.
+1. Open checkout with a sample cart.
+2. Select Standard.
+3. Switch to Express before Standard finishes.
+4. Wait for both responses.
+5. Record the selected option and displayed quote.
+6. End the test session per lab workflow.
 
-Nếu không thấy lỗi, đừng đổi nhiều thứ ngay. Xác nhận code lab có cơ chế gây race như dự kiến và hai request thực sự chồng thời gian.
+If the bug does not trigger, do not start changing multiple settings immediately. First confirm the lab build actually includes the intentional race condition and both requests overlapped.
 
-### 15.4. Điều tra từ dữ liệu
+### 15.4. Investigate from Captured Telemetry
 
-Tìm phiên theo application/env/version/time range. Mở replay, ghi chuỗi hành động và đoạn mâu thuẫn.
+Locate the session by application, env, version, and time range. Watch the replay, noting interaction sequence and the conflicting update.
 
-Mở Dev Tools:
+Open Dev Tools:
 
-- Xem thứ tự request hoàn tất.
-- Xem custom action/context nếu đã thêm.
-- Xem có JS error hay không.
-- Kiểm tra browser và version.
-- Xác định phần nào bị mask hoặc không hiển thị.
+- Check request completion order.
+- Check custom actions/context if added.
+- Check for any JS errors.
+- Confirm browser and version.
+- Note any masked or unrendered regions.
 
-Viết riêng quan sát, giả thuyết và phần chưa biết. Không dùng lời giải của fixture để thay cho việc đọc dữ liệu.
+Write down observations, hypotheses, and unknowns separately. Do not lean on prior fixture knowledge in place of reading actual telemetry.
 
-### 15.5. Kiểm chứng trong lab
+### 15.5. Verify in Lab
 
-Chạy control case đổi chậm, rồi chạy case đổi nhanh với cùng fixture. Nếu kết quả phù hợp, kiểm tra code xử lý response và điều kiện cập nhật state.
+Run the slow-switching control case, then run the fast-switching reproduction under the same fixture. If results align, inspect response-handling code and state update guards.
 
-Nếu thêm cơ chế request generation hoặc cancellation, kiểm tra cả response cũ thành công lẫn thất bại, tránh để lỗi cũ làm UI hiện lỗi cho lựa chọn mới.
+When implementing request sequence guards or cancellation, test both successful and failed stale responses so a late failure never displays an error banner for the newly chosen option.
 
-### 15.6. Hoàn tất và bàn giao
+### 15.6. Wrap Up and Hand Off
 
-Tạo báo cáo theo mẫu, lưu liên kết có quyền phù hợp và ghi đoạn thời gian cần xem. Khôi phục fixture, dừng các cấu hình thử không còn cần và ghi build đã dùng.
+Write up the report using the template, save authorized links, and note exact time segments. Reset fixtures, disable unneeded test flags, and log the tested build.
 
-Bài thực hành hoàn tất khi một người khác có thể dùng mô tả để tái hiện và kiểm chứng, không cần người đầu tiên nhớ mọi thao tác.
+The lab succeeds when another engineer can reproduce and verify the issue solely from your written notes without needing you to recall extra details.
 
-## 16. Chẩn đoán khi không dùng được Replay
+## 16. Troubleshooting When Replay Is Unusable
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| Có session nhưng không có Replay | Replay sampling, thời điểm bắt đầu ghi, SDK và retention |
-| Không có dữ liệu cả RUM | Consent, khởi tạo, site, mạng/blocker và scope |
-| Replay bắt đầu quá muộn | Manual start hoặc recorder chưa hoạt động |
-| Chữ/input bị che | Privacy config; không xem như lỗi UI gốc |
-| Ảnh/font/CSS khác session gốc | Asset hết hạn, quyền, mạng và CORS |
-| Widget/iframe trống | Khả năng hỗ trợ và cách instrument |
-| Không thấy Console log | Dữ liệu log đã được cấu hình thu hay chưa |
-| Có request nhưng thiếu trace | Tracing/correlation, sampling và retention riêng |
-| Stack chỉ có tên minified | Source maps và artifact matching |
-| Không thêm được playlist | Session còn active hoặc thiếu quyền |
-| Không tái hiện theo các bước | Thiếu trạng thái đầu, timing, dữ liệu hoặc khác build |
-| Session sau deploy vẫn lỗi | Kiểm tra version thực, cache và điều kiện chưa sửa |
+| Session exists without Replay | Replay sampling, recording start timing, SDK, and retention |
+| Neither RUM nor Replay exists | Consent, initialization, site, network/blockers, and scope |
+| Replay starts too late | Manual start trigger or inactive recorder |
+| Text/inputs appear masked | Privacy settings; do not treat as app UI bug |
+| Images/fonts/CSS look different from live session | Expired assets, auth, network, and CORS |
+| Widget/iframe renders blank | SDK support limits and instrumentation setup |
+| Console tab is empty | Whether Browser Logs collection is configured |
+| Request exists without trace | Tracing/correlation config, separate sampling, and retention |
+| Stack shows minified names | Source maps and artifact matching |
+| Cannot add to Playlist | Session still active or missing permissions |
+| Steps fail to reproduce | Missing initial state, timing, test data, or build mismatch |
+| Post-deploy sessions still fail | Verify actual running version, caches, and unfixed edge cases |
 
-Không tìm thấy replay không chứng minh sự cố không xảy ra. Ghi rõ bằng chứng thay thế: RUM error/resource, trace, logs, thông tin hỗ trợ hoặc một phép kiểm tra lab.
+An absent replay never proves an incident did not happen. Document alternative evidence: RUM errors/resources, traces, logs, support tickets, or lab reproduction.
 
-## 17. Những cách đọc dễ dẫn tới kết luận sai
+## 17. Interpretations That Lead to Wrong Conclusions
 
-| Cách đọc | Điều cần sửa |
+| Misreading | Correction |
 | --- | --- |
-| “Người dùng bấm sai” | Mô tả hành động thực rồi kiểm tra thiết kế và phản hồi |
-| “Có rage click nên backend hỏng” | Tín hiệu click chỉ là điểm vào điều tra |
-| “Không có JS error nên ứng dụng đúng” | Lỗi logic/state có thể không throw |
-| “HTTP 200 nghĩa là trạng thái đúng” | Cần kiểm tra dữ liệu và cách áp vào UI |
-| “Ảnh mất trong Replay nghĩa là ảnh mất với khách” | Xem resource gốc và điều kiện player |
-| “Replay tự chạy lại nghiệp vụ” | Replay phục dựng dữ liệu; tái hiện là hoạt động kiểm chứng riêng |
-| “Một replay đủ tính tỷ lệ ảnh hưởng” | Cần metrics/tập dữ liệu có mẫu số phù hợp |
-| “Tăng recording sẽ lấy lại quá khứ” | Phần chưa ghi không được phục hồi |
-| “Có link là người khác luôn xem được” | Quyền, retention và dữ liệu liên quan vẫn cần kiểm tra |
-| “Một test bình thường đạt là đã sửa race” | Kiểm chứng đúng thứ tự completion gây lỗi |
+| "The user clicked wrong" | Describe actual actions, then audit UI design and feedback |
+| "Rage clicks mean the backend is down" | Click signals are only investigation entry points |
+| "Zero JS errors means the app works" | State/logic bugs often fail without throwing |
+| "HTTP 200 means state is right" | Check payload contents and UI state logic |
+| "Missing image in Replay means customers saw broken images" | Check original resource telemetry and player asset access |
+| "Replay re-runs backend transactions" | Replay reconstructs recorded data; reproduction is separate |
+| "One replay gives the impact rate" | Use metrics with proper denominators for sizing |
+| "Enabling recording recovers the past" | Unrecorded segments cannot be restored |
+| "Anyone with a link can always view it" | Permissions, retention, and linked assets still apply |
+| "A normal test passing proves the race is fixed" | Test the exact completion order that caused the bug |
 
-## 18. Tự kiểm tra cách hiểu
+## 18. Self-Check
 
-1. **Replay và tái hiện khác nhau ở đâu?**  
-   Replay cho xem dữ liệu đã ghi; tái hiện thực hiện lại điều kiện trên ứng dụng chạy thực để kiểm chứng.
+1. **How do playback and reproduction differ?**  
+   Playback views recorded session data; reproduction re-executes conditions against a live app to verify behavior.
 
-2. **Nên xem gì trước error marker?**  
-   Chuỗi thao tác và thay đổi trạng thái trước lỗi, vì điều kiện gây lỗi có thể xuất hiện sớm hơn.
+2. **What should you inspect before jumping to an error marker?**  
+   Earlier interactions and state changes, since triggering conditions often appear long before the error.
 
-3. **Vì sao hai request status 200 vẫn có thể gây UI sai?**  
-   Response có thể được áp vào trạng thái không còn phù hợp, chẳng hạn kết quả cũ về muộn.
+3. **Why can two HTTP 200 requests still leave the UI in the wrong state?**  
+   A response can overwrite state that is no longer current, such as an older response arriving late.
 
-4. **Nếu số tiền bị mask, có nên bật allow toàn checkout không?**  
-   Không cần làm rộng như vậy. Dùng dữ liệu lab và context hữu hạn phù hợp để kiểm chứng.
+4. **If prices are masked, should you enable `allow` across all of checkout?**  
+   No. Use synthetic lab data and bounded non-sensitive context for verification instead.
 
-5. **Replay thiếu ảnh có đủ kết luận khách hàng không thấy ảnh không?**  
-   Chưa. Cần phân biệt lỗi asset phiên gốc với lỗi phục dựng ở thời điểm xem.
+5. **Does a missing image in Replay prove the customer saw a broken image?**  
+   Not on its own. Distinguish original-session asset failures from playback-time fetch issues.
 
-6. **Không có trace thì có thể kết luận request chưa tới server không?**  
-   Không. Cần xem điều kiện correlation và dữ liệu backend khác.
+6. **Without a trace, can you conclude the request never reached the server?**  
+   No. Check correlation settings and independent backend telemetry.
 
-7. **Một báo cáo tái hiện tốt cần gì?**  
-   Build, điều kiện đầu, bước hành vi, timing quan trọng, kỳ vọng, thực tế và bằng chứng.
+7. **What belongs in a solid reproduction report?**  
+   Build, preconditions, behavioral steps, critical timings, expected vs actual outcomes, and evidence.
 
-8. **Khi nào có thể nói cách sửa đã được kiểm chứng?**  
-   Khi đúng điều kiện gây lỗi không còn tái hiện, control case vẫn đúng và dữ liệu sau thay đổi phù hợp với phạm vi kết luận.
+8. **When can you declare a fix verified?**  
+   When the exact fault conditions no longer reproduce, control cases pass, and post-deploy telemetry aligns within stated scope.
 
-Session Replay có giá trị khi giúp thu hẹp điều chưa biết. Đọc bản ghi cùng dòng thời gian kỹ thuật, giữ rõ ranh giới bằng chứng và chuyển phát hiện thành điều kiện kiểm chứng sẽ giúp đội ứng dụng tái hiện vấn đề nhanh hơn và xác nhận cách sửa có cơ sở.
+Session Replay excels when it narrows unknowns. Reading playback alongside technical timelines, respecting evidence boundaries, and turning observations into deterministic test conditions helps teams reproduce bugs faster and verify fixes on solid evidence.

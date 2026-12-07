@@ -1,12 +1,12 @@
-# Kiểm chứng số liệu từ cache hoặc thư viện cung cấp thống kê nội bộ
+# Verifying Metrics from a Cache or Library Providing Internal Statistics
 
-Trong module `OBSERVABILITY_INSTRUMENTATION_MICROMETER`, không phải lúc nào ứng dụng cũng trực tiếp sở hữu từng sự kiện cần đo. Cache, connection pool, client HTTP hoặc thư viện xử lý nền có thể đã tự duy trì thống kê như số lần hit/miss, số lần load, tổng thời gian load hoặc số kết nối đang dùng. Micrometer cung cấp *function meters* để đọc các số liệu đó từ object nguồn và xuất chúng qua `MeterRegistry`.
+In the `OBSERVABILITY_INSTRUMENTATION_MICROMETER` module, the application does not always own every event to be measured directly. Caches, connection pools, HTTP clients, or background processing libraries may already maintain statistics such as hit/miss counts, load counts, total load time, or active connections. Micrometer provides *function meters* to read those metrics from the source object and export them through `MeterRegistry`.
 
-Hai loại function meter thường dùng là `FunctionCounter` và `FunctionTimer`. Chúng cho phép Micrometer lấy giá trị tích lũy từ hàm đọc trên object tại thời điểm registry thu thập số liệu. Bài này dùng thống kê cache Caffeine làm ví dụ, giải thích cách đối chiếu giá trị nguồn với meter, kiểm tra đơn vị và vòng đời object, đồng thời chỉ ra khi nào nên dùng binder có sẵn thay vì tự tạo function meter.
+The two commonly used function meter types are `FunctionCounter` and `FunctionTimer`. They allow Micrometer to fetch cumulative values from reader functions on an object at the time the registry collects metrics. This lesson uses Caffeine cache statistics as an example, explains how to reconcile source values against the meter, check units and object lifecycles, and shows when to use an existing binder instead of creating custom function meters.
 
-## 1. Function meter giải quyết vấn đề gì?
+## 1. What problem do function meters solve?
 
-Giả sử thư viện cache đã đếm số lần hit và miss. Nếu ứng dụng tự gọi `Counter.increment()` ở mọi vị trí truy cập cache, instrumentation có thể bị lặp hoặc bỏ sót khi có nhiều đường truy cập khác nhau. Function meter cho phép đọc số liệu mà thư viện đã tích lũy sẵn:
+Suppose a cache library already counts hits and misses. If the application manually calls `Counter.increment()` at every cache access site, instrumentation may be duplicated or missed when there are multiple access paths. Function meters allow reading metrics that the library has already accumulated:
 
 ```java
 FunctionCounter hits = FunctionCounter.builder(
@@ -16,36 +16,36 @@ FunctionCounter hits = FunctionCounter.builder(
     .register(registry);
 ```
 
-Micrometer giữ meter và gọi hàm đọc khi cần lấy số liệu. Ứng dụng không gọi `hits.increment()`; giá trị counter đến từ `cache.stats().hitCount()`.
+Micrometer holds the meter and invokes the reader function when metrics need to be retrieved. The application does not call `hits.increment()`; the counter value comes from `cache.stats().hitCount()`.
 
-Điều này hữu ích khi:
+This is useful when:
 
-- Thư viện đã có thống kê tích lũy và cung cấp getter ổn định.
-- Ứng dụng muốn xuất thống kê nội bộ qua cùng hệ metrics.
-- Không thể hoặc không cần sửa code bên trong thư viện để instrument từng sự kiện.
-- Cần thống nhất cách xuất số liệu từ nhiều thành phần qua Micrometer.
+- The library already has cumulative statistics and exposes stable getters.
+- The application wants to export internal statistics through the same metrics system.
+- It is impossible or unnecessary to modify the library's internal code to instrument individual events.
+- You want a unified way to export metrics from multiple components through Micrometer.
 
-Function meter là adapter đọc số liệu có sẵn. Nó không tự tạo ra thống kê mới và không thay thế cơ chế đo của thư viện nguồn.
+A function meter is an adapter that reads existing metrics. It does not generate new statistics on its own and does not replace the source library's measurement mechanism.
 
-## 2. Phân biệt FunctionCounter, FunctionTimer và meter ghi trực tiếp
+## 2. Distinguishing FunctionCounter, FunctionTimer, and directly recorded meters
 
-`Counter` và `Timer` thông thường nhận cập nhật khi ứng dụng gọi `increment()` hoặc `record(...)`. Function meter đọc các bộ đếm/thống kê mà object nguồn đã tích lũy.
+Standard `Counter` and `Timer` meters receive updates when the application calls `increment()` or `record(...)`. Function meters read counters/statistics already accumulated by the source object.
 
-| Meter | Cách cập nhật | Dữ liệu nguồn phù hợp | Ý nghĩa |
+| Meter | How it updates | Suitable source data | Meaning |
 | --- | --- | --- | --- |
-| `Counter` | Ứng dụng gọi `increment()` | Sự kiện ứng dụng tự instrument | Số sự kiện tích lũy |
-| `FunctionCounter` | Micrometer gọi hàm đọc | Một giá trị đếm chỉ tăng từ thư viện | Số sự kiện tích lũy do thư viện quản lý |
-| `Timer` | Ứng dụng gọi `record(...)` hoặc dừng sample | Từng lần thực thi mà ứng dụng kiểm soát | Số lần và thời lượng đã ghi nhận |
-| `FunctionTimer` | Micrometer đọc count và tổng thời gian | Bộ thống kê tích lũy của thư viện | Số lần và tổng thời gian đã được thư viện ghi nhận |
-| `Gauge` | Micrometer đọc trạng thái hiện tại | Giá trị có thể tăng hoặc giảm | Trạng thái tại thời điểm lấy mẫu |
+| `Counter` | Application calls `increment()` | Application-instrumented events | Cumulative event count |
+| `FunctionCounter` | Micrometer calls reader function | A monotonically increasing count from a library | Cumulative event count managed by a library |
+| `Timer` | Application calls `record(...)` or stops a sample | Individual executions controlled by the application | Recorded count and durations |
+| `FunctionTimer` | Micrometer reads count and total time | Cumulative statistics object from a library | Count and total time recorded by the library |
+| `Gauge` | Micrometer reads current state | Values that can increase or decrease | State at sampling time |
 
-Giá trị của `FunctionCounter` phải đơn điệu không giảm. Hai hàm của `FunctionTimer` cũng phải trả về count và tổng thời gian tích lũy, không giảm trong vòng đời meter. Nếu nguồn là giá trị hiện tại có thể tăng giảm, chẳng hạn kích thước cache hoặc số kết nối đang mở, hãy dùng `Gauge`.
+The value of a `FunctionCounter` must be monotonically non-decreasing. Both functions of a `FunctionTimer` must also return cumulative count and total time, non-decreasing throughout the meter's lifecycle. If the source is a current value that can increase and decrease—such as cache size or open connections—use a `Gauge`.
 
-Không đăng ký `Counter` và `FunctionCounter` cùng tên/tag để biểu diễn cùng một dữ liệu. Tương tự, không dùng `Timer` và `FunctionTimer` cùng định danh cho cùng một thống kê. Cùng tên và tag trong registry là cùng một định danh meter; loại meter khác nhau có thể gây xung đột hoặc khiến cấu hình không đúng ý nghĩa.
+Do not register both a `Counter` and a `FunctionCounter` with the same name/tags to represent the same data. Likewise, do not use both a `Timer` and a `FunctionTimer` with the same identity for the same statistic. The same name and tags in a registry constitute the same meter identity; different meter types can cause conflicts or misconfigured semantics.
 
-## 3. Nguồn thống kê từ Caffeine
+## 3. Statistics source from Caffeine
 
-Caffeine có thể ghi nhận thống kê khi cache được tạo với `recordStats()`. Nếu không bật tùy chọn này, các số liệu thống kê có thể luôn bằng 0.
+Caffeine can record statistics when the cache is built with `recordStats()`. Without enabling this option, statistics values may remain 0.
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -65,19 +65,19 @@ public class CacheConfiguration {
 }
 ```
 
-Sau khi bật thống kê, cache cung cấp `cache.stats()` với các giá trị tích lũy như:
+Once statistics are enabled, the cache provides `cache.stats()` with cumulative values such as:
 
-- `hitCount()`: số lần tìm thấy phần tử trong cache.
-- `missCount()`: số lần không tìm thấy phần tử.
-- `loadCount()`: tổng số lần load.
-- `totalLoadTime()`: tổng thời gian dành cho các lần load, tính bằng nanosecond.
-- `loadSuccessCount()` và `loadFailureCount()`: số lần load thành công và thất bại.
+- `hitCount()`: number of times an entry was found in the cache.
+- `missCount()`: number of times an entry was not found.
+- `loadCount()`: total number of loads.
+- `totalLoadTime()`: total time spent on loads, measured in nanoseconds.
+- `loadSuccessCount()` and `loadFailureCount()`: number of successful and failed loads.
 
-Đây là số liệu của cache kể từ khi bộ thống kê của cache bắt đầu hoạt động. `stats()` cung cấp snapshot thống kê tại thời điểm gọi; function meter nên gọi getter trên cache sống để đọc snapshot mới nhất, thay vì giữ một snapshot cũ được tạo một lần.
+These are the cache's metrics since the cache's statistics collector started operating. `stats()` provides a statistics snapshot at the moment of the call; function meters should invoke the getter on the live cache to read the latest snapshot, rather than holding onto an old snapshot created once.
 
-## 4. Đăng ký FunctionCounter cho hit và miss
+## 4. Registering FunctionCounter for hits and misses
 
-Có thể tạo hai function counter để xuất số hit và miss:
+You can create two function counters to export hit and miss counts:
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -113,13 +113,13 @@ public class ProductCacheMetrics {
 }
 ```
 
-Field `cache` giữ tham chiếu mạnh tới object nguồn trong suốt vòng đời bean. Điều này quan trọng vì function meter có thể chỉ giữ tham chiếu yếu tới object được quan sát; nếu object nguồn bị GC, meter không thể tiếp tục đọc thống kê.
+The `cache` field keeps a strong reference to the source object throughout the bean's lifecycle. This is important because function meters may only hold a weak reference to the observed object; if the source object is garbage-collected, the meter can no longer continue reading statistics.
 
-Hai function counter không tự tăng theo request. Khi cache nhận một hit hoặc miss, Caffeine cập nhật bộ thống kê của nó. Ở lần scrape hoặc lấy mẫu tiếp theo, Micrometer đọc giá trị mới từ `cache.stats()`.
+The two function counters do not increment per request themselves. When the cache experiences a hit or miss, Caffeine updates its own statistics. On the next scrape or sample, Micrometer reads the new values from `cache.stats()`.
 
-## 5. Đăng ký FunctionTimer cho số lần và tổng thời gian load
+## 5. Registering FunctionTimer for load count and total load time
 
-Khi thư viện cung cấp cả số lần thực hiện và tổng thời gian tích lũy, `FunctionTimer` có thể biểu diễn hai giá trị đó như một timer:
+When a library provides both execution count and cumulative total time, `FunctionTimer` can represent those two values as a timer:
 
 ```java
 import io.micrometer.core.instrument.FunctionTimer;
@@ -135,20 +135,20 @@ FunctionTimer loads = FunctionTimer.builder(
     .register(registry);
 ```
 
-Các tham số có ý nghĩa:
+Parameter meanings:
 
-1. Object nguồn là cache đang giữ thống kê.
-2. Hàm count trả về số lần load tích lũy.
-3. Hàm total time trả về tổng thời gian load tích lũy.
-4. `TimeUnit.NANOSECONDS` khai báo đơn vị của giá trị do hàm tổng thời gian trả về.
+1. The source object is the cache holding the statistics.
+2. The count function returns the cumulative number of loads.
+3. The total time function returns the cumulative load duration.
+4. `TimeUnit.NANOSECONDS` declares the unit of the value returned by the total time function.
 
-Micrometer chuyển tổng thời gian sang đơn vị phù hợp với backend khi xuất. Với Prometheus, timer thường được biểu diễn bằng `_count` và `_sum` theo giây. Luôn khai báo đúng đơn vị nguồn; nếu đưa nanosecond nhưng khai báo millisecond, kết quả thời gian sẽ sai theo hệ số một triệu.
+Micrometer converts total time into the unit appropriate for the backend when exporting. With Prometheus, timers are typically represented with `_count` and `_sum` in seconds. Always declare the source unit accurately; if you pass nanoseconds while declaring milliseconds, timing results will be off by a factor of one million.
 
-`FunctionTimer` không có dữ liệu thời lượng riêng của từng lần load. Nó chỉ biết tổng số lần và tổng thời gian tích lũy. Vì vậy, có thể tính thời lượng trung bình, nhưng không thể khôi phục p95/p99 từ hai giá trị này. Nếu cần histogram hoặc percentile, hãy instrument từng lần thực thi bằng `Timer`, hoặc dùng binder của thư viện có hỗ trợ phân phối chi tiết.
+`FunctionTimer` has no individual duration data for each load. It only knows the total count and cumulative total time. Therefore, mean duration can be calculated, but p95/p99 cannot be reconstructed from these two values. If histograms or percentiles are required, instrument individual executions with `Timer`, or use a library binder that supports detailed distributions.
 
-## 6. Tổ chức bean hoàn chỉnh
+## 6. Organizing a complete bean
 
-Ví dụ dưới đây gom các function meter của cache vào một bean. Trong ứng dụng, cache và bean metrics đều là singleton nên object nguồn tồn tại đủ lâu để Micrometer đọc.
+The example below groups the cache's function meters into one bean. In the application, both the cache and the metrics bean are singletons, so the source object remains alive long enough for Micrometer to read.
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -194,18 +194,18 @@ public class ProductCacheMetrics {
 }
 ```
 
-Các field `hits`, `misses` và `loads` giữ lại tham chiếu meter để code có thể dùng trong kiểm thử hoặc tra cứu. Việc ghi nhận vẫn do cache quản lý; không gọi `increment()` hoặc `record()` trên các function meter.
+The `hits`, `misses`, and `loads` fields retain meter references so code can use them in tests or lookups. Recording remains managed by the cache; do not call `increment()` or `record()` on the function meters.
 
-## 7. Kiểm chứng số liệu nguồn với số liệu Micrometer
+## 7. Verifying source metrics against Micrometer metrics
 
-Muốn xác nhận function meter phản ánh đúng thư viện, hãy tạo một kịch bản có kết quả dự đoán được. Với cache Caffeine đã bật `recordStats()`:
+To confirm that function meters reflect the library accurately, create a scenario with predictable outcomes. With a Caffeine cache that has `recordStats()` enabled:
 
-1. Truy cập một key chưa có: phát sinh một miss và một lần load nếu dùng phương thức load.
-2. Truy cập lại cùng key: phát sinh một hit.
-3. Đọc `cache.stats()` để lấy giá trị nguồn.
-4. Đọc `FunctionCounter.count()` và `FunctionTimer.count()/totalTime(...)` để so sánh.
+1. Access an absent key: triggers one miss and one load if using a loading method.
+2. Access the same key again: triggers one hit.
+3. Read `cache.stats()` to obtain the source values.
+4. Read `FunctionCounter.count()` and `FunctionTimer.count()/totalTime(...)` to compare.
 
-Ví dụ kiểm thử:
+Test example:
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -246,7 +246,7 @@ class CacheFunctionMetersTest {
                 TimeUnit.NANOSECONDS)
             .register(registry);
 
-        cache.get("product-1", key -> "book"); // miss và load
+        cache.get("product-1", key -> "book"); // miss and load
         cache.get("product-1", key -> "unused"); // hit
 
         assertEquals(cache.stats().hitCount(), hits.count(), 0.0);
@@ -257,49 +257,49 @@ class CacheFunctionMetersTest {
 }
 ```
 
-Test này kiểm tra function meters đọc cùng bộ thống kê mà cache cung cấp. Thời gian load có thể rất ngắn, vì vậy không nên khẳng định một giá trị thời lượng cố định. Điều cần xác minh là đơn vị được khai báo đúng và tổng thời gian không âm.
+This test verifies that function meters read the same statistics that the cache provides. Load duration can be very short, so do not assert a fixed duration value. What must be verified is that the unit is declared accurately and total time is non-negative.
 
-## 8. Kiểm tra monotonicity và reset của nguồn
+## 8. Checking source monotonicity and resets
 
-Function counter có hợp đồng quan trọng: hàm đọc phải trả về một giá trị tích lũy không giảm. Nếu thư viện reset thống kê về 0 trong khi meter vẫn tồn tại, giá trị function counter sẽ giảm và vi phạm semantics của counter. Hệ giám sát có thể diễn giải sai tốc độ hoặc phát hiện reset không đúng cách.
+Function counters carry an essential contract: the reader function must return a non-decreasing cumulative value. If the library resets statistics to 0 while the meter still exists, the function counter value drops and violates counter semantics. Monitoring systems may misinterpret rates or detect resets improperly.
 
-Trước khi đăng ký function meter, hãy xác minh:
+Before registering a function meter, verify:
 
-- Getter trả về tổng tích lũy kể từ khi object được tạo hoặc kể từ một mốc ổn định.
-- Giá trị không giảm trong vòng đời của meter.
-- Không có thao tác reset stats chạy định kỳ dưới cùng tên/tag.
-- Nếu cache được thay thế hoặc reset, vòng đời meter và object nguồn được quản lý tương ứng.
+- The getter returns a cumulative total since the object was created or since a stable baseline.
+- The value does not decrease during the meter's lifecycle.
+- No periodic stats reset runs under the same name/tags.
+- If the cache is replaced or reset, meter and source object lifecycles are managed accordingly.
 
-Nếu thư viện chỉ cung cấp thống kê theo từng cửa sổ và giá trị có thể giảm, không ép dữ liệu đó vào `FunctionCounter`. Có thể dùng `Gauge` cho một giá trị hiện tại, hoặc tự tạo `Counter` bằng cách quan sát chênh lệch qua một cơ chế có trạng thái rõ ràng và xử lý reset đúng cách.
+If a library only provides per-window statistics and values can decrease, do not force that data into a `FunctionCounter`. You can use a `Gauge` for a current value, or build your own `Counter` by tracking deltas through a clearly stateful mechanism that handles resets properly.
 
-Với `FunctionTimer`, count và tổng thời gian cũng cần tích lũy. Nếu count tăng nhưng total time bị reset hoặc giảm, các phép tính trung bình và rate sẽ không còn đáng tin cậy.
+With `FunctionTimer`, count and total time must also be cumulative. If count increases while total time resets or decreases, average and rate calculations will no longer be reliable.
 
-## 9. Kiểm tra đơn vị, tần suất lấy mẫu và chi phí getter
+## 9. Checking units, sampling frequency, and getter cost
 
-Function meter được đọc khi registry thu thập hoặc xuất số liệu. Hàm đọc nên nhẹ, có thể gọi lặp lại và không gây side effect. Getter không nên:
+Function meters are read when the registry collects or exports metrics. Reader functions should be lightweight, repeatable, and free of side effects. Getters should not:
 
-- Gọi database hoặc HTTP service.
-- Thực hiện thao tác có thể block lâu.
-- Thay đổi hoặc reset thống kê nguồn.
-- Tạo object lớn hoặc tính toán lại toàn bộ dữ liệu mỗi lần scrape.
+- Call databases or HTTP services.
+- Perform operations that can block for a long time.
+- Mutate or reset source statistics.
+- Allocate large objects or recompute entire datasets on every scrape.
 
-Đối với `FunctionTimer`, đơn vị của hàm total time phải khớp với `TimeUnit` truyền vào builder. Đối với `DistributionSummary` hoặc `Gauge` khác, đơn vị cũng cần được thống nhất giữa nguồn, meter và dashboard.
+For `FunctionTimer`, the unit of the total time function must match the `TimeUnit` passed into the builder. For `DistributionSummary` or other `Gauge` meters, units must also be consistent across the source, meter, and dashboard.
 
-Micrometer không lấy lại từng sự kiện bị bỏ lỡ giữa hai lần scrape. Nó đọc snapshot tích lũy hiện tại. Nếu muốn xem tốc độ sự kiện, dùng `rate()` trên counter ở backend; nếu muốn trung bình thời lượng trong một khoảng, tính từ tốc độ tăng của `_sum` chia cho tốc độ tăng của `_count`.
+Micrometer does not recover individual events missed between two scrapes. It reads the current cumulative snapshot. To view event rates, apply `rate()` on the counter in the backend; to view average duration over an interval, divide the rate of increase of `_sum` by the rate of increase of `_count`.
 
-Ví dụ PromQL, giả sử exporter chuẩn hóa tên metric thành dạng dưới đây:
+PromQL examples, assuming the exporter normalizes metric names as follows:
 
 ```promql
 rate(product_cache_hits_total[5m])
 ```
 
-Tốc độ load mỗi giây:
+Load rate per second:
 
 ```promql
 rate(product_cache_load_seconds_count[5m])
 ```
 
-Thời gian load trung bình trong cửa sổ 5 phút:
+Average load time over a 5-minute window:
 
 ```promql
 rate(product_cache_load_seconds_sum[5m])
@@ -307,38 +307,38 @@ rate(product_cache_load_seconds_sum[5m])
 rate(product_cache_load_seconds_count[5m])
 ```
 
-Tên metric thực tế phụ thuộc quy tắc đặt tên của registry và phiên bản exporter; hãy kiểm tra endpoint exposition trước khi dùng truy vấn.
+Actual metric names depend on the registry's naming rules and exporter version; check the exposition endpoint before using queries.
 
-## 10. Khi nào dùng binder có sẵn?
+## 10. When to use an existing binder?
 
-Một số thư viện phổ biến đã có integration hoặc `MeterBinder` của Micrometer. Binder thường hiểu rõ cấu trúc nội bộ, tên metric, tag và các trường thống kê mà thư viện hỗ trợ. Nếu binder cung cấp đầy đủ dữ liệu cần thiết, hãy ưu tiên nó thay vì tự đăng ký function meter cho cùng số liệu.
+Several popular libraries already have Micrometer integrations or `MeterBinder` implementations. Binders typically understand internal structures, metric names, tags, and supported statistics fields. If a binder provides all the data you need, prefer it over manually registering function meters for the same metrics.
 
-Function meter phù hợp khi:
+Function meters are suitable when:
 
-- Chưa có binder cho thư viện đang dùng.
-- Binder hiện tại không xuất một trường thống kê cần thiết.
-- Ứng dụng cần ánh xạ một getter tích lũy riêng sang Micrometer.
-- Muốn adapter nhỏ cho một object thống kê nội bộ.
+- No binder exists for the library in use.
+- The existing binder does not export a required statistics field.
+- The application needs to map a custom cumulative getter to Micrometer.
+- You want a small adapter for an internal statistics object.
 
-Không bật binder và function meter trùng lặp cho cùng một chỉ số nếu không có chủ đích. Điều đó có thể tạo metric trùng nghĩa, tăng cardinality và khiến dashboard đếm hai lần khi tổng hợp.
+Do not enable both a binder and duplicate function meters for the same metric unintentionally. Doing so can create redundant metrics, increase cardinality, and cause dashboards to double-count when aggregating.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Causes to check |
 | --- | --- |
-| FunctionCounter luôn bằng 0 | Chưa bật thống kê nguồn như `recordStats()`, hoặc getter đang đọc snapshot cũ |
-| FunctionCounter giảm sau một thời gian | Nguồn đã reset hoặc getter không trả giá trị tích lũy |
-| FunctionTimer có count nhưng thời gian sai | Khai báo sai `TimeUnit` hoặc getter trả về đơn vị khác với đơn vị đã khai báo |
-| Function meter ngừng cập nhật | Object nguồn bị GC hoặc bean không giữ tham chiếu mạnh tới object |
-| Giá trị meter khác `cache.stats()` | So sánh ở hai thời điểm khác nhau khi cache vẫn đang nhận request; hãy đồng bộ hoặc đọc tuần tự |
-| Prometheus không có metric mong đợi | Registry/exporter không xuất meter đó, sai tên metric hoặc meter đăng ký vào registry khác |
-| Số liệu cache bị đếm hai lần | Binder và function meter cùng xuất một thống kê, hoặc instrumentation thủ công lặp lại sự kiện |
-| p95 không có dữ liệu từ FunctionTimer | FunctionTimer chỉ đọc count và tổng thời gian; cần Timer/histogram để có phân phối |
+| FunctionCounter always 0 | Source statistics not enabled (such as `recordStats()`), or getter reads a stale snapshot |
+| FunctionCounter drops after some time | Source reset or getter does not return a cumulative value |
+| FunctionTimer has count but wrong time | Wrong `TimeUnit` declared, or getter returns a different unit than declared |
+| Function meter stops updating | Source object was garbage-collected or bean lacks a strong reference to it |
+| Meter value differs from `cache.stats()` | Compared at two different instants while the cache is still receiving requests; synchronize or read sequentially |
+| Prometheus missing expected metric | Registry/exporter does not export that meter, wrong metric name, or meter registered on a different registry |
+| Cache metrics double-counted | Binder and function meter both export the same statistic, or manual instrumentation duplicates events |
+| No p95 data from FunctionTimer | FunctionTimer only reads count and total time; Timer/histogram is needed for distributions |
 
-Khi đối chiếu số liệu, hãy tạo một khoảng kiểm thử không có request đồng thời để so sánh chính xác. Trong môi trường tải thật, cache có thể thay đổi giữa hai lần đọc nên chênh lệch nhỏ không nhất thiết là lỗi. Điều quan trọng là nguồn và function meter cùng tăng theo một định nghĩa, cùng đơn vị và cùng vòng đời.
+When reconciling metrics, create a test interval with no concurrent requests for accurate comparison. Under real load, the cache may change between two reads so small differences are not necessarily bugs. What matters is that the source and function meter increase together under the same definition, unit, and lifecycle.
 
-## 12. Nguyên tắc áp dụng
+## 12. Principles for application
 
-Function meters giúp đưa thống kê tích lũy từ cache hoặc thư viện vào `MeterRegistry` mà không phải instrument lại từng sự kiện. Dùng `FunctionCounter` cho giá trị đếm đơn điệu; dùng `FunctionTimer` khi nguồn cung cấp count và tổng thời gian tích lũy; dùng `Gauge` cho trạng thái có thể tăng giảm. Giữ object nguồn sống đủ lâu, không reset bộ đếm trong vòng đời meter và khai báo đúng đơn vị thời gian.
+Function meters help bring cumulative statistics from a cache or library into `MeterRegistry` without re-instrumenting individual events. Use `FunctionCounter` for monotonic count values; use `FunctionTimer` when the source supplies cumulative count and total time; use `Gauge` for state that can increase and decrease. Keep the source object alive long enough, do not reset counters during the meter lifecycle, and declare the time unit accurately.
 
-Trước khi triển khai, hãy xác nhận thống kê nguồn đã được bật, chạy kịch bản có kết quả dự đoán được, so sánh getter nguồn với function meter và kiểm tra dữ liệu tại endpoint export. Nếu thư viện đã có binder phù hợp, dùng binder làm nguồn instrumentation thống nhất và tránh xuất trùng cùng một thống kê.
+Before deploying, confirm source statistics are enabled, run a scenario with predictable results, compare source getters against function meters, and inspect data at the export endpoint. If the library already has a suitable binder, use the binder as the unified instrumentation source and avoid exporting the same statistic twice.
